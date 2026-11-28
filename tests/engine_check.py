@@ -2067,19 +2067,20 @@ FIXED += [
     ("create table fg4 (k integer primary key, a integer, t text generated always as (a * 2) stored)", "ddl"),
     ("insert into fg4 (k, a) values (1, 21), (2, null)", "write"),
     ("select * from fg4 order by k", "order"),
-    # the sibling's: a short hash of a picture kept as base64
-    ("create table fg5 (account bigint primary key, photo text not null default '' check (photo = '' or photo ~ '^[A-Za-z0-9+/]*={0,2}$'), "
-     "photo_key text generated always as (substr(encode(sha256(decode(photo, 'base64')), 'hex'), 1, 14 * (photo <> '')::int)) stored)", "ddl"),
-    ("insert into fg5 (account, photo) values (1, 'aGk='), (2, ''), (3, 'aGVsbG8gd29ybGQ=')", "write"),
-    ("insert into fg5 (account) values (4)", "write"),
-    ("insert into fg5 (account, photo) values (5, 'aGk')", "write"),     # decode raises: 22023
-    ("update fg5 set photo = 'YWJj' where account = 2", "write"),
-    ("update fg5 set photo = '' where account = 1", "write"),
-    ("select account, photo_key from fg5 order by account", "order"),
-    ("select account from fg5 where photo_key = '8f434346648f6b'", "order"),
+    # a column of the four functions over a base64 text
+    ("create table fg5 (k bigint primary key, c text not null default '' check (c = '' or c ~ '^[A-Za-z0-9+/]*={0,2}$'), "
+     "h text generated always as (substr(encode(sha256(decode(c, 'base64')), 'hex'), 1, 10 * (c <> '')::int)) stored)", "ddl"),
+    ("insert into fg5 (k, c) values (1, 'aGk='), (2, ''), (3, 'aGVsbG8gd29ybGQ=')", "write"),
+    ("insert into fg5 (k) values (4)", "write"),
+    ("insert into fg5 (k, c) values (5, 'aGk')", "write"),     # decode raises: 22023
+    ("update fg5 set c = 'YWJj' where k = 2", "write"),
+    ("select k, h from fg5 where k = 1", "order"),
+    ("update fg5 set c = '' where k = 1", "write"),
+    ("select k, h from fg5 order by k", "order"),
+    ("select k from fg5 where h = 'ba7816bf8f'", "order"),
     # a table with one is dropped and made again
     ("drop table fg5", "ddl"),
-    ("create table fg5 (account bigint primary key, photo_key text)", "ddl"),
+    ("create table fg5 (k bigint primary key, h text)", "ddl"),
     ("insert into fg5 values (1, 'x')", "write"),
 ]
 
