@@ -2109,6 +2109,19 @@ FIXED += [
     ("insert into fc32 (k, u, v) values (4, 1, 'z') on conflict (k) do update set u = excluded.u", "write"),        # the updated row takes another's u: 23505
     ("insert into fc32 (k, u, v) values (4, 4, 'z') on conflict (k) do update set u = excluded.u, v = excluded.v returning u, v", "write"),
     ("select k, u, v, n from fc32 order by k", "order"),
+    ("create table fc33 (k integer primary key, v text not null, n integer check (n > 0), g text generated always as (substr(v, 1, 1)) stored, r integer references fc32 (k))", "ddl"),
+    ("insert into fc33 (k, v, n, r) values (1, 'ab', 1, 1)", "write"),
+    ("insert into fc33 (k, v, n) values (1, 'b', 0) on conflict (k) do update set n = excluded.n", "write"),             # the check, on the row made: 23514
+    ("insert into fc33 (k, v, n) values (1, 'b', 2) on conflict (k) do update set r = excluded.r returning r", "write"),   # an omitted column: null
+    ("insert into fc33 (k, v, n, r) values (1, 'b', 2, 9) on conflict (k) do update set r = excluded.r", "write"),         # a reference: 23503
+    ("insert into fc33 (k, v, n, r) values (1, 'bc', 2, 2) on conflict (k) do update set v = excluded.v, r = excluded.r returning g, r", "write"),
+    ("insert into fc33 (k, v) values (1, 'c') on conflict (k) do update set n = excluded.n", "write"),                    # null passes a check
+    ("delete from fc32 where k = 2", "write"),                                                                            # referenced: 23503
+    ("select k, v, n, g, r from fc33 order by k", "order"),
+    ("create table fc34 (k integer primary key, n integer, m integer, check (n < m))", "ddl"),
+    ("insert into fc34 values (1, 1, 2)", "write"),
+    ("insert into fc34 values (1, 5, 9) on conflict (k) do update set n = excluded.n", "write"),                       # the row proposed passes, the row made does not: 23514
+    ("insert into fc34 values (1, 0, 9) on conflict (k) do update set n = excluded.n returning n, m", "write"),
 ]
 
 UNSUP = [

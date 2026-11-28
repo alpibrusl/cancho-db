@@ -3986,6 +3986,48 @@ beside each, and two more that the mutants asked for (a cast to `smallint` that 
 other casts stay refused). No disagreement on seeds 1 to 3. 2 mutants (no cast quiet, every cast quiet), both killed; a third (a
 name that only begins with `text`) was no change any type name could show, and was dropped. *The sibling:* **63 of 134** queries run (58).
 
+## 6ce. `on conflict` with a target, and `do update`
+
+*Found by the sibling's queries (6bx): an upsert of a row by its key, `on conflict (k) do update set c = excluded.c, t = now()`, is
+how it keeps one row per account; and a `do nothing` with a target is how it keeps a link once. Before this both were refused
+`on-conflict`; only `on conflict do nothing` with no target was taken (6z).*
+
+**What PostgreSQL does** (measured on 16.15, each by a statement in `tests/engine_check.py`):
+
+* The target names the columns of the key or of a unique index with no condition; any other set is 42P10.
+* The target is the *arbiter*: it is looked at first. With `do nothing (u)`, a row whose `u` is taken is skipped; a row whose key
+  is taken, the key not being the target, is 23505, as is a conflict on any other unique index.
+* With `do update`, the row that is there is made what the assignments say, `excluded` being the row proposed with its defaults
+  filled (an omitted column is its default, or null); the row made is held to the table as an update's is: not null, the checks
+  (23514), the other unique indexes (23505), the references (23503); its generated columns are made again. `returning` gives the
+  row inserted or the row made. A row met twice by one statement is 21000.
+
+**What the engine takes (a choice).** `do nothing` with the key or a unique index as the target; `do update` with the key as the
+target, for one proposed row, each assignment `c = excluded.c` (same type) or `c = now()` (a column of times, the transaction's time
+as `default now()` stores it, 6bp). Refused, with the tag `on-conflict` or `engine-unsupported`: a target that is a constraint's name,
+`do update` with no target or with a unique index as the target, a `where` on it, any other value (an expression of the row that is
+there, a constant, `default`), an assignment to a column of the key, to a generated or an identity column, a column named twice
+(PostgreSQL's 42601), a value of another type, and several proposed rows (the order in which PostgreSQL meets them decides 21000).
+
+**How.** The parser makes the clause one node (kind 57: the target's tokens, then a pair for each assignment); `src/upsert.cho` reads
+it against the bound table once (`prepare`: the mode, the target, the assignments) and makes the new row (`updated`); the insert
+path (`src/execw.cho`) asks the target first, then the key, then the other unique indexes, as PostgreSQL does. The row made goes
+through the same steps as an update's row: generated columns, nulls and ranges, checks, unique indexes (a value the row itself holds
+does not count, `uniq.taken_by_other`), the tree, references, the change and the returned row. It is recorded as the insert it is
+(the statement's IR, 6z).
+
+**Measured.** 27 fixed statements against PostgreSQL 16.15 (three tables: a key and a unique index; a not-null column, a check, a
+generated column and a reference; a check of two columns that the row proposed passes and the row made does not), 8 refused on purpose with PostgreSQL's outcome beside each, one under the test clock (`set d =
+now()`), and 13 parser cases. No disagreement on seeds 1 to 3. 12 mutants (the target not first, a key skipped with an index as the
+target, another index skipped, the row made unchecked against the unique indexes, counted as another, unchecked, referencing
+nothing, the assignments not made, an assignment to the key, a column twice, several rows, a target with no index), all killed;
+the first run left "the row made unchecked" alive, because every case whose row made broke a check had a proposed row that broke it
+too, and PostgreSQL checks the proposed row first: the two-column check was added for it. 8 mutants of 6z, 6bo and 6cc were
+rewritten to the new insert path, and are killed as before.
+*The sibling:* **63 of 134** queries run, and 11 more are taken and stopped by a constraint only because the measure's parameters
+are placeholders (`scripts/measure_client.py` now says so); three of its upserts remain refused for an `insert ... select ... where
+exists (...)`, which is next.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
