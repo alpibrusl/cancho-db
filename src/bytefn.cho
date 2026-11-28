@@ -1,0 +1,302 @@
+edition 9;
+module cdb.bytefn;
+
+import std.crypto;
+
+// The functions of a generated column's expression (docs/m3-engine.md 6cc), on bytes: `encode` and `decode` in `hex` and `base64`, `sha256`, and where
+// `substr` begins and ends in a UTF-8 text. Each follows PostgreSQL's own code (`src/backend/utils/adt/encode.c`, version 16) step by step, so that what
+// it takes and what it refuses are PostgreSQL's. The evaluator (src/eval.cho) holds the types and the nulls; this file only the bytes.
+
+// What `decode` answers for an input PostgreSQL refuses (22023).
+pub fn refused() -> [] int {
+    return 0 - 1;
+}
+
+// The format named `name[a..b]`, in any case: 1 `hex`, 2 `base64`, 3 one PostgreSQL has and this file does not (`escape`; `base64url`, which a
+// later version has), 0 none.
+pub fn format_of[&n](name: &n [byte], a: int, b: int) -> [] int {
+    if same_word(name, a, b, "hex") {
+        return 1;
+    }
+    if same_word(name, a, b, "base64") {
+        return 2;
+    }
+    if same_word(name, a, b, "escape") || same_word(name, a, b, "base64url") {
+        return 3;
+    }
+    return 0;
+}
+
+fn same_word[&n](name: &n [byte], a: int, b: int, word: &static [byte]) -> [] bool {
+    if b - a != len(word) {
+        return false;
+    }
+    var i = 0;
+    while i < len(word) {
+        var c = int_of(name[a + i]);
+        if c >= 'A' && c <= 'Z' {
+            c = c + 32;
+        }
+        if c != int_of(word[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// How many bytes `encode` writes for `n` bytes in the format `f`.
+pub fn encoded_len(f: int, n: int) -> [] int {
+    if f == 1 {
+        return 2 * n;
+    }
+    let chars = (n + 2) / 3 * 4;
+    return chars + chars / 76;
+}
+
+fn hexd(v: int) -> [] int {
+    if v < 10 {
+        return '0' + v;
+    }
+    return 'a' + v - 10;
+}
+
+fn b64(v: int) -> [] int {
+    if v < 26 {
+        return 'A' + v;
+    }
+    if v < 52 {
+        return 'a' + v - 26;
+    }
+    if v < 62 {
+        return '0' + v - 52;
+    }
+    if v == 62 {
+        return '+';
+    }
+    return '/';
+}
+
+// `src[a..b]` encoded in the format `f` into `out` from `at` (room for `encoded_len`): where it ends.
+pub fn encode[&s, &o](f: int, src: &s [byte], a: int, b: int, out: &!o [byte], at: int) -> [] int {
+    var p = at;
+    var i = a;
+    if f == 1 {
+        while i < b {
+            let c = int_of(src[i]);
+            out[p] = byte_of(hexd(c / 16));
+            out[p + 1] = byte_of(hexd(c % 16));
+            p = p + 2;
+            i = i + 1;
+        }
+        return p;
+    }
+    // base64, as pg_base64_encode: a line break whenever 76 characters have been written since the last
+    var buf = 0;
+    var pos = 2;
+    var lend = at + 76;
+    while i < b {
+        buf = buf + int_of(src[i]) * shift(pos);
+        pos = pos - 1;
+        i = i + 1;
+        if pos < 0 {
+            out[p] = byte_of(b64(buf / 262144 % 64));
+            out[p + 1] = byte_of(b64(buf / 4096 % 64));
+            out[p + 2] = byte_of(b64(buf / 64 % 64));
+            out[p + 3] = byte_of(b64(buf % 64));
+            p = p + 4;
+            pos = 2;
+            buf = 0;
+        }
+        if p >= lend {
+            out[p] = byte_of('\n');
+            p = p + 1;
+            lend = p + 76;
+        }
+    }
+    if pos != 2 {
+        out[p] = byte_of(b64(buf / 262144 % 64));
+        out[p + 1] = byte_of(b64(buf / 4096 % 64));
+        if pos == 0 {
+            out[p + 2] = byte_of(b64(buf / 64 % 64));
+        } else {
+            out[p + 2] = byte_of('=');
+        }
+        out[p + 3] = byte_of('=');
+        p = p + 4;
+    }
+    return p;
+}
+
+// 256 to the power `pos` (0 to 2).
+fn shift(pos: int) -> [] int {
+    if pos == 2 {
+        return 65536;
+    }
+    if pos == 1 {
+        return 256;
+    }
+    return 1;
+}
+
+fn space(c: int) -> [] bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+fn hexv(c: int) -> [] int {
+    if c >= '0' && c <= '9' {
+        return c - '0';
+    }
+    if c >= 'a' && c <= 'f' {
+        return c - 'a' + 10;
+    }
+    if c >= 'A' && c <= 'F' {
+        return c - 'A' + 10;
+    }
+    return 0 - 1;
+}
+
+fn b64v(c: int) -> [] int {
+    if c >= 'A' && c <= 'Z' {
+        return c - 'A';
+    }
+    if c >= 'a' && c <= 'z' {
+        return c - 'a' + 26;
+    }
+    if c >= '0' && c <= '9' {
+        return c - '0' + 52;
+    }
+    if c == '+' {
+        return 62;
+    }
+    if c == '/' {
+        return 63;
+    }
+    return 0 - 1;
+}
+
+// `src[a..b]` decoded from the format `f` into `out` from `at` (room for `b - a` bytes): where it ends, or `refused()`.
+pub fn decode[&s, &o](f: int, src: &s [byte], a: int, b: int, out: &!o [byte], at: int) -> [] int {
+    var p = at;
+    var i = a;
+    if f == 1 {
+        // as hex_decode: whitespace is skipped before a pair, not inside it
+        while i < b {
+            let c = int_of(src[i]);
+            if space(c) {
+                i = i + 1;
+            } else {
+                let hi = hexv(c);
+                if hi < 0 || i + 1 >= b {
+                    return refused();
+                }
+                let lo = hexv(int_of(src[i + 1]));
+                if lo < 0 {
+                    return refused();
+                }
+                out[p] = byte_of(hi * 16 + lo);
+                p = p + 1;
+                i = i + 2;
+            }
+        }
+        return p;
+    }
+    // as pg_base64_decode
+    var buf = 0;
+    var pos = 0;
+    var end = 0;
+    while i < b {
+        let c = int_of(src[i]);
+        i = i + 1;
+        if !space(c) {
+            var v = 0;
+            if c == '=' {
+                if end == 0 {
+                    if pos == 2 {
+                        end = 1;
+                    } else if pos == 3 {
+                        end = 2;
+                    } else {
+                        return refused();
+                    }
+                }
+            } else {
+                v = b64v(c);
+                if v < 0 {
+                    return refused();
+                }
+            }
+            buf = buf * 64 + v;
+            pos = pos + 1;
+            if pos == 4 {
+                out[p] = byte_of(buf / 65536 % 256);
+                p = p + 1;
+                if end == 0 || end > 1 {
+                    out[p] = byte_of(buf / 256 % 256);
+                    p = p + 1;
+                }
+                if end == 0 || end > 2 {
+                    out[p] = byte_of(buf % 256);
+                    p = p + 1;
+                }
+                buf = 0;
+                pos = 0;
+            }
+        }
+    }
+    if pos != 0 {
+        return refused();
+    }
+    return p;
+}
+
+// The SHA-256 of `src[a..b]` into `out[at..at + 32]`.
+pub fn sha256[&s, &o](src: &s [byte], a: int, b: int, out: &!o [byte], at: int) -> [] int {
+    crypto.sha256(src[a..b], out[at..at + 32]);
+    return at + 32;
+}
+
+// Where `substr(s, from, count)` begins and ends in the UTF-8 text `s[a..b]` (a byte that begins no character, 128 to 191, belongs to the one before it).
+// `count` below 0: all from `from` on (the caller has refused a negative count given). PostgreSQL counts from 1, and a `from` before 1 shortens the count.
+pub fn substr_at[&s](s: &s [byte], a: int, b: int, from: int, count: int) -> [] (int, int) {
+    var first = from;
+    var last = 0 - 1;
+    if count >= 0 {
+        // the character after the last one taken (exclusive), counted from 1
+        last = from + count;
+        if last < from {
+            // (an overflow: all of it)
+            last = 0 - 1;
+        }
+        if first < 1 {
+            first = 1;
+        }
+        if last >= 0 && last <= first {
+            return (a, a);
+        }
+    } else if first < 1 {
+        first = 1;
+    }
+    var ch = 0;
+    var i = a;
+    var start = b;
+    var stop = b;
+    while i <= b {
+        let lead = i == b || int_of(s[i]) < 128 || int_of(s[i]) >= 192;
+        if lead {
+            ch = ch + 1;
+            if ch == first && start == b {
+                start = i;
+            }
+            if last >= 0 && ch == last {
+                stop = i;
+                i = b;
+            }
+        }
+        i = i + 1;
+    }
+    if start > stop {
+        return (a, a);
+    }
+    return (start, stop);
+}

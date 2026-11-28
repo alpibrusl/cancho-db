@@ -3905,6 +3905,38 @@ names a table has, and `checks.prepare` makes a name after them when told to kee
 - *The sibling's schema:* **47 of 49** statements as its migrations are written. Left: the generated column (6cc), and an
   `update ... where exists (...)` with its table under an alias, which is the next part's (a subquery under `exists`).
 
+## 6cc. A generated column, and the functions of its expression
+
+*The last statement of the sibling's schema that is its own (6cb): a column `generated always as (...) stored` whose expression is
+`substr(encode(sha256(decode(c, 'base64')), 'hex'), 1, 14 * (c <> '')::int)`, a short hash of a picture kept as base64 text. Two
+pieces: the four functions, and the column.*
+
+**The functions** (what PostgreSQL 16 does, run before it was written here; each held to it by a differential):
+
+- `substr(text, from [, count])`: the characters from `from` (counted from 1; one before it shortens the count, as
+  `substr('abcdef', 0, 3)` is `ab`), `count` of them or all; a negative count is 22011. Characters are UTF-8's.
+- `encode(bytea, format)`: `hex` (lower case) or `base64` (a line break after every 76 characters, `=` to pad); the format's name
+  in any case; another name is 22023 (`escape` too, here: it is PostgreSQL's and not built).
+- `decode(text, format)`: `hex` (spaces, tabs and line breaks skipped before a pair, an odd count or another character 22023) or
+  `base64` (the same characters skipped; `=` only as the third or fourth of four, a sequence cut short, or another character,
+  22023; after the first `=` a character other than `=` is still read, as PostgreSQL's code does).
+- `sha256(bytea)`: its 32 bytes. Of a text column it is 42883 (PostgreSQL has it for `bytea` only); a string literal is a `bytea`.
+- A null argument is a null. Their code is in a file of its own (`src/bytefn.cho`), the evaluator keeping only which is which and
+  the types: it is 1,836 lines of 2,000.
+
+**The column.**
+
+- *What PostgreSQL does*: the expression is computed for each row an insert stores and an update writes, after the defaults and
+  before the checks; a value given to the column, by an insert or an update, is 428C9 (`default` written for it is taken). The
+  expression may name the row's other columns and not another generated one (42P17), and only what is immutable: no `now()`.
+- *Design*: the expression is kept as a check's is (IR and the notes of its constants), under the catalog by the table's number and
+  the column (`0x0c`), with a mark on the column. A statement that writes rows loads them with the checks; a row is made whole by
+  them where its defaults are filled, before its nulls, ranges and checks are held. Its type is the column's (a value of another
+  is assigned as an insert's is, or is 42804). A line of the schema for each.
+- *Refused*: `generated always as (...)` without `stored` (PostgreSQL 18's virtual columns), a generated column added to a table
+  that has rows, one that is the key or is referenced, `default` written for one in an `insert` with no column list (the harness
+  cannot tell it from a value), and an expression with anything the evaluator does not compute.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

@@ -5,6 +5,7 @@ import cdb.commit;
 import cdb.row;
 import cdb.time;
 import cdb.regex;
+import cdb.bytefn;
 
 // The expression evaluator of the engine (docs/m3-engine.md, slice M3d): one IR expression (docs/spec/ir.md sections 2 and 6), with the literal kinds the lowering noted beside it (6e), over the rows that are
 // bound, to one typed value. What PostgreSQL would answer for the same expression is the oracle (tests/eval_check.py); where this file is not sure to answer as PostgreSQL does it REFUSES (`unsupported`): a
@@ -17,7 +18,7 @@ import cdb.regex;
 //
 // Errors that do not depend on a row are answers of `eval` itself, negative: `unsupported()`, `no_operator()` (42883), `mismatch()` (42804), `no_cast()` (42846), `malformed()`.
 // Errors of a value (state 2): 2 division by zero (22012), 3 out of range (22003), 4 not a number or a boolean (22P02), 5 a LIKE pattern that ends in its escape (22025),
-// 21 a text of the form of a time with a field out of range (22008).
+// 21 a text of the form of a time with a field out of range (22008), 23 a value a function's parameter does not take (22023), 24 a negative substring length (22011).
 // An error computed from constants alone is refused as `unsupported`: PostgreSQL folds constants when it plans, and whether it then raises depends on where the constant sits.
 //
 // No recursion: the expression is in prefix order, so its nodes are listed once going forward and computed going backward, each node finding its operands on a stack (the first operand on top).
@@ -904,6 +905,101 @@ fn bool3[&w](ws: &!w [int], v: int, state: int, value: int, constant: int) -> []
     return set(ws, v, 2, state, value, 0, constant);
 }
 
+// `substr`, `encode`, `decode`, `sha256` (docs/m3-engine.md 6cc; the bytes are src/bytefn.cho's): `which` as `scalar_fn` numbers them, the operands at `top` and below.
+fn bytes_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int, ws: &!w [int], ar: &!a [byte], info: &!n [int]) -> [] int {
+    // the type each operand must be: substr (text, integer [, integer]), encode (bytea, text), decode (text, text), sha256 (bytea)
+    if which == 8 && (ops < 2 || ops > 3) || (which == 9 || which == 10) && ops != 2 || which == 11 && ops != 1 {
+        return unsupported();
+    }
+    var m = 0;
+    var failed = 0;
+    var null = false;
+    while m < ops {
+        let v = top - 6 * m;
+        var want = 3;
+        if which == 8 && m > 0 {
+            want = 5;
+        } else if (which == 9 || which == 11) && m == 0 {
+            want = 4;
+        }
+        if ws[v] == 0 || want == 5 && ws[v] == 6 {
+            let r = convert(ws, v, want, false, ar, info);
+            if r < 0 {
+                return r;
+            }
+        }
+        if ws[v] != want {
+            // (`sha256` of a text, and the others of a type PostgreSQL has none for: 42883)
+            return no_operator();
+        }
+        if ws[v + 1] == 2 && failed == 0 {
+            failed = ws[v + 2];
+        } else if ws[v + 1] == 1 {
+            null = true;
+        }
+        m = m + 1;
+    }
+    var ty = 3;
+    if which == 10 || which == 11 {
+        ty = 4;
+    }
+    if failed != 0 {
+        if all_const == 1 {
+            return unsupported();
+        }
+        return set(ws, out, ty, 2, failed, 0, 0);
+    }
+    if null {
+        return set(ws, out, ty, 1, 0, 0, all_const);
+    }
+    let sa = ws[top + 2];
+    let sn = ws[top + 3];
+    var f = 0;
+    if which == 9 || which == 10 {
+        f = bytefn.format_of(ar, ws[top - 6 + 2], ws[top - 6 + 2] + ws[top - 6 + 3]);
+    }
+    var code = 0;
+    var start = info[0];
+    var end = start;
+    if which == 8 {
+        var count = 0 - 1;
+        if ops == 3 {
+            count = ws[top - 12 + 2];
+            if count < 0 {
+                code = 24;
+            }
+        }
+        if code == 0 {
+            let (b0, b1) = bytefn.substr_at(ar, sa, sa + sn, ws[top - 6 + 2], count);
+            return set(ws, out, ty, 0, b0, b1 - b0, all_const);
+        }
+    } else if (which == 9 || which == 10) && f == 3 {
+        return unsupported();
+    } else if (which == 9 || which == 10) && f == 0 {
+        // a format that is neither `hex` nor `base64` (PostgreSQL's `escape` among them, which is not built)
+        code = 23;
+    } else if start + sn * 2 + sn / 38 + 40 > len(ar) {
+        return unsupported();
+    } else if which == 9 {
+        end = bytefn.encode(f, ar, sa, sa + sn, ar, start);
+    } else if which == 10 {
+        end = bytefn.decode(f, ar, sa, sa + sn, ar, start);
+        if end < 0 {
+            code = 23;
+        }
+    } else {
+        end = bytefn.sha256(ar, sa, sa + sn, ar, start);
+    }
+    if code != 0 {
+        if all_const == 1 {
+            return unsupported();
+        }
+        return set(ws, out, ty, 2, code, 0, 0);
+    }
+    info[0] = end;
+    return set(ws, out, ty, 0, start, end - start, all_const);
+}
+
 // `~`, `!~`, `length`, `char_length`, `octet_length` (docs/m3-engine.md 6by): `which` as `scalar_fn` numbers them, the operands at `top` and below.
 fn text_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int, ws: &!w [int], ar: &!a [byte], info: &!n [int]) -> [] int {
     var want = 1;
@@ -1549,6 +1645,9 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
         if which == 0 || ops < 1 {
             return unsupported();
         }
+        if which >= 8 {
+            return bytes_fn(which, ops, top, out, all_const, ws, ar, info);
+        }
         if which >= 4 {
             return text_fn(which, ops, top, out, all_const, ws, ar, info);
         }
@@ -1670,6 +1769,19 @@ pub fn scalar_fn[&x](e: &x [byte], at: int) -> [] int {
     }
     if name_is(e, at + 3, nl, "octet_length") {
         return 7;
+    }
+    // the functions of a generated column's expression (docs/m3-engine.md 6cc)
+    if name_is(e, at + 3, nl, "substr") || name_is(e, at + 3, nl, "substring") {
+        return 8;
+    }
+    if name_is(e, at + 3, nl, "encode") {
+        return 9;
+    }
+    if name_is(e, at + 3, nl, "decode") {
+        return 10;
+    }
+    if name_is(e, at + 3, nl, "sha256") {
+        return 11;
     }
     return 0;
 }
