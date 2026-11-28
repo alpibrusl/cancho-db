@@ -4060,6 +4060,46 @@ function now (`value_place`), for both; the mutant of 6ac that asks it of a subq
 statement uses again without a cast, which 6w refuses. Its client sends no parameter types (the server infers them, from a
 parameter's first use), so the next step is to type a parameter as PostgreSQL does, and then the correlated `exists`.
 
+## 6cg. A parameter used twice with no cast (design; open)
+
+*Found by the sibling's queries (6bx, 6cf): its client sends no parameter types (the Parse of `cancho-pg` names none, so the server
+infers them), and it writes `insert ... select $1, $2 where not exists (select 1 from t where k = $1)`, `update t set e = $2 where
+k = $1 and e <> $2`, `... on conflict (k) do update ... where t.k = $1`. 6w refuses a parameter used twice unless every use has the
+same cast.*
+
+**What PostgreSQL 16.15 does** (measured with `prepare` and `pg_prepared_statements.parameter_types`, a column `k bigint` and a
+column `e text`):
+
+| statement | PostgreSQL |
+|---|---|
+| `where k = $1 and $1 = 5` | `{bigint}` |
+| `where k = $1 or $1 is null` | `{bigint}` |
+| `where $1 is null or k = $1` | 42P08, no type for `$1` |
+| `where k = $1 and $1 = 'x'` | 22P02 (`'x'` read as a bigint) |
+| `where $1 = 'x' and k = $1` | 42883 (`bigint = text`) |
+| `where k = $1 and length($1) > 0` | 42883 (`length(bigint)`) |
+| `where k = $1 and $1 > 0::integer` | `{bigint}` |
+| `select $1 from t where k = $1`, `select k, $1 ...` | 42P08, inconsistent (the item is made text at the end) |
+| `values ($1, $1)` into `bigint, text` | 42P08, inconsistent |
+| `update t set e = $2 where k = $1 and e <> $2` | `{bigint,text}` |
+| `insert ... select $1, $2 where not exists (select 1 from t where k = $1 and e = $2)` | `{bigint,text}` |
+| `insert ... values ($1, 'a') on conflict (k) do update set e = excluded.e where t.k = $1` | `{bigint}` |
+
+So a parameter takes the type of the first use that gives it one, in the order PostgreSQL analyses the statement, and every later
+use is then a value of that type (and the statement fails where that type does not fit). Uses that give no type (`is null`, an item
+of a SELECT) can make it fail.
+
+**The design (a choice).** Allow a parameter used more than once with no cast only where *every* use takes its type directly from
+the same thing, so that the order PostgreSQL analyses it in cannot matter: the other side of a comparison that is a column, the column
+a value is stored in (an inserted value, an assignment), each of the same type. Then PostgreSQL's first use gives that type and each
+later use is a value of it where that type is wanted, which is what the engine computes reading each use alone. Any other use (`is
+null`, an item, a function's argument, a comparison with a literal or an expression, an `in` list) refuses the statement, as now.
+
+The check cannot be the evaluator's: it types a parameter when it reads it, row by row, and a statement over no row reads none, where
+PostgreSQL fails at Parse. It is a pass over the lowered statement and its tables' columns, before anything runs, beside 6w's check
+of the tokens; across a subquery the driver computes first (6ac, 6cf), the uses in the subquery and in what is left around it are
+taken together.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
