@@ -2083,6 +2083,19 @@ FIXED += [
     ("insert into fg5 values (1, 'x')", "write"),
 ]
 
+# a cast to text is quiet: in a RETURNING, an ON, an ORDER BY with a LIMIT (docs/m3-engine.md 6cd)
+FIXED += [
+    ("create table fc30 (k integer primary key, a bigint, b boolean, t timestamptz, s text)", "ddl"),
+    ("insert into fc30 values (1, 10, true, '2026-11-28 10:00:00+00', 'x'), (2, null, false, null, null) returning k::text, a::text, b::text, t::text, s::text", "write"),
+    ("update fc30 set a = a + 1 returning k::text, a::text", "write"),
+    ("update fc30 set s = 'y' where k = 1 returning s::text, (k::text)::text", "write"),
+    ("delete from fc30 where k = 2 returning k::text, b::text", "write"),
+    ("create table fc31 (k integer primary key, r text)", "ddl"),
+    ("insert into fc31 values (1, '1'), (2, '3')", "write"),
+    ("select fc31.k, fc30.k from fc31 join fc30 on fc31.r = fc30.k::text order by fc31.k", "order"),
+    ("select k::text from fc31 order by k limit 1", "order"),
+]
+
 UNSUP = [
     ("insert into fsr (id, e) values (9, 'z')", None),                   # a value given to a serial column: PostgreSQL takes it (and its counter does not move); the engine's is an identity column
     ("create table fsr2 (a serial, b bigserial, k integer primary key)", None),   # two counters in a table
@@ -2201,6 +2214,11 @@ UNSUP = [
     ("create table fzc (k integer primary key, a integer generated always as (k))", "42601"),             # PostgreSQL 18's virtual column; a syntax error in 16
     ("alter table fz add column z integer generated always as (k) stored", None),
     ("alter table fzg rename to fzg2", None),
+    # a cast to text in a RETURNING (6cd): what is still refused, as its operand may raise
+    ("update fz set n = n returning k::text || 'z'", None),
+    ("update fz set n = n returning (n / (k - 2))::text", "22012"),
+    ("update fz set n = n returning n::smallint", None),                   # a cast to another type: refused, though this one fits
+    ("update fz set n = n returning n::timestamptz", "42846"),
     ("alter table fzk rename to fzk2", None),                                                         # the expression names its table
     ("insert into fzk values (5, 20, 0)", "22012"),                                                   # outside its range, and a check raises: fzk_m_check is first for PostgreSQL
     ("update fzk set n = 20, m = 0", "22012"),

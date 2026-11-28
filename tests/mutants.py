@@ -1767,6 +1767,9 @@ def run_eval(cancho):
 # The engine's statements (src/exec.cho, src/execw.cho, src/tables.cho, and the assignment of src/eval.cho), judged by tests/engine_check.py: the random history against PostgreSQL, the fixed statements that
 # must be answered, and the page file after a delete and a drop.
 ENGINE = [
+    # ---- a cast to text is quiet (docs/m3-engine.md 6cd)
+    ('quiet: a cast to text is not quiet', 'src/execs.cho', ' || tag == 7 && int_of(e[at + 1]) != 1 || to_text;', ' || tag == 7 && int_of(e[at + 1]) != 1;'),
+    ('quiet: every cast is quiet', 'src/execs.cho', "        let to_text = tag == 10 && at + 7 <= len(e) && commit.be(e, at + 1, 2) == 4 && int_of(e[at + 3]) == 't'", "        let to_text = tag == 10 && at + 7 <= len(e) && int_of(e[at + 3]) == 't' || tag == 10"),
     # ---- a generated column (docs/m3-engine.md 6cc), judged by tests/engine_check.py against PostgreSQL
     ('gencol: the value is not computed', 'src/gencol.cho', '    let n = contents(w.cki)[k_count()];\n    if n == 0 {\n        return exec.copy(r, 0, len(r), out, 0);', '    let n = 0;\n    if n == 0 {\n        return exec.copy(r, 0, len(r), out, 0);'),
     ("gencol: the value is not assigned to the column's type", 'src/gencol.cho', '        let ar = eval.assign(contents(w.ws), b, row.col_type(contents(w.ctx)[64..64 + dl], c), contents(w.ar), contents(w.info));', '        let ar = 0;'),
@@ -2117,8 +2120,8 @@ ENGINE = [
      '        } else if minus_constant(e, ga) {\n',
      '        } else if false {\n'),
     ('join: arithmetic counted as unable to raise', 'src/execs.cho',
-     '        let ok = tag == 0 || tag == 1 || tag == 8 || tag == 5 && int_of(e[at + 1]) <= 7 || tag == 7 && int_of(e[at + 1]) != 1;\n        let n = eval.node_size(e, at);',
-     '        let ok = tag == 0 || tag == 1 || tag == 8 || tag == 5 || tag == 7 && int_of(e[at + 1]) != 1;\n        let n = eval.node_size(e, at);'),
+     '        let ok = tag == 0 || tag == 1 || tag == 8 || tag == 5 && int_of(e[at + 1]) <= 7 || tag == 7',
+     '        let ok = tag == 0 || tag == 1 || tag == 8 || tag == 5 || tag == 7'),
     ('join: a WHERE that can raise is taken', 'src/execs.cho',
      '        if !quiet(e, wpos, end) {\n            return exec.unsupported();\n        }',
      '        if false {\n            return exec.unsupported();\n        }'),
