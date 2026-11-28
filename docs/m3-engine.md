@@ -4107,9 +4107,12 @@ was refused before and still is.
 
 **Measured.** 17 fixed statements against PostgreSQL 16.15 (an update that compares with the value it assigns, an
 `insert ... select ... where not exists (...)` twice and with `exists`, a key inserted twice from one parameter, `or`, `between` on
-both sides, two text columns, a null, a delete), and 12 refused on purpose, PostgreSQL's outcome beside each (a use under `+`, `is
+both sides, two text columns, a null, a delete), and 13 refused on purpose, PostgreSQL's outcome beside each (a use under `+`, `is
 null`, an item, a comparison with a constant, a column of another type either way round, a function's argument, one cast and one
-bare, text that is no number, `like` on it beside a comparison with an integer column, alone and beside `between`). Two cases moved from refused to answered: `n > $1 or k = $1` and `$1 between k and n`, both of integer
+bare, text that is no number, `like` on it beside a comparison with an integer column, alone and beside `between`, and `between` a
+column of each type). *Corrected:* the mutant of 6w that makes `between` one use survived in CI, because the case that killed it
+before (`$1 between k and n`, two integer columns) is answered now and the two readings agree there; `$1 between k and s` (integer and
+text, PostgreSQL's 42883) was added. Two cases moved from refused to answered: `n > $1 or k = $1` and `$1 between k and n`, both of integer
 columns. No disagreement on seeds 1 to 3 (of 3,000 statements, 654 to 673 with parameters, of which the engine answers 323 to 353).
 10 mutants (a use with no type let through, two types one, the other side of a comparison
 read on the wrong side, an inserted and an assigned value with no type, a parameter alone typed as an integer, a subquery's uses not

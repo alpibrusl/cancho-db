@@ -2172,6 +2172,7 @@ UNSUP = [
     (P("select k from fz where k = $1 and length($1) > 0", "1"), "42883"),  # a function's argument
     (P("select k from fz where k = $1 and $1 like '1%'", "1"), "42883"),   # PostgreSQL reads the second as an integer, the evaluator as a text
     (P("select k from fz where $1 between k and n or $1 like '1%'", "1"), "42883"),   # BETWEEN's two typed uses beside one with none
+    (P("select k from ft where $1 between k and s", "1"), "42883"),         # BETWEEN's two uses, of two types
     (P("select k from fz where n > $1 or k = $1::integer", "1"), None),     # one use bare, one cast
     ("select k from fz where exists (select 1 / m from fw)", None),             # PostgreSQL computes no item of an EXISTS; the engine would (1 / 0 at a row), and refuses
     ("select k from fz where exists (select 1 from fw where wk = fz.k)", None),   # a correlated one
