@@ -14,6 +14,7 @@ import cdb.lower;
 import cdb.exec;
 import cdb.checks;
 import cdb.refs;
+import cdb.gencol;
 import cdb.via;
 import cdb.uniq;
 
@@ -145,6 +146,10 @@ pub fn insert[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
     if nrf < 0 {
         return nrf;
     }
+    let ngc = gencol.load(p, w, root);
+    if ngc < 0 {
+        return ngc;
+    }
     var at = 3 + w.nlen;
     if at + 4 > len(e) {
         return exec.malformed();
@@ -183,8 +188,8 @@ pub fn insert[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
         if c < 0 {
             return exec.malformed();
         }
-        if c == ic {
-            // a value given to an identity column: PostgreSQL's error (428C9) is not reproduced
+        if c == ic || tables.generated(contents(w.ent)[0..el0], c) {
+            // a value given to an identity column, or to a generated one (6cc): PostgreSQL's error (428C9) is not reproduced
             return exec.unsupported();
         }
         var j = 0;
@@ -387,11 +392,18 @@ fn store_rows[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, nr: int, 
     var ra = 0;
     var r = 0;
     while r < nr {
-        let rl = commit.be(contents(w.rows), ra, 2);
-        exec.copy(contents(w.rows), ra + 2, rl, contents(w.nrow), 0);
-        ra = ra + 2 + rl;
-        exec.copy(contents(w.nrow), 0, rl, contents(w.cur), 0);
+        let rl0 = commit.be(contents(w.rows), ra, 2);
+        exec.copy(contents(w.rows), ra + 2, rl0, contents(w.nrow), 0);
+        ra = ra + 2 + rl0;
         exec.set_failed_row(w, r);
+        // its generated columns' values (6cc), after its defaults and before its nulls
+        let rl = gencol.fill(w, contents(w.nrow)[0..rl0], contents(w.cur));
+        if gencol.code_of(rl) != 0 {
+            return gencol.code_of(rl);
+        }
+        if rl < 0 {
+            return rl;
+        }
         if null_in(w, contents(w.cur)[0..rl]) {
             return exec.e_not_null();
         }
@@ -479,6 +491,10 @@ pub fn update[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
     if nrf < 0 {
         return nrf;
     }
+    let ngc = gencol.load(p, w, root);
+    if ngc < 0 {
+        return ngc;
+    }
     var at = 3 + w.nlen;
     if at + 4 > len(e) {
         return exec.malformed();
@@ -501,8 +517,8 @@ pub fn update[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
             return exec.malformed();
         }
         let el0 = w.elen;
-        if c == tables.identity_col(contents(w.ent)[0..el0]) {
-            // an identity column is not set: PostgreSQL's error (428C9) is not reproduced
+        if c == tables.identity_col(contents(w.ent)[0..el0]) || tables.generated(contents(w.ent)[0..el0], c) {
+            // an identity column is not set, nor a generated one (6cc): PostgreSQL's error (428C9) is not reproduced
             return exec.unsupported();
         }
         var j = 0;
@@ -623,7 +639,21 @@ pub fn update[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
                         oa = oa + ol;
                         c = c + 1;
                     }
-                    if null_in(w, contents(w.nrow)[0..ra]) {
+                    if !bad {
+                        // its generated columns' values (6cc), from the row as the update leaves it, before its nulls
+                        let gl = gencol.fill(w, contents(w.nrow)[0..ra], contents(w.tmp)[126976..131072]);
+                        if gencol.code_of(gl) != 0 {
+                            exec.note(w, gencol.code_of(gl));
+                            bad = true;
+                        } else if gl < 0 {
+                            return gl;
+                        } else {
+                            ra = exec.copy(contents(w.tmp), 126976, gl, contents(w.nrow), 0);
+                        }
+                    }
+                    if bad {
+                        // (an error of the generated value, noted)
+                    } else if null_in(w, contents(w.nrow)[0..ra]) {
                         exec.note(w, exec.e_not_null());
                         bad = true;
                     } else {

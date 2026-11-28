@@ -104,9 +104,12 @@ MANY = ["many_tables_in_one_commit_%02d" % i for i in range(40)]
 FIXED += ["create table chkd (k integer primary key, v integer check (v > 0), constraint chkd_named check (k < 1000))", "insert into chkd values (1, 5), (2, 6)",
           "insert into chkd values (3, 0)", "update chkd set v = v + 1 where k = 2",
           # and one that references it (6ca): its two keys of the catalog are no table either
-          "create table refd (k integer primary key, r integer references chkd (k) on delete cascade)", "insert into refd values (1, 1), (2, null)", "delete from chkd where k = 1"]
+          "create table refd (k integer primary key, r integer references chkd (k) on delete cascade)", "insert into refd values (1, 1), (2, null)", "delete from chkd where k = 1",
+          # and a generated column (6cc): its expression, kept under the catalog, is no table either
+          "create table gend (k integer primary key, a text, h text generated always as (a || '!') stored)", "insert into gend (k, a) values (1, 'a'), (2, null)",
+          "update gend set a = 'b' where k = 1"]
 FIXED += ["create table %s (k integer primary key)" % t for t in MANY] + ["begin"] + ["insert into %s values (%d)" % (t, i) for i, t in enumerate(MANY)] + ["commit"]
-TABLES = ["acct", "note", "pair", "rnd", "gone", "chkd", "refd"] + MANY
+TABLES = ["acct", "note", "pair", "rnd", "gone", "chkd", "refd", "gend"] + MANY
 
 
 def random_history(rng, n):
@@ -551,6 +554,14 @@ def definitions(work):
     check("a table with no reference has no such line; a reference is a line of the schema, another when it says `cascade`, the same whether or not the key's column is named; "
           "the line goes with the table", [len(x[0]) for x in rf] == [0, 1, 1, 1] and all(x[1] == [] for x in rf) and rf[1][0][0].split()[2:] != rf[2][0][0].split()[2:]
           and rf[1][0][0].split()[2:] == rf[3][0][0].split()[2:], rf)
+    # and a generated column (6cc): a line for its expression, another when the expression is another, none once the table is dropped
+    gl = []
+    for made in ("h text", "h text generated always as (a || '!') stored", "h text generated always as (a || '?') stored", "h text generated always as (a || '!') stored"):
+        out = run(path, WHO + ["create table d11 (k integer primary key, a text, %s)" % made, "!schema", "drop table d11", "!schema"])
+        ms = [bytes.fromhex(l.split()[1]).decode() for l in out if l.startswith("M ")]
+        gl.append([[l for l in m.split("\n") if l.startswith("gen ")] for m in ms])
+    check("a generated column is a line of the schema by its column, another when its expression is another, the same when it is the same; the line goes with the table",
+          [len(x[0]) for x in gl] == [0, 1, 1, 1] and all(x[1] == [] for x in gl) and gl[1][0] != gl[2][0] and gl[1][0] == gl[3][0], gl)
 
 
 

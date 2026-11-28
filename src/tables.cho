@@ -96,12 +96,24 @@ fn marks_at[&e](ent: &e [byte], i: int) -> [] int {
     return at;
 }
 
+// Whether column `i` of the entry is generated (docs/m3-engine.md 6cc): its value is its expression's, kept under `gen_key`.
+pub fn generated[&e](ent: &e [byte], i: int) -> [] bool {
+    return int_of(ent[marks_at(ent, i)]) / 32 == 1;
+}
+
+// Mark column `i` of the entry as generated.
+pub fn mark_generated[&e](ent: &!e [byte], i: int) -> [] int {
+    let at = marks_at(ent, i);
+    ent[at] = byte_of(int_of(ent[at]) + 32);
+    return 0;
+}
+
 // The identity column of the entry (an entry that `entry_ok`), or -1.
 pub fn identity_col[&e](ent: &e [byte]) -> [] int {
     let n = row.columns(ent[6..6 + def_len(ent)]);
     var i = 0;
     while i < n {
-        if int_of(ent[marks_at(ent, i)]) / 8 == 1 {
+        if int_of(ent[marks_at(ent, i)]) % 32 / 8 == 1 {
             return i;
         }
         i = i + 1;
@@ -310,8 +322,8 @@ pub fn entry_ok[&e](ent: &e [byte]) -> [] bool {
             return false;
         }
         let m = int_of(ent[at]);
-        // (16: the default is the time of the insert, 6bp; not beside a default that is kept)
-        if m > 31 || m / 16 == 1 && m / 2 % 2 == 1 {
+        // (16: the default is the time of the insert, 6bp; not beside a default that is kept. 32: its value is generated, 6cc; neither beside a default)
+        if m > 63 || m / 16 % 2 == 1 && m / 2 % 2 == 1 || m / 32 == 1 && (m / 2 % 2 == 1 || m / 16 % 2 == 1) {
             return false;
         }
         at = at + 1;
@@ -416,6 +428,20 @@ fn small[&o](out: &!o [byte], at: int, v: int) -> [] int {
     }
     out[n] = byte_of('0' + v % 10);
     return n + 1;
+}
+
+// The key of the expression of the generated column `col` of the table numbered `id` (docs/m3-engine.md 6cc), into `out`: 11, its length (the column in two
+// hexadecimal digits, as a reference's). With `col` below 0: what the keys of all the table's begin with (9 bytes). The value is a check's (`check_ok`).
+pub fn gen_key[&o](id: int, col: int, out: &!o [byte]) -> [] int {
+    build.put_be(out, 0, 0, 4);
+    out[4] = byte_of(12);
+    build.put_be(out, 5, id, 4);
+    if col < 0 {
+        return 9;
+    }
+    out[9] = byte_of(hexd(col / 16));
+    out[10] = byte_of(hexd(col % 16));
+    return 11;
 }
 
 // The key of the reference of column `col` of the table numbered `id` (docs/m3-engine.md 6ca), into `out` (at least 11 bytes): 11, its length. The column is two
@@ -534,11 +560,12 @@ pub fn schema_text[&q, &s, &k, &j, &e, &o](p: &!q pager.Pager, sc: &!s [byte], r
                     i = i + 1;
                 }
                 kl = nk;
-            } else if int_of(key2[4]) == 9 || int_of(key2[4]) == 10 {
+            } else if int_of(key2[4]) == 9 || int_of(key2[4]) == 10 || int_of(key2[4]) == 12 {
                 // a check (`check_key`): for the schema that is hashed, a line `check NUMBER NAME HASH` (the table's number in hex, the SHA-256 of the check's value: 6bz).
                 // A reference (`ref_key`, 6ca): the same line with `ref`, the column's number where the name is
                 let isref = int_of(key2[4]) == 10;
-                if nk < 10 || !isref && !check_ok(ent[0..nv]) || isref && (nk != 11 || nv < 6) {
+                let isgen = int_of(key2[4]) == 12;
+                if nk < 10 || !isref && !check_ok(ent[0..nv]) || isref && (nk != 11 || nv < 6) || isgen && nk != 11 {
                     return btree.err_bad();
                 }
                 if typed {
@@ -547,6 +574,8 @@ pub fn schema_text[&q, &s, &k, &j, &e, &o](p: &!q pager.Pager, sc: &!s [byte], r
                     }
                     if isref {
                         at = lit(out, at, "ref ");
+                    } else if isgen {
+                        at = lit(out, at, "gen ");
                     } else {
                         at = lit(out, at, "check ");
                     }
