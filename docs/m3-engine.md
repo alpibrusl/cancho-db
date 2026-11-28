@@ -812,7 +812,7 @@ changed it) or removed (delete). So the parser builds, beside the statement, a `
 Nothing of the SELECT was written again for this: the row source is the only thing that differs (`exec.scan_next`).
 
 *Refused:* an item that can raise an error for a row (arithmetic, a cast, `||`): PostgreSQL raises it at that row, with the rows before it written and their identity values drawn, and
-here the statement has run whole by then. The items must be "quiet" in the sense of 6k (columns, constants, comparisons, `and`/`or`/`not`, `is null`, `in`). An aggregate is refused too.
+here the statement has run whole by then. *(Corrected in place, 6cd: a cast to `text` raises for no value of a type the engine has, and is taken.)* The items must be "quiet" in the sense of 6k (columns, constants, comparisons, `and`/`or`/`not`, `is null`, `in`). An aggregate is refused too.
 *Order:* PostgreSQL returns the rows in the order it wrote them, which for an update or a delete is the order it found them; nobody is promised that order, and the test compares the rows
 as a set.
 
@@ -3644,6 +3644,8 @@ at most 34, all three 45. **They are needed together.** What they are, counted i
 
 - *A generated column, and the functions of its expression* (6cc). *Measured after it:* **48 of 49**; 58 of 134 queries.
 
+- *A cast to `text` is quiet* (6cd). *Measured after it:* 63 of 134 queries.
+
 *What is not planned:* its advisory lock is one statement; the engine has no lock to give, and a plain transaction already has the
 database to itself, so what it is for is to be read before anything is built.
 
@@ -3964,6 +3966,25 @@ catalog's key, `tables.generated` the column's mark, and the schema has a line f
   needed (a column is never both), so it was taken back.
 - *The sibling's schema:* **48 of 49** as its migrations are written. The one left is an `update ... where exists (...)` with its
   table under an alias, which is a query's feature. 58 of its 134 queries run (55 before).
+
+## 6cd. A cast to `text` is quiet
+
+*Found by the sibling's queries (6bx): of the 30 it sends that were refused `engine-unsupported`, five end in `returning
+account::text` or `returning id::text` and are refused for that alone.*
+
+**The rule it changes.** A `returning` item, a join's condition, and the items of an `order by ... limit` read by an index must be
+*quiet*: they may not raise an error for a row (6aa, 6k, 6bo), because PostgreSQL would raise it at that row and the engine has
+done more by then. Quiet were columns, constants, comparisons, `and`, `or`, `not`, `is null` and `in`; a cast never was.
+
+**What is true.** A cast to `text` raises for no value of any type the engine has: every value has a text form. So a cast to
+`text` is quiet when its operand is, which is held as before (`(a / 0)::text` is not, `k::text || 'z'` is not). Other casts stay
+refused: `'x'::integer` raises, and `bigint` to `smallint` does for a large value.
+
+**Measured.** 9 fixed statements against PostgreSQL 16.15: the cast to text of a column of each type in a `returning` of an insert,
+an update and a delete, nested, in a join's `on`, and in an `order by ... limit`; two refused on purpose, PostgreSQL's outcome
+beside each, and two more that the mutants asked for (a cast to `smallint` that fits, one to `timestamptz` that PostgreSQL has not:
+other casts stay refused). No disagreement on seeds 1 to 3. 2 mutants (no cast quiet, every cast quiet), both killed; a third (a
+name that only begins with `text`) was no change any type name could show, and was dropped. *The sibling:* **63 of 134** queries run (58).
 
 ## 7. Taking over, safely
 

@@ -283,12 +283,14 @@ fn finish[&q](w: &!q exec.Work, n0: int, distinct: bool, limit: int, offset: int
 
 // ---- joins (docs/m3-engine.md 6k)
 
-// Whether the expression from `from` to `to` cannot raise an error whatever the rows: columns, constants, comparisons, AND, OR, NOT, IS NULL and IN.
+// Whether the expression from `from` to `to` cannot raise an error whatever the rows: columns, constants, comparisons, AND, OR, NOT, IS NULL and IN; and a cast
+// to `text`, which no value of a type the engine has fails (its operand is held to this as the rest is: docs/m3-engine.md 6cd).
 fn quiet[&x](e: &x [byte], from: int, to: int) -> [] bool {
     var at = from;
     while at < to {
         let tag = int_of(e[at]);
-        let ok = tag == 0 || tag == 1 || tag == 8 || tag == 5 && int_of(e[at + 1]) <= 7 || tag == 7 && int_of(e[at + 1]) != 1;
+        let to_text = tag == 10 && at + 7 <= len(e) && commit.be(e, at + 1, 2) == 4 && int_of(e[at + 3]) == 't' && int_of(e[at + 4]) == 'e' && int_of(e[at + 5]) == 'x' && int_of(e[at + 6]) == 't';
+        let ok = tag == 0 || tag == 1 || tag == 8 || tag == 5 && int_of(e[at + 1]) <= 7 || tag == 7 && int_of(e[at + 1]) != 1 || to_text;
         let n = eval.node_size(e, at);
         if !ok || n < 1 {
             return false;
