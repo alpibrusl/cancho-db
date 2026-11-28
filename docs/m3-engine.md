@@ -3640,6 +3640,8 @@ at most 34, all three 45. **They are needed together.** What they are, counted i
   written: the softened measure's number, on the real schema. 55 of the 134 queries run and 9 more are answered with an error of a
   check or a reference (the measure sends `1` for every parameter); the refusals are the list above, to be read next.
 
+- *A check added to a table, and one dropped by its name* (6cb). *Measured after it:* **47 of 49**.
+
 *What is not planned:* its advisory lock is one statement; the engine has no lock to give, and a plain transaction already has the
 database to itself, so what it is for is to be read before anything is built.
 
@@ -3854,6 +3856,54 @@ pattern reads them now, and they agree.
 *Two mutants that cannot be told:* a delete that takes rows of other tables leaves its tree in `w.root`, and the statement takes it;
 not taking it, or binding the statement's own table again after, changes nothing anyone sees, because the rows of a statement are
 written in place on the pages it already wrote. They are not in the list; the code keeps the tree it means.
+
+## 6cb. A check added to a table, and one dropped by its name
+
+*Two of the four statements of the sibling's schema that 6ca left: a check of a table dropped by the name PostgreSQL gave it, then
+another added under a name of its own. (The other two are a generated column, 6cc, and an `update ... where exists (...)` that
+is the same feature as some of its queries, a subquery under `exists`, which is the next part's.)*
+
+**What PostgreSQL does** (run on PostgreSQL 16.15 before it was written here):
+
+- `alter table t add [constraint NAME] check (EXPR)`: the expression as a check written with the table (6bz), its name given or
+  made the same way, but against the names the table has already: `check (n > 1)` beside a `t_n_check` is `t_n_check1`. Every row
+  the table has is held to it first; one that fails is 23514, one whose expression raises is that error. A name the table has
+  already is 42710.
+- `alter table t drop constraint NAME`: any constraint of the table by its name (its key's `t_pkey` too). A name it does not have
+  is 42704; `if exists` makes that a notice.
+
+**Design.**
+
+- *Parsed* as the other forms of `alter table` are (`src/stmt.cho`): `add [constraint NAME] check (...)` a check in the
+  statement's chain (6bz's `n_check`) and `how` 3; `drop constraint [if exists] NAME` `how` 4 (5 with `if exists`), the name's
+  token in the root's `ey`. Both are the engine's forms, refused by the proxy's guard as before.
+- *Added* (`execc.alter_add`, `checks.prepare` as for a table that is made): the names already there are read first, so the name
+  made is PostgreSQL's (the table's stored checks; `checks.preload`). Then the check is stored, the table's checks loaded and
+  every row held to them in the order of the keys. Rows that fail one way and raise another are `engine-ambiguous-error`:
+  PostgreSQL reads them in the order they are on its pages, which is no order the engine has.
+- *Dropped*: the key of that name under the table's number, if it is one of the table's stored checks.
+
+*Refused* (`engine-unsupported`): a name that is no stored check of the table: its key, a unique constraint or a range of 6x
+(none of which the engine keeps by name), or none at all (PostgreSQL's 42704); a check added to a table that has a range of 6x
+(whose name the engine does not keep, so the name made could be another than PostgreSQL's); a name given that the table has
+(42710); `not valid`; the other forms of `alter table ... add` and `drop` (a key, a unique constraint, a reference).
+
+**Built.** The parser's two forms (`src/stmt.cho`, `alter_table`), and `constraint` in `src/execc.cho`; `checks.preload` reads the
+names a table has, and `checks.prepare` makes a name after them when told to keep them.
+
+**Measured.**
+
+- *Against PostgreSQL 16.15* (`tests/engine_check.py`): 42 fixed statements: checks added with a name and without (the names
+  made after the ones the table has, one of them not the first in order), the rows the table has held to them (one that fails,
+  one that raises), a check dropped by the name PostgreSQL made and the rows it held taken after, one added again under a name
+  that was freed, a drop inside a transaction rolled back, and the sibling's own pattern (a check of the table with no name,
+  dropped as `T_check`, and another added with a name of its own). No disagreement on seeds 1 to 3. 12 statements refused on
+  purpose, PostgreSQL's outcome beside each (42704, its notice of `if exists`, the key dropped, a range's name, a table with a
+  range, 42710, `not valid`, rows that fail and raise at once, a key, a unique constraint and a reference added, `cascade`).
+- *16 mutants* (13 of the rules, 3 of the parser), all killed. One survived first: the names the table has read one only; the
+  test had no table whose name to be made collided with one that was not its first. It has now.
+- *The sibling's schema:* **47 of 49** statements as its migrations are written. Left: the generated column (6cc), and an
+  `update ... where exists (...)` with its table under an alias, which is the next part's (a subquery under `exists`).
 
 ## 7. Taking over, safely
 

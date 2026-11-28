@@ -66,9 +66,12 @@ fn taken[&q](w: &!q exec.Work, at: int, nl: int) -> [] bool {
 
 // The checks of the statement `stmt` (a CREATE TABLE's node), for the table `name` whose entry is built in `ent` (`total` bytes, `nc` columns): each lowered over the
 // table's columns, its type learnt, its name made, and staged. Errors are noted (a column that is not the table's, an expression that is no boolean); 0, or a refusal.
-pub fn prepare[&q, &s, &t, &n, &k, &m](w: &!q exec.Work, sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], stmt: int, name: &m [byte], nc: int, total: int) -> [] int {
-    contents(w.pos)[p_count()] = 0;
-    contents(w.pos)[p_fill()] = 0;
+pub fn prepare[&q, &s, &t, &n, &k, &m](w: &!q exec.Work, sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], stmt: int, name: &m [byte], nc: int, total: int, keep: bool) -> [] int {
+    // (`keep`: the names `preload` staged are there already, and a name made is another than theirs, 6cb)
+    if !keep {
+        contents(w.pos)[p_count()] = 0;
+        contents(w.pos)[p_fill()] = 0;
+    }
     var node = nodes[6 * stmt + 5];
     if node < 0 {
         return 0;
@@ -243,6 +246,63 @@ fn one[&q, &s, &t, &n, &k, &l, &m](w: &!q exec.Work, sql: &s [byte], toks: &t [i
     contents(w.pos)[p_count()] = count + 1;
     contents(w.pos)[p_fill()] = va;
     return 0;
+}
+
+// The names of the checks the table numbered `id` has in the tree `root`, staged with no value (as a range's is: nothing of them is kept again), so that a
+// check added to the table is named as PostgreSQL names it, after them (docs/m3-engine.md 6cb). How many, or a refusal.
+pub fn preload[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, id: int) -> [file_read] int {
+    var n = 0;
+    var fill = 0;
+    var status = 0;
+    region g {
+        let key = alloc_slice[g](128, byte_of(0));
+        let next = alloc_slice[g](128, byte_of(0));
+        let v = alloc_slice[g](1024, byte_of(0));
+        var kl = tables.check_key(id, "", key);
+        var more = root != 0;
+        while more {
+            let r = btree.next_after(p, contents(w.sc), root, key[0..kl], false, next, v);
+            if r == btree.not_found() {
+                more = false;
+            } else if r < 0 {
+                status = exec.tree_err(r);
+                more = false;
+            } else {
+                let nk = r / 1024;
+                if nk < 10 || nk > 9 + tables.max_name() || commit.be(next, 0, 4) != 0 || int_of(next[4]) != 9 || commit.be(next, 5, 4) != id {
+                    more = false;
+                } else if n >= max_checks() {
+                    status = exec.too_big();
+                    more = false;
+                } else {
+                    contents(w.rows)[fill] = byte_of(nk - 9);
+                    exec.copy(next, 9, nk - 9, contents(w.rows), fill + 1);
+                    build.put_be(contents(w.rows), fill + 1 + nk - 9, 0, 2);
+                    fill = fill + 3 + nk - 9;
+                    n = n + 1;
+                    kl = exec.copy(next, 0, nk, key, 0);
+                }
+            }
+        }
+    }
+    contents(w.pos)[p_count()] = n;
+    contents(w.pos)[p_fill()] = fill;
+    if status < 0 {
+        return status;
+    }
+    return n;
+}
+
+// The staged check after the `skip` first: its name (where it starts in `rows`, and how long), for a caller that added one and must know which.
+pub fn staged_name[&q](w: &q exec.Work, skip: int) -> [] (int, int) {
+    var a = 0;
+    var i = 0;
+    while i < skip {
+        let nl = int_of(contents(w.rows)[a]);
+        a = a + 3 + nl + commit.be(contents(w.rows), a + 1 + nl, 2);
+        i = i + 1;
+    }
+    return (a + 1, int_of(contents(w.rows)[a]));
 }
 
 // Keep the staged checks for the table numbered `id` in the tree `root`: the new tree, or a refusal.
