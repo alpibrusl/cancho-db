@@ -13,11 +13,11 @@ for f in verify names x509 key; do TLS_PKG="$TLS_PKG $CANCHO_REPO/packages/x509/
 export TLS_PKG
 mkdir -p build
 
-# What to run: `all` (the default: everything, as before), `checks` (everything but the mutants), or one shard of the mutants, `mutants-a` to `mutants-f`
-# (CI runs the seven parts as seven jobs at once, .github/workflows/ci.yml). A shard builds what the mutants are held against and runs the short checks, and
+# What to run: `all` (the default: everything, as before), `checks` (everything but the mutants), or one shard of the mutants, `mutants-a` to `mutants-j`
+# (CI runs the eleven parts as eleven jobs at once, .github/workflows/ci.yml). A shard builds what the mutants are held against and runs the short checks, and
 # leaves out the long ones, which the `checks` part runs.
 PART=${1:-all}
-case "$PART" in all|checks|mutants-a|mutants-b|mutants-c|mutants-d|mutants-e|mutants-f) ;; *) echo "usage: check.sh [all|checks|mutants-a|mutants-b|mutants-c|mutants-d|mutants-e|mutants-f]" >&2; exit 2 ;; esac
+case "$PART" in all|checks|mutants-a|mutants-b|mutants-c|mutants-d|mutants-e|mutants-f|mutants-g|mutants-h|mutants-i|mutants-j) ;; *) echo "usage: check.sh [all|checks|mutants-a|mutants-b|mutants-c|mutants-d|mutants-e|mutants-f|mutants-g|mutants-h|mutants-i|mutants-j]" >&2; exit 2 ;; esac
 long() { case "$PART" in mutants-*) return 1 ;; *) return 0 ;; esac; }
 
 # run a command, keep ITS exit status (a pipe into tail would hide it in sh), and show its last N lines; on failure show all.
@@ -48,7 +48,7 @@ mutants() {
     fi
 }
 
-echo "== the parts of this script are the jobs CI runs"; for p in checks mutants-a mutants-b mutants-c mutants-d mutants-e mutants-f; do grep -q "^ *- $p\$" .github/workflows/ci.yml || { echo "ci.yml has no job for $p" >&2; exit 1; }; done; [ "$(grep -c '^ *- \(checks\|mutants-[a-z]\)$' .github/workflows/ci.yml)" = 7 ] || { echo "ci.yml names a part this script does not have" >&2; exit 1; }
+echo "== the parts of this script are the jobs CI runs"; for p in checks mutants-a mutants-b mutants-c mutants-d mutants-e mutants-f mutants-g mutants-h mutants-i mutants-j; do grep -q "^ *- $p\$" .github/workflows/ci.yml || { echo "ci.yml has no job for $p" >&2; exit 1; }; done; [ "$(grep -c '^ *- \(checks\|mutants-[a-z]\)$' .github/workflows/ci.yml)" = 11 ] || { echo "ci.yml names a part this script does not have" >&2; exit 1; }
 echo "== formatting";                "$CANCHO" fmt --check src
 echo "== vectors are reproducible";  rm -rf build/vectors && python3 tools/gen_vectors.py build/vectors >/dev/null && diff -r vectors build/vectors
 echo "== the landing page (docs/index.html, served by Pages from branch main, folder /docs): its counts are current"; python3 scripts/site.py --check
@@ -219,11 +219,16 @@ echo "== mutants, log directory";  mutants a store "$CANCHO"
 echo "== mutants, B+tree, pages and superblocks";  mutants e btree "$CANCHO"
 echo "== mutants, the engine's rows";  mutants e row "$CANCHO"
 echo "== mutants, the engine's expression evaluator";  mutants e eval "$CANCHO"
-echo "== mutants, the engine's statements";  mutants b engine "$CANCHO"
-# (the server's mutants are the longest group: each is a server held to the whole of tests/engine_wire.py. Two slices, a shard each; every mutant is in one)
-echo "== mutants, the engine's server, the first half";  MUTANT_SLICE=0/2 mutants c wire "$CANCHO"
-echo "== mutants, the engine's server, the second half"; MUTANT_SLICE=1/2 mutants f wire "$CANCHO"
-echo "== mutants, the export tool";  mutants f export "$CANCHO"
+# (the two longest groups are cut in slices, a shard each, every mutant in one: the engine's statements, each held to tests/engine_check.py on three seeds, in four;
+# the server's, each a server held to the whole of tests/engine_wire.py, in three)
+echo "== mutants, the engine's statements, the first quarter";  MUTANT_SLICE=0/4 mutants b engine "$CANCHO"
+echo "== mutants, the engine's statements, the second quarter";  MUTANT_SLICE=1/4 mutants g engine "$CANCHO"
+echo "== mutants, the engine's statements, the third quarter";  MUTANT_SLICE=2/4 mutants h engine "$CANCHO"
+echo "== mutants, the engine's statements, the fourth quarter";  MUTANT_SLICE=3/4 mutants i engine "$CANCHO"
+echo "== mutants, the engine's server, the first third";  MUTANT_SLICE=0/3 mutants c wire "$CANCHO"
+echo "== mutants, the engine's server, the second third"; MUTANT_SLICE=1/3 mutants f wire "$CANCHO"
+echo "== mutants, the engine's server, the third third"; MUTANT_SLICE=2/3 mutants j wire "$CANCHO"
+echo "== mutants, the export tool";  mutants e export "$CANCHO"
 echo "== mutants, capture SQL and cdb.fork";  mutants e sql "$CANCHO"
 echo "== mutants, L3a verifier";  mutants e l3a "$CANCHO"
 echo "== mutants, L3a verifier in cancho";  mutants e l3a-cho "$CANCHO"
