@@ -1,16 +1,22 @@
 name: ci
 
 on:
+  # once for a pull request's head, and once for main when it moves: a push to a branch with a pull request is not run twice
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
+
+# a newer push to the same pull request stops the run it makes stale (on main every commit is run to the end)
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # The compiler these sources are built with. Also `[package] cancho` in cancho.toml (checked below).
   CANCHO_REV: 1d3ec24d1b96b39f0b1b474d46ebff7ae94a10e3
 
 jobs:
-  # The gate in seven parts, run at once (scripts/check.sh says what each is and checks that this list is its own): the checks, and six shards of the mutants.
+  # The gate in eleven parts, run at once (scripts/check.sh says what each is and checks that this list is its own): the checks, and ten shards of the mutants.
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -24,6 +30,10 @@ jobs:
           - mutants-d
           - mutants-e
           - mutants-f
+          - mutants-g
+          - mutants-h
+          - mutants-i
+          - mutants-j
     steps:
       - uses: actions/checkout@v4
         with:

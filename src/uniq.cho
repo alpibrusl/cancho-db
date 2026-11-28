@@ -44,6 +44,47 @@ pub fn taken[&q, &z, &r, &k](p: &!z pager.Pager, w: &!q exec.Work, tree: int, r:
     return 0;
 }
 
+// As `taken`, and which: the number of the first unique index in which a row of `tree` has the values of `r`, plus one; 0 if none; or a refusal.
+pub fn holder_of[&q, &z, &r, &k](p: &!z pager.Pager, w: &!q exec.Work, tree: int, r: &r [byte], k: &k [byte], kn: int) -> [file_read] int {
+    let dl = w.dlen;
+    var i = 0;
+    while i < w.nix {
+        let at = i * index.rec();
+        if index.unique(contents(w.ix), at) {
+            let h = index.holder(p, contents(w.sc), tree, w.tid, contents(w.ix), at, contents(w.ctx)[64..64 + dl], r, k[4..kn], contents(w.ixa), contents(w.ixb), contents(w.ua), contents(w.ub), contents(w.uv));
+            if h < 0 {
+                return exec.tree_err(h);
+            }
+            if h > 0 {
+                return i + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Before DO UPDATE (6ce) writes the row at the key `k[0..kn]` as `r`: 1 if a row other than it has the values of `r` in a unique index, 0 if none has, or a
+// refusal. (Before the statement each value was held by one row at most, so the one row found is either it or the other.)
+pub fn taken_by_other[&q, &z, &r, &k](p: &!z pager.Pager, w: &!q exec.Work, tree: int, r: &r [byte], k: &k [byte], kn: int) -> [file_read] int {
+    let dl = w.dlen;
+    var i = 0;
+    while i < w.nix {
+        let at = i * index.rec();
+        if index.unique(contents(w.ix), at) {
+            let h = index.holder(p, contents(w.sc), tree, w.tid, contents(w.ix), at, contents(w.ctx)[64..64 + dl], r, k[4..kn], contents(w.ixa), contents(w.ixb), contents(w.ua), contents(w.ub), contents(w.uv));
+            if h < 0 {
+                return exec.tree_err(h);
+            }
+            if h > 0 && !(h + 4 == kn && exec.same(contents(w.ub), 0, kn, k, 0, kn)) {
+                return 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // Before an UPDATE writes the row at the key `k[0..kn]`, which was `old` and becomes `new`. `root` is the tree before the statement, `nroot` the tree it has
 // made so far, `seen` a tree of the rows remembered as holding a value another row takes (0: none yet). PostgreSQL checks each row as it writes it, in an
 // order the engine does not know, so only what no order changes is answered:

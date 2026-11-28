@@ -15,6 +15,7 @@ import cdb.exec;
 import cdb.checks;
 import cdb.refs;
 import cdb.gencol;
+import cdb.upsert;
 import cdb.via;
 import cdb.uniq;
 
@@ -128,7 +129,7 @@ fn checked[&q, &x, &k](w: &!q exec.Work, e: &x [byte], at: int, kinds: &k [int],
 // ---- INSERT
 
 // INSERT (ir.md section 2): the rows as written, each stored before the next is checked.
-pub fn insert[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], kinds: &k [int], skip: bool) -> [file_read, file_write] int {
+pub fn insert[&q, &z, &x, &k, &s, &t, &n, &d](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], kinds: &k [int], sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &d [int], stmt: int) -> [file_read, file_write] int {
     exec.start(w, root);
     if len(e) < 3 || int_of(e[0]) != 1 {
         return exec.malformed();
@@ -149,6 +150,11 @@ pub fn insert[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
     let ngc = gencol.load(p, w, root);
     if ngc < 0 {
         return ngc;
+    }
+    // its ON CONFLICT (6z, 6ce), read against the table
+    let up = upsert.prepare(w, sql, toks, nodes, kids, nodes[6 * stmt + 4]);
+    if up < 0 {
+        return up;
     }
     var at = 3 + w.nlen;
     if at + 4 > len(e) {
@@ -327,7 +333,7 @@ pub fn insert[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
         // a `nextval` is answered where it is drawn once for certain: in the first row of an insert (the driver sees to that) that has no condition
         return exec.unsupported();
     }
-    let sr = store_rows(p, w, root, stored, skip);
+    let sr = store_rows(p, w, root, stored);
     if exec.draw_id(w) != 0 && sr >= 0 {
         // the row was reached: the value is drawn for good, as an identity column's is
         if !exec.seq_note(w, exec.draw_id(w), exec.draw_value(w)) {
@@ -387,7 +393,12 @@ fn range_out[&q, &r](w: &!q exec.Work, r: &r [byte]) -> [] bool {
 
 // Store the `nr` rows staged in `rows` (a `u16` length before each), in order: the first row that has a null where none is taken, or whose key is there already, is the statement's error.
 // With `skip` (ON CONFLICT DO NOTHING) a row whose key is there, or was stored by an earlier row, is left out and is no error; its nulls and its ranges are tested all the same, as PostgreSQL tests them first.
-fn store_rows[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, nr: int, skip: bool) -> [file_read, file_write] int {
+fn store_rows[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, nr: int) -> [file_read, file_write] int {
+    let mode = upsert.mode(w);
+    if mode == upsert.m_update() && nr > 1 {
+        // (a row met a second time by DO UPDATE is PostgreSQL's 21000: several rows are not here)
+        return exec.unsupported();
+    }
     var nroot = root;
     var ra = 0;
     var r = 0;
@@ -415,25 +426,44 @@ fn store_rows[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, nr: int, 
         if kl < 0 {
             return exec.too_big();
         }
-        let g = btree.get(p, contents(w.sc), nroot, contents(w.key2)[0..kl], contents(w.nrow));
-        if g >= 0 && !skip {
-            return exec.e_unique();
+        // the target of ON CONFLICT is looked at first, as PostgreSQL does (6ce): a unique index that is the target and holds the row's values skips it
+        var skipped = false;
+        if mode == upsert.m_skip_target() && upsert.target(w) >= 0 {
+            let h = uniq.holder_of(p, w, nroot, contents(w.cur)[0..rl], contents(w.key2), kl);
+            if h < 0 {
+                return h;
+            }
+            skipped = h == upsert.target(w) + 1;
         }
+        let g = btree.get(p, contents(w.sc), nroot, contents(w.key2)[0..kl], contents(w.nrow));
         if g < 0 && g != btree.not_found() {
             return exec.tree_err(g);
         }
-        // and no row has its values in a unique index (6bo): the same error, or with ON CONFLICT DO NOTHING the row is left out
+        let skip_key = mode == upsert.m_skip_any() || mode == upsert.m_skip_target() && upsert.target(w) < 0;
+        if skipped || g >= 0 && skip_key {
+            skipped = true;
+        } else if g >= 0 && mode == upsert.m_update() {
+            let ur = met(p, w, nroot, contents(w.cur)[0..rl], g, kl);
+            if ur < 0 || ur > 0 && ur < 1000000 {
+                return ur;
+            }
+            nroot = ur - 1000000;
+            skipped = true;
+        } else if g >= 0 {
+            return exec.e_unique();
+        }
+        // and no row has its values in a unique index (6bo): the same error, or with ON CONFLICT DO NOTHING and no target the row is left out
         var dup = 0;
-        if g < 0 && w.nix > 0 {
+        if !skipped && w.nix > 0 {
             dup = uniq.taken(p, w, nroot, contents(w.cur)[0..rl], contents(w.key2), kl);
             if dup < 0 {
                 return dup;
             }
-            if dup == 1 && !skip {
+            if dup == 1 && mode != upsert.m_skip_any() {
                 return exec.e_unique();
             }
         }
-        if g < 0 && dup == 0 {
+        if !skipped && dup == 0 {
             let nw = exec.row_put(p, w, nroot, contents(w.key2), kl, contents(w.cur)[0..rl], contents(w.cur)[0..0], 0);
             if nw < 0 {
                 return nw;
@@ -461,6 +491,64 @@ fn store_rows[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, nr: int, 
     }
     w.root = nroot;
     return 0;
+}
+
+// DO UPDATE (6ce): the row of the key `key2[0..kl]` that is there (its stored value in `nrow`, `g` bytes) made what the statement says from the proposed row `r`,
+// held to its table as an update's is, and written. 1000000 plus the new tree; an error (positive), or a refusal.
+fn met[&q, &z, &r](p: &!z pager.Pager, w: &!q exec.Work, root: int, r: &r [byte], g: int, kl: int) -> [file_read, file_write] int {
+    if g < 32 || g - 32 > exec.max_stored_row() {
+        return exec.damaged();
+    }
+    // the row that is there, without its salts (which an update keeps one of), and the proposed one, out of the way of what follows
+    exec.copy(contents(w.nrow), 0, 32, contents(w.salts), 0);
+    let ol = exec.copy(contents(w.nrow), 32, g - 32, contents(w.tmp), 112000) - 112000;
+    let pl = exec.copy(r, 0, len(r), contents(w.tmp), 104000) - 104000;
+    let nl = upsert.updated(w, contents(w.tmp)[112000..112000 + ol], contents(w.tmp)[104000..104000 + pl], contents(w.nrow));
+    if nl < 0 {
+        return nl;
+    }
+    // its generated columns again, then its nulls, ranges and checks, and the other unique indexes
+    let gl = gencol.fill(w, contents(w.nrow)[0..nl], contents(w.cur));
+    if gencol.code_of(gl) != 0 {
+        return gencol.code_of(gl);
+    }
+    if gl < 0 {
+        return gl;
+    }
+    if null_in(w, contents(w.cur)[0..gl]) {
+        return exec.e_not_null();
+    }
+    let cv = checks.verdict(w, contents(w.cur)[0..gl], range_out(w, contents(w.cur)[0..gl]));
+    if cv != 0 {
+        return cv;
+    }
+    if w.nix > 0 {
+        let dup = uniq.taken_by_other(p, w, root, contents(w.cur)[0..gl], contents(w.key2), kl);
+        if dup < 0 {
+            return dup;
+        }
+        if dup == 1 {
+            return exec.e_unique();
+        }
+    }
+    let nw = exec.row_put(p, w, root, contents(w.key2), kl, contents(w.cur)[0..gl], contents(w.tmp)[112000..112000 + ol], 1);
+    if nw < 0 {
+        return nw;
+    }
+    let rs = refs.row_stored(p, w, root, contents(w.cur)[0..gl]);
+    if rs < 0 {
+        return rs;
+    }
+    let cr = exec.change(w, contents(w.tmp)[112000..112000 + ol], true, contents(w.cur)[0..gl], true);
+    if cr < 0 {
+        return cr;
+    }
+    let rr = exec.ret_row(w, contents(w.cur)[0..gl]);
+    if rr < 0 {
+        return rr;
+    }
+    w.count = w.count + 1;
+    return 1000000 + nw;
 }
 
 // ---- UPDATE and DELETE

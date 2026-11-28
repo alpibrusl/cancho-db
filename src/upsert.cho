@@ -1,0 +1,258 @@
+edition 9;
+module cdb.upsert;
+
+import cdb.commit;
+import cdb.row;
+import cdb.btree;
+import cdb.pager;
+import cdb.tables;
+import cdb.index;
+import cdb.stmt;
+import cdb.lower;
+import cdb.exec;
+
+// INSERT ... ON CONFLICT with a target, and DO UPDATE (docs/m3-engine.md 6ce). What the statement asks is read once, after its table is bound (`prepare`), into
+// `pos` from `p_at()`; the rows then go as an insert's do (src/execw.cho), and a row whose key is taken is skipped or made the row that is there with what
+// the assignments say (`updated`).
+
+// How the conflicts of a statement are met: none (an error), every one skipped (DO NOTHING with no target, 6z), the target's skipped (others an error), the
+// key's met with an update.
+pub fn m_none() -> [] int {
+    return 0;
+}
+
+pub fn m_skip_any() -> [] int {
+    return 1;
+}
+
+pub fn m_skip_target() -> [] int {
+    return 2;
+}
+
+pub fn m_update() -> [] int {
+    return 3;
+}
+
+// In `pos`: the mode, the target (-1 the key, or the number of the unique index), how many assignments, then two ints each: the column and its source's column
+// (-1: now()).
+fn p_at() -> [] int {
+    return 3500;
+}
+
+pub fn mode[&q](w: &q exec.Work) -> [] int {
+    return contents(w.pos)[p_at()];
+}
+
+// The unique index that is the target (DO NOTHING with a target that is no key), or -1.
+pub fn target[&q](w: &q exec.Work) -> [] int {
+    return contents(w.pos)[p_at() + 1];
+}
+
+// The column of the bound table that the token `tok` names, or -1.
+fn column_of[&q, &s, &t](w: &!q exec.Work, sql: &s [byte], toks: &t [int], tok: int) -> [] int {
+    let dl = w.dlen;
+    let cl = lower.name_text(sql, toks, tok, contents(w.lo)[0..256], 0);
+    let n = row.columns(contents(w.ctx)[64..64 + dl]);
+    var c = 0;
+    while c < n {
+        let cn = row.col_name(contents(w.ctx)[64..64 + dl], c);
+        if cl == len(cn) && exec.same(contents(w.lo), 0, cl, cn, 0, cl) {
+            return c;
+        }
+        c = c + 1;
+    }
+    return 0 - 1;
+}
+
+// Read the statement's ON CONFLICT (`oc`, the root's `ex`: -1 none, 1 DO NOTHING with no target, else 2 and the clause's node) for the bound table. 0, or a
+// refusal: a target that names no column, or is neither the key nor a unique index that is not partial (PostgreSQL's 42P10); DO UPDATE with a target that is not
+// the key; an assignment to a column of the key, to a generated or an identity column, or one named twice; a source column that is none.
+pub fn prepare[&q, &s, &t, &n, &k](w: &!q exec.Work, sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], oc: int) -> [] int {
+    let at = p_at();
+    contents(w.pos)[at] = m_none();
+    contents(w.pos)[at + 1] = 0 - 1;
+    contents(w.pos)[at + 2] = 0;
+    if oc < 1 {
+        return 0;
+    }
+    if oc == 1 {
+        contents(w.pos)[at] = m_skip_any();
+        return 0;
+    }
+    let node = oc - 2;
+    if node < 0 || nodes[6 * node] != stmt.n_conflict() {
+        return exec.malformed();
+    }
+    let dl = w.dlen;
+    let el = w.elen;
+    let def = contents(w.ctx)[64..64 + dl];
+    let nc = row.columns(def);
+    let nt = nodes[6 * node + 4];
+    let first = nodes[6 * node + 2];
+    // the target: its columns, as a set
+    var mask = 0;
+    var i = 0;
+    while i < nt {
+        let c = column_of(w, sql, toks, kids[first + i]);
+        if c < 0 || c >= 62 {
+            return exec.unsupported();
+        }
+        var bit = 1;
+        var j = 0;
+        while j < c {
+            bit = bit * 2;
+            j = j + 1;
+        }
+        if mask / bit % 2 == 1 {
+            return exec.unsupported();
+        }
+        mask = mask + bit;
+        i = i + 1;
+    }
+    // the key's columns, as a set
+    var keymask = 0;
+    var bit = 1;
+    var c = 0;
+    while c < nc && c < 62 {
+        if row.col_pk(def, c) != 0 {
+            keymask = keymask + bit;
+        }
+        bit = bit * 2;
+        c = c + 1;
+    }
+    var tgt = 0 - 2;
+    if mask == keymask {
+        tgt = 0 - 1;
+    } else {
+        // a unique index on exactly those columns, with no condition
+        var x = 0;
+        while x < w.nix && tgt == 0 - 2 {
+            let ia = x * index.rec();
+            if index.unique(contents(w.ix), ia) && int_of(contents(w.ix)[ia + 4]) % 2 == 0 {
+                var m2 = 0;
+                var k = 0;
+                while k < int_of(contents(w.ix)[ia + 6]) {
+                    var b2 = 1;
+                    var j = 0;
+                    while j < int_of(contents(w.ix)[ia + 7 + k]) {
+                        b2 = b2 * 2;
+                        j = j + 1;
+                    }
+                    m2 = m2 + b2;
+                    k = k + 1;
+                }
+                if m2 == mask {
+                    tgt = x;
+                }
+            }
+            x = x + 1;
+        }
+    }
+    if tgt == 0 - 2 {
+        // no unique constraint matches it (42P10)
+        return exec.unsupported();
+    }
+    contents(w.pos)[at + 1] = tgt;
+    if nodes[6 * node + 1] == 0 {
+        // (with a target, a conflict on any other key or unique index is still an error)
+        contents(w.pos)[at] = m_skip_target();
+        return 0;
+    }
+    if tgt != 0 - 1 {
+        return exec.unsupported();
+    }
+    contents(w.pos)[at] = m_update();
+    let na = (nodes[6 * node + 3] - nt) / 2;
+    if na < 1 || na > 32 {
+        return exec.unsupported();
+    }
+    i = 0;
+    while i < na {
+        let col = column_of(w, sql, toks, kids[first + nt + 2 * i]);
+        let stok = kids[first + nt + 2 * i + 1];
+        var src = 0 - 1;
+        if stok >= 0 {
+            src = column_of(w, sql, toks, stok);
+            if src < 0 {
+                return exec.unsupported();
+            }
+        }
+        if col < 0 || row.col_pk(def, col) != 0 || tables.generated(contents(w.ent)[0..el], col) || col == tables.identity_col(contents(w.ent)[0..el]) {
+            return exec.unsupported();
+        }
+        let ty = row.col_type(def, col);
+        if src >= 0 && row.col_type(def, src) != ty || src < 0 && !row.is_time(ty) {
+            // (a value of another type, assigned: not here)
+            return exec.unsupported();
+        }
+        var j = 0;
+        while j < i {
+            if contents(w.pos)[at + 3 + 2 * j] == col {
+                return exec.unsupported();
+            }
+            j = j + 1;
+        }
+        contents(w.pos)[at + 3 + 2 * i] = col;
+        contents(w.pos)[at + 4 + 2 * i] = src;
+        i = i + 1;
+    }
+    contents(w.pos)[at + 2] = na;
+    return 0;
+}
+
+// The row that is there (`old`) made what DO UPDATE says, from the row that was proposed (`proposed`, its defaults filled): into `out` from 0, its length, or a
+// refusal. A column assigned `now()` takes the time the transaction began.
+pub fn updated[&q, &o, &r, &u](w: &!q exec.Work, old: &o [byte], proposed: &r [byte], out: &!u [byte]) -> [] int {
+    let at = p_at();
+    let na = contents(w.pos)[at + 2];
+    let dl = w.dlen;
+    let def = contents(w.ctx)[64..64 + dl];
+    let nc = row.columns(def);
+    var oa = 0;
+    var ra = 0;
+    var c = 0;
+    while c < nc {
+        let ol = tables.stored_len(old, oa);
+        if ol < 0 {
+            return exec.damaged();
+        }
+        var src = 0 - 2;
+        var i = 0;
+        while i < na {
+            if contents(w.pos)[at + 3 + 2 * i] == c {
+                src = contents(w.pos)[at + 4 + 2 * i];
+            }
+            i = i + 1;
+        }
+        if src >= 0 {
+            let va = row.value_at(def, proposed, src);
+            if va < 0 {
+                return exec.damaged();
+            }
+            let vl = tables.stored_len(proposed, va);
+            if ra + vl > exec.max_stored_row() {
+                return exec.too_big();
+            }
+            ra = exec.copy(proposed, va, vl, out, ra);
+        } else if src == 0 - 1 {
+            // now(): the time the transaction began, stored as a DEFAULT now() stores it (src/execw.cho), if there is a clock to say it
+            if !exec.clock_set(w) {
+                return exec.unsupported();
+            }
+            if ra + 9 > exec.max_stored_row() {
+                return exec.too_big();
+            }
+            out[ra] = byte_of(1);
+            exec.put_i64(out, ra + 1, exec.clock_of(w));
+            ra = ra + 9;
+        } else {
+            if ra + ol > exec.max_stored_row() {
+                return exec.too_big();
+            }
+            ra = exec.copy(old, oa, ol, out, ra);
+        }
+        oa = oa + ol;
+        c = c + 1;
+    }
+    return ra;
+}

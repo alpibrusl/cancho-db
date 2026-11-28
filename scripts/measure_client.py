@@ -92,6 +92,10 @@ def main():
         srv.stop()
     for kind, total in (("migration", len(migrations)), ("query", len(queries))):
         print("%s: %d of %d run" % (kind, tally[(kind, "ok")], total))
+        # a statement refused by its data (class 23: a check, a reference), whose parameters here are all "1", was taken by the engine and evaluated
+        held = sum(v for (kd, k), v in tally.items() if kd == kind and k.startswith("23"))
+        if held:
+            print("%s: and %d stopped by a constraint, their parameters being placeholders" % (kind, held))
     for (kind, k), n in sorted(tally.items(), key=lambda x: (x[0][0], -x[1])):
         if k != "ok":
             print("  %-9s %4d  %s" % (kind, n, k))

@@ -3986,6 +3986,120 @@ beside each, and two more that the mutants asked for (a cast to `smallint` that 
 other casts stay refused). No disagreement on seeds 1 to 3. 2 mutants (no cast quiet, every cast quiet), both killed; a third (a
 name that only begins with `text`) was no change any type name could show, and was dropped. *The sibling:* **63 of 134** queries run (58).
 
+## 6ce. `on conflict` with a target, and `do update`
+
+*Found by the sibling's queries (6bx): an upsert of a row by its key, `on conflict (k) do update set c = excluded.c, t = now()`, is
+how it keeps one row per account; and a `do nothing` with a target is how it keeps a link once. Before this both were refused
+`on-conflict`; only `on conflict do nothing` with no target was taken (6z).*
+
+**What PostgreSQL does** (measured on 16.15, each by a statement in `tests/engine_check.py`):
+
+* The target names the columns of the key or of a unique index with no condition; any other set is 42P10.
+* The target is the *arbiter*: it is looked at first. With `do nothing (u)`, a row whose `u` is taken is skipped; a row whose key
+  is taken, the key not being the target, is 23505, as is a conflict on any other unique index.
+* With `do update`, the row that is there is made what the assignments say, `excluded` being the row proposed with its defaults
+  filled (an omitted column is its default, or null); the row made is held to the table as an update's is: not null, the checks
+  (23514), the other unique indexes (23505), the references (23503); its generated columns are made again. `returning` gives the
+  row inserted or the row made. A row met twice by one statement is 21000.
+
+**What the engine takes (a choice).** `do nothing` with the key or a unique index as the target; `do update` with the key as the
+target, for one proposed row, each assignment `c = excluded.c` (same type) or `c = now()` (a column of times, the transaction's time
+as `default now()` stores it, 6bp). Refused, with the tag `on-conflict` or `engine-unsupported`: a target that is a constraint's name,
+`do update` with no target or with a unique index as the target, a `where` on it, any other value (an expression of the row that is
+there, a constant, `default`), an assignment to a column of the key, to a generated or an identity column, a column named twice
+(PostgreSQL's 42601), a value of another type, and several proposed rows (the order in which PostgreSQL meets them decides 21000).
+
+**How.** The parser makes the clause one node (kind 57: the target's tokens, then a pair for each assignment); `src/upsert.cho` reads
+it against the bound table once (`prepare`: the mode, the target, the assignments) and makes the new row (`updated`); the insert
+path (`src/execw.cho`) asks the target first, then the key, then the other unique indexes, as PostgreSQL does. The row made goes
+through the same steps as an update's row: generated columns, nulls and ranges, checks, unique indexes (a value the row itself holds
+does not count, `uniq.taken_by_other`), the tree, references, the change and the returned row. It is recorded as the insert it is
+(the statement's IR, 6z).
+
+**Measured.** 27 fixed statements against PostgreSQL 16.15 (three tables: a key and a unique index; a not-null column, a check, a
+generated column and a reference; a check of two columns that the row proposed passes and the row made does not), 8 refused on purpose with PostgreSQL's outcome beside each, one under the test clock (`set d =
+now()`), and 13 parser cases. No disagreement on seeds 1 to 3. 12 mutants (the target not first, a key skipped with an index as the
+target, another index skipped, the row made unchecked against the unique indexes, counted as another, unchecked, referencing
+nothing, the assignments not made, an assignment to the key, a column twice, several rows, a target with no index), all killed;
+the first run left "the row made unchecked" alive, because every case whose row made broke a check had a proposed row that broke it
+too, and PostgreSQL checks the proposed row first: the two-column check was added for it. 8 mutants of 6z, 6bo and 6cc were
+rewritten to the new insert path, and are killed as before.
+*The sibling:* **63 of 134** queries run, and 11 more are taken and stopped by a constraint only because the measure's parameters
+are placeholders (`scripts/measure_client.py` now says so); three of its upserts remain refused for an `insert ... select ... where
+exists (...)`, which is next.
+
+## 6cf. `exists (...)` with nothing of the statement around it
+
+*Found by the sibling's queries (6bx): three of its upserts are `insert ... select $1, ... where exists (select 1 from t where k = $1)
+on conflict ...`, a row only if another table has its account; and its last migration is an update whose condition is an `exists`.*
+
+**What PostgreSQL does.** An `exists` whose subquery names nothing of the statement around it is computed once (an initplan), and is
+then a boolean. The planner throws away the subquery's items (`simplify_EXISTS_query`), so `exists (select 1 / 0 from t)` is true
+for a table with a row, and raises nothing.
+
+**The design.** As a scalar subquery is (6ac): before the statement, the driver (`src/drive.cho`) runs the subquery as the SELECT it
+is, and puts a parameter in the place of `exists (...)`: `($N::boolean)`, bound to `true` if it gave a row and `false` if none.
+`not exists (...)` is then `not ($N::boolean)`. Where it may stand is where a scalar subquery may: after `where`, `and`, `or`,
+`not`, `when`, `then`, `else`, `having`, `on`, `between`, an operator, a parenthesis or a comma; never among the items of a SELECT
+that is the statement, nor of a `returning` (its column would be named `exists`, the parameter's otherwise).
+
+**What differs, and is refused.** The engine computes the subquery's items for every row, PostgreSQL none: a subquery whose items
+raise an error, or are refused, refuses the statement (a refusal, never another answer). PostgreSQL computes an initplan only if it
+is reached; the engine always, so the same holds of a subquery that raises anywhere. A subquery that names a column of the
+statement around it (a correlated one) does not lower alone, and the statement is refused as before.
+
+**Measured.** 17 fixed statements against PostgreSQL 16.15 (`exists` and `not exists` in the condition of an `insert ... select`,
+with a parameter, with `on conflict do update`, in a SELECT's `where` under `and`, `or` and a `case`, in an update and a delete),
+4 refused on purpose with PostgreSQL's outcome beside each (a subquery whose item raises at a row, a correlated one, one among the
+items of a SELECT and of a `returning`). No disagreement on seeds 1 to 3. 4 mutants (one row false, among the items, a subquery that
+raises answered, its parentheses left to the statement), all killed; the first run left two alive, because the refused cases were
+`select exists (...)`, which the place after `select` already refuses, and `exists (select 1 / 0 ...)`, which is refused before it
+runs: the cases became `select k, exists (...)` and `exists (select 1 / m ...)` with a row where `m` is 0. The place a value stands is one
+function now (`value_place`), for both; the mutant of 6ac that asks it of a subquery after `in` was rewritten to it, and is killed. *The sibling:* no change
+(**63 of 134**): of its 25 `exists`, 19 name a column of the statement around them, and the others use a parameter that the
+statement uses again without a cast, which 6w refuses. Its client sends no parameter types (the server infers them, from a
+parameter's first use), so the next step is to type a parameter as PostgreSQL does, and then the correlated `exists`.
+
+## 6cg. A parameter used twice with no cast (design; open)
+
+*Found by the sibling's queries (6bx, 6cf): its client sends no parameter types (the Parse of `cancho-pg` names none, so the server
+infers them), and it writes `insert ... select $1, $2 where not exists (select 1 from t where k = $1)`, `update t set e = $2 where
+k = $1 and e <> $2`, `... on conflict (k) do update ... where t.k = $1`. 6w refuses a parameter used twice unless every use has the
+same cast.*
+
+**What PostgreSQL 16.15 does** (measured with `prepare` and `pg_prepared_statements.parameter_types`, a column `k bigint` and a
+column `e text`):
+
+| statement | PostgreSQL |
+|---|---|
+| `where k = $1 and $1 = 5` | `{bigint}` |
+| `where k = $1 or $1 is null` | `{bigint}` |
+| `where $1 is null or k = $1` | 42P08, no type for `$1` |
+| `where k = $1 and $1 = 'x'` | 22P02 (`'x'` read as a bigint) |
+| `where $1 = 'x' and k = $1` | 42883 (`bigint = text`) |
+| `where k = $1 and length($1) > 0` | 42883 (`length(bigint)`) |
+| `where k = $1 and $1 > 0::integer` | `{bigint}` |
+| `select $1 from t where k = $1`, `select k, $1 ...` | 42P08, inconsistent (the item is made text at the end) |
+| `values ($1, $1)` into `bigint, text` | 42P08, inconsistent |
+| `update t set e = $2 where k = $1 and e <> $2` | `{bigint,text}` |
+| `insert ... select $1, $2 where not exists (select 1 from t where k = $1 and e = $2)` | `{bigint,text}` |
+| `insert ... values ($1, 'a') on conflict (k) do update set e = excluded.e where t.k = $1` | `{bigint}` |
+
+So a parameter takes the type of the first use that gives it one, in the order PostgreSQL analyses the statement, and every later
+use is then a value of that type (and the statement fails where that type does not fit). Uses that give no type (`is null`, an item
+of a SELECT) can make it fail.
+
+**The design (a choice).** Allow a parameter used more than once with no cast only where *every* use takes its type directly from
+the same thing, so that the order PostgreSQL analyses it in cannot matter: the other side of a comparison that is a column, the column
+a value is stored in (an inserted value, an assignment), each of the same type. Then PostgreSQL's first use gives that type and each
+later use is a value of it where that type is wanted, which is what the engine computes reading each use alone. Any other use (`is
+null`, an item, a function's argument, a comparison with a literal or an expression, an `in` list) refuses the statement, as now.
+
+The check cannot be the evaluator's: it types a parameter when it reads it, row by row, and a statement over no row reads none, where
+PostgreSQL fails at Parse. It is a pass over the lowered statement and its tables' columns, before anything runs, beside 6w's check
+of the tokens; across a subquery the driver computes first (6ac, 6cf), the uses in the subquery and in what is left around it are
+taken together.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
