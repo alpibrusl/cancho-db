@@ -365,6 +365,12 @@ refuse("alter table t add foreign key (a) references u (b)", "unsupported-statem
 refuse("alter table t add constraint c unique (a)", "unsupported-statement")
 refuse("alter table t add constraint select check (a > 1)", "reserved-word")
 refuse("alter table t add check a > 1", "reserved-word")
+# a generated column (docs/m3-engine.md 6cc), of the engine's alone
+refuse("create table t (a int, b int generated always as (a * 2) stored)", "unsupported-statement")
+refuse("create table t (a int, b int generated always as (a * 2))", "unsupported-statement")
+refuse("create table t (a int, b int generated always as (a) stored generated always as (a) stored)", "syntax")
+refuse("create table t (a int, b int generated always as a stored)", "syntax")
+refuse("create table t (a int, b int generated always as identity)", "unsupported-statement")
 refuse("create table t (a int, primary key (a))", "unsupported-statement")
 refuse("create table t (a int, primary key (a), primary key (a))", "syntax")
 refuse("create table t (a int, primary key ())", "syntax")

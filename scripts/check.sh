@@ -100,6 +100,9 @@ quiet 4 python3 tests/engine_check.py build/enginecheck 3000 3
 echo "== the pattern operators and the lengths of a text against PostgreSQL (docs/m3-engine.md 6by): the rows ~ and !~ choose, and what is outside the subset refused"
 quiet 2 python3 tests/regex_check.py build/enginecheck 400 1
 quiet 2 python3 tests/regex_check.py build/enginecheck 400 2
+echo "== the functions of a generated column against PostgreSQL (docs/m3-engine.md 6cc): substr, encode, decode, sha256, each row's value or error"
+quiet 2 python3 tests/bytefn_check.py build/enginecheck 100 1
+quiet 2 python3 tests/bytefn_check.py build/enginecheck 100 2
 echo "== the first user's schema and queries on the engine (docs/m3-engine.md 6w): how many of cancho-hooks' statements are answered, and none differently from PostgreSQL"
 quiet 20 python3 tests/hooks_check.py build/enginecheck
 echo "== the engine's statements across a crash at every durable step (gate 2 at the level of SQL): the tables after a restart are those of a commit, and the file takes writes again"
