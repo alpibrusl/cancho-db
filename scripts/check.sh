@@ -228,7 +228,7 @@ echo "== mutants, the engine's statements, the fourth quarter";  MUTANT_SLICE=3/
 echo "== mutants, the engine's server, the first third";  MUTANT_SLICE=0/3 mutants c wire "$CANCHO"
 echo "== mutants, the engine's server, the second third"; MUTANT_SLICE=1/3 mutants f wire "$CANCHO"
 echo "== mutants, the engine's server, the third third"; MUTANT_SLICE=2/3 mutants j wire "$CANCHO"
-echo "== mutants, the export tool";  mutants e export "$CANCHO"
+echo "== mutants, the export tool";  mutants g export "$CANCHO"
 echo "== mutants, capture SQL and cdb.fork";  mutants e sql "$CANCHO"
 echo "== mutants, L3a verifier";  mutants e l3a "$CANCHO"
 echo "== mutants, L3a verifier in cancho";  mutants e l3a-cho "$CANCHO"
