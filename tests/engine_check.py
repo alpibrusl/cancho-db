@@ -2122,9 +2122,31 @@ FIXED += [
     ("insert into fc34 values (1, 1, 2)", "write"),
     ("insert into fc34 values (1, 5, 9) on conflict (k) do update set n = excluded.n", "write"),                       # the row proposed passes, the row made does not: 23514
     ("insert into fc34 values (1, 0, 9) on conflict (k) do update set n = excluded.n returning n, m", "write"),
+    # EXISTS with nothing of the statement around it (6cf)
+    ("create table fc35 (k integer primary key, s text)", "ddl"),
+    ("create table fc36 (k integer primary key, v text, n integer)", "ddl"),
+    ("insert into fc35 values (1, 'a'), (2, 'b')", "write"),
+    ("insert into fc36 (k, v) select 1, 'x' where exists (select 1 from fc35 where k = 1)", "write"),
+    ("insert into fc36 (k, v) select 2, 'y' where exists (select 1 from fc35 where k = 7)", "write"),
+    ("insert into fc36 (k, v) select 3, 'z' where not exists (select 1 from fc35 where k = 7) returning k, v", "write"),
+    (P("insert into fc36 (k, v) select $1::integer, $2 where exists (select 1 from fc35 where k = $1::integer)", "2", "w"), "write"),
+    (P("insert into fc36 (k, v) select $1::integer, $2 where exists (select 1 from fc35 where k = $1::integer)", "9", "w"), "write"),
+    (P("insert into fc36 (k, v) select $1::integer, $2 where exists (select 1 from fc35 where k = $1::integer) on conflict (k) do update set v = excluded.v returning k, v", "1", "again"), "write"),
+    ("select k, v from fc36 where exists (select k from fc35 where s = 'b') and k > 1 order by k", "order"),
+    ("select k from fc36 where not exists (select 1 from fc35) order by k", "order"),
+    ("select k from fc36 where n is null or exists (select 1 from fc35 where k > 1) order by k", "order"),
+    ("update fc36 set n = 5 where exists (select 1 from fc35 where s = 'a') and k = 1", "write"),
+    ("delete from fc36 where k = 3 and exists (select 1 from fc35 where s = 'nothing')", "write"),
+    ("select k, v from fc36 where case when exists (select 1 from fc35 where k = 2) then n is null else false end order by k", "order"),
+    (P("select k from fc36 where exists (select 1 from fc35 where s = $1) order by k", "b"), "order"),
+    ("select k, n from fc36 order by k", "order"),
 ]
 
 UNSUP = [
+    ("select k from fz where exists (select 1 / m from fw)", None),             # PostgreSQL computes no item of an EXISTS; the engine would (1 / 0 at a row), and refuses
+    ("select k from fz where exists (select 1 from fw where wk = fz.k)", None),   # a correlated one
+    ("select k, exists (select 1 from fw) from fz", None),                      # among the items: its column would be named exists
+    ("insert into fz values (9, 9) returning k, exists (select 1 from fw)", None),
     ("insert into fz values (1, 1) on conflict (n) do nothing", "42P10"),                       # no unique index on it
     ("insert into fz values (1, 1) on conflict (k) do update set k = excluded.k", None),           # the key, assigned
     ("insert into fz values (1, 1) on conflict (k) do update set n = 5", None),                   # a value that is not the proposed row's
@@ -2836,7 +2858,7 @@ def order_dependent(pg):
         pg.query("begin")
         err, _, _, _ = pg.query(sql)
         pg.query("rollback")
-        if ans[:1] not in (["refused engine-unsupported"], ["refused subquery"], ["refused insert-select"], ["refused nondeterministic"], ["refused unsupported-statement"], ["refused syntax"], ["refused engine-ambiguous-error"], ["refused on-conflict"]):
+        if ans[:1] not in (["refused engine-unsupported"], ["refused subquery"], ["refused insert-select"], ["refused nondeterministic"], ["refused unsupported-statement"], ["refused syntax"], ["refused engine-ambiguous-error"], ["refused on-conflict"], ["refused reserved-word"]):
             raise SystemExit("engine_check: %s: the engine says %s, and this is one it does not answer" % (sql, ans))
         if err != want:
             if PGMAJOR[0] == 16:

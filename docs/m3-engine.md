@@ -4028,6 +4028,38 @@ rewritten to the new insert path, and are killed as before.
 are placeholders (`scripts/measure_client.py` now says so); three of its upserts remain refused for an `insert ... select ... where
 exists (...)`, which is next.
 
+## 6cf. `exists (...)` with nothing of the statement around it
+
+*Found by the sibling's queries (6bx): three of its upserts are `insert ... select $1, ... where exists (select 1 from t where k = $1)
+on conflict ...`, a row only if another table has its account; and its last migration is an update whose condition is an `exists`.*
+
+**What PostgreSQL does.** An `exists` whose subquery names nothing of the statement around it is computed once (an initplan), and is
+then a boolean. The planner throws away the subquery's items (`simplify_EXISTS_query`), so `exists (select 1 / 0 from t)` is true
+for a table with a row, and raises nothing.
+
+**The design.** As a scalar subquery is (6ac): before the statement, the driver (`src/drive.cho`) runs the subquery as the SELECT it
+is, and puts a parameter in the place of `exists (...)`: `($N::boolean)`, bound to `true` if it gave a row and `false` if none.
+`not exists (...)` is then `not ($N::boolean)`. Where it may stand is where a scalar subquery may: after `where`, `and`, `or`,
+`not`, `when`, `then`, `else`, `having`, `on`, `between`, an operator, a parenthesis or a comma; never among the items of a SELECT
+that is the statement, nor of a `returning` (its column would be named `exists`, the parameter's otherwise).
+
+**What differs, and is refused.** The engine computes the subquery's items for every row, PostgreSQL none: a subquery whose items
+raise an error, or are refused, refuses the statement (a refusal, never another answer). PostgreSQL computes an initplan only if it
+is reached; the engine always, so the same holds of a subquery that raises anywhere. A subquery that names a column of the
+statement around it (a correlated one) does not lower alone, and the statement is refused as before.
+
+**Measured.** 17 fixed statements against PostgreSQL 16.15 (`exists` and `not exists` in the condition of an `insert ... select`,
+with a parameter, with `on conflict do update`, in a SELECT's `where` under `and`, `or` and a `case`, in an update and a delete),
+4 refused on purpose with PostgreSQL's outcome beside each (a subquery whose item raises at a row, a correlated one, one among the
+items of a SELECT and of a `returning`). No disagreement on seeds 1 to 3. 4 mutants (one row false, among the items, a subquery that
+raises answered, its parentheses left to the statement), all killed; the first run left two alive, because the refused cases were
+`select exists (...)`, which the place after `select` already refuses, and `exists (select 1 / 0 ...)`, which is refused before it
+runs: the cases became `select k, exists (...)` and `exists (select 1 / m ...)` with a row where `m` is 0. The place a value stands is one
+function now (`value_place`), for both; the mutant of 6ac that asks it of a subquery after `in` was rewritten to it, and is killed. *The sibling:* no change
+(**63 of 134**): of its 25 `exists`, 19 name a column of the statement around them, and the others use a parameter that the
+statement uses again without a cast, which 6w refuses. Its client sends no parameter types (the server infers them, from a
+parameter's first use), so the next step is to type a parameter as PostgreSQL does, and then the correlated `exists`.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

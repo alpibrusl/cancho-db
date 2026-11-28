@@ -99,6 +99,49 @@ fn tok_is[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, c: int) -> [] 
     return i >= 0 && i < n && toks[4 * i] == lex.t_punct() && int_of(sql[toks[4 * i + 1]]) == c;
 }
 
+// Whether the token `i` begins where a value stands: after an operator, a parenthesis or a comma, or one of the words an expression follows.
+fn value_place[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+    if i <= 0 {
+        return false;
+    }
+    if toks[4 * (i - 1)] == lex.t_ident() || toks[4 * (i - 1)] == lex.t_quoted() {
+        let p = i - 1;
+        return parse.kw(sql, toks, p, n, "and") || parse.kw(sql, toks, p, n, "or") || parse.kw(sql, toks, p, n, "not") || parse.kw(sql, toks, p, n, "when") || parse.kw(sql, toks, p, n, "then") || parse.kw(sql, toks, p, n, "else") || parse.kw(sql, toks, p, n, "where") || parse.kw(sql, toks, p, n, "having") || parse.kw(sql, toks, p, n, "between") || parse.kw(sql, toks, p, n, "on");
+    }
+    return true;
+}
+
+// The token after the parenthesis that closes the one at `i`, or -1 if none does.
+fn after_close[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] int {
+    var depth = 1;
+    var j = i + 1;
+    while j < n && depth > 0 {
+        if tok_is(sql, toks, j, n, '(') {
+            depth = depth + 1;
+        } else if tok_is(sql, toks, j, n, ')') {
+            depth = depth - 1;
+        }
+        j = j + 1;
+    }
+    if depth != 0 {
+        return 0 - 1;
+    }
+    return j;
+}
+
+// `($num::<cast>)` into `out` at `o`: where it ends.
+fn put_param[&o](out: &!o [byte], o: int, num: int, cast: &static [byte]) -> [] int {
+    var at = put_text(out, o, "($");
+    if num >= 10 {
+        out[at] = byte_of('0' + num / 10);
+        at = at + 1;
+    }
+    out[at] = byte_of('0' + num % 10);
+    at = at + 1;
+    at = put_text(out, at, cast);
+    return put_text(out, at, ")");
+}
+
 fn put_text[&o](out: &!o [byte], at: int, text: &static [byte]) -> [] int {
     var i = 0;
     while i < len(text) {
@@ -156,7 +199,42 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
         if named && tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") {
             return 0 - 2;
         }
-        if parse.kw(sql, contents(b.t2), i, n, "nextval") && tok_is(sql, contents(b.t2), i + 1, n, '(') {
+        if parse.kw(sql, contents(b.t2), i, n, "exists") && tok_is(sql, contents(b.t2), i + 1, n, '(') && parse.kw(sql, contents(b.t2), i + 2, n, "select") {
+            // EXISTS (select ...) with nothing of the statement around it (docs/m3-engine.md 6cf): computed once, and a boolean parameter in its place
+            let after = after_close(sql, contents(b.t2), i + 1, n);
+            if named || !value_place(sql, contents(b.t2), i, n) || after < 0 {
+                return 0 - 2;
+            }
+            let close = after - 1;
+            let a = contents(b.t2)[4 * (i + 2) + 1];
+            let z = contents(b.t2)[4 * close + 1];
+            let rc = scalar(pg, w, b, sql[a..z], root);
+            if rc != 0 {
+                return 0 - 2;
+            }
+            var vn = put_text(contents(b.vtx), 0, "false");
+            if exec.count_of(w) > 0 {
+                vn = put_text(contents(b.vtx), 0, "true");
+            }
+            let num = exec.params_inner(w);
+            if num > 99 || !exec.param_add(w, contents(b.vtx)[0..vn], false) {
+                return 0 - 2;
+            }
+            let start = contents(b.t2)[4 * i + 1];
+            if o + (start - from) + 32 > 16384 {
+                return 0 - 2;
+            }
+            var k = from;
+            while k < start {
+                contents(b.text)[o] = sql[k];
+                o = o + 1;
+                k = k + 1;
+            }
+            o = put_param(contents(b.text), o, num, "::boolean");
+            from = z + 1;
+            // (the subquery's own parentheses are no longer the statement's)
+            i = after;
+        } else if parse.kw(sql, contents(b.t2), i, n, "nextval") && tok_is(sql, contents(b.t2), i + 1, n, '(') {
             // nextval('name') (docs/m3-engine.md 6ad): in an INSERT, once, in its first row, with nothing before it that may leave it uncomputed (a CASE, a COALESCE, an AND, an OR, an IN);
             // the value it will draw takes its place, and the INSERT makes the draw when its row is reached
             var ok = parse.kw(sql, contents(b.t2), 0, n, "insert") && exec.draw_id(w) == 0 && i >= 2 && i + 3 < n && contents(b.t2)[4 * (i + 2)] == lex.t_string() && tok_is(sql, contents(b.t2), i + 3, n, ')');
@@ -238,12 +316,8 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
             i = i + 4;
         } else if tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") {
             depth0 = depth0 - 1;
-            // where a value stands: after an operator, a parenthesis or a comma, or one of the words an expression follows; not after IN, EXISTS, a function's name, FROM
-            var ok = i > 0;
-            if ok && (contents(b.t2)[4 * (i - 1)] == lex.t_ident() || contents(b.t2)[4 * (i - 1)] == lex.t_quoted()) {
-                let p = i - 1;
-                ok = parse.kw(sql, contents(b.t2), p, n, "and") || parse.kw(sql, contents(b.t2), p, n, "or") || parse.kw(sql, contents(b.t2), p, n, "not") || parse.kw(sql, contents(b.t2), p, n, "when") || parse.kw(sql, contents(b.t2), p, n, "then") || parse.kw(sql, contents(b.t2), p, n, "else") || parse.kw(sql, contents(b.t2), p, n, "where") || parse.kw(sql, contents(b.t2), p, n, "having") || parse.kw(sql, contents(b.t2), p, n, "between") || parse.kw(sql, contents(b.t2), p, n, "on");
-            }
+            // where a value stands: not after IN, EXISTS, a function's name, FROM
+            let ok = value_place(sql, contents(b.t2), i, n);
             var depth = 1;
             var j = i + 1;
             while j < n && depth > 0 {
