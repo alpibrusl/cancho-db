@@ -2159,9 +2159,32 @@ FIXED += [
     (P("delete from fc37 where k = $1 and k <> $1", "1"), "write"),
     (P("select k from fc37 where k = $1 or k = $1 order by k", None), "order"),                     # a null
     ("select k, n, e, v from fc37 order by k", "order"),
+    # NULLIF (6ch): CASE WHEN a = b THEN NULL ELSE a END
+    ("create table fc38 (k integer primary key, n integer, b bigint, s text, f boolean, m smallint)", "ddl"),
+    ("insert into fc38 values (1, 1, 1, 'a', true, 1), (2, 5, -1, 'b', false, null), (3, null, 7, null, null, 3)", "write"),
+    ("select k, nullif(n, 1), nullif(s, 'a'), nullif(f, true) from fc38 order by k", "order"),
+    ("select k, nullif(b, -1), nullif(n, b), nullif(m, n) from fc38 order by k", "order"),
+    ("select k from fc38 where nullif(n, 5) is null order by k", "order"),
+    ("select k, nullif(n + 1, 2), nullif(s || 'x', 'bx') from fc38 order by k", "order"),
+    ("select k, coalesce(nullif(s, 'a'), 'none') from fc38 order by k", "order"),
+    ("select k, nullif(n, 1)::text, nullif(b, 7)::smallint from fc38 order by k", "order"),
+    ("select k, nullif(n, s) from fc38 order by k", "order"),                                        # integer = text: 42883
+    ("select k, nullif(n / 0, 1) from fc38 order by k", "order"),                                    # 22012
+    (P("select k, nullif($1::integer, -1)::smallint from fc38 order by k", "-1"), "order"),
+    (P("select k, nullif($1::integer, -1)::smallint from fc38 order by k", "4"), "order"),
+    (P("insert into fc38 (k, m) select $1::integer, nullif($2::integer, -1)::smallint", "4", "-1"), "write"),
+    ("update fc38 set m = nullif(m, 3) where k = 3 returning k, m", "write"),
+    ("select k, m from fc38 order by k", "order"),
+    ("select count(nullif(n, 1)), sum(nullif(n, 5)), max(nullif(s, 'b')) from fc38", "set"),
 ]
 
 UNSUP = [
+    ("select nullif('a', s) from ft", None),                # a string first: its type is the one it meets
+    (P("select nullif($1, k) from fz", "1"), None),          # a parameter first
+    ("select nullif(null, k) from fz", None),
+    ("select nullif(k) from fz", "42601"),                   # one argument: PostgreSQL's grammar has two
+    ("select k, nullif(n, 'x') from fz", "22P02"),           # 'x' read as an integer, before any row
+    (P("insert into fz (k, n) select $1::integer, nullif($2::integer, -1)::smallint", "5", "70000"), "22003"),   # out of range for smallint
     (P("select k from fz where n > $1 or k = $1 + 1", "1"), None),          # a use under an operator: no column gives it its type
     (P("select k from fz where k = $1 or n = $1", "abc"), "22P02"),         # its text no number: PostgreSQL's error is at Bind, before any row
     (P("select k from fz where k = $1 or $1 is null", "1"), None),          # a use that meets no type
@@ -2887,7 +2910,7 @@ def order_dependent(pg):
         pg.query("begin")
         err, _, _, _ = pg.query(sql)
         pg.query("rollback")
-        if ans[:1] not in (["refused engine-unsupported"], ["refused subquery"], ["refused insert-select"], ["refused nondeterministic"], ["refused unsupported-statement"], ["refused syntax"], ["refused engine-ambiguous-error"], ["refused on-conflict"], ["refused reserved-word"]):
+        if ans[:1] not in (["refused engine-unsupported"], ["refused subquery"], ["refused insert-select"], ["refused nondeterministic"], ["refused unsupported-statement"], ["refused syntax"], ["refused engine-ambiguous-error"], ["refused on-conflict"], ["refused reserved-word"], ["refused cannot-lower"]):
             raise SystemExit("engine_check: %s: the engine says %s, and this is one it does not answer" % (sql, ans))
         if err != want:
             if PGMAJOR[0] == 16:
