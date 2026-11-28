@@ -2094,9 +2094,32 @@ FIXED += [
     ("insert into fc31 values (1, '1'), (2, '3')", "write"),
     ("select fc31.k, fc30.k from fc31 join fc30 on fc31.r = fc30.k::text order by fc31.k", "order"),
     ("select k::text from fc31 order by k limit 1", "order"),
+    # ON CONFLICT with a target, and DO UPDATE (6ce)
+    ("create table fc32 (k integer primary key, u integer, v text, n bigint default 7, t timestamptz)", "ddl"),
+    ("create unique index fc32u on fc32 (u)", "ddl"),
+    ("insert into fc32 (k, u, v) values (1, 1, 'a'), (2, 2, 'b')", "write"),
+    ("insert into fc32 (k, u, v) values (1, 9, 'x') on conflict (k) do nothing returning k", "write"),
+    ("insert into fc32 (k, u, v) values (3, 1, 'x') on conflict (u) do nothing returning k", "write"),
+    ("insert into fc32 (k, u, v) values (3, 1, 'x') on conflict (k) do nothing", "write"),          # another index: 23505
+    ("insert into fc32 (k, u, v) values (1, 5, 'x') on conflict (u) do nothing", "write"),          # the key, not the target: 23505
+    ("insert into fc32 (k, u, v) values (1, 5, 'x') on conflict (k) do update set v = excluded.v returning k, u, v, n", "write"),
+    ("insert into fc32 (k, u, v, n) values (2, 6, 'y', 3) on conflict (k) do update set v = excluded.v, n = excluded.n returning v, n", "write"),
+    ("insert into fc32 (k, u) values (2, 6) on conflict (k) do update set n = excluded.n returning n, v", "write"),   # an omitted column's default
+    ("insert into fc32 (k, u, v) values (4, 4, 'new') on conflict (k) do update set v = excluded.v returning k, v", "write"),
+    ("insert into fc32 (k, u, v) values (4, 1, 'z') on conflict (k) do update set u = excluded.u", "write"),        # the updated row takes another's u: 23505
+    ("insert into fc32 (k, u, v) values (4, 4, 'z') on conflict (k) do update set u = excluded.u, v = excluded.v returning u, v", "write"),
+    ("select k, u, v, n from fc32 order by k", "order"),
 ]
 
 UNSUP = [
+    ("insert into fz values (1, 1) on conflict (n) do nothing", "42P10"),                       # no unique index on it
+    ("insert into fz values (1, 1) on conflict (k) do update set k = excluded.k", None),           # the key, assigned
+    ("insert into fz values (1, 1) on conflict (k) do update set n = 5", None),                   # a value that is not the proposed row's
+    ("insert into fz values (1, 1) on conflict (k) do update set n = excluded.n where fz.n > 0", None),
+    ("insert into fz values (1, 1), (2, 2) on conflict (k) do update set n = excluded.n", None),   # several rows
+    ("insert into fz values (1, 1) on conflict (k) do update set n = excluded.n, n = excluded.n", "42601"),
+    ("insert into fi (k) values (1) on conflict (k) do update set c = excluded.c", "428C9"),       # an identity column
+    ("insert into ft values (1, 'a') on conflict (k) do update set s = excluded.k", None),         # a value of another type
     ("insert into fsr (id, e) values (9, 'z')", None),                   # a value given to a serial column: PostgreSQL takes it (and its counter does not move); the engine's is an identity column
     ("create table fsr2 (a serial, b bigserial, k integer primary key)", None),   # two counters in a table
     ("select sum(cast(n as bigint)) from fz", None),                    # a numeric
@@ -2800,7 +2823,7 @@ def order_dependent(pg):
         pg.query("begin")
         err, _, _, _ = pg.query(sql)
         pg.query("rollback")
-        if ans[:1] not in (["refused engine-unsupported"], ["refused subquery"], ["refused insert-select"], ["refused nondeterministic"], ["refused unsupported-statement"], ["refused syntax"], ["refused engine-ambiguous-error"]):
+        if ans[:1] not in (["refused engine-unsupported"], ["refused subquery"], ["refused insert-select"], ["refused nondeterministic"], ["refused unsupported-statement"], ["refused syntax"], ["refused engine-ambiguous-error"], ["refused on-conflict"]):
             raise SystemExit("engine_check: %s: the engine says %s, and this is one it does not answer" % (sql, ans))
         if err != want:
             if PGMAJOR[0] == 16:
@@ -3016,6 +3039,7 @@ def clocked(pg):
               "begin", "insert into fn1 (k) values (3)", "select count(*) from fn1 where at = now() and d = now()", "commit",
               "!clock %d" % t2, "insert into fn1 (k, d) values (4, '2000-01-01')", "select k, at, d from fn1 order by at desc, k limit 2", "select k from fn1 where at = now()",
               "update fn1 set d = now() where k = 2", "select k, d from fn1 where k = 2", "delete from fn1 where at < now()", "select k from fn1 order by k",
+              "insert into fn1 (k) values (4) on conflict (k) do update set d = now() returning k, d",
               "create table fn2 (k integer primary key, n integer default now())", "create table fn2 (k integer primary key, n text default now())",
               "alter table fn1 add column x timestamptz default now()", "create table fn3 (k integer primary key, d timestamp default random())", "!indexes"]
     rc, got = run(script)
@@ -3025,6 +3049,7 @@ def clocked(pg):
             ["ok BEGIN 0"], ["ok INSERT 1"], ["ok SELECT 1", "T 20", "R 2"], ["ok COMMIT 0"],
             ["ok INSERT 1"], ["ok SELECT 2", "T 23 1184 1114", "R 4 %s+00 2000-01-01 00:00:00" % s2, "R 1 %s+00 %s" % (s1, s1)], ["ok SELECT 1", "T 23", "R 4"],
             ["ok UPDATE 1"], ["ok SELECT 1", "T 23 1114", "R 2 %s" % s2], ["ok DELETE 3"], ["ok SELECT 1", "T 23", "R 4"],
+            ["ok INSERT 1", "T 23 1114", "R 4 %s" % s2],
             ["refused engine-unsupported"], ["refused engine-unsupported"], ["refused engine-unsupported"], ["refused unknown-construct"]]
     if rc != 0 or got != want:
         diff = [(i, g, w2) for i, (g, w2) in enumerate(zip(got, want)) if g != w2][:2]

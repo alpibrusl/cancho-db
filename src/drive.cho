@@ -1114,7 +1114,7 @@ pub fn run[&h, &z, &q, &m, &s, &k](heap: &!h Heap, pg: &!z pager.Pager, w: &!q e
                 if rc == 0 {
                     exec.ret_set(w, 1);
                     if kind == 1 {
-                        rc = execw.insert(pg, w, root, e, contents(m.sc), contents(m.nb)[6 * top + 4] == 1);
+                        rc = execw.insert(pg, w, root, e, contents(m.sc), sql, contents(m.tb), contents(m.nb), contents(m.kb), top);
                     } else if kind == 2 {
                         rc = execw.update(pg, w, root, e, contents(m.sc));
                     } else {
@@ -1134,7 +1134,7 @@ pub fn run[&h, &z, &q, &m, &s, &k](heap: &!h Heap, pg: &!z pager.Pager, w: &!q e
                 exec.ret_set(w, 0);
             }
         } else if kind == 1 {
-            rc = execw.insert(pg, w, root, e, contents(m.sc), contents(m.nb)[6 * top + 4] == 1);
+            rc = execw.insert(pg, w, root, e, contents(m.sc), sql, contents(m.tb), contents(m.nb), contents(m.kb), top);
         } else if kind == 2 {
             rc = execw.update(pg, w, root, e, contents(m.sc));
         } else if kind == 3 {
