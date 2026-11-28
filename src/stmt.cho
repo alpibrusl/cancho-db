@@ -1392,10 +1392,73 @@ fn alter_table[&s, &t, &n, &k, &v, &o, &g, &x](sql: &s [byte], toks: &t [int], f
             return parse.fail(st, at, 0 - r);
         }
     } else {
+        if parse.kw(sql, toks, pos, end, "drop") && parse.kw(sql, toks, pos + 1, end, "constraint") {
+            // DROP CONSTRAINT [IF EXISTS] name (docs/m3-engine.md 6cb): `how` 4, or 5 with IF EXISTS; the name's token is the root's `ey`
+            engine_form(st, parse.e_unsupported_statement());
+            how = 4;
+            pos = pos + 2;
+            if parse.kw(sql, toks, pos, end, "if") && parse.kw(sql, toks, pos + 1, end, "exists") {
+                how = 5;
+                pos = pos + 2;
+            }
+            pos = plain_name(sql, toks, pos, end, st);
+            if pos < 0 {
+                return pos;
+            }
+            if pos < end {
+                // (CASCADE, RESTRICT)
+                return parse.fail(st, pos, parse.e_unsupported_statement());
+            }
+            let root = parse.mk(nodes, kids, st, parse.n_alter_add(), table, tmp, 0, how, st[9]);
+            if root < 0 {
+                return parse.fail(st, from, 0 - root);
+            }
+            st[2] = root;
+            return end;
+        }
         if !parse.kw(sql, toks, pos, end, "add") {
             return parse.fail(st, pos, parse.e_unsupported_statement());
         }
         pos = pos + 1;
+        if parse.kw(sql, toks, pos, end, "primary") || parse.kw(sql, toks, pos, end, "unique") || parse.kw(sql, toks, pos, end, "foreign") || parse.kw(sql, toks, pos, end, "exclude") {
+            // a key, a unique constraint or a reference added to a table (6cb): not these, and not a column of those names either
+            return parse.fail(st, pos, parse.e_unsupported_statement());
+        }
+        if parse.kw(sql, toks, pos, end, "constraint") && check_at(sql, toks, pos, end, st) == 0 {
+            // CONSTRAINT name and something other than CHECK
+            return parse.fail(st, pos, parse.e_unsupported_statement());
+        }
+        let ca = check_at(sql, toks, pos, end, st);
+        if ca < 0 {
+            return ca;
+        }
+        if ca > 0 {
+            // ADD [CONSTRAINT name] CHECK (expression) (6cb): a check of the table's, in the statement's chain; `how` 3, and no column
+            engine_form(st, parse.e_unsupported_statement());
+            var name = 0 - 1;
+            if ca == 3 {
+                name = st[9];
+            }
+            let at = pos;
+            pos = parse.expr(sql, toks, pos + ca, end, nodes, kids, vs, os, st);
+            if pos < 0 {
+                return pos;
+            }
+            let r = check_link(nodes, kids, tmp, st, name, st[2], 0 - 1);
+            if r < 0 {
+                return parse.fail(st, at, 0 - r);
+            }
+            if pos < end {
+                // (NOT VALID, NO INHERIT)
+                return parse.fail(st, pos, parse.e_unsupported_statement());
+            }
+            let root = parse.mk(nodes, kids, st, parse.n_alter_add(), table, tmp, 0, 3, st[11]);
+            if root < 0 {
+                return parse.fail(st, from, 0 - root);
+            }
+            st[2] = root;
+            return end;
+        }
         if parse.kw(sql, toks, pos, end, "column") {
             pos = pos + 1;
         }

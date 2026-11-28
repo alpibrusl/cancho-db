@@ -1979,6 +1979,55 @@ FIXED += [
     ("select * from fp5 order by id", "order"), ("select * from fq5 order by k", "order"), ("select * from fq6 order by k", "order"), ("select * from fq0 order by r", "order"),
 ]
 
+# a check added to a table, and one dropped by its name (docs/m3-engine.md 6cb)
+FIXED += [
+    ("create table fc20 (k integer primary key, n integer, check (k > 0))", "ddl"),
+    ("alter table fc20 add check (n > 1)", "ddl"),                       # fc20_n_check
+    ("alter table fc20 add check (k < 100)", "ddl"),                     # fc20_k_check1, after the one the table was made with
+    ("alter table fc20 add constraint fc20_check2 check (n <> 3)", "ddl"),
+    ("insert into fc20 values (1, 5), (2, 7)", "write"),
+    ("insert into fc20 values (3, 0)", "write"),                         # fc20_n_check
+    ("insert into fc20 values (100, 5)", "write"),                       # fc20_k_check1
+    ("insert into fc20 values (4, 3)", "write"),                         # the one with a name
+    # every row the table has is held to a check added: one fails, one raises
+    ("alter table fc20 add constraint z check (n > 6)", "ddl"),
+    ("alter table fc20 add constraint z check (10 / (n - 5) > 0)", "ddl"),
+    ("alter table fc20 add constraint z check (n > 4)", "ddl"),
+    ("insert into fc20 values (5, 4)", "write"),
+    # dropped by the name PostgreSQL made, the rows it held are taken
+    ("alter table fc20 drop constraint fc20_n_check", "ddl"),
+    ("insert into fc20 values (6, 0)", "write"),                         # z holds it now
+    ("alter table fc20 drop constraint z", "ddl"),
+    ("insert into fc20 values (6, 0)", "write"),
+    ("alter table fc20 add check (n > 1)", "ddl"),                       # a name made again: fc20_n_check is free, and a row fails it
+    ("delete from fc20 where n < 2", "write"),
+    ("alter table fc20 add check (n > 1)", "ddl"),
+    ("insert into fc20 values (7, 1)", "write"),
+    ("select k, n from fc20 order by k", "order"),
+    # in a transaction rolled back, the check is not there after
+    ("begin", "t"), ("alter table fc20 drop constraint fc20_check2", "ddl"), ("insert into fc20 values (8, 3)", "write"), ("rollback", "t"),
+    ("insert into fc20 values (8, 3)", "write"),
+    # a second check on the same column, with no name: fc20_n_check1, as the table has fc20_n_check (which is not the first of its names); both hold
+    ("alter table fc20 add check (n <> 99)", "ddl"),
+    ("insert into fc20 values (9, 0)", "write"),
+    ("insert into fc20 values (9, 99)", "write"),
+    ("alter table fc20 drop constraint fc20_n_check1", "ddl"),
+    ("insert into fc20 values (9, 99)", "write"),
+    # what the sibling's schema does: a check of the table with no name, dropped by the name it was given, and another added under a name of its own
+    ("create table fc21 (id integer primary key, a integer, g text, p boolean not null default false, check ((a is null) <> (g is null)))", "ddl"),
+    ("insert into fc21 values (1, 1, null, false), (2, null, 'x', false)", "write"),
+    ("alter table fc21 drop constraint fc21_check", "ddl"),
+    ("alter table fc21 add constraint fc21_owner_check check ((p and a is null and g is null) or (not p and (a is null) <> (g is null)))", "ddl"),
+    ("insert into fc21 values (3, null, null, true)", "write"),
+    ("insert into fc21 values (4, null, null, false)", "write"),
+    ("insert into fc21 values (5, 1, 'x', false)", "write"),
+    ("update fc21 set p = true where id = 1", "write"),
+    ("select id from fc21 order by id", "order"),
+    # what PostgreSQL refuses: a column that is not there, an expression that is no boolean
+    ("alter table fc21 add check (zz > 0)", "ddl"),
+    ("alter table fc21 add check (a + 1)", "ddl"),
+]
+
 UNSUP = [
     ("insert into fsr (id, e) values (9, 'z')", None),                   # a value given to a serial column: PostgreSQL takes it (and its counter does not move); the engine's is an identity column
     ("create table fsr2 (a serial, b bigserial, k integer primary key)", None),   # two counters in a table
@@ -2072,6 +2121,19 @@ UNSUP = [
     ("!erase delete from fzpa where id = 3", "42601"),                                                # an erase of a row of a table that is referenced (the test program's own line: no statement of PostgreSQL's)
     ("alter table fzpa rename to fzpa2", None),
     ("alter table fzqa rename to fzqa2", None),
+    # a check added or dropped (6cb): what the engine does not do, PostgreSQL's outcome beside it
+    ("alter table fz drop constraint nope", "42704"),
+    ("alter table fz drop constraint if exists nope", None),                                          # a notice
+    ("alter table fz drop constraint fz_pkey", None),                                                 # PostgreSQL drops the key
+    ("alter table fzk drop constraint fzk_n_check", None),                                            # a range of 6x: no name is kept for it
+    ("alter table fzk add check (m > 0)", None),                                                      # a table with a range: the name made could differ
+    ("alter table fz add constraint fz_pkey check (k > 0)", "42710"),
+    ("alter table fz add check (n > 0) not valid", None),
+    ("alter table fz add constraint fzx check (10 / (k - 2) > 0 and n < 25)", "23514"),               # one row raises, another fails: PostgreSQL says what the row on its first page does
+    ("alter table fz add primary key (n)", "42P16"),
+    ("alter table fz drop constraint fzc cascade", "42704"),
+    ("alter table fz add constraint fzu unique (n)", None),
+    ("alter table fz add foreign key (n) references fw (wk)", "23503"),
     ("alter table fzk rename to fzk2", None),                                                         # the expression names its table
     ("insert into fzk values (5, 20, 0)", "22012"),                                                   # outside its range, and a check raises: fzk_m_check is first for PostgreSQL
     ("update fzk set n = 20, m = 0", "22012"),
