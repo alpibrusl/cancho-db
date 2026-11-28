@@ -10,12 +10,14 @@ import cdb.pager;
 import cdb.tables;
 import cdb.index;
 import cdb.parse;
+import cdb.stmt;
 import cdb.lower;
 import cdb.exec;
 import cdb.via;
 import cdb.uniq;
 import cdb.checks;
 import cdb.refs;
+import cdb.gencol;
 
 // The statements of the engine that define (docs/m3-engine.md 6g, 6x): CREATE TABLE, CREATE SEQUENCE, DROP TABLE, ALTER TABLE ... ADD COLUMN. Split from src/execw.cho
 // (the statements that write rows), which had come to 1,866 lines; the two answer the same way.
@@ -441,6 +443,11 @@ pub fn create_table[&q, &z, &x, &s, &t, &n, &k](p: &!z pager.Pager, w: &!q exec.
     if pc < 0 {
         return pc;
     }
+    // its generated columns (6cc): marked, their expressions read and typed
+    let pg = gencol.prepare(w, sql, toks, nodes, kids, stmt, e[4..4 + nl], nc, total);
+    if pg < 0 {
+        return pg;
+    }
     // and its references (6ca): each held to the table it names
     let pr = refs.prepare(p, w, root, sql, toks, nodes, kids, stmt, e[4..4 + nl], nc);
     if pr < 0 {
@@ -490,6 +497,10 @@ pub fn create_table[&q, &z, &x, &s, &t, &n, &k](p: &!z pager.Pager, w: &!q exec.
         return nw;
     }
     nw = refs.store(p, w, nw, tables.id_of(contents(w.ent)), e[4..4 + nl]);
+    if nw < 0 {
+        return nw;
+    }
+    nw = gencol.store(p, w, nw, tables.id_of(contents(w.ent)));
     if nw < 0 {
         return nw;
     }
@@ -719,6 +730,11 @@ pub fn drop_table[&q, &z, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
         return rf;
     }
     nroot = rf;
+    let gf = gencol.forget(p, w, nroot, w.tid);
+    if gf < 0 {
+        return gf;
+    }
+    nroot = gf;
     // the table's entry in the catalog is a key of the tree like any other: its history is kept, so the table is there AS OF before
     let ekl = tables.entry_key(e[4..4 + nl], contents(w.key));
     let rm = exec.remember(p, w, nroot, contents(w.key), ekl);
@@ -846,7 +862,8 @@ pub fn alter_add[&q, &z, &x, &s, &t, &n, &k](p: &!z pager.Pager, w: &!q exec.Wor
     // a check with a name, or a second one: a check of the table's, which a column that is added cannot bring (6bz)
     var ch = nodes[6 * stmt + 5];
     while ch >= 0 {
-        if nodes[6 * ch + 1] != 0 - 2 {
+        // (a generated column added, 6cc, too: its rows would each be computed)
+        if nodes[6 * ch + 1] != 0 - 2 || nodes[6 * ch] == stmt.n_gen() {
             return exec.unsupported();
         }
         ch = nodes[6 * ch + 4];

@@ -15,6 +15,7 @@ import cdb.execw;
 import cdb.execc;
 import cdb.checks;
 import cdb.refs;
+import cdb.gencol;
 
 // Statements that change what a table is, or empties it, and tell the log each row they touch (docs/m3-engine.md 6ao, 6ar). The engine's own forms: no IR.
 
@@ -118,10 +119,14 @@ pub fn rename_table[&q, &z, &s, &t, &n](p: &!z pager.Pager, w: &!q exec.Work, ro
         }
         return exec.unsupported();
     }
-    // nor is a table renamed that references another or is referenced: each side keeps the other's name (6ca)
+    // nor is a table renamed that references another or is referenced: each side keeps the other's name (6ca); nor one with a generated column (6cc)
     let r1 = refs.any(p, w, root, w.tid, true);
     let r2 = refs.any(p, w, root, w.tid, false);
-    if r1 != 0 || r2 != 0 {
+    let r3 = gencol.load(p, w, root);
+    if r1 != 0 || r2 != 0 || r3 != 0 {
+        if r3 < 0 {
+            return r3;
+        }
         if r1 < 0 {
             return r1;
         }

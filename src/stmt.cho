@@ -923,6 +923,11 @@ pub fn n_ref() -> [] int {
     return 55;
 }
 
+// A generated column's expression (docs/m3-engine.md 6cc), in the same chain: its one child the expression, `ey` the column's token.
+pub fn n_gen() -> [] int {
+    return 56;
+}
+
 // `REFERENCES table [(column)] [ON DELETE CASCADE | SET NULL | NO ACTION | RESTRICT] [ON UPDATE NO ACTION | RESTRICT]` from `pos` (after the word), for the
 // column `col`: linked, and the position after it; or a refusal.
 fn reference[&s, &t, &n, &k, &g, &x](sql: &s [byte], toks: &t [int], pos: int, end: int, nodes: &!n [int], kids: &!k [int], tmp: &!g [int], st: &!x [int], col: int) -> [] int {
@@ -1048,6 +1053,7 @@ fn coldef[&s, &t, &n, &k, &v, &o, &g, &x](sql: &s [byte], toks: &t [int], pos: i
         flags = 32;
     }
     var refd = false;
+    var gend = false;
     var more = true;
     while more {
         var bit = 0;
@@ -1097,6 +1103,37 @@ fn coldef[&s, &t, &n, &k, &v, &o, &g, &x](sql: &s [byte], toks: &t [int], pos: i
             if p < 0 {
                 return p;
             }
+            bit = 128;
+        } else if parse.kw(sql, toks, p, end, "generated") && parse.kw(sql, toks, p + 1, end, "always") && parse.kw(sql, toks, p + 2, end, "as") && parse.punct(sql, toks, p + 3, end, '(') {
+            // GENERATED ALWAYS AS (expression) STORED (6cc): in the statement's chain; without STORED it is PostgreSQL 18's virtual column, not this
+            if gend {
+                return parse.fail(st, p, parse.e_syntax());
+            }
+            gend = true;
+            let q = parse.expr(sql, toks, p + 3, end, nodes, kids, vs, os, st);
+            if q < 0 {
+                return q;
+            }
+            if !parse.kw(sql, toks, q, end, "stored") {
+                return parse.fail(st, q, parse.e_unsupported_statement());
+            }
+            r = stage(tmp, st, st[2]);
+            if r < 0 {
+                return parse.fail(st, p, 0 - r);
+            }
+            let id = parse.mk(nodes, kids, st, n_gen(), 0 - 1, tmp[st[10] - 1..st[10]], 1, 0 - 1, col);
+            st[10] = st[10] - 1;
+            if id < 0 {
+                return parse.fail(st, p, 0 - id);
+            }
+            if st[13] >= 0 {
+                nodes[6 * st[13] + 4] = id;
+            } else {
+                st[11] = id;
+            }
+            st[13] = id;
+            engine_form(st, parse.e_unsupported_statement());
+            p = q + 1;
             bit = 128;
         } else if parse.kw(sql, toks, p, end, "generated") && parse.kw(sql, toks, p + 1, end, "always") && parse.kw(sql, toks, p + 2, end, "as") && parse.kw(sql, toks, p + 3, end, "identity") {
             bit = 32;

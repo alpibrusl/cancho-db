@@ -430,6 +430,12 @@ pub fn sqlstate(code: int) -> [] &static [byte] {
     if code == 21 {
         return "23503";
     }
+    if code == 22 {
+        return "22023";
+    }
+    if code == 23 {
+        return "22011";
+    }
     return "XX000";
 }
 

@@ -1,0 +1,413 @@
+edition 9;
+module cdb.gencol;
+
+import cdb.commit;
+import cdb.build;
+import cdb.row;
+import cdb.eval;
+import cdb.btree;
+import cdb.pager;
+import cdb.tables;
+import cdb.stmt;
+import cdb.lower;
+import cdb.exec;
+
+// A generated column (docs/m3-engine.md 6cc): `name type generated always as (expression) stored`. When the table is made, each expression is lowered over
+// the table's columns, its type learnt, and kept under the catalog by the table's number and the column (`tables.gen_key`), as a check's is (src/checks.cho),
+// the column marked. A statement that stores rows of the table loads them (`load`) and makes each row whole with them (`fill`) where its defaults are filled,
+// before its nulls and checks are held.
+
+// Where the loaded expressions are: in `ck` from `ck_at()` (the checks take the half before it), listed in `cki` from `k_count()`: how many, then the column,
+// where the value starts in `ck` and how long it is, for each.
+fn ck_at() -> [] int {
+    return 16384;
+}
+
+fn k_count() -> [] int {
+    // (after the references' list, src/refs.cho, which ends before 1500)
+    return 1600;
+}
+
+pub fn max_gens() -> [] int {
+    return 16;
+}
+
+// The staged expressions of a statement that defines, in `rows` far above its checks and references: for each the column (`u8`), the value's length (`u16`)
+// and the value. Counted and ended in `pos`.
+fn staged_at() -> [] int {
+    return 2097152;
+}
+
+fn p_count() -> [] int {
+    return exec.p_ddl() + 7;
+}
+
+fn p_fill() -> [] int {
+    return exec.p_ddl() + 8;
+}
+
+// The column of the table being made (its entry in `ent`, `nc` columns) that the token `tok` names, or -1.
+fn column_of[&q, &s, &t](w: &!q exec.Work, sql: &s [byte], toks: &t [int], tok: int, nc: int) -> [] int {
+    let dl = tables.def_len(contents(w.ent));
+    let cl = lower.name_text(sql, toks, tok, contents(w.nrow)[0..256], 0);
+    var c = 0;
+    while c < nc {
+        let cn = row.col_name(contents(w.ent)[6..6 + dl], c);
+        if cl == len(cn) && exec.same(contents(w.nrow), 0, cl, cn, 0, cl) {
+            return c;
+        }
+        c = c + 1;
+    }
+    return 0 - 1;
+}
+
+// The generated columns of the statement `stmt` (a CREATE TABLE's node), for the table `name` whose entry is built in `ent` (`total` bytes, `nc` columns): each
+// marked, its expression lowered, typed and staged. Errors are noted (an expression that names a generated column, PostgreSQL's 42P17, is refused rather:
+// the engine has no such error; a type that is not assigned to the column's, 42804). 0, or a refusal.
+pub fn prepare[&q, &s, &t, &n, &k, &m](w: &!q exec.Work, sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], stmt: int, name: &m [byte], nc: int, total: int) -> [] int {
+    contents(w.pos)[p_count()] = 0;
+    contents(w.pos)[p_fill()] = staged_at();
+    let nl = len(name);
+    let dl = tables.def_len(contents(w.ent));
+    if dl > 800 || nl > tables.max_name() {
+        return exec.too_big();
+    }
+    // first every generated column is marked, so that an expression that names one is known
+    var node = nodes[6 * stmt + 5];
+    var any = false;
+    while node >= 0 {
+        if nodes[6 * node] == stmt.n_gen() {
+            let c = column_of(w, sql, toks, nodes[6 * node + 5], nc);
+            if c < 0 || nodes[6 * node + 3] != 1 {
+                return exec.malformed();
+            }
+            let m = int_of(contents(w.ent)[marks_pos(w, c)]);
+            if row.col_pk(contents(w.ent)[6..6 + dl], c) != 0 || m % 32 / 8 == 1 || m / 2 % 2 == 1 || m / 16 % 2 == 1 || m / 4 % 2 == 1 {
+                // a generated column that is the key, an identity, has a default or a range: PostgreSQL takes some of these and refuses others; none is here
+                return exec.unsupported();
+            }
+            tables.mark_generated(contents(w.ent)[0..total], c);
+            any = true;
+        }
+        node = nodes[6 * node + 4];
+    }
+    if !any {
+        return 0;
+    }
+    // the table bound with no row, and its line of the snapshot, as for its checks
+    exec.copy(name, 0, nl, contents(w.ctx), 0);
+    exec.copy(contents(w.ent), 6, dl, contents(w.ctx), 64);
+    contents(w.cx)[0] = 0;
+    contents(w.cx)[1] = nl;
+    contents(w.cx)[2] = 64;
+    contents(w.cx)[3] = dl;
+    contents(w.cx)[4] = 1024;
+    contents(w.cx)[5] = 0 - 1;
+    var status = 0;
+    region g {
+        let line = alloc_slice[g](nl + 2 + nc * (tables.max_name() + 1) + 1, byte_of(0));
+        var ll = exec.copy(name, 0, nl, line, 0);
+        line[ll] = byte_of(':');
+        ll = ll + 1;
+        var c = 0;
+        while c < nc {
+            line[ll] = byte_of(' ');
+            let cn = row.col_name(contents(w.ent)[6..6 + dl], c);
+            ll = exec.copy(cn, 0, len(cn), line, ll + 1);
+            c = c + 1;
+        }
+        line[ll] = byte_of('\n');
+        ll = ll + 1;
+        node = nodes[6 * stmt + 5];
+        while node >= 0 && status == 0 {
+            if nodes[6 * node] == stmt.n_gen() {
+                status = one(w, sql, toks, nodes, kids, node, nodes[6 * stmt + 1], line[0..ll], nc, total);
+            }
+            node = nodes[6 * node + 4];
+        }
+    }
+    return status;
+}
+
+// Where the marks of column `c` are in the entry being built.
+fn marks_pos[&q](w: &q exec.Work, c: int) -> [] int {
+    let dl = tables.def_len(contents(w.ent));
+    var at = 6 + dl;
+    var k = 0;
+    while k < c {
+        let m = int_of(contents(w.ent)[at]);
+        at = at + 1;
+        if m / 2 % 2 == 1 {
+            at = at + tables.stored_len(contents(w.ent), at);
+        }
+        if m / 4 % 2 == 1 {
+            at = at + 16;
+        }
+        k = k + 1;
+    }
+    return at;
+}
+
+// One generated column of `prepare`: staged, or an error noted, or a refusal.
+fn one[&q, &s, &t, &n, &k, &l](w: &!q exec.Work, sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], node: int, tab: int, line: &l [byte], nc: int, total: int) -> [] int {
+    let b = eval.max_nodes();
+    let dl = tables.def_len(contents(w.ent));
+    let count = contents(w.pos)[p_count()];
+    let fill = contents(w.pos)[p_fill()];
+    if count >= max_gens() || fill + 3 + 1024 > len(contents(w.rows)) {
+        return exec.too_big();
+    }
+    let c = column_of(w, sql, toks, nodes[6 * node + 5], nc);
+    let ln = lower.check(sql, toks, nodes, kids, kids[nodes[6 * node + 2]], tab, line, contents(w.lrs), contents(w.lit), contents(w.lsc));
+    if ln == 0 - lower.e_unknown_column() {
+        exec.note(w, exec.e_no_column());
+        return 0;
+    }
+    if ln < 1 || contents(w.lsc)[130] > 9 {
+        return exec.unsupported();
+    }
+    // the columns it names: none generated (PostgreSQL's 42P17, which the engine has not: refused)
+    var i = 0;
+    while i < contents(w.lsc)[130] {
+        let nc2 = column_of(w, sql, toks, contents(w.lsc)[131 + i], nc);
+        if nc2 < 0 || tables.generated(contents(w.ent)[0..total], nc2) {
+            return exec.unsupported();
+        }
+        i = i + 1;
+    }
+    contents(w.info)[0] = exec.arena_start(w);
+    let r = eval.eval(contents(w.lit)[0..ln], 0, contents(w.lsc), contents(w.ctx), contents(w.cx), 1, contents(w.ws), contents(w.ar), contents(w.info));
+    if r != 0 {
+        if r > 0 {
+            return exec.unsupported();
+        }
+        return exec.stat(w, r);
+    }
+    let ty = contents(w.ws)[b];
+    if ty == 0 || contents(w.ws)[b + 1] == 2 {
+        // a literal alone, or a constant that raises: not here
+        return exec.unsupported();
+    }
+    if !eval.assignable(ty, row.col_type(contents(w.ent)[6..6 + dl], c)) {
+        exec.note(w, 6);
+        return 0;
+    }
+    let nk = contents(w.lsc)[8];
+    if nk < 0 || nk > 255 || 1 + 3 * nk + ln > 1024 {
+        return exec.too_big();
+    }
+    contents(w.rows)[fill] = byte_of(c);
+    var va = fill + 3;
+    contents(w.rows)[va] = byte_of(nk);
+    i = 0;
+    while i < nk {
+        build.put_be(contents(w.rows), va + 1 + 3 * i, contents(w.lsc)[lower.kinds_at() + 2 * i], 2);
+        contents(w.rows)[va + 3 + 3 * i] = byte_of(contents(w.lsc)[lower.kinds_at() + 2 * i + 1]);
+        i = i + 1;
+    }
+    va = exec.copy(contents(w.lit), 0, ln, contents(w.rows), va + 1 + 3 * nk);
+    build.put_be(contents(w.rows), fill + 1, va - (fill + 3), 2);
+    contents(w.pos)[p_count()] = count + 1;
+    contents(w.pos)[p_fill()] = va;
+    return 0;
+}
+
+// Keep the staged expressions for the table numbered `id` in the tree `root`: the new tree, or a refusal.
+pub fn store[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, id: int) -> [file_read, file_write] int {
+    let n = contents(w.pos)[p_count()];
+    var nroot = root;
+    var a = staged_at();
+    var i = 0;
+    while i < n {
+        let c = int_of(contents(w.rows)[a]);
+        let vl = commit.be(contents(w.rows), a + 1, 2);
+        let kl = tables.gen_key(id, c, contents(w.key));
+        let nw = exec.put_key(p, w, nroot, contents(w.key), kl, contents(w.rows)[a + 3..a + 3 + vl]);
+        if nw < 0 {
+            return nw;
+        }
+        nroot = nw;
+        a = a + 3 + vl;
+        i = i + 1;
+    }
+    return nroot;
+}
+
+// Remove the expressions of the table numbered `id` (it is dropped): the new tree, or a refusal.
+pub fn forget[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, id: int) -> [file_read, file_write] int {
+    var nroot = root;
+    var more = true;
+    while more {
+        let kl = tables.gen_key(id, 0 - 1, contents(w.key));
+        let r = btree.next_after(p, contents(w.sc), nroot, contents(w.key)[0..kl], false, contents(w.key2), contents(w.cur));
+        if r == btree.not_found() {
+            more = false;
+        } else if r < 0 {
+            return exec.tree_err(r);
+        } else {
+            let nk = r / 1024;
+            if nk != 11 || !exec.same(contents(w.key2), 0, 9, contents(w.key), 0, 9) {
+                more = false;
+            } else {
+                let nw = exec.del_key(p, w, nroot, contents(w.key2), nk);
+                if nw < 0 {
+                    return nw;
+                }
+                nroot = nw;
+            }
+        }
+    }
+    return nroot;
+}
+
+fn hex(c: int) -> [] int {
+    if c >= 'a' {
+        return c - 'a' + 10;
+    }
+    return c - '0';
+}
+
+// Read the expressions of the bound table's generated columns from the tree `root`: how many, or a refusal.
+pub fn load[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_read] int {
+    let id = w.tid;
+    var n = 0;
+    var fill = ck_at();
+    var status = 0;
+    contents(w.cki)[k_count()] = 0;
+    region g {
+        let key = alloc_slice[g](64, byte_of(0));
+        let next = alloc_slice[g](64, byte_of(0));
+        var kl = tables.gen_key(id, 0 - 1, key);
+        var more = root != 0;
+        while more {
+            if n >= max_gens() || fill + 1024 > len(contents(w.ck)) {
+                status = exec.too_big();
+                more = false;
+            } else {
+                let r = btree.next_after(p, contents(w.sc), root, key[0..kl], false, next, contents(w.ck)[fill..fill + 1024]);
+                if r == btree.not_found() {
+                    more = false;
+                } else if r < 0 {
+                    status = exec.tree_err(r);
+                    more = false;
+                } else if r / 1024 != 11 || commit.be(next, 0, 4) != 0 || int_of(next[4]) != 12 || commit.be(next, 5, 4) != id {
+                    more = false;
+                } else if !tables.check_ok(contents(w.ck)[fill..fill + r % 1024]) {
+                    status = exec.damaged();
+                    more = false;
+                } else {
+                    contents(w.cki)[k_count() + 1 + 3 * n] = hex(int_of(next[9])) * 16 + hex(int_of(next[10]));
+                    contents(w.cki)[k_count() + 2 + 3 * n] = fill;
+                    contents(w.cki)[k_count() + 3 + 3 * n] = r % 1024;
+                    n = n + 1;
+                    fill = fill + r % 1024;
+                    kl = exec.copy(next, 0, 11, key, 0);
+                }
+            }
+        }
+    }
+    if status < 0 {
+        return status;
+    }
+    contents(w.cki)[k_count()] = n;
+    return n;
+}
+
+// An error of a row as `fill` answers it (below every refusal), and the error it is.
+fn failed(code: int) -> [] int {
+    return 0 - 1000 - code;
+}
+
+pub fn code_of(r: int) -> [] int {
+    if r <= 0 - 1000 {
+        return 0 - r - 1000;
+    }
+    return 0;
+}
+
+// The row `r` made whole: each generated column's value computed with the row bound (the other columns as the row has them), assigned to the column's type,
+// and put in its place. The new row is written into `out` from 0: its length; or an error of the expression or of the assignment (as an insert's, 22003 among
+// them) as `failed(code)`, which `code_of` reads back; or a refusal. With no generated column, `r` is copied as it is.
+pub fn fill[&q, &r, &o](w: &!q exec.Work, r: &r [byte], out: &!o [byte]) -> [] int {
+    let n = contents(w.cki)[k_count()];
+    if n == 0 {
+        return exec.copy(r, 0, len(r), out, 0);
+    }
+    let b = eval.max_nodes();
+    let dl = w.dlen;
+    let nc = row.columns(contents(w.ctx)[64..64 + dl]);
+    // the row bound as it is: what the expressions read
+    exec.copy(r, 0, len(r), contents(w.ctx), 1024);
+    contents(w.cx)[5] = len(r);
+    // each value, into `tmp` from 98304, one after the other
+    var va = 98304;
+    var i = 0;
+    while i < n {
+        let a = contents(w.cki)[k_count() + 2 + 3 * i];
+        let l = contents(w.cki)[k_count() + 3 + 3 * i];
+        let nk = int_of(contents(w.ck)[a]);
+        contents(w.cki)[8] = nk;
+        var j = 0;
+        while j < nk {
+            contents(w.cki)[lower.kinds_at() + 2 * j] = commit.be(contents(w.ck), a + 1 + 3 * j, 2);
+            contents(w.cki)[lower.kinds_at() + 2 * j + 1] = int_of(contents(w.ck)[a + 3 + 3 * j]);
+            j = j + 1;
+        }
+        contents(w.info)[0] = exec.arena_start(w);
+        let got = eval.eval(contents(w.ck)[a + 1 + 3 * nk..a + l], 0, contents(w.cki), contents(w.ctx), contents(w.cx), 1, contents(w.ws), contents(w.ar), contents(w.info));
+        if got != 0 {
+            return exec.unsupported();
+        }
+        // (an error of the expression stays one through the assignment, and is read after it)
+        let c = contents(w.cki)[k_count() + 1 + 3 * i];
+        let ar = eval.assign(contents(w.ws), b, row.col_type(contents(w.ctx)[64..64 + dl], c), contents(w.ar), contents(w.info));
+        if ar < 0 {
+            return exec.unsupported();
+        }
+        if contents(w.ws)[b + 1] == 2 {
+            return failed(contents(w.ws)[b + 2] - 1);
+        }
+        let f = exec.enc(contents(w.tmp), va, contents(w.ws), b, contents(w.ar));
+        if f < 0 || f - va > exec.max_stored_row() {
+            return exec.too_big();
+        }
+        contents(w.cki)[k_count() + 1 + 3 * max_gens() + 2 * i] = va;
+        contents(w.cki)[k_count() + 2 + 3 * max_gens() + 2 * i] = f - va;
+        va = f;
+        i = i + 1;
+    }
+    // the row again, each generated column's value in its place
+    var oa = 0;
+    var ra = 0;
+    var c = 0;
+    while c < nc {
+        let ol = tables.stored_len(r, oa);
+        if ol < 0 {
+            return exec.damaged();
+        }
+        var from = 0 - 1;
+        i = 0;
+        while i < n {
+            if contents(w.cki)[k_count() + 1 + 3 * i] == c {
+                from = i;
+            }
+            i = i + 1;
+        }
+        if from >= 0 {
+            let at = contents(w.cki)[k_count() + 1 + 3 * max_gens() + 2 * from];
+            let vl = contents(w.cki)[k_count() + 2 + 3 * max_gens() + 2 * from];
+            if ra + vl > exec.max_stored_row() {
+                return exec.too_big();
+            }
+            ra = exec.copy(contents(w.tmp), at, vl, out, ra);
+        } else {
+            if ra + ol > exec.max_stored_row() {
+                return exec.too_big();
+            }
+            ra = exec.copy(r, oa, ol, out, ra);
+        }
+        oa = oa + ol;
+        c = c + 1;
+    }
+    return ra;
+}

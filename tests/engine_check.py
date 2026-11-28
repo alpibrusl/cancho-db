@@ -1757,7 +1757,8 @@ DEP_SETUP = ["create table fz (k integer primary key, n integer)", "insert into 
              "create table fzk (k integer primary key, n integer check (n between 0 and 9) check (n <> 5), m integer check (10 / m > 0))", "insert into fzk values (1, 1, 1)",
              "create table fzpa (id integer primary key)", "insert into fzpa values (1), (2), (3)",
              "create table fzqa (k integer primary key, a integer references fzpa (id) on delete cascade, b integer references fzpa (id) on delete set null)", "insert into fzqa values (1, 1, 2)",
-             "create table fzra (k integer primary key, a integer references fzpa (id) on delete cascade, b integer references fzpa (id))", "insert into fzra values (1, 3, 3)"]
+             "create table fzra (k integer primary key, a integer references fzpa (id) on delete cascade, b integer references fzpa (id))", "insert into fzra values (1, 3, 3)",
+             "create table fzg (k integer primary key, a text, h text generated always as (a || '!') stored)", "insert into fzg (k, a) values (1, 'a')"]
 DEP = [
     # the cheaper condition is computed first, wherever it is written: the row with k = 2 never reaches the division
     ("select k from fz where k > 2 and 10 / (k - 2) > 0", None),
@@ -2028,6 +2029,60 @@ FIXED += [
     ("alter table fc21 add check (a + 1)", "ddl"),
 ]
 
+# a generated column (docs/m3-engine.md 6cc)
+FIXED += [
+    ("create table fg1 (k integer primary key, a text not null default 'x', h text generated always as (a || '!') stored, n integer check (n > 0))", "ddl"),
+    ("insert into fg1 (k) values (1)", "write"),                         # after the default
+    ("insert into fg1 (k, a, n) values (2, 'b', 5)", "write"),
+    ("insert into fg1 (k, a, n) values (3, 'c', 0)", "write"),           # the check after it
+    ("update fg1 set a = 'yy' where k = 1", "write"),                    # computed again
+    ("update fg1 set n = 7 where k = 2", "write"),
+    ("update fg1 set a = a || a", "write"),
+    ("select * from fg1 order by k", "order"),
+    ("select k from fg1 where h = 'bb!'", "order"),
+    ("delete from fg1 where h like 'y%'", "write"),
+    ("begin", "t"), ("insert into fg1 (k, a) values (4, 'q')", "write"), ("rollback", "t"),
+    ("select * from fg1 order by k", "order"),
+    # its value's errors: of the expression, of its type, of the column's not null and checks
+    ("create table fg2 (k integer primary key, a integer, b smallint generated always as (a * 1000) stored)", "ddl"),
+    ("insert into fg2 (k, a) values (1, 100)", "write"),
+    ("insert into fg2 (k, a) values (1, 10), (2, null)", "write"),
+    ("update fg2 set a = a * 10", "write"),
+    ("update fg2 set a = 5 where k = 1", "write"),
+    ("select * from fg2 order by k", "order"),
+    ("create table fg3 (k integer primary key, a integer, b integer not null generated always as (10 / a) stored check (b > 1))", "ddl"),
+    ("insert into fg3 (k) values (1)", "write"),
+    ("insert into fg3 values (1, 0)", "write"),
+    ("insert into fg3 values (1, 20)", "write"),
+    ("insert into fg3 values (1, 5), (2, 2)", "write"),
+    ("update fg3 set a = 0", "write"),
+    ("update fg3 set a = 50", "write"),
+    ("update fg3 set a = null", "write"),
+    ("update fg3 set a = 4", "write"),
+    ("select * from fg3 order by k", "order"),
+    # an expression whose type is not assigned to the column's: 42804
+    ("create table fg6 (k integer primary key, a text, b integer generated always as (a) stored)", "ddl"),
+    ("create table fg6 (k integer primary key, a boolean, b integer generated always as (a) stored)", "ddl"),
+    # an integer's value into a text column, as an assignment
+    ("create table fg4 (k integer primary key, a integer, t text generated always as (a * 2) stored)", "ddl"),
+    ("insert into fg4 (k, a) values (1, 21), (2, null)", "write"),
+    ("select * from fg4 order by k", "order"),
+    # the sibling's: a short hash of a picture kept as base64
+    ("create table fg5 (account bigint primary key, photo text not null default '' check (photo = '' or photo ~ '^[A-Za-z0-9+/]*={0,2}$'), "
+     "photo_key text generated always as (substr(encode(sha256(decode(photo, 'base64')), 'hex'), 1, 14 * (photo <> '')::int)) stored)", "ddl"),
+    ("insert into fg5 (account, photo) values (1, 'aGk='), (2, ''), (3, 'aGVsbG8gd29ybGQ=')", "write"),
+    ("insert into fg5 (account) values (4)", "write"),
+    ("insert into fg5 (account, photo) values (5, 'aGk')", "write"),     # decode raises: 22023
+    ("update fg5 set photo = 'YWJj' where account = 2", "write"),
+    ("update fg5 set photo = '' where account = 1", "write"),
+    ("select account, photo_key from fg5 order by account", "order"),
+    ("select account from fg5 where photo_key = '8f434346648f6b'", "order"),
+    # a table with one is dropped and made again
+    ("drop table fg5", "ddl"),
+    ("create table fg5 (account bigint primary key, photo_key text)", "ddl"),
+    ("insert into fg5 values (1, 'x')", "write"),
+]
+
 UNSUP = [
     ("insert into fsr (id, e) values (9, 'z')", None),                   # a value given to a serial column: PostgreSQL takes it (and its counter does not move); the engine's is an identity column
     ("create table fsr2 (a serial, b bigserial, k integer primary key)", None),   # two counters in a table
@@ -2134,6 +2189,18 @@ UNSUP = [
     ("alter table fz drop constraint fzc cascade", "42704"),
     ("alter table fz add constraint fzu unique (n)", None),
     ("alter table fz add foreign key (n) references fw (wk)", "23503"),
+    # a generated column (6cc): what the engine does not take, PostgreSQL's outcome beside it
+    ("insert into fzg (k, h) values (3, 'z')", "428C9"),
+    ("insert into fzg values (3, 'z', 'z')", "428C9"),
+    ("update fzg set h = 'z'", "428C9"),
+    ("create table fzc (k integer primary key, a integer, b integer generated always as (a * 2) stored, c integer generated always as (b + 1) stored)", "42P17"),
+    ("create table fzc (k integer primary key, b integer generated always as (b + 1) stored)", "42P17"),
+    ("create table fzc (k integer primary key, t timestamptz generated always as (now()) stored)", "42P17"),
+    ("create table fzc (k integer generated always as (1) stored primary key)", None),
+    ("create table fzc (k integer primary key, a integer default 1 generated always as (k) stored)", "42601"),
+    ("create table fzc (k integer primary key, a integer generated always as (k))", "42601"),             # PostgreSQL 18's virtual column; a syntax error in 16
+    ("alter table fz add column z integer generated always as (k) stored", None),
+    ("alter table fzg rename to fzg2", None),
     ("alter table fzk rename to fzk2", None),                                                         # the expression names its table
     ("insert into fzk values (5, 20, 0)", "22012"),                                                   # outside its range, and a check raises: fzk_m_check is first for PostgreSQL
     ("update fzk set n = 20, m = 0", "22012"),
@@ -3144,7 +3211,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         feng = run_engine(os.path.join(d, "fixed.db"), lines(f[0] for f in FIXED))
     def ftable(sql, how):
-        m = re.match(r"(?:insert into|update|delete from) (frn\d?|ffv|ftr|fid\d*|fc\d+|fp\d|fq\d|f[ksonmrcef]\d?)\b", sql)
+        m = re.match(r"(?:insert into|update|delete from) (frn\d?|ffv|ftr|fid\d*|fc\d+|fg\d|fp\d|fq\d|f[ksonmrcef]\d?)\b", sql)
         if m:
             # (a delete from a table that is referenced may take rows of the tables that reference it: 6ca)
             return {"fp5": "fp5+fq5+fq6+fq0+fq11+fq12"}.get(m.group(1), m.group(1))

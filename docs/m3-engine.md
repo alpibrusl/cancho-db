@@ -3642,6 +3642,8 @@ at most 34, all three 45. **They are needed together.** What they are, counted i
 
 - *A check added to a table, and one dropped by its name* (6cb). *Measured after it:* **47 of 49**.
 
+- *A generated column, and the functions of its expression* (6cc). *Measured after it:* **48 of 49**; 58 of 134 queries.
+
 *What is not planned:* its advisory lock is one statement; the engine has no lock to give, and a plain transaction already has the
 database to itself, so what it is for is to be read before anything is built.
 
@@ -3904,6 +3906,64 @@ names a table has, and `checks.prepare` makes a name after them when told to kee
   test had no table whose name to be made collided with one that was not its first. It has now.
 - *The sibling's schema:* **47 of 49** statements as its migrations are written. Left: the generated column (6cc), and an
   `update ... where exists (...)` with its table under an alias, which is the next part's (a subquery under `exists`).
+
+## 6cc. A generated column, and the functions of its expression
+
+*The last statement of the sibling's schema that is its own (6cb): a column `generated always as (...) stored` whose expression is
+`substr(encode(sha256(decode(c, 'base64')), 'hex'), 1, 14 * (c <> '')::int)`, a short hash of a picture kept as base64 text. Two
+pieces: the four functions, and the column.*
+
+**The functions** (what PostgreSQL 16 does, run before it was written here; each held to it by a differential):
+
+- `substr(text, from [, count])`: the characters from `from` (counted from 1; one before it shortens the count, as
+  `substr('abcdef', 0, 3)` is `ab`), `count` of them or all; a negative count is 22011. Characters are UTF-8's.
+- `encode(bytea, format)`: `hex` (lower case) or `base64` (a line break after every 76 characters, `=` to pad); the format's name
+  in any case; another name is 22023 (`escape` too, here: it is PostgreSQL's and not built).
+- `decode(text, format)`: `hex` (spaces, tabs and line breaks skipped before a pair, an odd count or another character 22023) or
+  `base64` (the same characters skipped; `=` only as the third or fourth of four, a sequence cut short, or another character,
+  22023; after the first `=` a character other than `=` is still read, as PostgreSQL's code does).
+- `sha256(bytea)`: its 32 bytes. Of a text column it is 42883 (PostgreSQL has it for `bytea` only); a string literal is a `bytea`.
+- A null argument is a null. Their code is in a file of its own (`src/bytefn.cho`), the evaluator keeping only which is which and
+  the types: it is 1,836 lines of 2,000.
+
+**The column.**
+
+- *What PostgreSQL does*: the expression is computed for each row an insert stores and an update writes, after the defaults and
+  before the checks; a value given to the column, by an insert or an update, is 428C9 (`default` written for it is taken). The
+  expression may name the row's other columns and not another generated one (42P17), and only what is immutable: no `now()`.
+- *Design*: the expression is kept as a check's is (IR and the notes of its constants), under the catalog by the table's number and
+  the column (`0x0c`), with a mark on the column. A statement that writes rows loads them with the checks; a row is made whole by
+  them where its defaults are filled, before its nulls, ranges and checks are held. Its type is the column's (a value of another
+  is assigned as an insert's is, or is 42804). A line of the schema for each.
+- *Refused*: `generated always as (...)` without `stored` (PostgreSQL 18's virtual columns), a generated column added to a table
+  that has rows, one that is the key or is referenced, `default` written for one in an `insert` with no column list (the harness
+  cannot tell it from a value), and an expression with anything the evaluator does not compute.
+
+**Built.** The functions are `src/bytefn.cho` (new), with `bytes_fn` in the evaluator for their types and nulls; the column is
+`src/gencol.cho` (new): `prepare` and `store` when the table is made, `load` and `fill` for the rows an insert or an update writes,
+`forget` when it is dropped. The parser keeps the expression in the chain checks and references are in; `tables.gen_key` is the
+catalog's key, `tables.generated` the column's mark, and the schema has a line for each.
+
+**Measured.**
+
+- *The functions against PostgreSQL 16* (`tests/bytefn_check.py`, a gate step on two seeds): 126 expressions (26 fixed, 100
+  random, nesting the four as a generated column nests them) over 36 texts, each row asked alone so that each row's own error is
+  compared. About 3,000 values and 1,300 errors a seed are PostgreSQL's; what is refused (about 250 a seed) is `escape` and the
+  expressions whose constants alone raise, which the engine refuses everywhere (PostgreSQL raises those when it plans).
+- *The column against PostgreSQL 16.15* (`tests/engine_check.py`): 46 fixed statements: the value after a default and before a
+  check, computed again by an update, the errors of its expression, of its type, of not null and of a check, a value whose type
+  is not assigned (42804), an integer into a text column, the sibling's own column, a table with one dropped and made again. No
+  disagreement on seeds 1 to 3. 11 statements refused on purpose, PostgreSQL's outcome beside each (428C9, 42P17, a key that is
+  generated, a default beside it, PostgreSQL 18's virtual column, a column added, a renaming).
+- *The schema and the export tool* (`tests/engine_log.py`): a line for each, another when the expression is another, none once
+  the table is dropped; a fixed table with one, so that the export tool takes its expression for no table (found at once: a
+  stale build of the tool did).
+- *44 mutants* (26 of the functions, 16 of the column and its schema line, 2 of the parser's mark), all killed. **What they
+  found:** a test that lacked an expression of a type that is not assigned, now there; a check of the expression's error that
+  the assignment after it made again, taken out; and that the change first made to how an identity column is found was not
+  needed (a column is never both), so it was taken back.
+- *The sibling's schema:* **48 of 49** as its migrations are written. The one left is an `update ... where exists (...)` with its
+  table under an alias, which is a query's feature. 58 of its 134 queries run (55 before).
 
 ## 7. Taking over, safely
 

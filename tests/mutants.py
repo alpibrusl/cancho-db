@@ -875,6 +875,8 @@ STMT = [
     ("stmt: a check added to a table is the proxy's too", 'src/stmt.cho', "            // ADD [CONSTRAINT name] CHECK (expression) (6cb): a check of the table's, in the statement's chain; `how` 3, and no column\n            engine_form(st, parse.e_unsupported_statement());", "            // ADD [CONSTRAINT name] CHECK (expression) (6cb): a check of the table's, in the statement's chain; `how` 3, and no column"),
     ("stmt: a constraint dropped is the proxy's too", 'src/stmt.cho', "            // DROP CONSTRAINT [IF EXISTS] name (docs/m3-engine.md 6cb): `how` 4, or 5 with IF EXISTS; the name's token is the root's `ey`\n            engine_form(st, parse.e_unsupported_statement());", "            // DROP CONSTRAINT [IF EXISTS] name (docs/m3-engine.md 6cb): `how` 4, or 5 with IF EXISTS; the name's token is the root's `ey`"),
     ('stmt: a key added is read as a column named primary', 'src/stmt.cho', '        if parse.kw(sql, toks, pos, end, "primary") || parse.kw(sql, toks, pos, end, "unique")', '        if parse.kw(sql, toks, pos, end, "unique")'),
+    ("stmt: a generated column is the proxy's too", 'src/stmt.cho', '            st[13] = id;\n            engine_form(st, parse.e_unsupported_statement());\n            p = q + 1;\n            bit = 128;', '            st[13] = id;\n            p = q + 1;\n            bit = 128;'),
+    ('stmt: a generated column needs no STORED', 'src/stmt.cho', '            if !parse.kw(sql, toks, q, end, "stored") {\n                return parse.fail(st, q, parse.e_unsupported_statement());\n            }', '            if false {\n                return parse.fail(st, q, parse.e_unsupported_statement());\n            }'),
     ("stmt: a select alias is not rendered", "src/parse.cho", "        if data >= 0 {\n            p = put_lit(out, p, \" as \");\n            return put_name(out, p, sql, toks, data);\n        }\n        return p;\n    }\n    if kind == n_order()", "        return p;\n    }\n    if kind == n_order()"),
     ("stmt: t.* renders without its table", "src/parse.cho", "        p = put_name(out, p, sql, toks, data);\n        return put_lit(out, p, \".*\");", "        return put_lit(out, p, \"*\");"),
     ("stmt: clauses are not separated", "src/parse.cho", "    if kind == n_select() || kind == n_insert() || kind == n_update() || kind == n_delete() {\n        return put_byte(out, p, ' ');\n    }", "    if kind == n_insert() || kind == n_update() || kind == n_delete() {\n        return put_byte(out, p, ' ');\n    }"),
@@ -1736,7 +1738,7 @@ def run_eval(cancho):
                 continue
             f.write_text(text.replace(old, new))
             exe = work / "evalcheck"
-            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/evalcheck.cho")] + [str(work / "src" / x) for x in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "eval.cho")] + ["-o", str(exe)],
+            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/evalcheck.cho")] + [str(work / "src" / x) for x in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "eval.cho")] + ["-o", str(exe)],
                                capture_output=True, text=True)
             if b.returncode != 0:
                 print("BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]))
@@ -1765,6 +1767,50 @@ def run_eval(cancho):
 # The engine's statements (src/exec.cho, src/execw.cho, src/tables.cho, and the assignment of src/eval.cho), judged by tests/engine_check.py: the random history against PostgreSQL, the fixed statements that
 # must be answered, and the page file after a delete and a drop.
 ENGINE = [
+    # ---- a generated column (docs/m3-engine.md 6cc), judged by tests/engine_check.py against PostgreSQL
+    ('gencol: the value is not computed', 'src/gencol.cho', '    let n = contents(w.cki)[k_count()];\n    if n == 0 {\n        return exec.copy(r, 0, len(r), out, 0);', '    let n = 0;\n    if n == 0 {\n        return exec.copy(r, 0, len(r), out, 0);'),
+    ("gencol: the value is not assigned to the column's type", 'src/gencol.cho', '        let ar = eval.assign(contents(w.ws), b, row.col_type(contents(w.ctx)[64..64 + dl], c), contents(w.ar), contents(w.info));', '        let ar = 0;'),
+    ('gencol: the value is put in the column before', 'src/gencol.cho', '            if contents(w.cki)[k_count() + 1 + 3 * i] == c {\n                from = i;', '            if contents(w.cki)[k_count() + 1 + 3 * i] == c + 1 {\n                from = i;'),
+    ('gencol: the row is not bound for the expression', 'src/gencol.cho', '    exec.copy(r, 0, len(r), contents(w.ctx), 1024);\n    contents(w.cx)[5] = len(r);', ''),
+    ('gencol: a column is not marked', 'src/gencol.cho', '            tables.mark_generated(contents(w.ent)[0..total], c);', ''),
+    ('gencol: an expression that names a generated column is taken', 'src/gencol.cho', '        if nc2 < 0 || tables.generated(contents(w.ent)[0..total], nc2) {', '        if nc2 < 0 {'),
+    ('gencol: a key column is generated', 'src/gencol.cho', '            if row.col_pk(contents(w.ent)[6..6 + dl], c) != 0 || m % 32 / 8 == 1', '            if m % 32 / 8 == 1'),
+    ('gencol: a type not assigned is taken', 'src/gencol.cho', '    if !eval.assignable(ty, row.col_type(contents(w.ent)[6..6 + dl], c)) {', '    if false {'),
+    ('log: a table dropped keeps its generated columns', 'src/execc.cho', '    let gf = gencol.forget(p, w, nroot, w.tid);\n    if gf < 0 {\n        return gf;\n    }\n    nroot = gf;\n', ''),
+    ('gencol: an insert does not read them', 'src/execw.cho', '    let ngc = gencol.load(p, w, root);\n    if ngc < 0 {\n        return ngc;\n    }\n    var at = 3 + w.nlen;\n    if at + 4 > len(e) {\n        return exec.malformed();\n    }\n    let nc', '    let ngc = 0;\n    var at = 3 + w.nlen;\n    if at + 4 > len(e) {\n        return exec.malformed();\n    }\n    let nc'),
+    ('gencol: an update does not compute them again', 'src/execw.cho', '                        let gl = gencol.fill(w, contents(w.nrow)[0..ra], contents(w.tmp)[126976..131072]);', '                        let gl = exec.copy(contents(w.nrow), 0, ra, contents(w.tmp), 126976) - 126976;'),
+    ("gencol: an update's error of the value is no error", 'src/execw.cho', '                        if gencol.code_of(gl) != 0 {\n                            exec.note(w, gencol.code_of(gl));\n                            bad = true;', '                        if gencol.code_of(gl) != 0 {\n                            bad = true;'),
+    ('gencol: a value given to one is taken', 'src/execw.cho', '        if c == ic || tables.generated(contents(w.ent)[0..el0], c) {', '        if c == ic {'),
+    ('gencol: one is set by an update', 'src/execw.cho', '        if c == tables.identity_col(contents(w.ent)[0..el0]) || tables.generated(contents(w.ent)[0..el0], c) {', '        if c == tables.identity_col(contents(w.ent)[0..el0]) {'),
+    ('gencol: a table with one is renamed', 'src/execd.cho', '    if r1 != 0 || r2 != 0 || r3 != 0 {', '    if r1 != 0 || r2 != 0 {'),
+    ('log: a generated column is no line of the schema', 'src/tables.cho', 'let isgen = int_of(key2[4]) == 12;', 'let isgen = false;'),
+    # ---- its functions (6cc), judged by tests/bytefn_check.py
+    ('bytefn: hex is upper case', 'src/bytefn.cho', "    return 'a' + v - 10;\n}\n\nfn b64", "    return 'A' + v - 10;\n}\n\nfn b64"),
+    ('bytefn: base64 has no line breaks', 'src/bytefn.cho', '        if p >= lend {', '        if false {'),
+    ('bytefn: a line of base64 is 72 characters', 'src/bytefn.cho', '    var lend = at + 76;', '    var lend = at + 72;'),
+    ('bytefn: base64 is not padded', 'src/bytefn.cho', "        out[p + 3] = byte_of('=');\n        p = p + 4;\n    }\n    return p;", '        p = p + 3;\n    }\n    return p;'),
+    ('bytefn: one byte left is two characters of value', 'src/bytefn.cho', '        if pos == 0 {\n            out[p + 2] = byte_of(b64(buf / 64 % 64));', '        if pos <= 1 {\n            out[p + 2] = byte_of(b64(buf / 64 % 64));'),
+    ('bytefn: + and / are swapped', 'src/bytefn.cho', "    if v == 62 {\n        return '+';", "    if v == 62 {\n        return '/';"),
+    ('bytefn: whitespace is no whitespace to hex', 'src/bytefn.cho', '        while i < b {\n            let c = int_of(src[i]);\n            if space(c) {', '        while i < b {\n            let c = int_of(src[i]);\n            if false {'),
+    ('bytefn: an odd count of hex digits is read', 'src/bytefn.cho', '                if hi < 0 || i + 1 >= b {', '                if hi < 0 {\n                    return refused();\n                }\n                if i + 1 >= b {\n                    return p;\n                }\n                if false {'),
+    ('bytefn: hex is lower case only', 'src/bytefn.cho', "    if c >= 'A' && c <= 'F' {\n        return c - 'A' + 10;\n    }", ''),
+    ('bytefn: = may come first', 'src/bytefn.cho', '                    } else {\n                        return refused();\n                    }', '                    } else {\n                        end = 1;\n                    }'),
+    ('bytefn: base64 cut short is read', 'src/bytefn.cho', '    if pos != 0 {\n        return refused();\n    }\n    return p;', '    return p;'),
+    ('bytefn: base64 that ends with = keeps its zero bytes', 'src/bytefn.cho', '                if end == 0 || end > 1 {', '                if true {'),
+    ('bytefn: a character after = ends the input', 'src/bytefn.cho', '                v = b64v(c);\n                if v < 0 {', '                v = b64v(c);\n                if end != 0 {\n                    return refused();\n                }\n                if v < 0 {'),
+    ('bytefn: whitespace is a character of base64', 'src/bytefn.cho', '        i = i + 1;\n        if !space(c) {', '        i = i + 1;\n        if true {'),
+    ("bytefn: a format's name is in lower case only", 'src/bytefn.cho', "        if c >= 'A' && c <= 'Z' {\n            c = c + 32;\n        }", ''),
+    ('bytefn: escape is an unknown format', 'src/bytefn.cho', '    if same_word(name, a, b, "escape") || same_word(name, a, b, "base64url") {', '    if same_word(name, a, b, "base64url") {'),
+    ('bytefn: substr counts bytes', 'src/bytefn.cho', '        let lead = i == b || int_of(s[i]) < 128 || int_of(s[i]) >= 192;', '        let lead = true;'),
+    ('bytefn: substr from before 1 does not shorten it', 'src/bytefn.cho', '        last = from + count;', '        last = first + count;\n        if first < 1 {\n            last = 1 + count;\n        }'),
+    ('bytefn: substr takes one more', 'src/bytefn.cho', '            if last >= 0 && ch == last {', '            if last >= 0 && ch == last + 1 {'),
+    ('bytefn: substr with no count takes none', 'src/bytefn.cho', '    } else if first < 1 {\n        first = 1;\n    }', '    } else {\n        return (a, a);\n    }'),
+    ('bytefn: sha256 is of one byte less', 'src/bytefn.cho', '    crypto.sha256(src[a..b], out[at..at + 32]);', '    crypto.sha256(src[a..b - 1], out[at..at + 32]);'),
+    ('bytefn: a negative substring length is taken', 'src/eval.cho', '            if count < 0 {\n                code = 24;\n            }', '            if count < 0 {\n                count = 0 - 1;\n            }'),
+    ('bytefn: an unknown format is null', 'src/eval.cho', "        // a format that is neither `hex` nor `base64` (PostgreSQL's `escape` among them, which is not built)\n        code = 23;", '        return set(ws, out, ty, 1, 0, 0, all_const);'),
+    ('bytefn: sha256 of a text is taken', 'src/eval.cho', '        } else if (which == 9 || which == 11) && m == 0 {\n            want = 4;', '        } else if which == 9 && m == 0 {\n            want = 4;'),
+    ('bytefn: a null is the empty text', 'src/eval.cho', '    if null {\n        return set(ws, out, ty, 1, 0, 0, all_const);\n    }\n    let sa = ws[top + 2];\n    let sn = ws[top + 3];\n    var f = 0;', '    let sa = ws[top + 2];\n    let sn = ws[top + 3];\n    var f = 0;'),
+    ('bytefn: decode is a text', 'src/eval.cho', '    if which == 10 || which == 11 {\n        ty = 4;', '    if which == 11 {\n        ty = 4;'),
     # ---- a check added to a table, and one dropped by its name (docs/m3-engine.md 6cb), judged by tests/engine_check.py against PostgreSQL
     ('constraint: a check dropped is kept', 'src/execc.cho', '        let nw = exec.del_key(p, w, root, contents(w.key), kl);\n        if nw < 0 {\n            return nw;\n        }\n        w.root = nw;\n        return 0;', '        return 0;'),
     ('constraint: a name that is no check is dropped as nothing', 'src/execc.cho', '        if g == btree.not_found() {\n            return exec.unsupported();\n        }\n        if g < 0 {\n            return exec.tree_err(g);\n        }\n        let nw = exec.del_key', '        if g < 0 && g != btree.not_found() {\n            return exec.tree_err(g);\n        }\n        let nw = exec.del_key'),
@@ -1809,8 +1855,8 @@ ENGINE = [
     ('ref: a table that is referenced is dropped', 'src/execc.cho', '    if by != 0 {\n        if by < 0 {\n            return by;\n        }\n        return exec.unsupported();\n    }\n    let rf = refs.forget', '    let rf = refs.forget'),
     ('ref: a table dropped leaves its references', 'src/execc.cho', '    let rf = refs.forget(p, w, nroot, w.tid);\n    if rf < 0 {\n        return rf;\n    }\n    nroot = rf;\n', ''),
     ('ref: a table that is referenced is truncated', 'src/execd.cho', '    if by != 0 {\n        if by < 0 {\n            return by;\n        }\n        return exec.unsupported();\n    }\n    var nroot = root;', '    var nroot = root;'),
-    ('ref: a table that is referenced is renamed', 'src/execd.cho', '    if r1 != 0 || r2 != 0 {', '    if r1 != 0 {'),
-    ('ref: a table that references is renamed', 'src/execd.cho', '    if r1 != 0 || r2 != 0 {', '    if r2 != 0 {'),
+    ('ref: a table that is referenced is renamed', 'src/execd.cho', '    if r1 != 0 || r2 != 0 || r3 != 0 {', '    if r1 != 0 || r3 != 0 {'),
+    ('ref: a table that references is renamed', 'src/execd.cho', '    if r1 != 0 || r2 != 0 || r3 != 0 {', '    if r2 != 0 || r3 != 0 {'),
     ('ref: a row of a table that is referenced is erased', 'src/execw.cho', '    if by != 0 {\n        if by < 0 {\n            return by;\n        }\n        return exec.unsupported();\n    }\n    let at = 3 + w.nlen;', '    let at = 3 + w.nlen;'),
     ("ref: an insert's reference that found nothing is forgotten", 'src/execw.cho', '    if refs.failed(w) {\n        return exec.e_ref();\n    }\n    w.root = nroot;\n    return 0;\n}', '    w.root = nroot;\n    return 0;\n}'),
     ("ref: an update's reference that found nothing is forgotten", 'src/execw.cho', '    if refs.failed(w) {\n        return exec.e_ref();\n    }\n    if moves {', '    if moves {'),
@@ -1849,7 +1895,7 @@ ENGINE = [
     ('check: the checks are in the order they were written, backwards', 'src/stmt.cho', '    if st[13] >= 0 {\n        nodes[6 * st[13] + 4] = id;\n    } else {\n        st[11] = id;\n    }\n    st[13] = id;\n    return 0;', '    nodes[6 * id + 4] = st[11];\n    st[11] = id;\n    st[13] = id;\n    return 0;'),
     ('check: an expression names only the first column it names', 'src/lower.cho', '        } else if !same_name(sql, toks, sc[10], col) {\n            sc[11] = 1;\n        }', '        }'),
     ('check: a column added may have a check that is an expression', 'src/execc.cho', '            } else if c0 != 0 {\n                return exec.unsupported();\n            }', '            }'),
-    ('check: a column added may have a second check', 'src/execc.cho', '        if nodes[6 * ch + 1] != 0 - 2 {\n            return exec.unsupported();\n        }\n', ''),
+    ('check: a column added may have a second check', 'src/execc.cho', '        if nodes[6 * ch + 1] != 0 - 2 || nodes[6 * ch] == stmt.n_gen() {', '        if nodes[6 * ch] == stmt.n_gen() {'),
     ('check: a table with a check may be renamed', 'src/execd.cho', '        if nck < 0 {\n            return nck;\n        }\n        return exec.unsupported();', '        if nck < 0 {\n            return nck;\n        }'),
     ("check: a statement on a sequence's name says there is no such table", 'src/execd.cho', '    if g1 >= 0 || g2 >= 0 {\n        return exec.unsupported();\n    }\n    return exec.e_no_table();', '    return exec.e_no_table();'),
     ('check: a range of a text column is two integers', 'src/execc.cho', '            if integer && range_of(', '            if range_of('),
@@ -2368,8 +2414,8 @@ ENGINE = [
      '                            // two rows of this statement take one key\n                            exec.note(w, exec.e_unique());',
      '                            // two rows of this statement take one key\n                            exec.note(w, 0);'),
     ('update: a null assigned is no error', 'src/execw.cho',
-     '                    if null_in(w, contents(w.nrow)[0..ra]) {\n                        exec.note(w, exec.e_not_null());\n                        bad = true;',
-     '                    if null_in(w, contents(w.nrow)[0..ra]) {\n                        bad = true;'),
+     '                    } else if null_in(w, contents(w.nrow)[0..ra]) {\n                        exec.note(w, exec.e_not_null());\n                        bad = true;',
+     '                    } else if null_in(w, contents(w.nrow)[0..ra]) {\n                        bad = true;'),
     ('update: only matched rows that changed are counted', 'src/execw.cho',
      '            if pass == 1 {\n                w.count = w.count + 1;\n                var bad = false;',
      '            if pass == 1 {\n                var bad = false;'),
@@ -2533,11 +2579,11 @@ ENGINE = [
      '        let sr = exec.seq_put(p, w, nw, tables.id_of(contents(w.ent)), 1);',
      '        let sr = exec.seq_put(p, w, nw, tables.id_of(contents(w.ent)), 2);'),
     ('identity: an update sets an identity column', 'src/execw.cho',
-     '        if c == tables.identity_col(contents(w.ent)[0..el0]) {',
-     '        if c == tables.identity_col(contents(w.ent)[0..el0]) + 100 {'),
+     '        if c == tables.identity_col(contents(w.ent)[0..el0]) || tables.generated',
+     '        if c == tables.identity_col(contents(w.ent)[0..el0]) + 100 || tables.generated'),
     ('identity: an insert gives an identity column a value', 'src/execw.cho',
-     '        if c == ic {\n            // a value given to an identity column',
-     '        if c == ic + 100 {\n            // a value given to an identity column'),
+     '        if c == ic || tables.generated(contents(w.ent)[0..el0], c) {\n            // a value given to an identity column',
+     '        if c == ic + 100 || tables.generated(contents(w.ent)[0..el0], c) {\n            // a value given to an identity column'),
     ('identity: a text column is an identity column', 'src/execc.cho',
      'if ty != row.t_int() && ty != row.t_int4() && ty != row.t_int2() || contents(w.pos)[exec.p_ddl() + 2] != 0 {',
      'if contents(w.pos)[exec.p_ddl() + 2] != 0 {'),
@@ -3260,7 +3306,7 @@ ENGINE = [
     ('now: a column that is no time takes DEFAULT now()', 'src/execc.cho', '            if !row.is_time(ty) || c0 != 0 {\n                return exec.unsupported();\n            }\n            marks = marks + 16;', '            if c0 != 0 {\n                return exec.unsupported();\n            }\n            marks = marks + 16;'),
     ('now: a column added to a table takes DEFAULT now(), and its rows nothing', 'src/execc.cho', '            if !row.is_time(ty) || c0 != 0 {\n                return exec.unsupported();\n            }\n            marks = marks + 16;', '            if !row.is_time(ty) {\n                return exec.unsupported();\n            }\n            marks = marks + 16;'),
     ('now: DEFAULT now() is no default', 'src/execc.cho', '            marks = marks + 16;\n            literal = false;', '            literal = false;'),
-    ('now: an entry with a column of DEFAULT now() is not one', 'src/tables.cho', '        if m > 31 || m / 16 == 1 && m / 2 % 2 == 1 {', '        if m > 15 || m / 16 == 1 && m / 2 % 2 == 1 {'),
+    ('now: an entry with a column of DEFAULT now() is not one', 'src/tables.cho', '        if m > 63 || m / 16 % 2 == 1 && m / 2 % 2 == 1', '        if m > 63 || m / 16 % 2 == 1 || m / 16 % 2 == 1 && m / 2 % 2 == 1'),
     ('now: any call is a default, and is now()', 'src/stmt.cho', ' && nodes[6 * root + 3] == 0 && parse.word_is(sql, parse.tstart(toks, nodes[6 * root + 1]), parse.tlen(toks, nodes[6 * root + 1]), "now") {', ' && nodes[6 * root + 3] == 0 {'),
     ('via: an UPDATE does not look for an index', 'src/execw.cho', '    // the rows are found as a SELECT finds them: by an index, if the WHERE has a value or a small range of one (6bo)\n    via.choose(w, e, kinds);\n', ''),
     ('via: a DELETE does not look for an index', 'src/execw.cho', '    via.choose(w, e, kinds);\n    if w.code != 0 {\n        return exec.verdict(w);\n    }\n    var nroot = root;', '    if w.code != 0 {\n        return exec.verdict(w);\n    }\n    var nroot = root;'),
@@ -3956,10 +4002,10 @@ EXPORT = [
      'status = put_kept(io, pg, w, root, 7);',
      'status = put_kept(io, pg, w, root, 8);'),
     ('export: tables late in the alphabet are not dumped', 'proxy/logexport.cho',
-     'if int_of(at[4]) > 11 {',
-     "if int_of(at[4]) > 11 && int_of(at[4]) < 'n' {"),
+     'if int_of(at[4]) > 12 {',
+     "if int_of(at[4]) > 12 && int_of(at[4]) < 'n' {"),
     ('export: a check of the catalog is dumped as a table', 'proxy/logexport.cho',
-     'if int_of(at[4]) > 11 {',
+     'if int_of(at[4]) > 12 {',
      'if int_of(at[4]) > 4 {'),
     ('export: a file with no log exports an empty one', 'proxy/logexport.cho',
      'status = no_log();',
@@ -4019,8 +4065,8 @@ def run_export(cancho):
     """Each mutant is an export tool of its own, held against what the test assembles from the test program's output (build/enginecheck, not mutated here)."""
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in EXPORT if not only or only in m[0]]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "exec.cho", "via.cho", "uniq.cho", "execs.cho",
-            "checks.cho", "refs.cho", "execw.cho", "execc.cho", "execd.cho", "facts.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "exec.cho", "via.cho", "uniq.cho", "execs.cho",
+            "checks.cho", "refs.cho", "gencol.cho", "execw.cho", "execc.cho", "execd.cho", "facts.cho", "token.cho", "ir.cho")
     survivors = []
     for label, rel, old, new in table:
         with tempfile.TemporaryDirectory() as tmp:
@@ -4068,8 +4114,8 @@ def run_wire(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "exec.cho", "via.cho", "uniq.cho", "execs.cho",
-            "checks.cho", "refs.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "exec.cho", "via.cho", "uniq.cho", "execs.cho",
+            "checks.cho", "refs.cho", "gencol.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -4122,7 +4168,7 @@ def run_engine(cancho):
     import threading
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in ENGINE if not only or only in m[0]]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "exec.cho", "via.cho", "uniq.cho", "execs.cho", "checks.cho", "refs.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "exec.cho", "via.cho", "uniq.cho", "execs.cho", "checks.cho", "refs.cho", "gencol.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -4150,6 +4196,14 @@ def run_engine(cancho):
                     first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")]
                     return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
                 return label, "SURVIVED %-46s every time is read and written as before" % label, True
+            if label.startswith("bytefn: "):
+                # the functions are judged by their own differential (tests/bytefn_check.py), on two seeds
+                for seed in ("1", "2"):
+                    r = subprocess.run([sys.executable, str(ROOT / "tests/bytefn_check.py"), str(exe), "60", seed], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db))
+                    if r.returncode != 0:
+                        first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")]
+                        return label, "killed   %-46s %s" % (label, (first[0] if first else (r.stdout + r.stderr).strip().splitlines()[-1:] or ["a crash"])[0][:90]), False
+                return label, "SURVIVED %-46s every value and error is PostgreSQL's" % label, True
             if label.startswith("regex: "):
                 # the pattern operators are judged by their own differential (tests/regex_check.py), on two seeds
                 for seed in ("1", "2"):

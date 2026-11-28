@@ -492,11 +492,17 @@ fn emit_col[&s, &t, &m, &o, &c](sql: &s [byte], toks: &t [int], tab: int, col: i
         return r;
     }
     if sc[9] == 1 {
-        // (`check`: which column the expression names, if it names one)
+        // (`check`: which column the expression names, if it names one; and the first nine it names, `sc[130]` how many: 10 for more)
         if sc[10] < 0 {
             sc[10] = col;
         } else if !same_name(sql, toks, sc[10], col) {
             sc[11] = 1;
+        }
+        if sc[130] < 9 {
+            sc[131 + sc[130]] = col;
+            sc[130] = sc[130] + 1;
+        } else {
+            sc[130] = 10;
         }
     }
     return wname_tok(sql, toks, col, out, sc);
@@ -1036,6 +1042,7 @@ pub fn check[&s, &t, &n, &k, &m, &r, &o, &c](sql: &s [byte], toks: &t [int], nod
     sc[9] = 1;
     sc[10] = 0 - 1;
     sc[11] = 0;
+    sc[130] = 0;
     let r0 = emit_expr(sql, toks, nodes, kids, root, schema, rs, out, sc);
     sc[9] = 0;
     if r0 < 0 {
