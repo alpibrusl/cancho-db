@@ -3642,6 +3642,8 @@ at most 34, all three 45. **They are needed together.** What they are, counted i
 
 - *A check added to a table, and one dropped by its name* (6cb). *Measured after it:* **47 of 49**.
 
+- *A generated column, and the functions of its expression* (6cc). *Measured after it:* **48 of 49**; 58 of 134 queries.
+
 *What is not planned:* its advisory lock is one statement; the engine has no lock to give, and a plain transaction already has the
 database to itself, so what it is for is to be read before anything is built.
 
@@ -3936,6 +3938,32 @@ pieces: the four functions, and the column.*
 - *Refused*: `generated always as (...)` without `stored` (PostgreSQL 18's virtual columns), a generated column added to a table
   that has rows, one that is the key or is referenced, `default` written for one in an `insert` with no column list (the harness
   cannot tell it from a value), and an expression with anything the evaluator does not compute.
+
+**Built.** The functions are `src/bytefn.cho` (new), with `bytes_fn` in the evaluator for their types and nulls; the column is
+`src/gencol.cho` (new): `prepare` and `store` when the table is made, `load` and `fill` for the rows an insert or an update writes,
+`forget` when it is dropped. The parser keeps the expression in the chain checks and references are in; `tables.gen_key` is the
+catalog's key, `tables.generated` the column's mark, and the schema has a line for each.
+
+**Measured.**
+
+- *The functions against PostgreSQL 16* (`tests/bytefn_check.py`, a gate step on two seeds): 126 expressions (26 fixed, 100
+  random, nesting the four as a generated column nests them) over 36 texts, each row asked alone so that each row's own error is
+  compared. About 3,000 values and 1,300 errors a seed are PostgreSQL's; what is refused (about 250 a seed) is `escape` and the
+  expressions whose constants alone raise, which the engine refuses everywhere (PostgreSQL raises those when it plans).
+- *The column against PostgreSQL 16.15* (`tests/engine_check.py`): 46 fixed statements: the value after a default and before a
+  check, computed again by an update, the errors of its expression, of its type, of not null and of a check, a value whose type
+  is not assigned (42804), an integer into a text column, the sibling's own column, a table with one dropped and made again. No
+  disagreement on seeds 1 to 3. 11 statements refused on purpose, PostgreSQL's outcome beside each (428C9, 42P17, a key that is
+  generated, a default beside it, PostgreSQL 18's virtual column, a column added, a renaming).
+- *The schema and the export tool* (`tests/engine_log.py`): a line for each, another when the expression is another, none once
+  the table is dropped; a fixed table with one, so that the export tool takes its expression for no table (found at once: a
+  stale build of the tool did).
+- *44 mutants* (26 of the functions, 16 of the column and its schema line, 2 of the parser's mark), all killed. **What they
+  found:** a test that lacked an expression of a type that is not assigned, now there; a check of the expression's error that
+  the assignment after it made again, taken out; and that the change first made to how an identity column is found was not
+  needed (a column is never both), so it was taken back.
+- *The sibling's schema:* **48 of 49** as its migrations are written. The one left is an `update ... where exists (...)` with its
+  table under an alias, which is a query's feature. 58 of its 134 queries run (55 before).
 
 ## 7. Taking over, safely
 

@@ -358,9 +358,7 @@ pub fn fill[&q, &r, &o](w: &!q exec.Work, r: &r [byte], out: &!o [byte]) -> [] i
         if got != 0 {
             return exec.unsupported();
         }
-        if contents(w.ws)[b + 1] == 2 {
-            return failed(contents(w.ws)[b + 2] - 1);
-        }
+        // (an error of the expression stays one through the assignment, and is read after it)
         let c = contents(w.cki)[k_count() + 1 + 3 * i];
         let ar = eval.assign(contents(w.ws), b, row.col_type(contents(w.ctx)[64..64 + dl], c), contents(w.ar), contents(w.info));
         if ar < 0 {

@@ -2060,6 +2060,9 @@ FIXED += [
     ("update fg3 set a = null", "write"),
     ("update fg3 set a = 4", "write"),
     ("select * from fg3 order by k", "order"),
+    # an expression whose type is not assigned to the column's: 42804
+    ("create table fg6 (k integer primary key, a text, b integer generated always as (a) stored)", "ddl"),
+    ("create table fg6 (k integer primary key, a boolean, b integer generated always as (a) stored)", "ddl"),
     # an integer's value into a text column, as an assignment
     ("create table fg4 (k integer primary key, a integer, t text generated always as (a * 2) stored)", "ddl"),
     ("insert into fg4 (k, a) values (1, 21), (2, null)", "write"),

@@ -113,7 +113,7 @@ pub fn identity_col[&e](ent: &e [byte]) -> [] int {
     let n = row.columns(ent[6..6 + def_len(ent)]);
     var i = 0;
     while i < n {
-        if int_of(ent[marks_at(ent, i)]) % 32 / 8 == 1 {
+        if int_of(ent[marks_at(ent, i)]) / 8 == 1 {
             return i;
         }
         i = i + 1;
