@@ -543,6 +543,8 @@ pub res struct Work {
     ua: Box[[byte]],
     ub: Box[[byte]],
     uv: Box[[byte]],
+    // the types the uses of a statement's parameters meet (src/ptype.cho, docs/m3-engine.md 6cg)
+    pty: Box[[int]],
 }
 
 pub fn rows_size() -> [] int {
@@ -554,16 +556,17 @@ pub fn max_rows() -> [] int {
 }
 
 pub fn new_work[&h](heap: &!h Heap) -> [heap] Work {
-    return Work { sc: box_slice(heap, btree.scratch_size(), byte_of(0)), ws: box_slice(heap, eval.ws_size(), 0), ar: box_slice(heap, 262144, byte_of(0)), ctx: box_slice(heap, 16384, byte_of(0)), cx: box_slice(heap, 1024, 0), info: box_slice(heap, 4, 0), ent: box_slice(heap, 1024, byte_of(0)), key: box_slice(heap, 256, byte_of(0)), key2: box_slice(heap, 256, byte_of(0)), cur: box_slice(heap, 1024, byte_of(0)), nrow: box_slice(heap, 2048, byte_of(0)), tmp: box_slice(heap, 131072, byte_of(0)), pos: box_slice(heap, 4096, 0), rows: box_slice(heap, rows_size(), byte_of(0)), idx: box_slice(heap, max_rows(), 0), idx2: box_slice(heap, max_rows(), 0), gix: box_slice(heap, max_rows(), 0), jbuf: box_slice(heap, rows_size(), byte_of(0)), jix: box_slice(heap, max_rows(), 0), ukey: box_slice(heap, 256, byte_of(0)), uval: box_slice(heap, 1024, byte_of(0)), leaf: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 5, 0), chg: box_slice(heap, rows_size(), byte_of(0)), lit: box_slice(heap, 4096, byte_of(0)), lsc: box_slice(heap, 1024, 0), lrs: box_slice(heap, 512, 0), lo: box_slice(heap, 256, byte_of(0)), hi: box_slice(heap, 256, byte_of(0)), ck: box_slice(heap, 32768, byte_of(0)), cki: box_slice(heap, 2048, 0), root: 0, count: 0, first: 0, code: 0, multi: false, orderdep: false, nitems: 0, norder: 0, nconj: 0, rfill: 0, nchg: 0, cfill: 0, tid: 0, nlen: 0, dlen: 0, elen: 0, klen: 0, lon: 0 - 1, hin: 0 - 1, fresh: false, ntab: 1, txn: 0, once: true, pend: 0, sq: box_slice(heap, 64, 0), nsq: 0, wroot: 0 - 1, frow: 0, ret: 0, retn: 0, retfill: 0, retcur: 0, glen: 0, did: 0, dval: 0, salts: box_slice(heap, 32, byte_of(0)), nsalts: box_slice(heap, 32, byte_of(0)), full: box_slice(heap, 1024, byte_of(0)), ofull: box_slice(heap, 1024, byte_of(0)), seed: box_slice(heap, 40, byte_of(0)), seeded: false, scount: 0, said: box_slice(heap, 110000, byte_of(0)), nsaid: 0, lsaid: 0, ix: box_slice(heap, 256, byte_of(0)), ixa: box_slice(heap, 256, byte_of(0)), ixb: box_slice(heap, 256, byte_of(0)), nix: 0, via: box_slice(heap, 512, byte_of(0)), vian: 0 - 1, vial: 0, viak: 0, viar: 0, viaf: 0, quiet: false, past: false, viac: 0, ua: box_slice(heap, 256, byte_of(0)), ub: box_slice(heap, 256, byte_of(0)), uv: box_slice(heap, 1100, byte_of(0)) };
+    return Work { sc: box_slice(heap, btree.scratch_size(), byte_of(0)), ws: box_slice(heap, eval.ws_size(), 0), ar: box_slice(heap, 262144, byte_of(0)), ctx: box_slice(heap, 16384, byte_of(0)), cx: box_slice(heap, 1024, 0), info: box_slice(heap, 4, 0), ent: box_slice(heap, 1024, byte_of(0)), key: box_slice(heap, 256, byte_of(0)), key2: box_slice(heap, 256, byte_of(0)), cur: box_slice(heap, 1024, byte_of(0)), nrow: box_slice(heap, 2048, byte_of(0)), tmp: box_slice(heap, 131072, byte_of(0)), pos: box_slice(heap, 4096, 0), rows: box_slice(heap, rows_size(), byte_of(0)), idx: box_slice(heap, max_rows(), 0), idx2: box_slice(heap, max_rows(), 0), gix: box_slice(heap, max_rows(), 0), jbuf: box_slice(heap, rows_size(), byte_of(0)), jix: box_slice(heap, max_rows(), 0), ukey: box_slice(heap, 256, byte_of(0)), uval: box_slice(heap, 1024, byte_of(0)), leaf: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 5, 0), chg: box_slice(heap, rows_size(), byte_of(0)), lit: box_slice(heap, 4096, byte_of(0)), lsc: box_slice(heap, 1024, 0), lrs: box_slice(heap, 512, 0), lo: box_slice(heap, 256, byte_of(0)), hi: box_slice(heap, 256, byte_of(0)), ck: box_slice(heap, 32768, byte_of(0)), cki: box_slice(heap, 2048, 0), root: 0, count: 0, first: 0, code: 0, multi: false, orderdep: false, nitems: 0, norder: 0, nconj: 0, rfill: 0, nchg: 0, cfill: 0, tid: 0, nlen: 0, dlen: 0, elen: 0, klen: 0, lon: 0 - 1, hin: 0 - 1, fresh: false, ntab: 1, txn: 0, once: true, pend: 0, sq: box_slice(heap, 64, 0), nsq: 0, wroot: 0 - 1, frow: 0, ret: 0, retn: 0, retfill: 0, retcur: 0, glen: 0, did: 0, dval: 0, salts: box_slice(heap, 32, byte_of(0)), nsalts: box_slice(heap, 32, byte_of(0)), full: box_slice(heap, 1024, byte_of(0)), ofull: box_slice(heap, 1024, byte_of(0)), seed: box_slice(heap, 40, byte_of(0)), seeded: false, scount: 0, said: box_slice(heap, 110000, byte_of(0)), nsaid: 0, lsaid: 0, ix: box_slice(heap, 256, byte_of(0)), ixa: box_slice(heap, 256, byte_of(0)), ixb: box_slice(heap, 256, byte_of(0)), nix: 0, via: box_slice(heap, 512, byte_of(0)), vian: 0 - 1, vial: 0, viak: 0, viar: 0, viaf: 0, quiet: false, past: false, viac: 0, ua: box_slice(heap, 256, byte_of(0)), ub: box_slice(heap, 256, byte_of(0)), uv: box_slice(heap, 1100, byte_of(0)), pty: box_slice(heap, 512, 0) };
 }
 
 pub fn drop_work[&h](heap: &!h Heap, w: Work) -> [heap] int {
-    let Work { sc, ws, ar, ctx, cx, info, ent, key, key2, cur, nrow, tmp, pos, rows, idx, idx2, gix, jbuf, jix, ukey, uval, leaf, lst, chg, lit, lsc, lrs, lo, hi, ck, cki, root, count, first, code, multi, orderdep, nitems, norder, nconj, rfill, nchg, cfill, tid, nlen, dlen, elen, klen, lon, hin, fresh, ntab, txn, once, pend, sq, nsq, wroot, frow, ret, retn, retfill, retcur, glen, did, dval, salts, nsalts, full, ofull, seed, seeded, scount, said, nsaid, lsaid, ix, ixa, ixb, nix, via, vian, vial, viak, viar, viaf, quiet, past, viac, ua, ub, uv } = w;
+    let Work { sc, ws, ar, ctx, cx, info, ent, key, key2, cur, nrow, tmp, pos, rows, idx, idx2, gix, jbuf, jix, ukey, uval, leaf, lst, chg, lit, lsc, lrs, lo, hi, ck, cki, root, count, first, code, multi, orderdep, nitems, norder, nconj, rfill, nchg, cfill, tid, nlen, dlen, elen, klen, lon, hin, fresh, ntab, txn, once, pend, sq, nsq, wroot, frow, ret, retn, retfill, retcur, glen, did, dval, salts, nsalts, full, ofull, seed, seeded, scount, said, nsaid, lsaid, ix, ixa, ixb, nix, via, vian, vial, viak, viar, viaf, quiet, past, viac, ua, ub, uv, pty } = w;
     unbox_slice(heap, ck);
     unbox_slice(heap, cki);
     unbox_slice(heap, ua);
     unbox_slice(heap, ub);
     unbox_slice(heap, uv);
+    unbox_slice(heap, pty);
     unbox_slice(heap, via);
     unbox_slice(heap, ix);
     unbox_slice(heap, ixa);
@@ -866,8 +869,16 @@ fn param_number[&s, &t](sql: &s [byte], toks: &t [int], i: int) -> [] int {
 // Whether the statement's parameters are ones the engine reads as PostgreSQL does (docs/m3-engine.md 6w): the statement names every one that was bound and no other, and one it names more than once
 // is each time written with the same cast (`$1::bigint`). PostgreSQL gives a parameter the type of its first use and reads the later ones as that type; the evaluator reads each use as a literal on
 // its own, which is the same only where every use says its type.
-pub fn params_fit[&q, &s, &t](w: &q Work, sql: &s [byte], toks: &t [int], n: int, part: bool) -> [] bool {
+pub fn params_fit[&q, &s, &t](w: &!q Work, sql: &s [byte], toks: &t [int], n: int, part: bool) -> [] bool {
     let count = contents(w.cx)[eval.params_at()];
+    if !part {
+        // a statement, tested whole: what src/ptype.cho knows of its parameters starts again (6cg)
+        var z = 0;
+        while z < 500 {
+            contents(w.pty)[z] = 0;
+            z = z + 1;
+        }
+    }
     var seen = 0;
     var i = 0;
     while i < n {
@@ -902,8 +913,27 @@ pub fn params_fit[&q, &s, &t](w: &q Work, sql: &s [byte], toks: &t [int], n: int
                     }
                     later = k < n && is_word(sql, toks, k, "between");
                 }
-                if later && (i + 2 >= n || toks[4 * (i + 1)] != lex.t_cast() || toks[4 * (i + 2)] != lex.t_ident()) {
+                let bare = i + 1 >= n || toks[4 * (i + 1)] != lex.t_cast();
+                if later && bare {
+                    // every use bare: answered if each meets one type from a column, which src/ptype.cho decides once the statement is lowered (6cg). The uses are
+                    // counted when the statement is tested whole; a part of it (a subquery, what is left around one) is a part of those
+                    if v > 99 {
+                        return false;
+                    }
+                    contents(w.pty)[200 + v] = 1;
+                    if !part {
+                        contents(w.pty)[400 + v] = contents(w.pty)[400 + v] + 1;
+                    }
+                } else if later && (i + 2 >= n || toks[4 * (i + 2)] != lex.t_ident()) {
                     return false;
+                }
+            } else if toks[4 * (first + 1)] != lex.t_cast() {
+                // a later use of one whose first is bare: bare too
+                if i + 1 < n && toks[4 * (i + 1)] == lex.t_cast() {
+                    return false;
+                }
+                if !part {
+                    contents(w.pty)[400 + v] = contents(w.pty)[400 + v] + 1;
                 }
             } else if i + 2 >= n || toks[4 * (i + 1)] != lex.t_cast() || !same_word(sql, toks, first + 2, i + 2) {
                 return false;

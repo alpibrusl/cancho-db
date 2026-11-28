@@ -171,6 +171,11 @@ fn node[&x](e: &x [byte], at: int) -> [] (int, int) {
 }
 
 // List the nodes of the expression that starts at `at` into `ws` (their positions): (how many, where the expression ends), or (-1, 0) if it is not one or has more than `max_nodes()` nodes.
+// The size of the node at `at` of `e` and how many operands it has (size -1: not one): for a reader of an expression that is not this file (src/ptype.cho).
+pub fn node_of[&x](e: &x [byte], at: int) -> [] (int, int) {
+    return node(e, at);
+}
+
 pub fn scan[&x, &w](e: &x [byte], at: int, ws: &!w [int]) -> [] (int, int) {
     var owed = 1;
     var n = 0;

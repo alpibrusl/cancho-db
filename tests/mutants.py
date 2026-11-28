@@ -1770,6 +1770,15 @@ ENGINE = [
     # ---- a cast to text is quiet (docs/m3-engine.md 6cd)
     ('quiet: a cast to text is not quiet', 'src/execs.cho', ' || tag == 7 && int_of(e[at + 1]) != 1 || to_text;', ' || tag == 7 && int_of(e[at + 1]) != 1;'),
     ('quiet: every cast is quiet', 'src/execs.cho', "        let to_text = tag == 10 && at + 7 <= len(e) && commit.be(e, at + 1, 2) == 4 && int_of(e[at + 3]) == 't'", "        let to_text = tag == 10 && at + 7 <= len(e) && int_of(e[at + 3]) == 't' || tag == 10"),
+    ('ptype: a use that meets no type is let through', 'src/ptype.cho', '            if contents(w.pty)[v] <= 0 || contents(w.pty)[100 + v] != 0 ||', '            if contents(w.pty)[v] <= 0 ||'),
+    ('ptype: two types are one', 'src/ptype.cho', '    } else if had != ty {\n        contents(w.pty)[v] = 0 - 1;', '    } else if false {\n        contents(w.pty)[v] = 0 - 1;'),
+    ('ptype: the other side of a comparison is always after it', 'src/ptype.cho', '                            if sdone[sp - 1] == 1 {\n                                other = par + 2;', '                            if sdone[sp - 1] == 9 {\n                                other = par + 2;'),
+    ('ptype: a value inserted meets no type', 'src/ptype.cho', '                q = expr(p, w, root, e, q, ty);\n                if q < 0 {\n                    return q;\n                }\n                name = name_end', '                q = expr(p, w, root, e, q, 0);\n                if q < 0 {\n                    return q;\n                }\n                name = name_end'),
+    ('ptype: a value assigned meets no type', 'src/ptype.cho', '                q = expr(p, w, root, e, q, ty);\n                if q < 0 {\n                    return q;\n                }\n                i = i + 1;', '                q = expr(p, w, root, e, q, 0);\n                if q < 0 {\n                    return q;\n                }\n                i = i + 1;'),
+    ('ptype: a parameter with no place is an integer', 'src/ptype.cho', '                    if sp == 0 {\n                        ty = ctx;', '                    if sp == 0 {\n                        ty = 5;'),
+    ("ptype: a subquery's uses are not noted", 'src/drive.cho', '    let pr = ptype.record(pg, w, root, contents(b.ir)[0..ln]);\n    if pr < 0 {\n        return pr;\n    }\n    return execs.select', '    let pr = 0;\n    if pr < 0 {\n        return pr;\n    }\n    return execs.select'),
+    ('ptype: a repeated bare parameter is refused as before', 'src/exec.cho', '                if later && bare {', '                if later && bare && false {'),
+    ('ptype: what is known of the parameters is kept from the statement before', 'src/exec.cho', '    if !part {\n        // a statement, tested whole', '    if false {\n        // a statement, tested whole'),
     ('exists: one row is false', 'src/drive.cho', '            if exec.count_of(w) > 0 {\n                vn = put_text(contents(b.vtx), 0, "true");', '            if exec.count_of(w) > 1 {\n                vn = put_text(contents(b.vtx), 0, "true");'),
     ('exists: among the items too', 'src/drive.cho', '            if named || !value_place(sql, contents(b.t2), i, n) || after < 0 {', '            if !value_place(sql, contents(b.t2), i, n) || after < 0 {'),
     ('exists: a subquery that raises is answered', 'src/drive.cho', '            let rc = scalar(pg, w, b, sql[a..z], root);\n            if rc != 0 {\n                return 0 - 2;\n            }\n            var vn', '            let rc = scalar(pg, w, b, sql[a..z], root);\n            if rc < 0 {\n                return 0 - 2;\n            }\n            var vn'),
@@ -2505,8 +2514,8 @@ ENGINE = [
      '    return part || seen == count;',
      '    return part || seen <= count;'),
     ('params: a parameter used twice needs no cast', 'src/exec.cho',
-     '                if later && (i + 2 >= n || toks[4 * (i + 1)] != lex.t_cast() || toks[4 * (i + 2)] != lex.t_ident()) {',
-     '                if later && i + 2 >= n {'),
+     '                    contents(w.pty)[200 + v] = 1;\n',
+     '                    contents(w.pty)[200 + v] = 0;\n'),
     ('params: a parameter used twice may have two casts', 'src/exec.cho',
      '            } else if i + 2 >= n || toks[4 * (i + 1)] != lex.t_cast() || !same_word(sql, toks, first + 2, i + 2) {',
      '            } else if i + 2 >= n || toks[4 * (i + 1)] != lex.t_cast() {'),
@@ -4134,7 +4143,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "exec.cho", "via.cho", "uniq.cho", "execs.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -4195,7 +4204,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "exec.cho", "via.cho", "uniq.cho", "execs.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "exec.cho", "via.cho", "uniq.cho", "execs.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant

@@ -4060,7 +4060,7 @@ function now (`value_place`), for both; the mutant of 6ac that asks it of a subq
 statement uses again without a cast, which 6w refuses. Its client sends no parameter types (the server infers them, from a
 parameter's first use), so the next step is to type a parameter as PostgreSQL does, and then the correlated `exists`.
 
-## 6cg. A parameter used twice with no cast (design; open)
+## 6cg. A parameter used twice with no cast
 
 *Found by the sibling's queries (6bx, 6cf): its client sends no parameter types (the Parse of `cancho-pg` names none, so the server
 infers them), and it writes `insert ... select $1, $2 where not exists (select 1 from t where k = $1)`, `update t set e = $2 where
@@ -4099,6 +4099,31 @@ The check cannot be the evaluator's: it types a parameter when it reads it, row 
 PostgreSQL fails at Parse. It is a pass over the lowered statement and its tables' columns, before anything runs, beside 6w's check
 of the tokens; across a subquery the driver computes first (6ac, 6cf), the uses in the subquery and in what is left around it are
 taken together.
+
+**Built.** `exec.params_fit` (6w) no longer refuses a parameter whose every use is bare: it marks it, and counts its uses in the text
+of the whole statement. `src/ptype.cho` reads each part of the statement as it is lowered (the statement, each subquery `prepare`
+computes, the items of a `returning`) and notes, for every use, the type its place gives
+it: the column on the other side of `=`, `<>`, `<`, `<=`, `>` or `>=`, the column of an inserted value, the column of an assignment,
+each read from the table's definition in the tree. Any other place gives none. Before anything runs, a marked parameter must have
+met one type, no use without one, and as many typed uses as the text names (`between` makes two of one). `text` and `varchar` are one
+type to the engine, which has no `varchar` columns, so two text columns are the only text case. A `returning` item with a parameter
+was refused before and still is.
+
+**Measured.** 17 fixed statements against PostgreSQL 16.15 (an update that compares with the value it assigns, the sibling's
+`insert ... select ... where not exists (...)` twice and with `exists`, a key inserted twice from one parameter, `or`, `between` on
+both sides, two text columns, a null, a delete), and 12 refused on purpose, PostgreSQL's outcome beside each (a use under `+`, `is
+null`, an item, a comparison with a constant, a column of another type either way round, a function's argument, one cast and one
+bare, text that is no number, `like` on it beside a comparison with an integer column, alone and beside `between`). Two cases moved from refused to answered: `n > $1 or k = $1` and `$1 between k and n`, both of integer
+columns. No disagreement on seeds 1 to 3 (of 3,000 statements, 654 to 673 with parameters, of which the engine answers 323 to 353).
+10 mutants (a use with no type let through, two types one, the other side of a comparison
+read on the wrong side, an inserted and an assigned value with no type, a parameter alone typed as an integer, a subquery's uses not
+noted, the rule of 6w as before, what is known kept from the statement before, and 6w's mutant rewritten to the mark), all killed.
+The first run left two alive. *A use with no type let through* was caught by the count of uses as well, except where `between`
+makes two typed uses of one, and the cases with no type were ones the evaluator refuses anyway (`is null`, an item): `$1 like ...`
+is one it takes as text where PostgreSQL has made `$1` an integer (42883), and it was added alone and beside `between`. *The
+condition of an `insert ... select` not noted* changed nothing: that condition reads no table, so no use in it meets a type and the
+count refuses it whether it is noted or not; the code that noted it was removed.
+*The sibling:* **67 of 134** queries run (63).
 
 ## 7. Taking over, safely
 
