@@ -13,11 +13,11 @@ for f in verify names x509 key; do TLS_PKG="$TLS_PKG $CANCHO_REPO/packages/x509/
 export TLS_PKG
 mkdir -p build
 
-# What to run: `all` (the default: everything, as before), `checks` (everything but the mutants), or one shard of the mutants, `mutants-a` to `mutants-j`
-# (CI runs the eleven parts as eleven jobs at once, .github/workflows/ci.yml). A shard builds what the mutants are held against and runs the short checks, and
+# What to run: `all` (the default: everything, as before), `checks` (everything but the mutants), or one shard of the mutants, `mutants-a` to `mutants-k`
+# (CI runs the twelve parts as twelve jobs at once, .github/workflows/ci.yml). A shard builds what the mutants are held against and runs the short checks, and
 # leaves out the long ones, which the `checks` part runs.
 PART=${1:-all}
-case "$PART" in all|checks|mutants-a|mutants-b|mutants-c|mutants-d|mutants-e|mutants-f|mutants-g|mutants-h|mutants-i|mutants-j) ;; *) echo "usage: check.sh [all|checks|mutants-a|mutants-b|mutants-c|mutants-d|mutants-e|mutants-f|mutants-g|mutants-h|mutants-i|mutants-j]" >&2; exit 2 ;; esac
+case "$PART" in all|checks|mutants-a|mutants-b|mutants-c|mutants-d|mutants-e|mutants-f|mutants-g|mutants-h|mutants-i|mutants-j|mutants-k) ;; *) echo "usage: check.sh [all|checks|mutants-a|mutants-b|mutants-c|mutants-d|mutants-e|mutants-f|mutants-g|mutants-h|mutants-i|mutants-j|mutants-k]" >&2; exit 2 ;; esac
 long() { case "$PART" in mutants-*) return 1 ;; *) return 0 ;; esac; }
 
 # run a command, keep ITS exit status (a pipe into tail would hide it in sh), and show its last N lines; on failure show all.
@@ -48,7 +48,7 @@ mutants() {
     fi
 }
 
-echo "== the parts of this script are the jobs CI runs"; for p in checks mutants-a mutants-b mutants-c mutants-d mutants-e mutants-f mutants-g mutants-h mutants-i mutants-j; do grep -q "^ *- $p\$" .github/workflows/ci.yml || { echo "ci.yml has no job for $p" >&2; exit 1; }; done; [ "$(grep -c '^ *- \(checks\|mutants-[a-z]\)$' .github/workflows/ci.yml)" = 11 ] || { echo "ci.yml names a part this script does not have" >&2; exit 1; }
+echo "== the parts of this script are the jobs CI runs"; for p in checks mutants-a mutants-b mutants-c mutants-d mutants-e mutants-f mutants-g mutants-h mutants-i mutants-j mutants-k; do grep -q "^ *- $p\$" .github/workflows/ci.yml || { echo "ci.yml has no job for $p" >&2; exit 1; }; done; [ "$(grep -c '^ *- \(checks\|mutants-[a-z]\)$' .github/workflows/ci.yml)" = 12 ] || { echo "ci.yml names a part this script does not have" >&2; exit 1; }
 echo "== formatting";                "$CANCHO" fmt --check src
 echo "== vectors are reproducible";  rm -rf build/vectors && python3 tools/gen_vectors.py build/vectors >/dev/null && diff -r vectors build/vectors
 echo "== the landing page (docs/index.html, served by Pages from branch main, folder /docs): its counts are current"; python3 scripts/site.py --check
@@ -91,7 +91,7 @@ echo "== the engine's expression evaluator against PostgreSQL (docs/m3-engine.md
 quiet 4 python3 tests/eval_check.py build/evalcheck 4000 1
 quiet 4 python3 tests/eval_check.py build/evalcheck 4000 2
 echo "== the engine's statements against PostgreSQL (docs/m3-engine.md 6g, 6h): create, insert, update, delete, select; the changes; what must be answered, what must be refused, what must be gone from the file"
-"$CANCHO" build --std proxy/enginecheck.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/exec.cho src/via.cho src/uniq.cho src/execs.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/drive.cho src/facts.cho src/session.cho src/token.cho src/ir.cho -o build/enginecheck
+"$CANCHO" build --std proxy/enginecheck.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/exec.cho src/via.cho src/uniq.cho src/execs.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/ptype.cho src/drive.cho src/facts.cho src/session.cho src/token.cho src/ir.cho -o build/enginecheck
 # the export tool (docs/m3-engine.md 6av): the log out of a page file, for tests/engine_log.py and tests/engine_wire.py below
 "$CANCHO" build --std proxy/logexport.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/exec.cho src/via.cho src/uniq.cho src/execs.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/facts.cho src/token.cho src/ir.cho -o build/logexport
 quiet 4 python3 tests/engine_check.py build/enginecheck 3000 1
@@ -146,7 +146,7 @@ quiet 3 python3 tests/erase_l3a_e2e.py build/proxy "python3 tools/l3a.py" build/
 echo "== a log the engine made, read by the three L3a verifiers (docs/m3-engine.md 6ah): 3 seeds of 2,000 statements over two processes, and what must not pass"
 for seed in 1 2 3; do quiet 2 python3 tests/engine_log.py build/enginecheck 2000 $seed "python3 tools/l3a.py" build/l3averify "python3 tests/third/l3a_third.py"; done
 echo "== the engine's server (docs/m3-engine.md 6al): PostgreSQL's protocol over a socket, held against the test program; kill, dropped connections, garbage, psql"
-"$CANCHO" build --std proxy/engine.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/exec.cho src/via.cho src/uniq.cho src/execs.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/drive.cho src/facts.cho src/session.cho src/wire.cho src/serve.cho src/login.cho src/token.cho src/revoke.cho src/ir.cho src/merge.cho src/tlsio.cho src/tlsid.cho $TLS_PKG -o build/engine
+"$CANCHO" build --std proxy/engine.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/exec.cho src/via.cho src/uniq.cho src/execs.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/ptype.cho src/drive.cho src/facts.cho src/session.cho src/wire.cho src/serve.cho src/login.cho src/token.cho src/revoke.cho src/ir.cho src/merge.cho src/tlsio.cho src/tlsid.cho $TLS_PKG -o build/engine
 for seed in 1 2 3; do quiet 2 python3 tests/engine_wire.py build/engine build/enginecheck 1500 $seed "python3 tools/l3a.py" build/l3averify "python3 tests/third/l3a_third.py"; done
 echo "== the engine's server under load for a minute (docs/m3-engine.md 6az): money never made or lost, the journal, a copy of the log kept up beside it, kills;"
 echo "   and beside those (6bg) definitions, erases and reads as of a commit, with the log archived and the history trimmed"
@@ -228,7 +228,8 @@ echo "== mutants, the engine's statements, the fourth quarter";  MUTANT_SLICE=3/
 echo "== mutants, the engine's server, the first third";  MUTANT_SLICE=0/3 mutants c wire "$CANCHO"
 echo "== mutants, the engine's server, the second third"; MUTANT_SLICE=1/3 mutants f wire "$CANCHO"
 echo "== mutants, the engine's server, the third third"; MUTANT_SLICE=2/3 mutants j wire "$CANCHO"
-echo "== mutants, the export tool";  mutants g export "$CANCHO"
+# (the export tool's mutants, about 30 minutes, are a shard of their own)
+echo "== mutants, the export tool";  mutants k export "$CANCHO"
 echo "== mutants, capture SQL and cdb.fork";  mutants e sql "$CANCHO"
 echo "== mutants, L3a verifier";  mutants e l3a "$CANCHO"
 echo "== mutants, L3a verifier in cancho";  mutants e l3a-cho "$CANCHO"

@@ -1,0 +1,407 @@
+edition 9;
+module cdb.ptype;
+
+import cdb.commit;
+import cdb.row;
+import cdb.eval;
+import cdb.btree;
+import cdb.pager;
+import cdb.tables;
+import cdb.exec;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// A parameter used more than once with no cast (docs/m3-engine.md 6cg). PostgreSQL gives a parameter the type of the first use that gives it one, in the order
+// it analyses the statement, and reads every later use as a value of that type; the evaluator reads each use alone, as a literal that meets the type of its place.
+// The two agree where every use meets the same type from the same kind of place: the other side of a comparison that is a column, or the column a value is stored
+// in (an inserted value, an assignment). So such a parameter is answered only when every use of it, in every part of the statement that is lowered (the statement,
+// its subqueries, its `returning`), is in one of those places and they all have one type.
+//
+// In `w.pty`, for a parameter `i` (1 to 99): at `i` the type its typed uses met (0 none yet, -1 two types), at `100 + i` how many uses met none, at `200 + i`
+// whether it is one this file decides (set by `exec.params_fit`), at `300 + i` how many uses met a type, at `400 + i` how many times the statement's text names it.
+
+fn at_most() -> [] int {
+    return 99;
+}
+
+fn note[&q](w: &!q exec.Work, v: int, ty: int) -> [] int {
+    if v < 1 || v > at_most() {
+        return 0;
+    }
+    if ty <= 0 {
+        contents(w.pty)[100 + v] = contents(w.pty)[100 + v] + 1;
+        return 0;
+    }
+    contents(w.pty)[300 + v] = contents(w.pty)[300 + v] + 1;
+    let had = contents(w.pty)[v];
+    if had == 0 {
+        contents(w.pty)[v] = ty;
+    } else if had != ty {
+        contents(w.pty)[v] = 0 - 1;
+    }
+    return 0;
+}
+
+// Whether every parameter this file decides has met one type, from places that give it, at least as often as the text names it. (`$1 between a and b` is two
+// uses of the one the text names once.)
+pub fn settled[&q](w: &q exec.Work) -> [] bool {
+    var v = 1;
+    while v <= at_most() {
+        if contents(w.pty)[200 + v] == 1 {
+            if contents(w.pty)[v] <= 0 || contents(w.pty)[100 + v] != 0 || contents(w.pty)[300 + v] < contents(w.pty)[400 + v] {
+                return false;
+            }
+        }
+        v = v + 1;
+    }
+    return true;
+}
+
+// Whether any parameter of the statement is one this file decides.
+pub fn any[&q](w: &q exec.Work) -> [] bool {
+    var v = 1;
+    while v <= at_most() {
+        if contents(w.pty)[200 + v] == 1 {
+            return true;
+        }
+        v = v + 1;
+    }
+    return false;
+}
+
+// The type of the `Col` at `at` of `e`, from its table's definition in the tree `root`: a type, 0 if there is none to say (no such table or column), or a
+// refusal.
+fn col_type[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], at: int) -> [file_read] int {
+    if at + 5 > len(e) {
+        return exec.malformed();
+    }
+    let tn = commit.be(e, at + 1, 2);
+    if at + 5 + tn > len(e) || tn < 1 || tn > tables.max_name() {
+        return 0;
+    }
+    let cn = commit.be(e, at + 3 + tn, 2);
+    let ca = at + 5 + tn;
+    if ca + cn > len(e) {
+        return exec.malformed();
+    }
+    var ty = 0;
+    region g {
+        let key = alloc_slice[g](256, byte_of(0));
+        let ent = alloc_slice[g](1024, byte_of(0));
+        let n = tables.find(p, contents(w.sc), root, e[at + 3..at + 3 + tn], key, ent);
+        if n == btree.not_found() {
+            ty = 0;
+        } else if n < 0 {
+            ty = exec.tree_err(n);
+        } else {
+            let dl = tables.def_len(ent);
+            if dl > 800 {
+                ty = exec.damaged();
+            } else {
+                let def = ent[6..6 + dl];
+                let nc = row.columns(def);
+                var c = 0;
+                while c < nc {
+                    let nm = row.col_name(def, c);
+                    if exec.same(nm, 0, len(nm), e, ca, cn) {
+                        ty = row.col_type(def, c);
+                    }
+                    c = c + 1;
+                }
+            }
+        }
+    }
+    return ty;
+}
+
+// The expression at `at` of `e`: each parameter in it is noted with the type its place gives it. `ctx` is the type of the place of the whole expression (the
+// column it is stored in), 0 if none. Where it ends, or a refusal.
+fn expr[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], at: int, ctx: int) -> [file_read] int {
+    var end = 0;
+    region g {
+        // the nodes still open: where each is, and how many of its operands have been read and are owed
+        let spos = alloc_slice[g](1024, 0);
+        let sdone = alloc_slice[g](1024, 0);
+        let sops = alloc_slice[g](1024, 0);
+        var sp = 0;
+        var q = at;
+        var first = true;
+        while end == 0 && (first || sp > 0) {
+            first = false;
+            let (size, ops) = eval.node_of(e, q);
+            if size < 0 {
+                end = exec.malformed();
+            } else {
+                if int_of(e[q]) == 2 {
+                    let v = commit.be(e, q + 1, 4);
+                    var ty = 0;
+                    if sp == 0 {
+                        ty = ctx;
+                    } else {
+                        let par = spos[sp - 1];
+                        // a comparison (=, <>, <, <=, >, >=), whose other side is a column
+                        if int_of(e[par]) == 5 && int_of(e[par + 1]) <= 5 {
+                            var other = q + size;
+                            if sdone[sp - 1] == 1 {
+                                other = par + 2;
+                            }
+                            if other < len(e) && int_of(e[other]) == 0 {
+                                ty = col_type(p, w, root, e, other);
+                            }
+                        }
+                    }
+                    if ty < 0 {
+                        end = ty;
+                    } else {
+                        note(w, v, ty);
+                    }
+                }
+                if end == 0 {
+                    // the node is an operand of the one open above it
+                    if sp > 0 {
+                        sdone[sp - 1] = sdone[sp - 1] + 1;
+                    }
+                    if ops > 0 {
+                        if sp >= 1024 {
+                            end = exec.unsupported();
+                        } else {
+                            spos[sp] = q;
+                            sdone[sp] = 0;
+                            sops[sp] = ops;
+                            sp = sp + 1;
+                        }
+                    }
+                    q = q + size;
+                    // close what has all its operands
+                    while end == 0 && sp > 0 && sdone[sp - 1] == sops[sp - 1] {
+                        sp = sp - 1;
+                    }
+                }
+            }
+        }
+        if end == 0 {
+            end = q;
+        }
+    }
+    return end;
+}
+
+fn name_end[&x](e: &x [byte], at: int) -> [] int {
+    if at + 2 > len(e) {
+        return 0 - 1;
+    }
+    let n = commit.be(e, at, 2);
+    if at + 2 + n > len(e) {
+        return 0 - 1;
+    }
+    return at + 2 + n;
+}
+
+fn count_at[&x](e: &x [byte], at: int) -> [] int {
+    if at + 4 > len(e) {
+        return 0 - 1;
+    }
+    return commit.be(e, at, 4);
+}
+
+// An `Opt` at `at`: where it ends, or a refusal.
+fn opt[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], at: int) -> [file_read] int {
+    if at >= len(e) {
+        return exec.malformed();
+    }
+    if int_of(e[at]) == 0 {
+        return at + 1;
+    }
+    return expr(p, w, root, e, at + 1, 0);
+}
+
+// A list of `n` expressions from `at` (each with no place of its own): where it ends, or a refusal.
+fn exprs[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], at: int, n: int) -> [file_read] int {
+    var q = at;
+    var i = 0;
+    while i < n && q >= 0 {
+        q = expr(p, w, root, e, q, 0);
+        i = i + 1;
+    }
+    return q;
+}
+
+// The type of the column named at `name` (a `Name`) of the table whose `Name` is at `table`: as `col_type`.
+fn named_type[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], table: int, name: int) -> [file_read] int {
+    let tn = commit.be(e, table, 2);
+    let cn = commit.be(e, name, 2);
+    var ty = 0;
+    region g {
+        // a `Col` made of the two names, for `col_type`
+        let c = alloc_slice[g](5 + tn + cn, byte_of(0));
+        c[0] = byte_of(0);
+        exec.copy(e, table, 2 + tn, c, 1);
+        exec.copy(e, name, 2 + cn, c, 3 + tn);
+        ty = col_type(p, w, root, c, 0);
+    }
+    return ty;
+}
+
+// Note the uses of the parameters in the statement `e` (one statement of the IR, docs/spec/ir.md: a SELECT, an INSERT, an UPDATE or a DELETE), whose tables
+// are in the tree `root`: 0, or a refusal. A statement of another kind notes nothing, and a parameter this file decides is then not answered.
+pub fn record[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte]) -> [file_read] int {
+    if !any(w) || len(e) < 1 {
+        return 0;
+    }
+    let tag = int_of(e[0]);
+    var q = 0;
+    if tag == 6 {
+        // distinct, items, from (a table, a kind, an ON), where, group, having, order (an expression, two bytes), limit, offset
+        q = 2;
+        let ni = count_at(e, q);
+        if ni < 0 {
+            return exec.malformed();
+        }
+        q = exprs(p, w, root, e, q + 4, ni);
+        if q < 0 {
+            return q;
+        }
+        let nf = count_at(e, q);
+        if nf < 0 {
+            return exec.malformed();
+        }
+        q = q + 4;
+        var i = 0;
+        while i < nf {
+            q = name_end(e, q);
+            if q < 0 {
+                return exec.malformed();
+            }
+            q = opt(p, w, root, e, q + 1);
+            if q < 0 {
+                return q;
+            }
+            i = i + 1;
+        }
+        q = opt(p, w, root, e, q);
+        if q < 0 {
+            return q;
+        }
+        let ng = count_at(e, q);
+        if ng < 0 {
+            return exec.malformed();
+        }
+        q = exprs(p, w, root, e, q + 4, ng);
+        if q < 0 {
+            return q;
+        }
+        q = opt(p, w, root, e, q);
+        if q < 0 {
+            return q;
+        }
+        let no = count_at(e, q);
+        if no < 0 {
+            return exec.malformed();
+        }
+        q = q + 4;
+        i = 0;
+        while i < no {
+            q = expr(p, w, root, e, q, 0);
+            if q < 0 {
+                return q;
+            }
+            q = q + 2;
+            i = i + 1;
+        }
+        q = opt(p, w, root, e, q);
+        if q < 0 {
+            return q;
+        }
+        q = opt(p, w, root, e, q);
+        if q < 0 {
+            return q;
+        }
+        return 0;
+    }
+    if tag == 1 {
+        // the table, its columns, the rows: a value takes the type of its column
+        let table = 1;
+        q = name_end(e, table);
+        let nc = count_at(e, q);
+        if q < 0 || nc < 0 || nc > 256 {
+            return exec.malformed();
+        }
+        q = q + 4;
+        let cols = q;
+        var c = 0;
+        while c < nc {
+            q = name_end(e, q);
+            if q < 0 {
+                return exec.malformed();
+            }
+            c = c + 1;
+        }
+        let nr = count_at(e, q);
+        if nr < 0 {
+            return exec.malformed();
+        }
+        q = q + 4;
+        var r = 0;
+        while r < nr {
+            let width = count_at(e, q);
+            if width != nc {
+                return exec.malformed();
+            }
+            q = q + 4;
+            var k = 0;
+            var name = cols;
+            while k < width {
+                let ty = named_type(p, w, root, e, table, name);
+                if ty < 0 {
+                    return ty;
+                }
+                q = expr(p, w, root, e, q, ty);
+                if q < 0 {
+                    return q;
+                }
+                name = name_end(e, name);
+                k = k + 1;
+            }
+            r = r + 1;
+        }
+        return 0;
+    }
+    if tag == 2 || tag == 3 {
+        // the table, an UPDATE's assignments (a value takes the type of its column), the WHERE
+        let table = 1;
+        q = name_end(e, table);
+        if q < 0 {
+            return exec.malformed();
+        }
+        if tag == 2 {
+            let ns = count_at(e, q);
+            if ns < 0 {
+                return exec.malformed();
+            }
+            q = q + 4;
+            var i = 0;
+            while i < ns {
+                let name = q;
+                q = name_end(e, q);
+                if q < 0 {
+                    return exec.malformed();
+                }
+                let ty = named_type(p, w, root, e, table, name);
+                if ty < 0 {
+                    return ty;
+                }
+                q = expr(p, w, root, e, q, ty);
+                if q < 0 {
+                    return q;
+                }
+                i = i + 1;
+            }
+        }
+        q = opt(p, w, root, e, q);
+        if q < 0 {
+            return q;
+        }
+        return 0;
+    }
+    return 0;
+}

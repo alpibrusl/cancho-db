@@ -3912,8 +3912,8 @@ names a table has, and `checks.prepare` makes a name after them when told to kee
 ## 6cc. A generated column, and the functions of its expression
 
 *The last statement of the sibling's schema that is its own (6cb): a column `generated always as (...) stored` whose expression is
-`substr(encode(sha256(decode(c, 'base64')), 'hex'), 1, 14 * (c <> '')::int)`, a short hash of a picture kept as base64 text. Two
-pieces: the four functions, and the column.*
+made of four functions the engine did not have (`substr`, `encode`, `sha256`, `decode`). Two pieces: the four functions, and the
+column.*
 
 **The functions** (what PostgreSQL 16 does, run before it was written here; each held to it by a differential):
 
@@ -3954,7 +3954,7 @@ catalog's key, `tables.generated` the column's mark, and the schema has a line f
   expressions whose constants alone raise, which the engine refuses everywhere (PostgreSQL raises those when it plans).
 - *The column against PostgreSQL 16.15* (`tests/engine_check.py`): 46 fixed statements: the value after a default and before a
   check, computed again by an update, the errors of its expression, of its type, of not null and of a check, a value whose type
-  is not assigned (42804), an integer into a text column, the sibling's own column, a table with one dropped and made again. No
+  is not assigned (42804), an integer into a text column, a column of the four functions over a base64 text, a table with one dropped and made again. No
   disagreement on seeds 1 to 3. 11 statements refused on purpose, PostgreSQL's outcome beside each (428C9, 42P17, a key that is
   generated, a default beside it, PostgreSQL 18's virtual column, a column added, a renaming).
 - *The schema and the export tool* (`tests/engine_log.py`): a line for each, another when the expression is another, none once
@@ -3969,8 +3969,8 @@ catalog's key, `tables.generated` the column's mark, and the schema has a line f
 
 ## 6cd. A cast to `text` is quiet
 
-*Found by the sibling's queries (6bx): of the 30 it sends that were refused `engine-unsupported`, five end in `returning
-account::text` or `returning id::text` and are refused for that alone.*
+*Found by the sibling's queries (6bx): of the 30 it sends that were refused `engine-unsupported`, five are refused only for a
+`returning` item that is a column cast to `text`.*
 
 **The rule it changes.** A `returning` item, a join's condition, and the items of an `order by ... limit` read by an index must be
 *quiet*: they may not raise an error for a row (6aa, 6k, 6bo), because PostgreSQL would raise it at that row and the engine has
@@ -3988,9 +3988,8 @@ name that only begins with `text`) was no change any type name could show, and w
 
 ## 6ce. `on conflict` with a target, and `do update`
 
-*Found by the sibling's queries (6bx): an upsert of a row by its key, `on conflict (k) do update set c = excluded.c, t = now()`, is
-how it keeps one row per account; and a `do nothing` with a target is how it keeps a link once. Before this both were refused
-`on-conflict`; only `on conflict do nothing` with no target was taken (6z).*
+*Found by the sibling's queries (6bx): some of them are refused `on-conflict` for a target or a `do update`, which the engine did
+not take; only `on conflict do nothing` with no target was (6z).*
 
 **What PostgreSQL does** (measured on 16.15, each by a statement in `tests/engine_check.py`):
 
@@ -4025,13 +4024,11 @@ the first run left "the row made unchecked" alive, because every case whose row 
 too, and PostgreSQL checks the proposed row first: the two-column check was added for it. 8 mutants of 6z, 6bo and 6cc were
 rewritten to the new insert path, and are killed as before.
 *The sibling:* **63 of 134** queries run, and 11 more are taken and stopped by a constraint only because the measure's parameters
-are placeholders (`scripts/measure_client.py` now says so); three of its upserts remain refused for an `insert ... select ... where
-exists (...)`, which is next.
+are placeholders (`scripts/measure_client.py` now says so); some are refused for an `exists (...)`, which is next.
 
 ## 6cf. `exists (...)` with nothing of the statement around it
 
-*Found by the sibling's queries (6bx): three of its upserts are `insert ... select $1, ... where exists (select 1 from t where k = $1)
-on conflict ...`, a row only if another table has its account; and its last migration is an update whose condition is an `exists`.*
+*Found by the sibling's queries (6bx): some of them, and its last migration, are refused for an `exists (...)`.*
 
 **What PostgreSQL does.** An `exists` whose subquery names nothing of the statement around it is computed once (an initplan), and is
 then a boolean. The planner throws away the subquery's items (`simplify_EXISTS_query`), so `exists (select 1 / 0 from t)` is true
@@ -4060,12 +4057,11 @@ function now (`value_place`), for both; the mutant of 6ac that asks it of a subq
 statement uses again without a cast, which 6w refuses. Its client sends no parameter types (the server infers them, from a
 parameter's first use), so the next step is to type a parameter as PostgreSQL does, and then the correlated `exists`.
 
-## 6cg. A parameter used twice with no cast (design; open)
+## 6cg. A parameter used twice with no cast
 
 *Found by the sibling's queries (6bx, 6cf): its client sends no parameter types (the Parse of `cancho-pg` names none, so the server
-infers them), and it writes `insert ... select $1, $2 where not exists (select 1 from t where k = $1)`, `update t set e = $2 where
-k = $1 and e <> $2`, `... on conflict (k) do update ... where t.k = $1`. 6w refuses a parameter used twice unless every use has the
-same cast.*
+infers them), and some of its statements use a parameter more than once with no cast. 6w refuses a parameter used twice unless every
+use has the same cast.*
 
 **What PostgreSQL 16.15 does** (measured with `prepare` and `pg_prepared_statements.parameter_types`, a column `k bigint` and a
 column `e text`):
@@ -4099,6 +4095,34 @@ The check cannot be the evaluator's: it types a parameter when it reads it, row 
 PostgreSQL fails at Parse. It is a pass over the lowered statement and its tables' columns, before anything runs, beside 6w's check
 of the tokens; across a subquery the driver computes first (6ac, 6cf), the uses in the subquery and in what is left around it are
 taken together.
+
+**Built.** `exec.params_fit` (6w) no longer refuses a parameter whose every use is bare: it marks it, and counts its uses in the text
+of the whole statement. `src/ptype.cho` reads each part of the statement as it is lowered (the statement, each subquery `prepare`
+computes, the items of a `returning`) and notes, for every use, the type its place gives
+it: the column on the other side of `=`, `<>`, `<`, `<=`, `>` or `>=`, the column of an inserted value, the column of an assignment,
+each read from the table's definition in the tree. Any other place gives none. Before anything runs, a marked parameter must have
+met one type, no use without one, and as many typed uses as the text names (`between` makes two of one). `text` and `varchar` are one
+type to the engine, which has no `varchar` columns, so two text columns are the only text case. A `returning` item with a parameter
+was refused before and still is.
+
+**Measured.** 17 fixed statements against PostgreSQL 16.15 (an update that compares with the value it assigns, an
+`insert ... select ... where not exists (...)` twice and with `exists`, a key inserted twice from one parameter, `or`, `between` on
+both sides, two text columns, a null, a delete), and 13 refused on purpose, PostgreSQL's outcome beside each (a use under `+`, `is
+null`, an item, a comparison with a constant, a column of another type either way round, a function's argument, one cast and one
+bare, text that is no number, `like` on it beside a comparison with an integer column, alone and beside `between`, and `between` a
+column of each type). *Corrected:* the mutant of 6w that makes `between` one use survived in CI, because the case that killed it
+before (`$1 between k and n`, two integer columns) is answered now and the two readings agree there; `$1 between k and s` (integer and
+text, PostgreSQL's 42883) was added. Two cases moved from refused to answered: `n > $1 or k = $1` and `$1 between k and n`, both of integer
+columns. No disagreement on seeds 1 to 3 (of 3,000 statements, 654 to 673 with parameters, of which the engine answers 323 to 353).
+10 mutants (a use with no type let through, two types one, the other side of a comparison
+read on the wrong side, an inserted and an assigned value with no type, a parameter alone typed as an integer, a subquery's uses not
+noted, the rule of 6w as before, what is known kept from the statement before, and 6w's mutant rewritten to the mark), all killed.
+The first run left two alive. *A use with no type let through* was caught by the count of uses as well, except where `between`
+makes two typed uses of one, and the cases with no type were ones the evaluator refuses anyway (`is null`, an item): `$1 like ...`
+is one it takes as text where PostgreSQL has made `$1` an integer (42883), and it was added alone and beside `between`. *The
+condition of an `insert ... select` not noted* changed nothing: that condition reads no table, so no use in it meets a type and the
+count refuses it whether it is noted or not; the code that noted it was removed.
+*The sibling:* **67 of 134** queries run (63).
 
 ## 7. Taking over, safely
 

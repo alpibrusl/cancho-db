@@ -2067,19 +2067,20 @@ FIXED += [
     ("create table fg4 (k integer primary key, a integer, t text generated always as (a * 2) stored)", "ddl"),
     ("insert into fg4 (k, a) values (1, 21), (2, null)", "write"),
     ("select * from fg4 order by k", "order"),
-    # the sibling's: a short hash of a picture kept as base64
-    ("create table fg5 (account bigint primary key, photo text not null default '' check (photo = '' or photo ~ '^[A-Za-z0-9+/]*={0,2}$'), "
-     "photo_key text generated always as (substr(encode(sha256(decode(photo, 'base64')), 'hex'), 1, 14 * (photo <> '')::int)) stored)", "ddl"),
-    ("insert into fg5 (account, photo) values (1, 'aGk='), (2, ''), (3, 'aGVsbG8gd29ybGQ=')", "write"),
-    ("insert into fg5 (account) values (4)", "write"),
-    ("insert into fg5 (account, photo) values (5, 'aGk')", "write"),     # decode raises: 22023
-    ("update fg5 set photo = 'YWJj' where account = 2", "write"),
-    ("update fg5 set photo = '' where account = 1", "write"),
-    ("select account, photo_key from fg5 order by account", "order"),
-    ("select account from fg5 where photo_key = '8f434346648f6b'", "order"),
+    # a column of the four functions over a base64 text
+    ("create table fg5 (k bigint primary key, c text not null default '' check (c = '' or c ~ '^[A-Za-z0-9+/]*={0,2}$'), "
+     "h text generated always as (substr(encode(sha256(decode(c, 'base64')), 'hex'), 1, 10 * (c <> '')::int)) stored)", "ddl"),
+    ("insert into fg5 (k, c) values (1, 'aGk='), (2, ''), (3, 'aGVsbG8gd29ybGQ=')", "write"),
+    ("insert into fg5 (k) values (4)", "write"),
+    ("insert into fg5 (k, c) values (5, 'aGk')", "write"),     # decode raises: 22023
+    ("update fg5 set c = 'YWJj' where k = 2", "write"),
+    ("select k, h from fg5 where k = 1", "order"),
+    ("update fg5 set c = '' where k = 1", "write"),
+    ("select k, h from fg5 order by k", "order"),
+    ("select k from fg5 where h = 'ba7816bf8f'", "order"),
     # a table with one is dropped and made again
     ("drop table fg5", "ddl"),
-    ("create table fg5 (account bigint primary key, photo_key text)", "ddl"),
+    ("create table fg5 (k bigint primary key, h text)", "ddl"),
     ("insert into fg5 values (1, 'x')", "write"),
 ]
 
@@ -2140,9 +2141,39 @@ FIXED += [
     ("select k, v from fc36 where case when exists (select 1 from fc35 where k = 2) then n is null else false end order by k", "order"),
     (P("select k from fc36 where exists (select 1 from fc35 where s = $1) order by k", "b"), "order"),
     ("select k, n from fc36 order by k", "order"),
+    # a parameter used twice with no cast (6cg): each use meets one type from a column
+    ("create table fc37 (k bigint primary key, n integer, e text, v text)", "ddl"),
+    ("insert into fc37 values (1, 1, 'a', 'a'), (2, 5, 'b', 'bb')", "write"),
+    (P("update fc37 set e = $1 where k = $2 and e <> $1", "y", "1"), "write"),
+    (P("update fc37 set e = $1 where k = $2 and e <> $1", "y", "1"), "write"),
+    (P("insert into fc37 (k, e) select $1, $2 where not exists (select 1 from fc37 where k = $1 and e = $2)", "3", "c"), "write"),
+    (P("insert into fc37 (k, e) select $1, $2 where not exists (select 1 from fc37 where k = $1 and e = $2)", "3", "c"), "write"),
+    (P("insert into fc37 (k, e) select $1, $2 where exists (select 1 from fc37 where k = $1)", "9", "z"), "write"),
+    (P("insert into fc37 (k, e) values ($1, 'x'), ($1, 'y')", "4"), "write"),                        # the same key twice: 23505
+    (P("select k from fc37 where k = $1 or k = $1 order by k", "2"), "order"),
+    (P("select k from fc37 where k between $1 and $1 order by k", "2"), "order"),
+    (P("select k from fc37 where $1 between k and k order by k", "3"), "order"),
+    (P("select k from fc37 where e = $1 or v = $1 order by k", "bb"), "order"),                    # two columns of one type
+    (P("select k from fc37 where v = $1 or e = $1 order by k", "y"), "order"),
+    (P("select k from fc37 where k = $1 and e = $2 or k = $1 and v = $2 order by k", "2", "bb"), "order"),
+    (P("delete from fc37 where k = $1 and k <> $1", "1"), "write"),
+    (P("select k from fc37 where k = $1 or k = $1 order by k", None), "order"),                     # a null
+    ("select k, n, e, v from fc37 order by k", "order"),
 ]
 
 UNSUP = [
+    (P("select k from fz where n > $1 or k = $1 + 1", "1"), None),          # a use under an operator: no column gives it its type
+    (P("select k from fz where k = $1 or n = $1", "abc"), "22P02"),         # its text no number: PostgreSQL's error is at Bind, before any row
+    (P("select k from fz where k = $1 or $1 is null", "1"), None),          # a use that meets no type
+    (P("select $1 from fz where k = $1", "1"), "42P08"),                    # among the items
+    (P("select k from fz where k = $1 and $1 = 5", "1"), None),             # compared with a constant
+    (P("select k from ft where k = $1 or s = $1", "1"), "42883"),           # two types: integer = text
+    (P("select k from ft where s = $1 or k = $1", "1"), "42883"),           # and the other way
+    (P("select k from fz where k = $1 and length($1) > 0", "1"), "42883"),  # a function's argument
+    (P("select k from fz where k = $1 and $1 like '1%'", "1"), "42883"),   # PostgreSQL reads the second as an integer, the evaluator as a text
+    (P("select k from fz where $1 between k and n or $1 like '1%'", "1"), "42883"),   # BETWEEN's two typed uses beside one with none
+    (P("select k from ft where $1 between k and s", "1"), "42883"),         # BETWEEN's two uses, of two types
+    (P("select k from fz where n > $1 or k = $1::integer", "1"), None),     # one use bare, one cast
     ("select k from fz where exists (select 1 / m from fw)", None),             # PostgreSQL computes no item of an EXISTS; the engine would (1 / 0 at a row), and refuses
     ("select k from fz where exists (select 1 from fw where wk = fz.k)", None),   # a correlated one
     ("select k, exists (select 1 from fw) from fz", None),                      # among the items: its column would be named exists
@@ -2346,9 +2377,7 @@ UNSUP = [
     ("create index fzp on fz (n) where n > 1", None),                                                 # a condition that is no boolean column
     ("create index fzp on fz (n) where n", "42804"),
     # parameters (6w): PostgreSQL gives one the type of its first use, and refuses one that meets no type
-    (P("select k from fz where n > $1 or k = $1", "1"), None),          # used twice with no cast
     (P("select $1::bigint, $1::text from fz", "1"), None),              # and with two casts
-    (P("select k from fz where $1 between k and n", "2"), None),         # BETWEEN uses it twice
     (P("select k from fz where $1 in (k, 1)", "2"), None),               # and so does IN
     (P("select k from fz where n in ($1, k::bigint)", "2"), None),       # a parameter among integers of two widths
     (P("select k from fz where $1 is null", "1"), "42P18"),

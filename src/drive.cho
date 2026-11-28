@@ -10,6 +10,7 @@ import cdb.exec;
 import cdb.execs;
 import cdb.execw;
 import cdb.execc;
+import cdb.ptype;
 import cdb.execd;
 import cdb.session;
 import cdb.facts;
@@ -91,6 +92,11 @@ fn scalar[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql
     let ln = lower.lower(sql, contents(b.tb), contents(b.nb), contents(b.kb), top, contents(b.schema)[0..sl], contents(b.rb), contents(b.ir), contents(b.sc));
     if ln < 0 {
         return exec.unsupported();
+    }
+    // the uses of the statement's parameters in it (6cg)
+    let pr = ptype.record(pg, w, root, contents(b.ir)[0..ln]);
+    if pr < 0 {
+        return pr;
     }
     return execs.select(pg, w, root, contents(b.ir)[0..ln], contents(b.sc));
 }
@@ -1134,6 +1140,21 @@ pub fn run[&h, &z, &q, &m, &s, &k](heap: &!h Heap, pg: &!z pager.Pager, w: &!q e
             done(hw, o_denied(), kind);
             return root;
         }
+        // a parameter used more than once with no cast (6cg): its uses are noted in every part of the statement that is lowered (its subqueries were, by
+        // `prepare`), and it is answered only if each met one type from a column
+        if ptype.any(w) {
+            // (the condition of an `insert ... select` reads no table, so no use in it meets a type: such a use is one the text names and no part notes,
+            // and `settled` refuses it)
+            let pr = ptype.record(pg, w, root, e);
+            if pr < 0 {
+                done(hw, o_refused(), pr);
+                return root;
+            }
+            if (kind < 1 || kind > 3 || contents(m.nb)[6 * top + 5] < 0) && !ptype.settled(w) {
+                done(hw, o_refused(), exec.unsupported());
+                return root;
+            }
+        }
         if mode == 1 && kind != 6 {
             // the tree read AS OF a transaction is not one to write to
             done(hw, o_as_of(), 0);
@@ -1182,6 +1203,13 @@ pub fn run[&h, &z, &q, &m, &s, &k](heap: &!h Heap, pg: &!z pager.Pager, w: &!q e
                     // what a statement returns it reads
                     done(hw, o_denied(), 6);
                     return root;
+                }
+                if ptype.any(w) {
+                    let p2 = ptype.record(pg, w, root, ir2[0..l2]);
+                    if p2 < 0 || !ptype.settled(w) {
+                        done(hw, o_refused(), exec.unsupported());
+                        return root;
+                    }
                 }
                 exec.ret_set(w, 3);
                 rc = execs.select(pg, w, root, ir2[0..l2], sc2);
