@@ -4303,6 +4303,51 @@ killed it before, `n not in (select ...)` of no row, is answered now. *Found whi
 read as `c` (the one-token column was tried before the three-token one), leaving `t.` before the rewritten text. *The sibling:*
 **77 of 134** queries run (76).
 
+## 6cl. A scalar subquery that names the statement around it, and a subquery among the items
+
+*Found by the sibling's queries (6bx): about 8 of the 57 it still sends that are not answered have a scalar subquery that names a
+column of the statement around it, most of them among the items, where 6ac refuses any subquery.*
+
+**What PostgreSQL does** (16.15, `sa(k, y)` and `sb(k, x, z)`, a null among each's values; `x` has 4 twice):
+
+| | PostgreSQL |
+|---|---|
+| `(select count(*) from sb where sb.x = sa.y)` | the count, 0 where nothing matches (a null `y` too) |
+| `(select max(z) ...)`, `(select coalesce(max(z), -1) ...)` | the aggregate over the rows that match; over none, what it is over no row (null, -1) |
+| `(select z from sb where sb.x = sa.y)` | the value; null where none matches; 21000 at a row two match, and only there |
+| the name of an item that is the subquery | the name of the subquery's item: `count`, `max`, its alias, its column, `?column?` for an expression |
+| under a call (`coalesce(...)`), or an operand (`+ 1`) | the call's name, `?column?` |
+| under a cast, or the `else` of a `case` | the subquery's item's name, through the cast or the case |
+
+**The design.** As 6ci for `exists`: the subquery's conjuncts `inner = outer` are the correlations (each classified alone), the others
+kept. Its item over no row (`select item from ... where false`) says what it is: one row, an aggregate, whose value is the default for
+an outer value that matches nothing; no row, a value, whose default is null. An aggregate is computed `group by` the inner sides,
+a value is computed with them, and a key that two rows have is PostgreSQL's 21000 at the rows that reach it: refused. Its place is
+written `(case outer when k1 then v1 ... else default end)` (several correlations: `case when o1 = k and o2 = ... then`), with no key
+`case when outer = null::type then default else default end` (the comparison still made). Among the items, a subquery that is the
+whole item is given the name PostgreSQL gives it (` as "count"`); one under a cast or as a case's `else`, whose name PostgreSQL takes
+through them, is refused; elsewhere the name is the expression's around it, which the rewritten text keeps. The same holds of an
+uncorrelated scalar subquery (6ac), which 6ac refused among the items.
+
+**Built.** The subqueries the driver computes moved to a file of their own, `src/subq.cho` (the buffers `Sub`, `scalar`, the SELECTs
+written from tokens, `exists`, `in`, and this), as `src/drive.cho` would have been over 2,000 lines; `drive.Sub` is `subq.Sub` now. A
+scalar subquery whose SELECT does not lower alone goes to `keyed_scalar`: one item, a FROM and a WHERE of conjuncts with no `or`,
+nothing after them, no DISTINCT; its correlations as `exists`'s, then `keyed_value` as the design says. Among the items, a subquery that
+is the whole item, or has its own name (`as x`), is taken, and the whole one is given its name (` as "count"`): the alias, with or with
+no AS; the column; the call, folded to lower case as PostgreSQL folds a name that is not quoted; `?column?` for any other expression; a
+cast or a CASE as its item is refused. A subquery under a cast or as a CASE's ELSE among the items is refused.
+
+**Measured.** 20 fixed statements against PostgreSQL 16.15 (count, max and an expression over an aggregate, each where nothing matches
+and with a null key; a value of a unique key; the names of each kind, an alias with no AS, folded case; under `coalesce`, beside `+`, in
+a `where`, with a conjunct kept, two correlations, a text key, no key; uncorrelated ones as each item, the first, named; in an update),
+and 7 refused on purpose with PostgreSQL's outcome beside each (an expression of the outer row, the correlation under an `or`, under a
+cast, as a CASE's ELSE, a LIMIT, DISTINCT, a key two rows have). Three cases 6ac pinned as refused are answered now. No disagreement on
+seeds 1 to 3. 10 mutants (an aggregate's default null, not grouped by the keys, a key twice taken, a null key a value, a call named
+after its last token, a name not folded, a correlated and an uncorrelated whole item not named, under a cast answered, an item with its
+own name refused), all killed after one case was added (an item with its own name first among the items, where the comma before it no
+longer lets it through); 6ac's four rewritten to the new code, two of them dropped with the check they changed. *The sibling:* **78 of
+134** queries run (77); most of its other scalar subqueries are in statements refused for something else too.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

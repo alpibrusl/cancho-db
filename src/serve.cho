@@ -9,6 +9,7 @@ import cdb.pager;
 import cdb.pstore;
 import cdb.exec;
 import cdb.drive;
+import cdb.subq;
 import cdb.session;
 import cdb.facts;
 import cdb.token;
@@ -717,7 +718,7 @@ fn bind_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &!a [byte], xi: &!x [in
 // Run one statement and write its answer into `out` from `at`, sending what does not fit: how much of `out` is still to send, or -1 if the connection is gone or the server
 // must stop (`st[1]`). `vals` are `nv` values to bind (as a Bind has them). `ext` 0: a simple query (a description before its rows, ReadyForQuery after); 1: an Execute whose
 // portal was described (a description, or NoData); 2: an Execute (the rows alone). An error or a refusal of an Execute sets `st[2]`: what follows is skipped up to the Sync.
-fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b drive.Sub, sql: &s [byte], vals: &v [byte], nv: int, tk: &y [byte], ext: int, out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
+fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, sql: &s [byte], vals: &v [byte], nv: int, tk: &y [byte], ext: int, out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
     exec.params_clear(w);
     var va = 0;
     var i = 0;
@@ -1016,7 +1017,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
 }
 
 // Execute: the statement the portal is bound to is run with the values bound.
-fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b drive.Sub, body: &i [byte], ar: &a [byte], xi: &!x [int], out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
+fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, body: &i [byte], ar: &a [byte], xi: &!x [int], out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
     let pe = wire.string_end(body, 0);
     if pe < 0 || pe + 5 != len(body) {
         return broken(out, at, st);
@@ -1102,26 +1103,26 @@ fn close_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &a [byte], xi: &!x [in
 }
 
 // Whether a simple query's body is one statement that only reads (6bs).
-fn reads[&b, &i](sub: &!b drive.Sub, body: &i [byte]) -> [] bool {
+fn reads[&b, &i](sub: &!b subq.Sub, body: &i [byte]) -> [] bool {
     let e = wire.query_end(body);
     return e > 0 && drive.reads_only(sub, body[0..e]);
 }
 
 // Whether a statement touches nothing of the branch because it is of a transaction beside the others (6bv): one that begins such a transaction, or one inside it
 // that does not end it. (Its end waits like any write: it makes the branch's tree.)
-fn aside_text[&b, &t, &s](sub: &!b drive.Sub, st: &t [int], sql: &s [byte]) -> [] bool {
+fn aside_text[&b, &t, &s](sub: &!b subq.Sub, st: &t [int], sql: &s [byte]) -> [] bool {
     if st[23] != 0 {
         return drive.ends_txn(sub, sql) == 0;
     }
     return session.state(st[8..16]) == session.idle() && drive.side_begin(sub, sql) > 0;
 }
 
-fn aside[&b, &t, &i](sub: &!b drive.Sub, st: &t [int], body: &i [byte]) -> [] bool {
+fn aside[&b, &t, &i](sub: &!b subq.Sub, st: &t [int], body: &i [byte]) -> [] bool {
     let e = wire.query_end(body);
     return e > 0 && aside_text(sub, st, body[0..e]);
 }
 
-fn aside_portal[&b, &t, &a, &x](sub: &!b drive.Sub, st: &t [int], ar: &a [byte], xi: &x [int]) -> [] bool {
+fn aside_portal[&b, &t, &a, &x](sub: &!b subq.Sub, st: &t [int], ar: &a [byte], xi: &x [int]) -> [] bool {
     var sa = 0;
     var sl = xi[0];
     if xi[3] >= 0 {
@@ -1132,7 +1133,7 @@ fn aside_portal[&b, &t, &a, &x](sub: &!b drive.Sub, st: &t [int], ar: &a [byte],
 }
 
 // Whether the statement the unnamed portal was bound to only reads (6bs): what an Execute would run.
-fn reads_portal[&b, &a, &x](sub: &!b drive.Sub, ar: &a [byte], xi: &x [int]) -> [] bool {
+fn reads_portal[&b, &a, &x](sub: &!b subq.Sub, ar: &a [byte], xi: &x [int]) -> [] bool {
     // (with no portal it is the unnamed statement's text that is judged, and the Execute, let through or made to wait, is refused: nothing runs)
     var sa = 0;
     var sl = xi[0];
@@ -1146,7 +1147,7 @@ fn reads_portal[&b, &a, &x](sub: &!b drive.Sub, ar: &a [byte], xi: &x [int]) -> 
 // One unit of a connection's work: its messages up to the next that ends a batch (a Query, a Sync, a Flush, a Terminate), or as many as are whole. `free`: no other
 // connection is in a transaction, so a statement may run; if not, the connection's statement waits where it is (`st[7]`). 1 if anything was done, 0 if not. The answers are
 // written to the connection before this returns: `out` is everyone's.
-fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b drive.Sub, buf: &!i [byte], out: &!o [byte], roots: &!r [int], st: &!t [int], ar: &!a [byte], xi: &!x [int], free: bool, sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
+fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, buf: &!i [byte], out: &!o [byte], roots: &!r [int], st: &!t [int], ar: &!a [byte], xi: &!x [int], free: bool, sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
     var did = 0;
     var op = 0;
     var more = true;
@@ -1486,7 +1487,7 @@ fn receive[&c, &b, &t](tab: &!c conns.Table, slot: int, buf: &!b [byte], st: &!t
 // Serve every connection until the server must stop (docs/m3-engine.md 6aq): the status to stop with. `gs` is the server's (`globals()` ints, the limits set); `sts`, `ins`,
 // `ars` and `xis` hold, for each of the places' connections, its `stride()` ints, its buffer (`in_size()` bytes), and what the extended protocol keeps (`arena_size()`
 // bytes and `index_size()` ints). `out` is where an answer is built before it is written. `roots` are the page file's trees (the first is the branch's).
-pub fn run[&h, &l, &k, &z, &q, &b, &i, &o, &r, &g, &s, &a, &x, &f, &n, &w, &u, &d, &y, &j](heap: &!h Heap, listener: &!l Listener, clk: &k Clock, revoked: &!f File, pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b drive.Sub, ins: &!i [byte], out: &!o [byte], roots: &!r [int], gs: &!g [int], sts: &!s [int], ars: &!a [byte], xis: &!x [int], eng: &!n tls.Engine, raws: &!w [byte], io: &!u Io, dir: &d Dir, seen: &!y [byte], sqs: &!j [int]) -> [heap, err_write, dir_read, conn_accept, conn_read, conn_write, poll, clock, file_read, file_write] int {
+pub fn run[&h, &l, &k, &z, &q, &b, &i, &o, &r, &g, &s, &a, &x, &f, &n, &w, &u, &d, &y, &j](heap: &!h Heap, listener: &!l Listener, clk: &k Clock, revoked: &!f File, pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, ins: &!i [byte], out: &!o [byte], roots: &!r [int], gs: &!g [int], sts: &!s [int], ars: &!a [byte], xis: &!x [int], eng: &!n tls.Engine, raws: &!w [byte], io: &!u Io, dir: &d Dir, seen: &!y [byte], sqs: &!j [int]) -> [heap, err_write, dir_read, conn_accept, conn_read, conn_write, poll, clock, file_read, file_write] int {
     match poller_new() {
         Polling::Ok(p) => {
             var poller = p;
