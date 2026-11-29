@@ -21,565 +21,88 @@ import std.map;
 import cdb.answer;
 import cdb.tables;
 import cdb.row;
+import cdb.subq;
 
 // What the engine does with a statement's text before it parses it (docs/m3-engine.md 6ac, 6ad, 6ae): a subquery that stands where a value does is run first and a parameter takes
 // its place; so does the value a `nextval` will draw. This was written in the program that tests the engine and is here so that it is tested as the engine is (its mutants are in
 // tests/mutants.py, group `engine`).
 
-// What a subquery is run with (docs/m3-engine.md 6ac): the buffers a SELECT needs from text to rows, beside the statement's own.
-pub struct Sub {
-    tb: Box[[int]],
-    t2: Box[[int]],
-    nb: Box[[int]],
-    kb: Box[[int]],
-    vb: Box[[int]],
-    ob: Box[[int]],
-    rb: Box[[int]],
-    st: Box[[int]],
-    gb: Box[[int]],
-    cb: Box[[int]],
-    sc: Box[[int]],
-    schema: Box[[byte]],
-    ir: Box[[byte]],
-    text: Box[[byte]],
-    vtx: Box[[byte]],
-}
-
-pub fn new[&h](heap: &!h Heap) -> [heap] Sub {
-    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)) };
-}
-
-pub fn free[&h](heap: &!h Heap, b: Sub) -> [heap] int {
-    let Sub { tb, t2, nb, kb, vb, ob, rb, st, gb, cb, sc, schema, ir, text, vtx } = b;
-    unbox_slice(heap, tb);
-    unbox_slice(heap, t2);
-    unbox_slice(heap, nb);
-    unbox_slice(heap, kb);
-    unbox_slice(heap, vb);
-    unbox_slice(heap, ob);
-    unbox_slice(heap, rb);
-    unbox_slice(heap, st);
-    unbox_slice(heap, gb);
-    unbox_slice(heap, cb);
-    unbox_slice(heap, sc);
-    unbox_slice(heap, schema);
-    unbox_slice(heap, ir);
-    unbox_slice(heap, text);
-    unbox_slice(heap, vtx);
-    return 0;
-}
-
-// Run the SELECT `sql` (a subquery's text) on the tree `root`: 0 with its rows left in `w`, or anything else (a refusal, an error).
-fn scalar[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], root: int) -> [file_read] int {
-    if len(sql) + 4 > 4096 {
-        return exec.too_big();
-    }
-    let sl = exec.schema(pg, w, root, contents(b.schema));
-    if sl < 0 {
-        return sl;
-    }
-    let n = lex.tokenize(sql, contents(b.tb));
-    if n < 0 || !exec.params_fit(w, sql, contents(b.tb), n, true) {
-        return exec.unsupported();
-    }
-    parse.reset(contents(b.st));
-    contents(b.st)[12] = 0;
-    let q = stmt.select(sql, contents(b.tb), 0, n, contents(b.nb), contents(b.kb), contents(b.vb), contents(b.ob), contents(b.gb), contents(b.cb), contents(b.st));
-    if q != n {
-        return exec.unsupported();
-    }
-    let top = contents(b.st)[2];
-    let ln = lower.lower(sql, contents(b.tb), contents(b.nb), contents(b.kb), top, contents(b.schema)[0..sl], contents(b.rb), contents(b.ir), contents(b.sc));
-    if ln < 0 {
-        return exec.unsupported();
-    }
-    // the uses of the statement's parameters in it (6cg)
-    let pr = ptype.record(pg, w, root, contents(b.ir)[0..ln]);
-    if pr < 0 {
-        return pr;
-    }
-    return execs.select(pg, w, root, contents(b.ir)[0..ln], contents(b.sc));
-}
-
-fn tok_is[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, c: int) -> [] bool {
-    return i >= 0 && i < n && toks[4 * i] == lex.t_punct() && int_of(sql[toks[4 * i + 1]]) == c;
-}
-
-// Whether the token `i` begins where a value stands: after an operator, a parenthesis or a comma, or one of the words an expression follows.
-fn value_place[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
-    if i <= 0 {
-        return false;
-    }
-    if toks[4 * (i - 1)] == lex.t_ident() || toks[4 * (i - 1)] == lex.t_quoted() {
-        let p = i - 1;
-        return parse.kw(sql, toks, p, n, "and") || parse.kw(sql, toks, p, n, "or") || parse.kw(sql, toks, p, n, "not") || parse.kw(sql, toks, p, n, "when") || parse.kw(sql, toks, p, n, "then") || parse.kw(sql, toks, p, n, "else") || parse.kw(sql, toks, p, n, "where") || parse.kw(sql, toks, p, n, "having") || parse.kw(sql, toks, p, n, "between") || parse.kw(sql, toks, p, n, "on");
-    }
-    return true;
-}
-
-// The token after the parenthesis that closes the one at `i`, or -1 if none does.
-fn after_close[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] int {
-    var depth = 1;
-    var j = i + 1;
-    while j < n && depth > 0 {
-        if tok_is(sql, toks, j, n, '(') {
-            depth = depth + 1;
-        } else if tok_is(sql, toks, j, n, ')') {
-            depth = depth - 1;
-        }
-        j = j + 1;
-    }
-    if depth != 0 {
-        return 0 - 1;
-    }
-    return j;
-}
-
-// `($num::<cast>)` into `out` at `o`: where it ends.
-fn put_param[&o](out: &!o [byte], o: int, num: int, cast: &static [byte]) -> [] int {
-    var at = put_text(out, o, "($");
-    if num >= 10 {
-        out[at] = byte_of('0' + num / 10);
-        at = at + 1;
-    }
-    out[at] = byte_of('0' + num % 10);
-    at = at + 1;
-    at = put_text(out, at, cast);
-    return put_text(out, at, ")");
-}
-
-fn put_text[&o](out: &!o [byte], at: int, text: &static [byte]) -> [] int {
-    var i = 0;
-    while i < len(text) {
-        out[at + i] = text[i];
-        i = i + 1;
-    }
-    return at + len(text);
-}
-
-// Where token `i` begins in the text, its quote included (a string's and a quoted name's token is what is between the quotes).
-fn raw_at[&t](toks: &t [int], i: int, n: int, size: int) -> [] int {
-    if i >= n {
-        return size;
-    }
-    let k = toks[4 * i];
-    if k == lex.t_string() || k == lex.t_quoted() {
-        return toks[4 * i + 1] - 1;
-    }
-    return toks[4 * i + 1];
-}
-
-fn put_range[&s, &o](sql: &s [byte], a: int, z: int, out: &!o [byte], at: int) -> [] int {
-    if at < 0 || at + (z - a) > len(out) {
-        return 0 - 1;
-    }
-    var k = a;
-    var q = at;
-    while k < z {
-        out[q] = sql[k];
-        q = q + 1;
-        k = k + 1;
-    }
-    return q;
-}
-
-// Whether tokens `i` to `j` (exclusive) are a column: `c` or `t.c`.
-fn is_column[&s, &t](sql: &s [byte], toks: &t [int], i: int, j: int, n: int) -> [] bool {
-    let named = j > i && (toks[4 * i] == lex.t_ident() || toks[4 * i] == lex.t_quoted()) && !parse.is_reserved(sql, toks[4 * i + 1], toks[4 * i + 2]);
-    if j == i + 1 {
-        return named;
-    }
-    return j == i + 3 && named && tok_is(sql, toks, i + 1, n, '.') && (toks[4 * (i + 2)] == lex.t_ident() || toks[4 * (i + 2)] == lex.t_quoted());
-}
-
-// Run `select distinct <items> from <tokens f0..w0> [where <kept> and ...]` (docs/m3-engine.md 6ci): `items` and `kept` are token ranges, two ints each
-// (no item: `1`); `none` adds `where false` (whether the items lower, and nothing is read). 0 with its rows in `w`, or anything else.
-fn sub_run[&z, &q, &b, &s, &t, &i, &k](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], toks: &t [int], n: int, items: &i [int], ni: int, f0: int, w0: int, kept: &k [int], nk: int, none: bool, root: int) -> [file_read] int {
-    var rc = 0;
-    region g {
-        let text = alloc_slice[g](4096, byte_of(0));
-        var o = put_text(text, 0, "select distinct ");
-        if ni == 0 {
-            o = put_text(text, o, "1");
-        }
-        var j = 0;
-        while j < ni && o >= 0 {
-            if j > 0 && o + 2 < len(text) {
-                o = put_text(text, o, ", ");
-            }
-            o = put_range(sql, raw_at(toks, items[2 * j], n, len(sql)), raw_at(toks, items[2 * j + 1], n, len(sql)), text, o);
-            j = j + 1;
-        }
-        if o >= 0 && o + 1 < len(text) {
-            o = put_text(text, o, " ");
-        }
-        o = put_range(sql, raw_at(toks, f0 - 1, n, len(sql)), raw_at(toks, w0, n, len(sql)), text, o);
-        j = 0;
-        while j < nk && o >= 0 {
-            if o + 7 >= len(text) {
-                o = 0 - 1;
-            } else if j == 0 {
-                o = put_text(text, o, " where ");
-            } else {
-                o = put_text(text, o, " and ");
-            }
-            o = put_range(sql, raw_at(toks, kept[2 * j], n, len(sql)), raw_at(toks, kept[2 * j + 1], n, len(sql)), text, o);
-            j = j + 1;
-        }
-        if none && o >= 0 && o + 12 < len(text) {
-            o = put_text(text, o, " where false");
-        }
-        if o < 0 {
-            rc = exec.too_big();
-        } else {
-            rc = scalar(pg, w, b, text[0..o], root);
-        }
-    }
-    return rc;
-}
-
-// An EXISTS whose subquery (tokens `s0`, its `select`, to `s1`, its closing parenthesis) names the statement around it only in one conjunct of its WHERE,
-// `inner = outer` (docs/m3-engine.md 6ci): computed once, as `select distinct inner ... where` the other conjuncts, and written into `out` from `o` as
-// `coalesce((outer) in (v1::type, ...), false)`. Where it ends, or -1 (the statement is then refused as it was).
-fn keyed[&z, &q, &b, &s, &t, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], toks: &t [int], n: int, s0: int, s1: int, root: int, out: &!o [byte], o: int) -> [file_read] int {
-    // its FROM and WHERE at its own depth, and nothing after them that a DISTINCT would change
-    var f0 = 0 - 1;
-    var w0 = 0 - 1;
+// ` as "<name>"` into `out` from `o`, the name PostgreSQL gives an item that is the subquery whose `select` is token `s0` (to `s1`, its closing parenthesis)
+// (docs/m3-engine.md 6cl): its item's alias, the name of a column or of a call it is, `?column?` for another expression. Where it ends, or -1 (a cast, a
+// CASE, whose names PostgreSQL takes from elsewhere, or a name with a quote in it).
+fn item_name[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, s0: int, s1: int, out: &!o [byte], o: int) -> [] int {
+    var f = 0 - 1;
     var depth = 0;
     var i = s0 + 1;
-    while i < s1 {
-        if tok_is(sql, toks, i, n, '(') {
+    while i < s1 && f < 0 {
+        if subq.tok_is(sql, toks, i, n, '(') {
             depth = depth + 1;
-        } else if tok_is(sql, toks, i, n, ')') {
+        } else if subq.tok_is(sql, toks, i, n, ')') {
             depth = depth - 1;
-        } else if depth == 0 {
-            if parse.kw(sql, toks, i, n, "from") && f0 < 0 {
-                f0 = i + 1;
-            } else if parse.kw(sql, toks, i, n, "where") && w0 < 0 {
-                w0 = i;
-            } else if parse.kw(sql, toks, i, n, "group") || parse.kw(sql, toks, i, n, "having") || parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "limit") || parse.kw(sql, toks, i, n, "offset") || parse.kw(sql, toks, i, n, "union") || parse.kw(sql, toks, i, n, "except") || parse.kw(sql, toks, i, n, "intersect") || parse.kw(sql, toks, i, n, "select") {
+        } else if depth == 0 && toks[4 * i] == lex.t_cast() {
+            return 0 - 1;
+        } else if depth == 0 && parse.kw(sql, toks, i, n, "from") {
+            f = i;
+        }
+        i = i + 1;
+    }
+    if f < 0 {
+        f = s1;
+    }
+    let a = s0 + 1;
+    if f <= a || parse.kw(sql, toks, a, n, "case") || parse.kw(sql, toks, a, n, "cast") {
+        return 0 - 1;
+    }
+    var nt = 0 - 1;
+    if f - a >= 3 && parse.kw(sql, toks, f - 2, n, "as") {
+        nt = f - 1;
+    } else if subq.is_column(sql, toks, a, f, n) {
+        nt = f - 1;
+    } else if toks[4 * a] == lex.t_ident() && subq.tok_is(sql, toks, a + 1, n, '(') && subq.after_close(sql, toks, a + 1, n) == f {
+        nt = a;
+    } else if f - a >= 2 && toks[4 * (f - 1)] == lex.t_ident() && !parse.is_reserved(sql, toks[4 * (f - 1) + 1], toks[4 * (f - 1) + 2]) && (subq.tok_is(sql, toks, f - 2, n, ')') || toks[4 * (f - 2)] == lex.t_ident()) {
+        // an alias with no AS after a call or a column
+        nt = f - 1;
+    }
+    var q = subq.put_text(out, o, " as \"");
+    if nt < 0 {
+        q = subq.put_text(out, q, "?column?");
+    } else {
+        let st = toks[4 * nt + 1];
+        let ln = toks[4 * nt + 2];
+        if q + ln + 2 > len(out) {
+            return 0 - 1;
+        }
+        var k = 0;
+        while k < ln {
+            var c = int_of(sql[st + k]);
+            if c == '"' {
                 return 0 - 1;
             }
-        }
-        i = i + 1;
-    }
-    if f0 < 0 || w0 < 0 || w0 <= f0 {
-        return 0 - 1;
-    }
-    // a WHERE that is a disjunction at its own depth: an EXISTS of each disjunct, or'd (an EXISTS of `a or b` is the EXISTS of `a` or the EXISTS of `b`)
-    var ors = false;
-    depth = 0;
-    i = w0 + 1;
-    while i < s1 {
-        if tok_is(sql, toks, i, n, '(') {
-            depth = depth + 1;
-        } else if tok_is(sql, toks, i, n, ')') {
-            depth = depth - 1;
-        } else if depth == 0 && parse.kw(sql, toks, i, n, "or") {
-            ors = true;
-        }
-        i = i + 1;
-    }
-    if !ors {
-        return keyed_part(pg, w, b, sql, toks, n, f0, w0, w0 + 1, s1, root, out, o);
-    }
-    var q = put_text(out, o, "(");
-    var d0 = w0 + 1;
-    depth = 0;
-    i = w0 + 1;
-    while i <= s1 && q >= 0 {
-        if i < s1 && tok_is(sql, toks, i, n, '(') {
-            depth = depth + 1;
-        } else if i < s1 && tok_is(sql, toks, i, n, ')') {
-            depth = depth - 1;
-        } else if i == s1 || depth == 0 && parse.kw(sql, toks, i, n, "or") {
-            // the disjunct from d0 to i, its own parentheses taken off
-            var a0 = d0;
-            var a1 = i;
-            if a1 - a0 >= 2 && tok_is(sql, toks, a0, n, '(') && after_close(sql, toks, a0, n) == a1 {
-                a0 = a0 + 1;
-                a1 = a1 - 1;
+            if toks[4 * nt] == lex.t_ident() && c >= 'A' && c <= 'Z' {
+                c = c + 32;
             }
-            if d0 > w0 + 1 && q >= 0 && q + 4 < len(out) {
-                q = put_text(out, q, " or ");
-            }
-            if a1 <= a0 {
-                q = 0 - 1;
-            } else if keyed_plain(pg, w, b, sql, toks, n, f0, w0, a0, a1, root) == 0 {
-                // one that names nothing of the statement around: computed once, a constant
-                if q >= 0 && q + 5 < len(out) {
-                    if exec.count_of(w) > 0 {
-                        q = put_text(out, q, "true");
-                    } else {
-                        q = put_text(out, q, "false");
-                    }
-                } else {
-                    q = 0 - 1;
-                }
-            } else {
-                q = keyed_part(pg, w, b, sql, toks, n, f0, w0, a0, a1, root, out, q);
-            }
-            d0 = i + 1;
+            out[q] = byte_of(c);
+            q = q + 1;
+            k = k + 1;
         }
-        i = i + 1;
     }
-    if q < 0 || q + 1 >= len(out) {
-        return 0 - 1;
-    }
-    return put_text(out, q, ")");
+    return subq.put_text(out, q, "\"");
 }
 
-// Whether there is a row of the subquery's tables under the WHERE of tokens `a0` to `a1`, run alone: 0 with its rows in `w`, or anything else.
-fn keyed_plain[&z, &q, &b, &s, &t](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], toks: &t [int], n: int, f0: int, w0: int, a0: int, a1: int, root: int) -> [file_read] int {
-    var rc = 0;
-    region g {
-        let kept = alloc_slice[g](2, 0);
-        kept[0] = a0;
-        kept[1] = a1;
-        rc = sub_run(pg, w, b, sql, toks, n, kept, 0, f0, w0, kept, 1, false, root);
-    }
-    return rc;
+// What a subquery is run with (src/subq.cho).
+pub fn new[&h](heap: &!h Heap) -> [heap] subq.Sub {
+    return subq.new(heap);
 }
 
-// The part of `keyed` for a WHERE whose conjuncts are tokens `w1` to `s1`. Each conjunct `a = b` of two columns is one side's own (both sides lower over the
-// subquery's tables alone), or a correlation (one side lowers and the other does not); every other conjunct must be its own. The SELECT of the inner sides
-// with the conjuncts kept is computed, and written into `out` from `o`: one correlation as `coalesce((outer) in ('v'::type, ...), false)`, several as
-// `coalesce((o1 = 'v'::t and o2 = ...) or ..., false)`. Where it ends, or -1.
-fn keyed_part[&z, &q, &b, &s, &t, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], toks: &t [int], n: int, f0: int, w0: int, w1: int, s1: int, root: int, out: &!o [byte], o: int) -> [file_read] int {
-    var q = o;
-    region g {
-        let inner = alloc_slice[g](16, 0);
-        let outer = alloc_slice[g](16, 0);
-        let kept = alloc_slice[g](64, 0);
-        let one = alloc_slice[g](2, 0);
-        var nc = 0;
-        var nk = 0;
-        var depth = 0;
-        var x0 = w1;
-        var i = w1;
-        while i <= s1 && q >= 0 {
-            var cut = i == s1;
-            if !cut {
-                if tok_is(sql, toks, i, n, '(') {
-                    depth = depth + 1;
-                } else if tok_is(sql, toks, i, n, ')') {
-                    depth = depth - 1;
-                } else if depth == 0 && parse.kw(sql, toks, i, n, "and") {
-                    // (BETWEEN's own AND cuts its conjunct in two, neither an equality: the kept ones are copied whole, and lower as they were)
-                    cut = true;
-                }
-            }
-            if cut {
-                var e = x0;
-                while e < i && !(toks[4 * e] == lex.t_operator() && toks[4 * e + 2] == 1 && int_of(sql[toks[4 * e + 1]]) == '=') {
-                    e = e + 1;
-                }
-                var corr = false;
-                if e < i && is_column(sql, toks, x0, e, n) && is_column(sql, toks, e + 1, i, n) {
-                    one[0] = x0;
-                    one[1] = e;
-                    let l = sub_run(pg, w, b, sql, toks, n, one, 1, f0, w0, kept, 0, true, root) == 0;
-                    one[0] = e + 1;
-                    one[1] = i;
-                    let r = sub_run(pg, w, b, sql, toks, n, one, 1, f0, w0, kept, 0, true, root) == 0;
-                    if l != r {
-                        if nc >= 8 {
-                            q = 0 - 1;
-                        } else if l {
-                            inner[2 * nc] = x0;
-                            inner[2 * nc + 1] = e;
-                            outer[2 * nc] = e + 1;
-                            outer[2 * nc + 1] = i;
-                            nc = nc + 1;
-                        } else {
-                            inner[2 * nc] = e + 1;
-                            inner[2 * nc + 1] = i;
-                            outer[2 * nc] = x0;
-                            outer[2 * nc + 1] = e;
-                            nc = nc + 1;
-                        }
-                        corr = true;
-                    }
-                }
-                if !corr {
-                    if nk >= 32 || i <= x0 {
-                        q = 0 - 1;
-                    } else {
-                        kept[2 * nk] = x0;
-                        kept[2 * nk + 1] = i;
-                        nk = nk + 1;
-                    }
-                }
-                x0 = i + 1;
-            }
-            i = i + 1;
-        }
-        // the inner sides' values, under the conjuncts kept (which name nothing of the statement around, or this does not lower)
-        if q >= 0 && (nc == 0 || sub_run(pg, w, b, sql, toks, n, inner, nc, f0, w0, kept, nk, false, root) != 0 || exec.columns_of(w) != nc) {
-            q = 0 - 1;
-        }
-        if q >= 0 {
-            q = keyed_write(w, b, sql, toks, n, outer, nc, out, q);
-        }
-    }
-    return q;
-}
-
-// The name of a type `ty` as a cast says it, or the empty text if a value of it is not written here.
-fn type_name(ty: int) -> [] &static [byte] {
-    if ty == 1 {
-        return "bigint";
-    }
-    if ty == 5 {
-        return "integer";
-    }
-    if ty == 6 {
-        return "smallint";
-    }
-    if ty == 2 {
-        return "boolean";
-    }
-    if ty == 3 {
-        return "text";
-    }
-    if ty == 7 {
-        return "timestamp";
-    }
-    if ty == 8 {
-        return "timestamptz";
-    }
-    return "";
-}
-
-// The value at `at` of the answer's rows as a constant of its type (`'v'::type`, a quote doubled) into `out` from `q`: where it ends; -1 if it does not fit,
-// -2 if it is null.
-fn put_const[&q, &b, &o](w: &!q exec.Work, b: &!b Sub, ty: int, at: int, out: &!o [byte], q: int) -> [] int {
-    let vn = answer.text(ty, exec.rows_of(w), at, contents(b.vtx), 0);
-    if vn == 0 - 1 {
-        return 0 - 2;
-    }
-    if vn < 0 || q < 0 || q + 2 * vn + 24 > len(out) {
-        return 0 - 1;
-    }
-    var p = put_text(out, q, "'");
-    var k = 0;
-    while k < vn {
-        out[p] = contents(b.vtx)[k];
-        p = p + 1;
-        if int_of(contents(b.vtx)[k]) == 39 {
-            out[p] = byte_of(39);
-            p = p + 1;
-        }
-        k = k + 1;
-    }
-    p = put_text(out, p, "'::");
-    return put_text(out, p, type_name(ty));
-}
-
-// The rows in `w` (one value for each correlation) written as `keyed_part` says: where it ends, or -1. A row with a null in it matches nothing and is left
-// out; with no row left, the comparisons are made over a null of each type, as PostgreSQL makes them over no value.
-fn keyed_write[&q, &b, &s, &t, &k, &o](w: &!q exec.Work, b: &!b Sub, sql: &s [byte], toks: &t [int], n: int, outer: &k [int], nc: int, out: &!o [byte], o: int) -> [] int {
-    var c = 0;
-    while c < nc {
-        if len(type_name(exec.type_of(w, c))) == 0 {
-            return 0 - 1;
-        }
-        c = c + 1;
-    }
-    var q = put_text(out, o, "coalesce(");
-    if nc == 1 {
-        q = put_text(out, q, "(");
-        q = put_range(sql, raw_at(toks, outer[0], n, len(sql)), raw_at(toks, outer[1], n, len(sql)), out, q);
-        if q < 0 || q + 6 > len(out) {
-            return 0 - 1;
-        }
-        q = put_text(out, q, ") in (");
-    }
-    var any = false;
-    var r = 0;
-    while r < exec.count_of(w) && q >= 0 {
-        // a row with a null is left out: written into the room after `q`, and kept only if it has none
-        let start = q;
-        var mark = q;
-        if any && nc == 1 {
-            mark = put_text(out, mark, ", ");
-        } else if any {
-            mark = put_text(out, mark, " or ");
-        }
-        if nc > 1 {
-            mark = put_text(out, mark, "(");
-        }
-        var at = exec.row_at(w, r);
-        var null = false;
-        c = 0;
-        while c < nc && mark >= 0 && !null {
-            if nc > 1 {
-                if c > 0 && mark + 5 < len(out) {
-                    mark = put_text(out, mark, " and ");
-                }
-                mark = put_range(sql, raw_at(toks, outer[2 * c], n, len(sql)), raw_at(toks, outer[2 * c + 1], n, len(sql)), out, mark);
-                if mark >= 0 && mark + 3 < len(out) {
-                    mark = put_text(out, mark, " = ");
-                } else {
-                    mark = 0 - 1;
-                }
-            }
-            let ty = exec.type_of(w, c);
-            let m = put_const(w, b, ty, at, out, mark);
-            if m == 0 - 2 {
-                null = true;
-            } else {
-                mark = m;
-            }
-            let l = tables.stored_len(exec.rows_of(w), at);
-            if l < 0 {
-                mark = 0 - 1;
-            }
-            at = at + l;
-            c = c + 1;
-        }
-        if mark < 0 {
-            q = 0 - 1;
-        } else if !null {
-            if nc > 1 {
-                mark = put_text(out, mark, ")");
-            }
-            q = mark;
-            any = true;
-        } else {
-            q = start;
-        }
-        r = r + 1;
-    }
-    if q < 0 || q + 40 * nc + 40 > len(out) {
-        return 0 - 1;
-    }
-    if !any {
-        // none: the comparison is still made, as PostgreSQL makes it, over no value
-        c = 0;
-        while c < nc {
-            if nc > 1 {
-                if c > 0 {
-                    q = put_text(out, q, " and ");
-                }
-                q = put_range(sql, raw_at(toks, outer[2 * c], n, len(sql)), raw_at(toks, outer[2 * c + 1], n, len(sql)), out, q);
-                q = put_text(out, q, " = ");
-            }
-            q = put_text(out, q, "null::");
-            q = put_text(out, q, type_name(exec.type_of(w, c)));
-            c = c + 1;
-        }
-    }
-    if nc == 1 {
-        q = put_text(out, q, ")");
-    }
-    return put_text(out, q, ", false)");
+pub fn free[&h](heap: &!h Heap, b: subq.Sub) -> [heap] int {
+    return subq.free(heap, b);
 }
 
 // The subqueries of the statement `sql` (docs/m3-engine.md 6ac): each `(select ...)` that stands where a value does is run, and the statement is written again into `b.text` with a
 // parameter and a cast in its place, bound to the value. The length of the new text; -1 if the statement has no subquery (it runs as it is); -2 if it has one that is not answered (the
 // statement, run as it is, is then refused by the parser as it always was).
-pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], root: int) -> [file_read] int {
+pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {
     if 4 * (len(sql) + 4) > 32768 || len(sql) + 256 > 16384 {
         return 0 - 1;
     }
@@ -590,10 +113,10 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
     var any = false;
     var i = 0;
     while i + 1 < n {
-        if tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") {
+        if subq.tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") {
             any = true;
         }
-        if parse.kw(sql, contents(b.t2), i, n, "nextval") && tok_is(sql, contents(b.t2), i + 1, n, '(') {
+        if parse.kw(sql, contents(b.t2), i, n, "nextval") && subq.tok_is(sql, contents(b.t2), i + 1, n, '(') {
             any = true;
         }
         i = i + 1;
@@ -612,32 +135,28 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
     var depth0 = 0;
     i = 0;
     while i < n {
-        if tok_is(sql, contents(b.t2), i, n, '(') {
+        if subq.tok_is(sql, contents(b.t2), i, n, '(') {
             depth0 = depth0 + 1;
-        } else if tok_is(sql, contents(b.t2), i, n, ')') {
+        } else if subq.tok_is(sql, contents(b.t2), i, n, ')') {
             depth0 = depth0 - 1;
         } else if depth0 == 0 && (parse.kw(sql, contents(b.t2), i, n, "select") && !parse.kw(sql, contents(b.t2), 0, n, "insert") || parse.kw(sql, contents(b.t2), i, n, "returning")) {
             named = true;
         } else if depth0 == 0 && (parse.kw(sql, contents(b.t2), i, n, "from") || parse.kw(sql, contents(b.t2), i, n, "where") || parse.kw(sql, contents(b.t2), i, n, "set")) {
             named = false;
         }
-        if named && tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") && !(i >= 2 && parse.kw(sql, contents(b.t2), i - 1, n, "in")) {
-            // (an IN's list names no column: 6ck)
-            return 0 - 2;
-        }
-        if parse.kw(sql, contents(b.t2), i, n, "exists") && tok_is(sql, contents(b.t2), i + 1, n, '(') && parse.kw(sql, contents(b.t2), i + 2, n, "select") {
+        if parse.kw(sql, contents(b.t2), i, n, "exists") && subq.tok_is(sql, contents(b.t2), i + 1, n, '(') && parse.kw(sql, contents(b.t2), i + 2, n, "select") {
             // EXISTS (select ...) with nothing of the statement around it (docs/m3-engine.md 6cf): computed once, and a boolean parameter in its place
-            let after = after_close(sql, contents(b.t2), i + 1, n);
+            let after = subq.after_close(sql, contents(b.t2), i + 1, n);
             // among the items (a SELECT's, a RETURNING's): where a value stands, or a whole item, whose column PostgreSQL names `exists`
-            let lead = i > 0 && (tok_is(sql, contents(b.t2), i - 1, n, ',') || parse.kw(sql, contents(b.t2), i - 1, n, "select") || parse.kw(sql, contents(b.t2), i - 1, n, "distinct") || parse.kw(sql, contents(b.t2), i - 1, n, "returning"));
-            let whole = named && lead && after >= 0 && (after >= n || tok_is(sql, contents(b.t2), after, n, ',') || parse.kw(sql, contents(b.t2), after, n, "from"));
-            if !whole && !value_place(sql, contents(b.t2), i, n) || after < 0 {
+            let lead = i > 0 && (subq.tok_is(sql, contents(b.t2), i - 1, n, ',') || parse.kw(sql, contents(b.t2), i - 1, n, "select") || parse.kw(sql, contents(b.t2), i - 1, n, "distinct") || parse.kw(sql, contents(b.t2), i - 1, n, "returning"));
+            let whole = named && lead && after >= 0 && (after >= n || subq.tok_is(sql, contents(b.t2), after, n, ',') || parse.kw(sql, contents(b.t2), after, n, "from"));
+            if !whole && !subq.value_place(sql, contents(b.t2), i, n) || after < 0 {
                 return 0 - 2;
             }
             let close = after - 1;
             let a = contents(b.t2)[4 * (i + 2) + 1];
             let z = contents(b.t2)[4 * close + 1];
-            let rc = scalar(pg, w, b, sql[a..z], root);
+            let rc = subq.scalar(pg, w, b, sql[a..z], root);
             let start = contents(b.t2)[4 * i + 1];
             if o + (start - from) + 32 > 16384 {
                 return 0 - 2;
@@ -650,35 +169,35 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
             }
             if rc != 0 {
                 // one that names the statement around it, by one equality (6ci)
-                let kq = keyed(pg, w, b, sql, contents(b.t2), n, i + 2, close, root, contents(b.text), o);
+                let kq = subq.keyed(pg, w, b, sql, contents(b.t2), n, i + 2, close, root, contents(b.text), o);
                 if kq < 0 {
                     return 0 - 2;
                 }
                 o = kq;
             } else {
-                var vn = put_text(contents(b.vtx), 0, "false");
+                var vn = subq.put_text(contents(b.vtx), 0, "false");
                 if exec.count_of(w) > 0 {
-                    vn = put_text(contents(b.vtx), 0, "true");
+                    vn = subq.put_text(contents(b.vtx), 0, "true");
                 }
                 let num = exec.params_inner(w);
                 if num > 99 || !exec.param_add(w, contents(b.vtx)[0..vn], false) {
                     return 0 - 2;
                 }
-                o = put_param(contents(b.text), o, num, "::boolean");
+                o = subq.put_param(contents(b.text), o, num, "::boolean");
             }
             if whole {
                 if o + 16 > 16384 {
                     return 0 - 2;
                 }
-                o = put_text(contents(b.text), o, " as \"exists\"");
+                o = subq.put_text(contents(b.text), o, " as \"exists\"");
             }
             from = z + 1;
             // (the subquery's own parentheses are no longer the statement's)
             i = after;
-        } else if parse.kw(sql, contents(b.t2), i, n, "nextval") && tok_is(sql, contents(b.t2), i + 1, n, '(') {
+        } else if parse.kw(sql, contents(b.t2), i, n, "nextval") && subq.tok_is(sql, contents(b.t2), i + 1, n, '(') {
             // nextval('name') (docs/m3-engine.md 6ad): in an INSERT, once, in its first row, with nothing before it that may leave it uncomputed (a CASE, a COALESCE, an AND, an OR, an IN);
             // the value it will draw takes its place, and the INSERT makes the draw when its row is reached
-            var ok = parse.kw(sql, contents(b.t2), 0, n, "insert") && exec.draw_id(w) == 0 && i >= 2 && i + 3 < n && contents(b.t2)[4 * (i + 2)] == lex.t_string() && tok_is(sql, contents(b.t2), i + 3, n, ')');
+            var ok = parse.kw(sql, contents(b.t2), 0, n, "insert") && exec.draw_id(w) == 0 && i >= 2 && i + 3 < n && contents(b.t2)[4 * (i + 2)] == lex.t_string() && subq.tok_is(sql, contents(b.t2), i + 3, n, ')');
             var k = 0;
             while k < n {
                 if parse.kw(sql, contents(b.t2), k, n, "case") {
@@ -689,7 +208,7 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
                     ok = false;
                 }
                 // in the first row: no `), (` before it (PostgreSQL does not reach a later row if an earlier one fails)
-                if k + 2 < i && tok_is(sql, contents(b.t2), k, n, ')') && tok_is(sql, contents(b.t2), k + 1, n, ',') && tok_is(sql, contents(b.t2), k + 2, n, '(') {
+                if k + 2 < i && subq.tok_is(sql, contents(b.t2), k, n, ')') && subq.tok_is(sql, contents(b.t2), k + 1, n, ',') && subq.tok_is(sql, contents(b.t2), k + 2, n, '(') {
                     ok = false;
                 }
                 k = k + 1;
@@ -745,27 +264,27 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
                 o = o + 1;
                 k = k + 1;
             }
-            o = put_text(contents(b.text), o, "($");
+            o = subq.put_text(contents(b.text), o, "($");
             if num >= 10 {
                 contents(b.text)[o] = byte_of('0' + num / 10);
                 o = o + 1;
             }
             contents(b.text)[o] = byte_of('0' + num % 10);
             o = o + 1;
-            o = put_text(contents(b.text), o, "::bigint)");
+            o = subq.put_text(contents(b.text), o, "::bigint)");
             from = contents(b.t2)[4 * (i + 3) + 1] + 1;
             i = i + 4;
-        } else if tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") && i >= 2 && parse.kw(sql, contents(b.t2), i - 1, n, "in") {
+        } else if subq.tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") && i >= 2 && parse.kw(sql, contents(b.t2), i - 1, n, "in") {
             // `in (select ...)` with nothing of the statement around it (docs/m3-engine.md 6ck): computed once, its values a list of constants
             depth0 = depth0 - 1;
-            let after = after_close(sql, contents(b.t2), i, n);
+            let after = subq.after_close(sql, contents(b.t2), i, n);
             if after < 0 {
                 return 0 - 2;
             }
             let close = after - 1;
             let a = contents(b.t2)[4 * (i + 1) + 1];
             let z = contents(b.t2)[4 * close + 1];
-            if scalar(pg, w, b, sql[a..z], root) != 0 || exec.columns_of(w) != 1 || len(type_name(exec.type_of(w, 0))) == 0 {
+            if subq.scalar(pg, w, b, sql[a..z], root) != 0 || exec.columns_of(w) != 1 || len(subq.type_name(exec.type_of(w, 0))) == 0 {
                 return 0 - 2;
             }
             let ty = exec.type_of(w, 0);
@@ -775,9 +294,9 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
                 nt = nt - 1;
             }
             var ls = 0 - 1;
-            if nt >= 3 && is_column(sql, contents(b.t2), nt - 3, nt, n) {
+            if nt >= 3 && subq.is_column(sql, contents(b.t2), nt - 3, nt, n) {
                 ls = nt - 3;
-            } else if nt >= 1 && is_column(sql, contents(b.t2), nt - 1, nt, n) && !tok_is(sql, contents(b.t2), nt - 2, n, '.') {
+            } else if nt >= 1 && subq.is_column(sql, contents(b.t2), nt - 1, nt, n) && !subq.tok_is(sql, contents(b.t2), nt - 2, n, '.') {
                 ls = nt - 1;
             }
             var values = 0;
@@ -796,7 +315,7 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
                 if ls < 0 {
                     return 0 - 2;
                 }
-                start = raw_at(contents(b.t2), ls, n, len(sql));
+                start = subq.raw_at(contents(b.t2), ls, n, len(sql));
             }
             if o + (start - from) + 64 > 16384 {
                 return 0 - 2;
@@ -810,30 +329,30 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
             if values == 0 && !nulls {
                 // false whatever the left side is, the comparison still made; NOT IN the negation
                 if nt < i - 1 {
-                    o = put_text(contents(b.text), o, "(not ");
+                    o = subq.put_text(contents(b.text), o, "(not ");
                 }
-                o = put_text(contents(b.text), o, "(false and ");
-                o = put_range(sql, raw_at(contents(b.t2), ls, n, len(sql)), raw_at(contents(b.t2), nt, n, len(sql)), contents(b.text), o);
+                o = subq.put_text(contents(b.text), o, "(false and ");
+                o = subq.put_range(sql, subq.raw_at(contents(b.t2), ls, n, len(sql)), subq.raw_at(contents(b.t2), nt, n, len(sql)), contents(b.text), o);
                 if o < 0 || o + 40 > 16384 {
                     return 0 - 2;
                 }
-                o = put_text(contents(b.text), o, " in (null::");
-                o = put_text(contents(b.text), o, type_name(ty));
-                o = put_text(contents(b.text), o, "))");
+                o = subq.put_text(contents(b.text), o, " in (null::");
+                o = subq.put_text(contents(b.text), o, subq.type_name(ty));
+                o = subq.put_text(contents(b.text), o, "))");
                 if nt < i - 1 {
-                    o = put_text(contents(b.text), o, ")");
+                    o = subq.put_text(contents(b.text), o, ")");
                 }
             } else {
-                o = put_text(contents(b.text), o, "(");
+                o = subq.put_text(contents(b.text), o, "(");
                 var any = false;
                 r = 0;
                 while r < exec.count_of(w) && o >= 0 {
                     let at = exec.row_at(w, r);
                     if int_of(exec.rows_of(w)[at]) != 0 {
                         if any && o + 2 < 16384 {
-                            o = put_text(contents(b.text), o, ", ");
+                            o = subq.put_text(contents(b.text), o, ", ");
                         }
-                        o = put_const(w, b, ty, at, contents(b.text), o);
+                        o = subq.put_const(w, b, ty, at, contents(b.text), o);
                         any = true;
                     }
                     r = r + 1;
@@ -844,37 +363,69 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
                 if nulls {
                     // a null among the values: what matches nothing is null, as PostgreSQL's is
                     if any {
-                        o = put_text(contents(b.text), o, ", ");
+                        o = subq.put_text(contents(b.text), o, ", ");
                     }
-                    o = put_text(contents(b.text), o, "null::");
-                    o = put_text(contents(b.text), o, type_name(ty));
+                    o = subq.put_text(contents(b.text), o, "null::");
+                    o = subq.put_text(contents(b.text), o, subq.type_name(ty));
                 }
-                o = put_text(contents(b.text), o, ")");
+                o = subq.put_text(contents(b.text), o, ")");
             }
             from = z + 1;
             i = after;
-        } else if tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") {
+        } else if subq.tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") {
             depth0 = depth0 - 1;
-            // where a value stands: not after IN, EXISTS, a function's name, FROM
-            let ok = value_place(sql, contents(b.t2), i, n);
+            // where a value stands: not after IN, EXISTS, a function's name, FROM; or a whole item, whose column PostgreSQL names after the subquery's item
             var depth = 1;
             var j = i + 1;
             while j < n && depth > 0 {
-                if tok_is(sql, contents(b.t2), j, n, '(') {
+                if subq.tok_is(sql, contents(b.t2), j, n, '(') {
                     depth = depth + 1;
-                } else if tok_is(sql, contents(b.t2), j, n, ')') {
+                } else if subq.tok_is(sql, contents(b.t2), j, n, ')') {
                     depth = depth - 1;
                 }
                 j = j + 1;
             }
             let close = j - 1;
-            if !ok || depth != 0 {
+            let lead = parse.kw(sql, contents(b.t2), i - 1, n, "select") || parse.kw(sql, contents(b.t2), i - 1, n, "distinct") || parse.kw(sql, contents(b.t2), i - 1, n, "returning") || subq.tok_is(sql, contents(b.t2), i - 1, n, ',');
+            let whole = named && lead && depth == 0 && (j >= n || subq.tok_is(sql, contents(b.t2), j, n, ',') || parse.kw(sql, contents(b.t2), j, n, "from"));
+            // (among the items, under a cast or as a CASE's ELSE the column takes the subquery's name through them: 6cl)
+            let through = named && (j < n && contents(b.t2)[4 * j] == lex.t_cast() || parse.kw(sql, contents(b.t2), i - 1, n, "else") || subq.tok_is(sql, contents(b.t2), i - 1, n, '(') && parse.kw(sql, contents(b.t2), i - 2, n, "cast"));
+            // (an item with its own name, `(select ...) as x`, keeps it)
+            let named_item = named && lead && depth == 0 && parse.kw(sql, contents(b.t2), j, n, "as");
+            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || named_item;
+            if !ok || depth != 0 || through {
                 return 0 - 2;
             }
             let a = contents(b.t2)[4 * (i + 1) + 1];
             let z = contents(b.t2)[4 * close + 1];
-            let rc = scalar(pg, w, b, sql[a..z], root);
-            if rc != 0 || exec.count_of(w) > 1 || exec.columns_of(w) != 1 {
+            let rc = subq.scalar(pg, w, b, sql[a..z], root);
+            let start = contents(b.t2)[4 * i + 1];
+            if o + (start - from) + 64 > 16384 {
+                return 0 - 2;
+            }
+            if rc != 0 {
+                // one that names the statement around it (6cl)
+                var k = from;
+                while k < start {
+                    contents(b.text)[o] = sql[k];
+                    o = o + 1;
+                    k = k + 1;
+                }
+                let kq = subq.keyed_scalar(pg, w, b, sql, contents(b.t2), n, i + 1, close, root, contents(b.text), o);
+                if kq < 0 {
+                    return 0 - 2;
+                }
+                o = kq;
+                if whole {
+                    o = item_name(sql, contents(b.t2), n, i + 1, close, contents(b.text), o);
+                    if o < 0 {
+                        return 0 - 2;
+                    }
+                }
+                from = z + 1;
+                i = close + 1;
+            } else {
+            if exec.count_of(w) > 1 || exec.columns_of(w) != 1 {
                 return 0 - 2;
             }
             var vn = 0 - 1;
@@ -895,17 +446,13 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
             if !added || num > 99 || ty != 1 && ty != 5 && ty != 6 && ty != 2 && ty != 3 {
                 return 0 - 2;
             }
-            let start = contents(b.t2)[4 * i + 1];
-            if o + (start - from) + 32 > 16384 {
-                return 0 - 2;
-            }
             var k = from;
             while k < start {
                 contents(b.text)[o] = sql[k];
                 o = o + 1;
                 k = k + 1;
             }
-            o = put_text(contents(b.text), o, "($");
+            o = subq.put_text(contents(b.text), o, "($");
             if num >= 10 {
                 contents(b.text)[o] = byte_of('0' + num / 10);
                 o = o + 1;
@@ -913,18 +460,25 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
             contents(b.text)[o] = byte_of('0' + num % 10);
             o = o + 1;
             if ty == 1 {
-                o = put_text(contents(b.text), o, "::bigint)");
+                o = subq.put_text(contents(b.text), o, "::bigint)");
             } else if ty == 5 {
-                o = put_text(contents(b.text), o, "::integer)");
+                o = subq.put_text(contents(b.text), o, "::integer)");
             } else if ty == 6 {
-                o = put_text(contents(b.text), o, "::smallint)");
+                o = subq.put_text(contents(b.text), o, "::smallint)");
             } else if ty == 2 {
-                o = put_text(contents(b.text), o, "::boolean)");
+                o = subq.put_text(contents(b.text), o, "::boolean)");
             } else {
-                o = put_text(contents(b.text), o, "::text)");
+                o = subq.put_text(contents(b.text), o, "::text)");
+            }
+            if whole {
+                o = item_name(sql, contents(b.t2), n, i + 1, close, contents(b.text), o);
+                if o < 0 {
+                    return 0 - 2;
+                }
             }
             from = z + 1;
             i = close + 1;
+            }
         } else {
             i = i + 1;
         }
@@ -945,7 +499,7 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
 // erases by.
 // Whether the statement `sql` only reads (docs/m3-engine.md 6bs), from its tokens (a `;` that ends the text is not one of them): one `select`, with none of the words by which a select writes (a sequence drawn from
 // or set, a table made, the engine's own functions). It errs on the side of no: what it refuses waits, and loses nothing.
-pub fn reads_only[&b, &s](b: &!b Sub, sql: &s [byte]) -> [] bool {
+pub fn reads_only[&b, &s](b: &!b subq.Sub, sql: &s [byte]) -> [] bool {
     if 4 * (len(sql) + 4) > 32768 {
         return false;
     }
@@ -972,7 +526,7 @@ pub fn reads_only[&b, &s](b: &!b Sub, sql: &s [byte]) -> [] bool {
 
 // Whether the statement `sql` begins a transaction beside the others (docs/m3-engine.md 6bv), and at which level (6bw): `begin` (or `begin work`, `begin
 // transaction`, `start transaction`) with `isolation level serializable` (1) or `isolation level repeatable read` (2), and nothing more. 0: it does not.
-pub fn side_begin[&b, &s](b: &!b Sub, sql: &s [byte]) -> [] int {
+pub fn side_begin[&b, &s](b: &!b subq.Sub, sql: &s [byte]) -> [] int {
     if 4 * (len(sql) + 4) > 32768 {
         return 0;
     }
@@ -1005,7 +559,7 @@ pub fn side_begin[&b, &s](b: &!b Sub, sql: &s [byte]) -> [] int {
 }
 
 // Whether the statement `sql` ends a transaction: 1 for a commit (`commit`, `end`), 2 for a rollback (`rollback`, `abort`), 0 for anything else.
-pub fn ends_txn[&b, &s](b: &!b Sub, sql: &s [byte]) -> [] int {
+pub fn ends_txn[&b, &s](b: &!b subq.Sub, sql: &s [byte]) -> [] int {
     if 4 * (len(sql) + 4) > 32768 {
         return 0;
     }
@@ -1040,7 +594,7 @@ fn put_part[&o, &t](out: &!o [byte], at: int, text: &t [byte]) -> [] int {
 // DELETE that names the row is written into `b.text` (`delete from <table> where <its key's column> = <the key>`) and the statement `Call`, as the log is told
 // it, into `b.ir`. The key is a JSON array of one value, a whole number or a string, as the table's key is one column of that kind. The length of the DELETE;
 // -1 if the statement is not that call (it runs as whatever it is); `erase_malformed()` if it is the call and not of that shape, or names no such table.
-pub fn erase_text[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], root: int) -> [file_read] int {
+pub fn erase_text[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {
     if 4 * (len(sql) + 4) > 32768 || len(sql) > 4096 {
         return 0 - 1;
     }
@@ -1048,10 +602,10 @@ pub fn erase_text[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b 
     if n > 0 && parse.tkind(contents(b.t2), n - 1) == lex.t_semicolon() {
         n = n - 1;
     }
-    if n < 3 || !parse.kw(sql, contents(b.t2), 0, n, "select") || !parse.kw(sql, contents(b.t2), 1, n, "cancho_erase") || !tok_is(sql, contents(b.t2), 2, n, '(') {
+    if n < 3 || !parse.kw(sql, contents(b.t2), 0, n, "select") || !parse.kw(sql, contents(b.t2), 1, n, "cancho_erase") || !subq.tok_is(sql, contents(b.t2), 2, n, '(') {
         return 0 - 1;
     }
-    if n != 7 || parse.tkind(contents(b.t2), 3) != lex.t_string() || !tok_is(sql, contents(b.t2), 4, n, ',') || parse.tkind(contents(b.t2), 5) != lex.t_string() || !tok_is(sql, contents(b.t2), 6, n, ')') {
+    if n != 7 || parse.tkind(contents(b.t2), 3) != lex.t_string() || !subq.tok_is(sql, contents(b.t2), 4, n, ',') || parse.tkind(contents(b.t2), 5) != lex.t_string() || !subq.tok_is(sql, contents(b.t2), 6, n, ')') {
         return erase_malformed();
     }
     let ta = parse.tstart(contents(b.t2), 3);
@@ -1204,12 +758,12 @@ pub fn may_erase[&k](tk: &k [byte]) -> [] bool {
 }
 
 // The erase that just ran is told to the transaction as the call it was (`erase_text` left it): false if it does not fit.
-pub fn keep_erase[&q, &b](w: &!q exec.Work, b: &b Sub) -> [] bool {
+pub fn keep_erase[&q, &b](w: &!q exec.Work, b: &b subq.Sub) -> [] bool {
     return exec.stmt_add(w, contents(b.ir)[0..contents(b.st)[15]]);
 }
 
 // The statement as `prepare` wrote it again.
-pub fn text[&b](b: &b Sub) -> [] &b [byte] {
+pub fn text[&b](b: &b subq.Sub) -> [] &b [byte] {
     return contents(b.text);
 }
 

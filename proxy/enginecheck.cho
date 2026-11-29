@@ -15,6 +15,7 @@ import cdb.execs;
 import cdb.execw;
 import cdb.answer;
 import cdb.drive;
+import cdb.subq;
 import cdb.facts;
 import cdb.session;
 import cdb.token;
@@ -507,7 +508,7 @@ fn number[&a](all: &a [byte], from: int, to: int) -> [] int {
     return v;
 }
 
-fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b drive.Sub, all: &a [byte]) -> [heap, io_write, file_read, file_write] int {
+fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, all: &a [byte]) -> [heap, io_write, file_read, file_write] int {
     var roots = box_slice(heap, 16, 0);
     var seq = 0;
     var status = 0;

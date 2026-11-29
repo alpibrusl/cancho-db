@@ -4329,6 +4329,25 @@ whole item is given the name PostgreSQL gives it (` as "count"`); one under a ca
 through them, is refused; elsewhere the name is the expression's around it, which the rewritten text keeps. The same holds of an
 uncorrelated scalar subquery (6ac), which 6ac refused among the items.
 
+**Built.** The subqueries the driver computes moved to a file of their own, `src/subq.cho` (the buffers `Sub`, `scalar`, the SELECTs
+written from tokens, `exists`, `in`, and this), as `src/drive.cho` would have been over 2,000 lines; `drive.Sub` is `subq.Sub` now. A
+scalar subquery whose SELECT does not lower alone goes to `keyed_scalar`: one item, a FROM and a WHERE of conjuncts with no `or`,
+nothing after them, no DISTINCT; its correlations as `exists`'s, then `keyed_value` as the design says. Among the items, a subquery that
+is the whole item, or has its own name (`as x`), is taken, and the whole one is given its name (` as "count"`): the alias, with or with
+no AS; the column; the call, folded to lower case as PostgreSQL folds a name that is not quoted; `?column?` for any other expression; a
+cast or a CASE as its item is refused. A subquery under a cast or as a CASE's ELSE among the items is refused.
+
+**Measured.** 20 fixed statements against PostgreSQL 16.15 (count, max and an expression over an aggregate, each where nothing matches
+and with a null key; a value of a unique key; the names of each kind, an alias with no AS, folded case; under `coalesce`, beside `+`, in
+a `where`, with a conjunct kept, two correlations, a text key, no key; uncorrelated ones as each item, the first, named; in an update),
+and 7 refused on purpose with PostgreSQL's outcome beside each (an expression of the outer row, the correlation under an `or`, under a
+cast, as a CASE's ELSE, a LIMIT, DISTINCT, a key two rows have). Three cases 6ac pinned as refused are answered now. No disagreement on
+seeds 1 to 3. 10 mutants (an aggregate's default null, not grouped by the keys, a key twice taken, a null key a value, a call named
+after its last token, a name not folded, a correlated and an uncorrelated whole item not named, under a cast answered, an item with its
+own name refused), all killed after one case was added (an item with its own name first among the items, where the comma before it no
+longer lets it through); 6ac's four rewritten to the new code, two of them dropped with the check they changed. *The sibling:* **78 of
+134** queries run (77); most of its other scalar subqueries are in statements refused for something else too.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

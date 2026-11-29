@@ -2263,10 +2263,38 @@ FIXED += [
     ("update fc44 set s = 'in' where y in (select v from fc45) returning k, s", "write"),
     ("delete from fc44 where y not in (select v from fc45 where v is not null)", "write"),
     ("select k, y, s from fc44 order by k", "order"),
+    # a scalar subquery that names the statement around it, and subqueries among the items (6cl)
+    ("create table fc46 (k integer primary key, y integer, w integer, s text)", "ddl"),
+    ("create table fc47 (k integer primary key, v integer, z integer, s text)", "ddl"),
+    ("insert into fc46 values (1, 1, 0, 'a'), (2, 2, 5, 'b'), (3, null, 1, null), (4, 4, 2, 'd')", "write"),
+    ("insert into fc47 values (1, 1, 5, 'a'), (2, null, 6, 'x'), (3, 4, 7, null), (4, 4, 8, 'd')", "write"),
+    ("select k, (select count(*) from fc47 where fc47.v = fc46.y), (select max(z) from fc47 where fc47.v = fc46.y), (select coalesce(max(z), -1) from fc47 where fc47.v = fc46.y) from fc46 order by k", "order"),
+    ("select (select max(z) as m from fc47 where fc47.v = fc46.y), (select z from fc47 where fc47.k = fc46.k), coalesce((select max(z) from fc47 where fc47.v = fc46.y), 0), (select max(z) from fc47 where fc47.v = fc46.y) + 1, (select fc47.z from fc47 where fc47.k = fc46.k), (select z + 1 from fc47 where fc47.k = fc46.k) from fc46 order by k", "order"),
+    ("select k, (select max(z) top from fc47 where fc47.v = fc46.y) from fc46 order by k", "order"),
+    ("select k from fc46 where (select count(*) from fc47 where fc47.v = fc46.y) > 1 order by k", "order"),
+    ("select k, (select count(*) from fc47 where fc47.v = fc46.y and fc47.z > 6) from fc46 order by k", "order"),
+    ("select k, (select max(s) from fc47 where fc47.v = fc46.y and fc47.k = fc46.w) from fc46 order by k", "order"),     # two correlations
+    ("select k, (select min(z) from fc47 where fc47.s = fc46.s) from fc46 order by k", "order"),       # a text key
+    ("select k, (select count(*) from fc47 where fc47.v = fc46.y and fc47.v > 99) from fc46 order by k", "order"),   # no key
+    ("select k, (select s from fc47 where fc47.k = fc46.w) from fc46 order by k", "order"),
+    ("select k, (select max(z) from fc47) as top, (select count(*) from fc47), k - (select min(z) from fc47) from fc46 order by k", "order"),
+    ("select (select max(z) from fc47), k from fc46 order by k", "order"),
+    ("select (select max(z) from fc47) as top, k from fc46 order by k", "order"),
+    ("select k, (select COUNT(*) from fc47 where fc47.v = fc46.y), (select Max(Z) from fc47) from fc46 order by k", "order"),   # names as PostgreSQL folds them
+    ("select k from fc46 f1 where y = (select max(v) from fc47 where fc47.k = f1.k) order by k", "order"),
+    ("update fc46 set w = (select count(*) from fc47 where fc47.v = fc46.y) returning k, w", "write"),
+    ("select k, w from fc46 order by k", "order"),
     ("select chr(k::bigint) from fc43", "set"),                                           # 42883
 ]
 
 UNSUP = [
+    ("select k, (select m from fw where fw.m >= 0 and fw.wk = fz.k + 0) from fz", None),     # an expression of the outer row
+    ("select k, (select wk from fw where fw.m = 5 or fw.wk = fz.k + 8) from fz", "21000"),   # the correlation under an OR
+    ("select (select max(wk) from fw)::text from fz", None),                                # under a cast: the column takes the subquery's name
+    ("select case when k > 9 then 1 else (select max(wk) from fw) end from fz", None),      # and as a CASE's ELSE
+    ("select k, (select n from fz f2 where f2.k = fz.k limit 1) from fz", None),            # a LIMIT
+    ("select k, (select distinct n from fz f2 where f2.k = fz.k) from fz", None),           # DISTINCT
+    ("select k, (select f2.k from fz f2, fw where fw.wk = fz.k) from fz", "21000"),        # a key that two rows have
     ("select k from fz where k + 0 in (select wk from fw where wk > 99)", None),        # empty, and the left side not a column
     ("select k from fz where k in (select wk from fw where fw.m = fz.n)", None),       # one that names the statement around it
     ("select k from fz where k in (select wk, m from fw)", "42601"),                   # two columns
@@ -2462,11 +2490,8 @@ UNSUP = [
     (P("select k from fz where n = (select max(n) from fz) and k = $2", "1", "2"), "42P18"),         # a parameter the statement does not name
     ("select k from fz where n = (select k, n from fz where k = 1)", "42601"),                        # several columns
     ("select k from fz where n = (select nope from fz where k = 1)", "42703"),                        # it fails
-    ("select k from fz f1 where n = (select max(n) from fz where k = f1.k)", None),                   # it names the statement around it
     ("select k from fz where n > (select count(*) from fz where n > (select 5 from fz where k = 1))", None),   # one in another
     ("select k from fz where cast((select 'x' from fz where k = 1) as integer) = 1 and k > 99", "22P02"),  # a condition with no column in it is computed once, before any row
-    ("select (select max(n) from fz), k from fz", None),                                              # it would name the column
-    ("select k, n - (select min(n) from fz) from fz", None),                                          # (under an operator it would not, and is refused all the same)
     ("select cast((select count(*) from fz) as text) from fz", None),
     ("delete from fz where k = 1 returning (select count(*) from fz)", None),
     ("select k from fz where n = (select 1 / (k - 1) from fz where k = 1)", "22012"),
