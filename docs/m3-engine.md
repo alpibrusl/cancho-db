@@ -4199,7 +4199,8 @@ rewritten to the new branch; a first run left two alive: a `limit` after a later
 
 * *A WHERE that is a disjunction* at the subquery's own depth: the `exists` of `a or b` is the `exists` of `a` or the `exists` of `b`,
   so each disjunct (its own parentheses taken off) is an `exists` of its own, keyed or, if it names nothing of the statement around, a
-  constant computed once; they are written or'd in parentheses. A disjunction inside a conjunct stays refused.
+  constant computed once; they are written or'd in parentheses. A disjunction inside a conjunct stays refused *(corrected: since 6cr one is spread over
+  the other conjuncts)*.
 * *Several correlations:* each conjunct `a = b` of two columns is classified alone: a side that lowers over the subquery's tables with
   `where false` (nothing is read) is the subquery's own; one side so and the other not is a correlation, both so is a conjunct of its
   own. All the correlations are taken out together and the inner sides computed as one SELECT: one correlation is written as before,
@@ -4528,6 +4529,34 @@ position of type bigint (42883), and a position 0 at the row (22023), against Po
 (a position 0 of constants alone, 22023; two operands, 42883). No disagreement on seeds 1 to 3 of 3,000. 7 mutants (no such function, a position 0 a field, the
 position a text, a negative position from the left, a field past the last the last, an empty delimiter no field from the end, a field ending after its
 delimiter), all killed.
+
+## 6cr. An `exists` with a disjunction among its conjuncts
+
+*Found by running the sibling's own server checks against the engine's server (6bx, step 4): with 6cq in, the refusal they met most (`reserved-word`, the
+`exists` left in the text unlowered) was an `exists` whose WHERE is conjuncts `inner = outer` and one disjunction in parentheses, each of its disjuncts
+naming the statement around in its own way, which 6ci refused.*
+
+**What PostgreSQL does:** what the logic says. `exists (select ... where k and (d1 or d2))` is true for a row exactly when a row of the subquery satisfies `k`
+and `d1`, or `k` and `d2`; AND is distributive over OR in SQL's logic of three values as in two (Kleene's), and a WHERE keeps a row only where its condition is
+true, so `exists (... where k and (d1 or d2))` is `exists (... where k and d1) or exists (... where k and d2)`.
+
+**The design.** `keyed` (6ci) took a WHERE with an OR at its own depth as a disjunction of conjunct lists, each keyed. A WHERE with none is now looked at
+for one conjunct that is a disjunction in parentheses: each of its disjuncts, its parentheses taken off and cut at its own ANDs, is put beside the other
+conjuncts, and that list is keyed as 6ci keys one, or, if it names nothing of the statement around, computed once as `true` or `false`; the lists are or'd.
+To key a list whose conjuncts are not one run of tokens, `keyed_part` is now `conjuncts` (the cut) and `keyed_list` (the keying of a list of ranges).
+Of two such disjunctions the last is spread: the other is a conjunct kept beside each disjunct, which lowers only if it names nothing of the statement around,
+and otherwise refuses the statement as before. A disjunction deeper down (inside a disjunct) is not spread: the disjunct that holds it does not lower.
+
+**Built.** `conjuncts`, `keyed_list`, `keyed_spread`, `or_at` (`src/subq.cho`, 984 lines).
+
+**Measured.** `tests/engine_check.py`: 10 fixed statements against PostgreSQL 16.15 over three tables with nulls among the keys (a disjunction of conjunctions
+naming two outer columns; one of plain correlations, as an item; one naming the outer side of a left join; under `not exists`; a disjunct that names nothing
+of the statement around, beside a conjunct that names nothing either; the disjunction first among the conjuncts; in an update's WHERE; and the case 6ci pinned as
+refused), the rows the same; and 2 refused on purpose with PostgreSQL's outcome beside them (two disjunctions, the other naming the statement around; a
+disjunction inside a disjunct). No
+disagreement on seeds 1 to 3 of 3,000. 6 mutants (not spread, the other conjuncts left out, the disjunction kept beside its disjunct, a disjunct not cut at its
+ANDs, a constant disjunct false, a disjunct keeping its parentheses), all killed; 6ci's mutants of the
+conjuncts rewritten to the new code, and killed.
 
 ## 7. Taking over, safely
 

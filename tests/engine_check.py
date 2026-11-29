@@ -2328,6 +2328,23 @@ FIXED += [
     ("select k from fc49 where split_part(s, d, n) = 'c' order by k", "order"),
     ("select split_part(s, d, 0) from fc49 where k = 1", "set"),
     ("select split_part(s, ',', 2::bigint) from fc49", "set"),
+    # an EXISTS whose WHERE has a disjunction among its conjuncts (6cr): `k and (d1 or d2)` spread to `(k and d1) or (k and d2)`
+    ("create table fc50 (k integer primary key, a integer, b integer)", "ddl"),
+    ("create table fc51 (k integer primary key, a integer, c integer, r integer)", "ddl"),
+    ("create table fc52 (k integer primary key, g integer)", "ddl"),
+    ("insert into fc50 values (1, 10, 5), (2, 10, 6), (3, 20, null), (4, null, 5), (5, 30, 7)", "write"),
+    ("insert into fc51 values (1, 10, 1, 1), (2, 10, 2, 6), (3, 20, 1, 9), (4, 20, 2, 3), (5, null, 1, 4), (6, 30, 3, 5), (7, 30, null, 7)", "write"),
+    ("insert into fc52 values (1, 3), (3, 3), (5, 7)", "write"),
+    ("select k from fc50 o where exists (select 1 from fc51 i where i.a = o.a and (i.c = 1 and i.r = o.k or i.c = 2 and i.r = o.b)) order by k", "order"),
+    ("select o.k, exists (select 1 from fc51 i where i.a = o.a and (i.r = o.k or i.r = o.b)) from fc50 o order by o.k", "order"),
+    ("select o.k, j.g, exists (select 1 from fc51 i where i.a = o.a and ((i.c = 1 and i.r = o.k) or (i.c = 2 and i.r = j.g))) from fc50 o left join fc52 j on j.k = o.k order by o.k", "order"),
+    ("select k from fc50 o where not exists (select 1 from fc51 i where i.a = o.a and (i.r = o.k or i.c = 3)) order by k", "order"),
+    ("select k from fc50 o where exists (select 1 from fc51 i where i.c = 1 and (i.c = 2 or i.r = o.k)) order by k", "order"),
+    ("select k from fc50 o where exists (select 1 from fc51 i where i.c = 1 and (i.a = 10 or i.r = o.k)) order by k", "order"),
+    ("select k from fc50 o where exists (select 1 from fc51 i where (i.r = o.b or i.r = o.k) and i.a = o.a and i.c is not null) order by k", "order"),
+    ("update fc50 o set b = 0 where exists (select 1 from fc51 i where i.a = o.a and (i.r = o.k or i.r = 7))", "write"),
+    ("select k, b from fc50 order by k", "order"),
+    ("select k from fc50 o where exists (select 1 from fc51 i where i.k = o.k and (i.c = o.b or i.c = 2)) order by k", "order"),     # as 6ci refused
 ]
 
 UNSUP = [
@@ -2381,11 +2398,14 @@ UNSUP = [
     ("select pg_advisory_xact_lock(k) from fz", None),
     # split_part (6cq): an error of constants alone (PostgreSQL raises it when it plans), a position of no such type
     ("select split_part('a', ',', 0) from fz", "22023"),
+    # a disjunction deeper down, inside a disjunct (6cr): not spread, and the disjunct that holds it does not lower
+    ("select k from fz where exists (select 1 from fw where fw.wk = fz.k and (fw.m = 1 and (fw.m = fz.n or fw.wk = fz.n) or fw.m = 0))", None),
+    # an EXISTS with two disjunctions among its conjuncts (6cr): the last is spread, and the other, which names the statement around, does not lower
+    ("select k from fz where exists (select 1 from fw where fw.wk = fz.k and (fw.m = 1 or fw.m = fz.n) and (fw.m = 2 or fw.wk = fz.n))", None),
     ("select split_part(s, ',') from ft", "42883"),                                     # beyond U+D7FF: PostgreSQL has it (in UTF8), the engine does not write it
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s)", "42883"),                 # integer = text
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s and fz.k > 99)", "42883"),   # and over no value
     ("select k from fz where exists (select 1 from fw where fw.wk > fz.k)", None),                   # not an equality
-    ("select k from fz where exists (select 1 from fw where fw.wk = fz.k and (fw.m = fz.n or fw.m = 0))", None),   # under an OR inside a conjunct
     ("select k from fz where exists (select 1 from fw where fw.wk = fz.k + 1)", None),               # an expression of the outer row
     ("insert into fz values (9, 9) returning k, exists (select 1 from fw)", None),                    # a parameter among the items of a RETURNING
     ("select k from fz where exists (select 1 from fw where fw.wk = fz.k limit 1)", None),           # a LIMIT, which DISTINCT would change

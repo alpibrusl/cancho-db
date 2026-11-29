@@ -1767,6 +1767,12 @@ def run_eval(cancho):
 # The engine's statements (src/exec.cho, src/execw.cho, src/tables.cho, and the assignment of src/eval.cho), judged by tests/engine_check.py: the random history against PostgreSQL, the fixed statements that
 # must be answered, and the page file after a delete and a drop.
 ENGINE = [
+    # an EXISTS with a disjunction among its conjuncts (docs/m3-engine.md 6cr)
+    ('spread: a disjunction among conjuncts is not spread', 'src/subq.cho', '        if nj > 0 && dj < 0 {', '        if nj > 0 {'),
+    ('spread: the other conjuncts are left out', 'src/subq.cho', '                        if k != dj {', '                        if false {'),
+    ("spread: the disjunction is kept beside its disjunct", 'src/subq.cho', '                        if k != dj {', '                        if true {'),
+    ('spread: a disjunct is not cut at its ANDs', 'src/subq.cho', '                    m = conjuncts(sql, toks, n, a0, a1, cj2, m);', '                    cj2[2 * m] = a0;\n                    cj2[2 * m + 1] = a1;\n                    m = m + 1;'),
+    ('spread: a constant disjunct is false', 'src/subq.cho', '                            if exec.count_of(w) > 0 {\n                                q = put_text(out, q, "true");', '                            if false {\n                                q = put_text(out, q, "true");'),
     # split_part (docs/m3-engine.md 6cq)
     ('split_part: no such function', 'src/eval.cho', '    if name_is(e, at + 3, nl, "split_part") {\n        return 13;', '    if name_is(e, at + 3, nl, "split_part") {\n        return 0;'),
     ('split_part: a position 0 is a field', 'src/eval.cho', '        if ws[top - 12 + 2] == 0 {\n            code = 23;', '        if false {\n            code = 23;'),
@@ -1822,11 +1828,12 @@ ENGINE = [
     ('keyed: a null inner value is a value', 'src/subq.cho', '            if m == 0 - 2 {\n                null = true;', '            if m == 0 - 9 {\n                null = true;'),
     ('keyed: no coalesce', 'src/subq.cho', '    var q = put_text(out, o, "coalesce(");', '    var q = put_text(out, o, "(");'),
     ('keyed: a quote is not doubled', 'src/subq.cho', '        if int_of(contents(b.vtx)[k]) == 39 {', '        if int_of(contents(b.vtx)[k]) == 0 {'),
-    ('keyed: a kept conjunct is dropped', 'src/subq.cho', '                        kept[2 * nk] = x0;\n                        kept[2 * nk + 1] = i;\n                        nk = nk + 1;', '                        kept[2 * nk] = x0;\n                        kept[2 * nk + 1] = i;'),
-    ('keyed: a conjunct of the inner tables alone is a correlation', 'src/subq.cho', '                    if l != r {', '                    if l {'),
+    ('keyed: a kept conjunct is dropped', 'src/subq.cho', '                    kept[2 * nk] = x0;\n                    kept[2 * nk + 1] = i;\n                    nk = nk + 1;', '                    kept[2 * nk] = x0;\n                    kept[2 * nk + 1] = i;'),
+    ('keyed: a conjunct of the inner tables alone is a correlation', 'src/subq.cho', '                if l != r {', '                if l {'),
     ('keyed: the rows of two correlations are and-ed', 'src/subq.cho', '        } else if any {\n            mark = put_text(out, mark, " or ");', '        } else if any {\n            mark = put_text(out, mark, " and ");'),
     ('keyed: a disjunct with no correlation is false', 'src/subq.cho', '                    if exec.count_of(w) > 0 {\n                        q = put_text(out, q, "true");', '                    if exec.count_of(w) > 99 {\n                        q = put_text(out, q, "true");'),
-    ('keyed: a disjunct keeps its parentheses', 'src/subq.cho', "            if a1 - a0 >= 2 && tok_is(sql, toks, a0, n, '(') && after_close(sql, toks, a0, n) == a1 {", '            if false {'),
+    ('keyed: a disjunct keeps its parentheses', 'src/subq.cho', "            var a1 = i;\n            if a1 - a0 >= 2 && tok_is(sql, toks, a0, n, '(') && after_close(sql, toks, a0, n) == a1 {", '            var a1 = i;\n            if false {'),
+    ('spread: a disjunct keeps its parentheses', 'src/subq.cho', "                    var a1 = i;\n                    if a1 - a0 >= 2 && tok_is(sql, toks, a0, n, '(') && after_close(sql, toks, a0, n) == a1 {", '                    var a1 = i;\n                    if false {'),
     ('exists: a whole item is not named exists', 'src/drive.cho', '            if whole {\n                if o + 16 > 16384 {', '            if false {\n                if o + 16 > 16384 {'),
     ('exists: the first item is refused', 'src/drive.cho', '|| parse.kw(sql, contents(b.t2), i - 1, n, "select") || parse.kw(sql, contents(b.t2), i - 1, n, "distinct")', '|| parse.kw(sql, contents(b.t2), i - 1, n, "distinct")'),
     ('keyed: a LIMIT is taken', 'src/subq.cho', '} else if parse.kw(sql, toks, i, n, "group") || parse.kw(sql, toks, i, n, "having") || parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "limit") || parse.kw(sql, toks, i, n, "offset")', '} else if parse.kw(sql, toks, i, n, "group") || parse.kw(sql, toks, i, n, "having") || parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "offset")'),

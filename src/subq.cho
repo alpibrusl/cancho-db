@@ -332,7 +332,7 @@ pub fn keyed[&z, &q, &b, &s, &t, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &
         i = i + 1;
     }
     if !ors {
-        return keyed_part(pg, w, b, sql, toks, n, f0, w0, w0 + 1, s1, 0 - 1, 0 - 1, root, out, o);
+        return keyed_spread(pg, w, b, sql, toks, n, f0, w0, s1, root, out, o);
     }
     var q = put_text(out, o, "(");
     var d0 = w0 + 1;
@@ -380,6 +380,105 @@ pub fn keyed[&z, &q, &b, &s, &t, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &
     return put_text(out, q, ")");
 }
 
+// A WHERE of tokens `w0 + 1` to `s1` with no OR at its own depth (6cr). If one of its conjuncts is a disjunction in parentheses, `k and (d1 or d2 ...)` is
+// `(k and d1) or (k and d2) ...` (AND is distributive over OR in SQL's logic of three values too, and an EXISTS of a disjunction is the disjunction of the
+// EXISTS): each is keyed, or, naming nothing of the statement around, computed once as a constant, and they are or'd. Otherwise the conjuncts are keyed as
+// they are. (Of two disjunctions the last is spread: the other is a conjunct kept beside each disjunct, which lowers only if it names nothing of the statement
+// around.) Written into `out` from `o`: where it ends, or -1.
+fn keyed_spread[&z, &q, &b, &s, &t, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], toks: &t [int], n: int, f0: int, w0: int, s1: int, root: int, out: &!o [byte], o: int) -> [file_read] int {
+    var q = 0 - 1;
+    region g {
+        let cj = alloc_slice[g](64, 0);
+        let cj2 = alloc_slice[g](64, 0);
+        let nj = conjuncts(sql, toks, n, w0 + 1, s1, cj, 0);
+        var dj = 0 - 1;
+        var k = 0;
+        while k < nj {
+            let a0 = cj[2 * k];
+            let a1 = cj[2 * k + 1];
+            if a1 - a0 >= 2 && tok_is(sql, toks, a0, n, '(') && after_close(sql, toks, a0, n) == a1 && or_at(sql, toks, n, a0 + 1, a1 - 1) {
+                dj = k;
+            }
+            k = k + 1;
+        }
+        if nj > 0 && dj < 0 {
+            q = keyed_list(pg, w, b, sql, toks, n, f0, w0, cj, nj, 0 - 1, 0 - 1, root, out, o);
+        } else if nj > 0 {
+            q = put_text(out, o, "(");
+            let p0 = cj[2 * dj] + 1;
+            let p1 = cj[2 * dj + 1] - 1;
+            var d0 = p0;
+            var depth = 0;
+            var i = p0;
+            while i <= p1 && q >= 0 {
+                if i < p1 && tok_is(sql, toks, i, n, '(') {
+                    depth = depth + 1;
+                } else if i < p1 && tok_is(sql, toks, i, n, ')') {
+                    depth = depth - 1;
+                } else if i == p1 || depth == 0 && parse.kw(sql, toks, i, n, "or") {
+                    // the disjunct from d0 to i, its own parentheses taken off, with every other conjunct beside it
+                    var a0 = d0;
+                    var a1 = i;
+                    if a1 - a0 >= 2 && tok_is(sql, toks, a0, n, '(') && after_close(sql, toks, a0, n) == a1 {
+                        a0 = a0 + 1;
+                        a1 = a1 - 1;
+                    }
+                    var m = 0;
+                    k = 0;
+                    while k < nj {
+                        if k != dj {
+                            cj2[2 * m] = cj[2 * k];
+                            cj2[2 * m + 1] = cj[2 * k + 1];
+                            m = m + 1;
+                        }
+                        k = k + 1;
+                    }
+                    m = conjuncts(sql, toks, n, a0, a1, cj2, m);
+                    if d0 > p0 && q >= 0 && q + 4 < len(out) {
+                        q = put_text(out, q, " or ");
+                    }
+                    if m <= 0 {
+                        q = 0 - 1;
+                    } else if sub_run(pg, w, b, sql, toks, n, cj2, 0, f0, w0, cj2, m, false, root) == 0 {
+                        // one that names nothing of the statement around: computed once, a constant
+                        if q >= 0 && q + 5 < len(out) {
+                            if exec.count_of(w) > 0 {
+                                q = put_text(out, q, "true");
+                            } else {
+                                q = put_text(out, q, "false");
+                            }
+                        } else {
+                            q = 0 - 1;
+                        }
+                    } else {
+                        q = keyed_list(pg, w, b, sql, toks, n, f0, w0, cj2, m, 0 - 1, 0 - 1, root, out, q);
+                    }
+                    d0 = i + 1;
+                }
+                i = i + 1;
+            }
+            if q >= 0 && q + 1 < len(out) {
+                q = put_text(out, q, ")");
+            } else {
+                q = 0 - 1;
+            }
+        }
+    }
+    return q;
+}
+
+// Whether tokens `a` to `z` hold an OR. (One deeper down than their own depth makes a disjunct that does not lower, as the conjunct that holds it does not.)
+fn or_at[&s, &t](sql: &s [byte], toks: &t [int], n: int, a: int, z: int) -> [] bool {
+    var i = a;
+    while i < z {
+        if parse.kw(sql, toks, i, n, "or") {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
 // Whether there is a row of the subquery's tables under the WHERE of tokens `a0` to `a1`, run alone: 0 with its rows in `w`, or anything else.
 pub fn keyed_plain[&z, &q, &b, &s, &t](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], toks: &t [int], n: int, f0: int, w0: int, a0: int, a1: int, root: int) -> [file_read] int {
     var rc = 0;
@@ -397,6 +496,55 @@ pub fn keyed_plain[&z, &q, &b, &s, &t](pg: &!z pager.Pager, w: &!q exec.Work, b:
 // with the conjuncts kept is computed, and written into `out` from `o`: one correlation as `coalesce((outer) in ('v'::type, ...), false)`, several as
 // `coalesce((o1 = 'v'::t and o2 = ...) or ..., false)`. Where it ends, or -1.
 pub fn keyed_part[&z, &q, &b, &s, &t, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], toks: &t [int], n: int, f0: int, w0: int, w1: int, s1: int, it0: int, it1: int, root: int, out: &!o [byte], o: int) -> [file_read] int {
+    var q = 0 - 1;
+    region g {
+        let cj = alloc_slice[g](64, 0);
+        let nj = conjuncts(sql, toks, n, w1, s1, cj, 0);
+        if nj > 0 {
+            q = keyed_list(pg, w, b, sql, toks, n, f0, w0, cj, nj, it0, it1, root, out, o);
+        }
+    }
+    return q;
+}
+
+// The conjuncts of tokens `a` to `z` (cut at each AND at their own depth) put into `cj` from conjunct `at`, two ints each: how many there are then, or -1 if
+// there is no room or one is empty.
+pub fn conjuncts[&s, &t, &c](sql: &s [byte], toks: &t [int], n: int, a: int, z: int, cj: &!c [int], at: int) -> [] int {
+    var nj = at;
+    var depth = 0;
+    var x0 = a;
+    var i = a;
+    while i <= z {
+        var cut = i == z;
+        if !cut {
+            if tok_is(sql, toks, i, n, '(') {
+                depth = depth + 1;
+            } else if tok_is(sql, toks, i, n, ')') {
+                depth = depth - 1;
+            } else if depth == 0 && parse.kw(sql, toks, i, n, "and") {
+                // (BETWEEN's own AND cuts its conjunct in two, neither an equality: the kept ones are copied whole, and lower as they were)
+                cut = true;
+            }
+        }
+        if cut {
+            if i <= x0 || 2 * nj + 2 > len(cj) {
+                return 0 - 1;
+            }
+            cj[2 * nj] = x0;
+            cj[2 * nj + 1] = i;
+            nj = nj + 1;
+            x0 = i + 1;
+        }
+        i = i + 1;
+    }
+    return nj;
+}
+
+// The part of `keyed` for a WHERE whose conjuncts are the `nj` token ranges of `cj`. Each conjunct `a = b` of two columns is one side's own (both sides lower over
+// the subquery's tables alone), or a correlation (one side lowers and the other does not); every other conjunct must be its own. The SELECT of the inner sides
+// with the conjuncts kept is computed, and written into `out` from `o`: one correlation as `coalesce((outer) in ('v'::type, ...), false)`, several as
+// `coalesce((o1 = 'v'::t and o2 = ...) or ..., false)`. Where it ends, or -1.
+pub fn keyed_list[&z, &q, &b, &s, &t, &c, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], toks: &t [int], n: int, f0: int, w0: int, cj: &c [int], nj: int, it0: int, it1: int, root: int, out: &!o [byte], o: int) -> [file_read] int {
     var q = o;
     region g {
         let inner = alloc_slice[g](16, 0);
@@ -405,65 +553,51 @@ pub fn keyed_part[&z, &q, &b, &s, &t, &o](pg: &!z pager.Pager, w: &!q exec.Work,
         let one = alloc_slice[g](2, 0);
         var nc = 0;
         var nk = 0;
-        var depth = 0;
-        var x0 = w1;
-        var i = w1;
-        while i <= s1 && q >= 0 {
-            var cut = i == s1;
-            if !cut {
-                if tok_is(sql, toks, i, n, '(') {
-                    depth = depth + 1;
-                } else if tok_is(sql, toks, i, n, ')') {
-                    depth = depth - 1;
-                } else if depth == 0 && parse.kw(sql, toks, i, n, "and") {
-                    // (BETWEEN's own AND cuts its conjunct in two, neither an equality: the kept ones are copied whole, and lower as they were)
-                    cut = true;
-                }
+        var k = 0;
+        while k < nj && q >= 0 {
+            let x0 = cj[2 * k];
+            let i = cj[2 * k + 1];
+            var e = x0;
+            while e < i && !(toks[4 * e] == lex.t_operator() && toks[4 * e + 2] == 1 && int_of(sql[toks[4 * e + 1]]) == '=') {
+                e = e + 1;
             }
-            if cut {
-                var e = x0;
-                while e < i && !(toks[4 * e] == lex.t_operator() && toks[4 * e + 2] == 1 && int_of(sql[toks[4 * e + 1]]) == '=') {
-                    e = e + 1;
-                }
-                var corr = false;
-                if e < i && is_column(sql, toks, x0, e, n) && is_column(sql, toks, e + 1, i, n) {
-                    one[0] = x0;
-                    one[1] = e;
-                    let l = sub_run(pg, w, b, sql, toks, n, one, 1, f0, w0, kept, 0, true, root) == 0;
-                    one[0] = e + 1;
-                    one[1] = i;
-                    let r = sub_run(pg, w, b, sql, toks, n, one, 1, f0, w0, kept, 0, true, root) == 0;
-                    if l != r {
-                        if nc >= 8 {
-                            q = 0 - 1;
-                        } else if l {
-                            inner[2 * nc] = x0;
-                            inner[2 * nc + 1] = e;
-                            outer[2 * nc] = e + 1;
-                            outer[2 * nc + 1] = i;
-                            nc = nc + 1;
-                        } else {
-                            inner[2 * nc] = e + 1;
-                            inner[2 * nc + 1] = i;
-                            outer[2 * nc] = x0;
-                            outer[2 * nc + 1] = e;
-                            nc = nc + 1;
-                        }
-                        corr = true;
-                    }
-                }
-                if !corr {
-                    if nk >= 32 || i <= x0 {
+            var corr = false;
+            if e < i && is_column(sql, toks, x0, e, n) && is_column(sql, toks, e + 1, i, n) {
+                one[0] = x0;
+                one[1] = e;
+                let l = sub_run(pg, w, b, sql, toks, n, one, 1, f0, w0, kept, 0, true, root) == 0;
+                one[0] = e + 1;
+                one[1] = i;
+                let r = sub_run(pg, w, b, sql, toks, n, one, 1, f0, w0, kept, 0, true, root) == 0;
+                if l != r {
+                    if nc >= 8 {
                         q = 0 - 1;
+                    } else if l {
+                        inner[2 * nc] = x0;
+                        inner[2 * nc + 1] = e;
+                        outer[2 * nc] = e + 1;
+                        outer[2 * nc + 1] = i;
+                        nc = nc + 1;
                     } else {
-                        kept[2 * nk] = x0;
-                        kept[2 * nk + 1] = i;
-                        nk = nk + 1;
+                        inner[2 * nc] = e + 1;
+                        inner[2 * nc + 1] = i;
+                        outer[2 * nc] = x0;
+                        outer[2 * nc + 1] = e;
+                        nc = nc + 1;
                     }
+                    corr = true;
                 }
-                x0 = i + 1;
             }
-            i = i + 1;
+            if !corr {
+                if nk >= 32 {
+                    q = 0 - 1;
+                } else {
+                    kept[2 * nk] = x0;
+                    kept[2 * nk + 1] = i;
+                    nk = nk + 1;
+                }
+            }
+            k = k + 1;
         }
         if it0 >= 0 && q >= 0 && nc > 0 {
             // a scalar subquery (6cl): its item over no row, then grouped by the inner sides or beside them
