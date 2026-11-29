@@ -10,6 +10,7 @@ import cdb.tables;
 import cdb.index;
 import cdb.parse;
 import cdb.lower;
+import cdb.eval;
 import cdb.exec;
 import cdb.execw;
 import cdb.execc;
@@ -448,4 +449,62 @@ pub fn drop_index[&q, &z, &x, &s, &t, &n](p: &!z pager.Pager, w: &!q exec.Work, 
     }
     w.root = nw;
     return 0;
+}
+
+// A SELECT with no FROM whose items are constants (docs/m3-engine.md 6cn): its one row, each item lowered and computed alone as a column's default is (src/execc.cho),
+// into the answer as `facts.last` writes one; an item of no type (a string, a null) is text, as PostgreSQL gives it. 0, PostgreSQL's code for an error it raises too,
+// or a refusal.
+pub fn constant_row[&q, &s, &t, &n, &k](w: &!q exec.Work, sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], top: int, root: int) -> [] int {
+    exec.start(w, root);
+    let items = kids[nodes[6 * top + 2]];
+    let ni = nodes[6 * items + 3];
+    if ni > exec.max_items() {
+        return exec.too_big();
+    }
+    let b = eval.max_nodes();
+    let rows = contents(w.rows);
+    var fill = 0;
+    var i = 0;
+    while i < ni {
+        let it = kids[nodes[6 * items + 2] + i];
+        if nodes[6 * it] != parse.n_item() || nodes[6 * it + 3] < 1 {
+            return exec.unsupported();
+        }
+        let ln = lower.literal(sql, toks, nodes, kids, kids[nodes[6 * it + 2]], contents(w.lrs), contents(w.lit), contents(w.lsc));
+        if ln < 0 {
+            return exec.unsupported();
+        }
+        contents(w.info)[0] = exec.arena_start(w);
+        let r = eval.eval(contents(w.lit)[0..ln], 0, contents(w.lsc), contents(w.ctx), contents(w.cx), 0, contents(w.ws), contents(w.ar), contents(w.info));
+        if r > 0 {
+            // a parameter and nothing else, which nothing gives a type
+            return exec.unsupported();
+        }
+        if r < 0 {
+            let s = exec.stat(w, r);
+            if s < 0 {
+                return s;
+            }
+        } else {
+            if contents(w.ws)[b] == 0 {
+                contents(w.ws)[b] = row.t_text();
+            }
+            contents(w.pos)[exec.p_itype() + i] = contents(w.ws)[b];
+            let f = exec.enc(rows, fill, contents(w.ws), b, contents(w.ar));
+            if f == 0 - 1 {
+                return exec.too_big();
+            }
+            if f < 0 {
+                return exec.unsupported();
+            }
+            fill = f;
+        }
+        i = i + 1;
+    }
+    contents(w.idx)[0] = 0;
+    w.first = 0;
+    w.count = 1;
+    w.nitems = ni;
+    w.rfill = fill;
+    return exec.verdict(w);
 }

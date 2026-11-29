@@ -4404,6 +4404,41 @@ BEGIN answered, empty statements counted, a cut in a string, a quoted name, a li
 comments not nested, a comment alone a statement, `start transaction` and `begin` not seen), all killed. *The sibling:* its migration
 tool applies its **17 migrations** to the engine's server (it applied none).
 
+## 6cn. A SELECT with no FROM, of constants
+
+*Found by running the sibling's own server checks against the engine's server (step 4 of 6bx's plan), once 6cm let its migrations
+in: the store it puts in front of a database ends what it sends with a SELECT of a constant and no FROM, which the engine refused
+(`cannot-lower`), so that every request that reached the database failed.*
+
+**What PostgreSQL does** (16.15): `select <items>` with no FROM is one row. A literal integer is `integer` if it fits, `bigint` if not;
+a string or a null that nothing gives a type is `text`; an item is named `?column?` unless an alias, a cast (`int4`, `text`) or a
+call names it. An error of constants alone (`1 / 0`, `2147483647 + 1`, `'x' + 1`, `-32768::smallint`) is raised when it plans:
+22012, 22003, 22P02. `select *` is 42601. A WHERE, an ORDER BY or a LIMIT over the one row is as over any row; a DISTINCT is the row.
+
+**The design.** The IR's `Select2` has a FROM of at least one table (`docs/spec/ir.md` 6), and its verifiers hold it to that: a SELECT of
+constants is not given an IR. `drive.run` takes it before the lowering when it is the items and nothing else: no FROM, no other clause,
+no call (a call with no FROM is the IR's statement `Call`, the engine's own functions, and any other is an effect a token must grant),
+no subquery. Each item is lowered alone as a column's default is (`lower.literal`) and computed over no row (`eval.eval`, as
+`src/execc.cho` computes a default), and the row is written into the answer as `facts.last` writes its own; the names are the
+lowering's for any SELECT (`lower.output_names`). An error of constants is refused as the evaluator refuses one (6e: whether
+PostgreSQL raises it depends on where the constant sits), and so is a parameter, which nothing here gives a type. **It reads nothing,
+so it is in no record** (6au), and nothing is asked of the token: it has no effect a token could grant or deny. *A choice:* a record
+of it would be a statement no verifier reads, as no IR says it.
+
+**Built.** `drive.bare` (the shape), the branch of `drive.run` that takes it, `execd.constant_row` (the row). A text that `prepare`
+wrote (6ac: a subquery computed first) is not taken: what its subquery read would be in no record of a statement that reads nothing.
+*A read:* today no such text reaches the branch (`src/subq.cho`, `src/drive.cho` `prepare`): with no FROM, a scalar subquery's value
+and a `nextval` are put in as bound values, which the branch refuses, and an `exists` or an `in (select ...)` is not rewritten and is
+refused when its item is lowered. The check is kept for a rewrite that would write a constant, and has no mutant (none could fail).
+
+**Measured.** `tests/engine_check.py`: 9 fixed statements against PostgreSQL 16.15 (integers either side of 2^31, signs, a string, a
+null, booleans, `||`, `%`, casts, `in`, `like`, `ilike`, `between`, `is null`, an alias with and without AS, a quoted one, `distinct`),
+the rows, the types and the names the same, and two inside a transaction that commits, whose log the three verifiers read
+(`tests/engine_wire.py`); and 16 refused on purpose with PostgreSQL's outcome beside each (the four errors of constants, `select *`, a
+call, `now()`, three subqueries, a WHERE, an ORDER BY, a LIMIT, a number that is no integer, a value bound to a parameter). No
+disagreement on seeds 1 to 3 of 3,000. 8 mutants (lowered as any other, a clause ignored, values bound ignored, a string of no type, a
+refusal answered, no row; held to `tests/engine_wire.py`: recorded, and a call of the engine's own taken for a constant), all killed.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

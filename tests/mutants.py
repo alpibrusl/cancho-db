@@ -1767,6 +1767,13 @@ def run_eval(cancho):
 # The engine's statements (src/exec.cho, src/execw.cho, src/tables.cho, and the assignment of src/eval.cho), judged by tests/engine_check.py: the random history against PostgreSQL, the fixed statements that
 # must be answered, and the page file after a delete and a drop.
 ENGINE = [
+    # a SELECT with no FROM whose items are constants (docs/m3-engine.md 6cn)
+    ('nofrom: the SELECT is lowered as any other', 'src/drive.cho', '    } else if head == parse.n_select() && bare(', '    } else if false && bare('),
+    ('nofrom: a clause is no matter', 'src/drive.cho', '    if nodes[6 * top + 3] != 1 || nodes', '    if nodes'),
+    ('nofrom: values bound are no matter', 'src/drive.cho', 'if exec.params_bound(w) > 0 || part {', 'if part {'),
+    ('nofrom: a string is of no type', 'src/execd.cho', '                contents(w.ws)[b] = row.t_text();\n', ''),
+    ('nofrom: a refusal of a constant is answered', 'src/execd.cho', '            let s = exec.stat(w, r);\n            if s < 0 {\n                return s;\n            }\n        } else {\n            if contents', '            let s = exec.stat(w, r);\n        } else {\n            if contents'),
+    ('nofrom: no row', 'src/execd.cho', '    w.count = 1;\n    w.nitems = ni;', '    w.count = 0;\n    w.nitems = ni;'),
     # ---- a cast to text is quiet (docs/m3-engine.md 6cd)
     ('quiet: a cast to text is not quiet', 'src/execs.cho', ' || tag == 7 && int_of(e[at + 1]) != 1 || to_text;', ' || tag == 7 && int_of(e[at + 1]) != 1;'),
     ('quiet: every cast is quiet', 'src/execs.cho', "        let to_text = tag == 10 && at + 7 <= len(e) && commit.be(e, at + 1, 2) == 4 && int_of(e[at + 3]) == 't'", "        let to_text = tag == 10 && at + 7 <= len(e) && int_of(e[at + 3]) == 't' || tag == 10"),
@@ -3394,6 +3401,9 @@ ENGINE = [
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
 WIRE = [
+    # a SELECT with no FROM (docs/m3-engine.md 6cn): the engine's own calls, which engine_wire.py makes, are no constants
+    ('nofrom: it is recorded', 'src/drive.cho', 'mode != 4 && !constant {', 'mode != 4 {'),
+    ('nofrom: a call is a constant', 'src/drive.cho', 'if j != top && nodes[6 * j] == parse.n_call() {', 'if false {'),
     # a Query message of several statements (docs/m3-engine.md 6cm): held to tests/engine_multi.py, against PostgreSQL
     ('multi: several statements are run as the first alone', 'src/serve.cho', '    if count == 1 {\n        return answer(', '    if count >= 1 {\n        return answer('),
     ('multi: what follows a failure is run', 'src/serve.cho', '    while a <= e && p >= 0 && st[2] == 0 {', '    while a <= e && p >= 0 {'),

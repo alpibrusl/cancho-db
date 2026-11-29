@@ -2287,6 +2287,26 @@ FIXED += [
     ("select chr(k::bigint) from fc43", "set"),                                           # 42883
 ]
 
+FIXED += [
+    # a SELECT with no FROM whose items are constants (6cn): one row, its types and names PostgreSQL's
+    ("select 735162", "set"),
+    ("select 1 as a, 'x' as b, null as c, true, 2 + 3, -7, 1::text, false, 'q'", "set"),
+    ("select 9999999999, 2147483648, -2147483648, 'a' || 'b'", "set"),
+    ("select 1 + null, null::integer, cast('5' as bigint), 3 % 2, 32767::smallint", "set"),
+    ("select 'x' = 'x', 1 < 2, not true, 1 in (1, 2), 'a' like 'a%', 1 is null, null is null", "set"),
+    ("select null", "set"),
+    ("select 'it''s' as \"Odd Name\", 7 n, 'ñ'", "set"),
+    ("select 1 between 0 and 2, 3 not in (1, 2), 'B' ilike 'b'", "set"),
+    ("select distinct 1, 'a'", "set"),
+    # in a transaction that commits: it is in no record, and the log of its commit verifies (tests/engine_wire.py runs the verifiers over it)
+    ("create table fc48 (k integer primary key)", "ddl"),
+    ("begin", "ddl"),
+    ("select 41", "set"),
+    ("insert into fc48 values (1)", "write"),
+    ("select 'x', 2", "set"),
+    ("commit", "ddl"),
+]
+
 UNSUP = [
     ("select k, (select m from fw where fw.m >= 0 and fw.wk = fz.k + 0) from fz", None),     # an expression of the outer row
     ("select k, (select wk from fw where fw.m = 5 or fw.wk = fz.k + 8) from fz", "21000"),   # the correlation under an OR
@@ -2308,7 +2328,24 @@ UNSUP = [
     ("select max(s order by s) from ft", None),                               # another aggregate's ORDER BY
     ("select chr(0) from fz", "54000"),
     ("select chr(55296) from fz", "54000"),
-    ("select chr(57344) from fz", None),                                     # beyond U+D7FF: PostgreSQL has it (in UTF8), the engine does not write it
+    ("select chr(57344) from fz", None),
+    # a SELECT with no FROM (6cn): an error of constants alone (PostgreSQL raises it when it plans), a call, a subquery, a clause, a number that is no integer
+    ("select 1 / 0", "22012"),
+    ("select 2147483647 + 1", "22003"),
+    ("select 'x' + 1", "22P02"),
+    ("select lower('A')", None),
+    ("select now()", None),
+    ("select (select 1)", None),
+    ("select (select count(*) from fz)", None),                              # computed first: what it read would be in no record
+    ("select exists (select 1 from fz)", None),                              # the same
+    ("select exists (select 1 from fz where k = 1), 2", None),
+    ("select 1 where false", None),
+    ("select -32768::smallint", "22003"),
+    ("select *", "42601"),
+    (P("select 1 + $1", "2"), None),
+    ("select 1 order by 1", None),
+    ("select 1 limit 1", None),
+    ("select 1.5", None),                                     # beyond U+D7FF: PostgreSQL has it (in UTF8), the engine does not write it
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s)", "42883"),                 # integer = text
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s and fz.k > 99)", "42883"),   # and over no value
     ("select k from fz where exists (select 1 from fw where fw.wk > fz.k)", None),                   # not an equality
