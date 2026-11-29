@@ -717,7 +717,8 @@ fn bind_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &!a [byte], xi: &!x [in
 
 // Run one statement and write its answer into `out` from `at`, sending what does not fit: how much of `out` is still to send, or -1 if the connection is gone or the server
 // must stop (`st[1]`). `vals` are `nv` values to bind (as a Bind has them). `ext` 0: a simple query (a description before its rows, ReadyForQuery after); 1: an Execute whose
-// portal was described (a description, or NoData); 2: an Execute (the rows alone). An error or a refusal of an Execute sets `st[2]`: what follows is skipped up to the Sync.
+// portal was described (a description, or NoData); 2: an Execute (the rows alone); 3: a statement of a Query message of several (6cm), as 0 without the ReadyForQuery. An error or a refusal of an Execute sets `st[2]`: what follows is skipped up to the Sync (and of a
+// statement of several, 3: what follows it in the message is not run).
 fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, sql: &s [byte], vals: &v [byte], nv: int, tk: &y [byte], ext: int, out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
     exec.params_clear(w);
     var va = 0;
@@ -1016,6 +1017,89 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
     return p;
 }
 
+// Run a statement of a Query message of several (6cm) that is not the client's: the BEGIN of an implicit transaction, or its COMMIT or ROLLBACK. It is answered with
+// nothing, unless it fails: then with its error, and `st[2]` is set.
+fn quiet[&h, &c, &g, &z, &q, &b, &y, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, sql: &static [byte], tk: &y [byte], out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
+    let p = answer(heap, tab, eng, slot, gs, pg, w, sub, sql, sql[0..0], 0, tk, 3, out, at, roots, st, sq);
+    if p >= 0 && st[2] == 0 {
+        return at;
+    }
+    return p;
+}
+
+// A Query message (6cm): its statements, cut at the semicolons outside comments, strings, quoted names and dollar quotes, empty ones dropped, run in order, each answered
+// as a simple query is, and ReadyForQuery once, after the last. One alone is run as it always was. Of several, the first that fails ends the message: what is after it is
+// not run. And a statement that is run when the connection is in no transaction (other than a BEGIN) begins one, implicit, as PostgreSQL's does: committed after the
+// last statement, rolled back if one failed, ended by a COMMIT or a ROLLBACK among them (what is after them begins another), made the client's by a BEGIN. (A COMMIT or
+// a ROLLBACK when there is none is run in one begun for it: the engine answers either as it does alone, and PostgreSQL warns of it.)
+fn queries[&h, &c, &g, &z, &q, &b, &s, &y, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, sql: &s [byte], tk: &y [byte], out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
+    let e = len(sql);
+    var count = 0;
+    var first = 0;
+    var last = 0;
+    var a = 0;
+    while a <= e {
+        let b = wire.statement_end(sql, a, e);
+        if !wire.no_statement(sql, a, b) {
+            if count == 0 {
+                first = a;
+                last = b;
+            }
+            count = count + 1;
+        }
+        a = b + 1;
+    }
+    if count == 0 {
+        return wire.ready(out, wire.empty_query(out, at), session.state(st[8..16]));
+    }
+    if count == 1 {
+        return answer(heap, tab, eng, slot, gs, pg, w, sub, sql[first..last], sql[0..0], 0, tk, 0, out, at, roots, st, sq);
+    }
+    // what an error of the extended protocol was skipping is not this message's to end
+    let skipping = st[2];
+    st[2] = 0;
+    var p = at;
+    var implicit = false;
+    a = 0;
+    while a <= e && p >= 0 && st[2] == 0 {
+        let b = wire.statement_end(sql, a, e);
+        if !wire.no_statement(sql, a, b) {
+            let one = sql[a..b];
+            let begins = drive.begins(sub, one);
+            if !begins && session.state(st[8..16]) == session.idle() {
+                p = quiet(heap, tab, eng, slot, gs, pg, w, sub, "begin", tk, out, p, roots, st, sq);
+                implicit = true;
+            }
+            if p < 0 {
+                // (the page file cannot be read: the server stops)
+            } else if begins && implicit && session.state(st[8..16]) != session.idle() && drive.side_begin(sub, one) > 0 {
+                // a level is set before the transaction's first statement, and this one's have been run: PostgreSQL's code for it
+                p = wire.error(out, p, false, "25001", "cancho-db: refused ", "level-after-statement");
+                st[2] = 1;
+            } else {
+                p = answer(heap, tab, eng, slot, gs, pg, w, sub, one, sql[0..0], 0, tk, 3, out, p, roots, st, sq);
+                if begins {
+                    implicit = false;
+                }
+            }
+        }
+        a = b + 1;
+    }
+    if p >= 0 && implicit {
+        if st[2] != 0 {
+            st[2] = 0;
+            p = quiet(heap, tab, eng, slot, gs, pg, w, sub, "rollback", tk, out, p, roots, st, sq);
+        } else {
+            p = quiet(heap, tab, eng, slot, gs, pg, w, sub, "commit", tk, out, p, roots, st, sq);
+        }
+    }
+    st[2] = skipping;
+    if p < 0 {
+        return p;
+    }
+    return wire.ready(out, p, session.state(st[8..16]));
+}
+
 // Execute: the statement the portal is bound to is run with the values bound.
 fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, body: &i [byte], ar: &a [byte], xi: &!x [int], out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
     let pe = wire.string_end(body, 0);
@@ -1211,10 +1295,9 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
                     if e < 0 {
                         op = wire.error(out, op, true, wire.violation_state(), "cancho-db: a query that is no string", "");
                         st[3] = 1;
-                    } else if e == 0 {
-                        op = wire.ready(out, wire.empty_query(out, op), session.state(st[8..16]));
                     } else {
-                        op = answer(heap, tab, eng, slot, gs, pg, w, sub, buf[5..5 + e], buf[0..0], 0, ar[token_at()..token_at() + xi[token_len()]], 0, out, op, roots, st, sq);
+                        // (an empty query is EmptyQueryResponse, there, 6cm)
+                        op = queries(heap, tab, eng, slot, gs, pg, w, sub, buf[5..5 + e], ar[token_at()..token_at() + xi[token_len()]], out, op, roots, st, sq);
                     }
                     more = false;
                 } else if t == 'S' {

@@ -3394,6 +3394,27 @@ ENGINE = [
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
 WIRE = [
+    # a Query message of several statements (docs/m3-engine.md 6cm): held to tests/engine_multi.py, against PostgreSQL
+    ('multi: several statements are run as the first alone', 'src/serve.cho', '    if count == 1 {\n        return answer(', '    if count >= 1 {\n        return answer('),
+    ('multi: what follows a failure is run', 'src/serve.cho', '    while a <= e && p >= 0 && st[2] == 0 {', '    while a <= e && p >= 0 {'),
+    ('multi: no implicit transaction', 'src/serve.cho', '            if !begins && session.state(st[8..16]) == session.idle() {', '            if false {'),
+    ('multi: a failed implicit transaction is left open', 'src/serve.cho', '    if p >= 0 && implicit {', '    if p >= 0 && implicit && st[2] == 0 {'),
+    ('multi: an implicit transaction is rolled back at the end', 'src/serve.cho', 'sub, "commit", tk', 'sub, "rollback", tk'),
+    ("multi: a BEGIN does not make it the client's", 'src/serve.cho', '                if begins {\n                    implicit = false;\n                }\n', ''),
+    ('multi: a level after a statement is taken', 'src/serve.cho', ' && drive.side_begin(sub, one) > 0 {', ' && false {'),
+    ('multi: a level after a COMMIT is refused', 'src/serve.cho', 'implicit && session.state(st[8..16]) != session.idle() && drive', 'implicit && drive'),
+    ('multi: what an error was skipping is no longer', 'src/serve.cho', '    st[2] = skipping;\n', ''),
+    ('multi: the implicit BEGIN is answered', 'src/serve.cho', '    if p >= 0 && st[2] == 0 {\n        return at;\n    }', '    if p >= 0 && st[2] == 0 {\n        return p;\n    }'),
+    ('multi: empty statements are counted', 'src/serve.cho', '        if !wire.no_statement(sql, a, b) {\n            if count == 0 {', '        if true {\n            if count == 0 {'),
+    ('multi: a semicolon in a string cuts', 'src/wire.cho', "    if c == '\\'' || c == '\"' {", "    if c == '\"' {"),
+    ('multi: a semicolon in a quoted name cuts', 'src/wire.cho', "    if c == '\\'' || c == '\"' {", "    if c == '\\'' {"),
+    ('multi: a semicolon in a line comment cuts', 'src/wire.cho', "    if c == '-' && i < end", "    if false && i < end"),
+    ('multi: a line comment runs to the end', 'src/wire.cho', '        while i < end && int_of(body[i]) != 10 {', '        while i < end {'),
+    ('multi: a semicolon in a block comment cuts', 'src/wire.cho', "    if c == '/' && i < end", "    if false && i < end"),
+    ('multi: comments are not nested', 'src/wire.cho', '                depth = depth + 1;', '                depth = depth + 0;'),
+    ('multi: a comment alone is a statement', 'src/wire.cho', "        } else if (c == '-' || c == '/') && skip(body, i, b) != i {", '        } else if false {'),
+    ('multi: START TRANSACTION is no BEGIN', 'src/drive.cho', ' || parse.kw(sql, toks, 0, n, "start") && parse.kw(sql, toks, 1, n, "transaction");', ';'),
+    ('multi: BEGIN is no BEGIN', 'src/drive.cho', '    return parse.kw(sql, toks, 0, n, "begin") || parse.kw(sql, toks, 0, n, "start")', '    return false || parse.kw(sql, toks, 0, n, "start")'),
     ('side: a reference stored is put on a branch that moved', 'src/merge.cho', '                        if cur != base {\n                            out = conflict();\n                        }\n', ''),
     ('side: one that stores a reference is held to the rule of its level', 'src/refs.cho', '    return alone(p, w);\n}', '    if false {\n        return alone(p, w);\n    }\n    return 0;\n}'),
     ('side: one that takes a row that may be referenced is held to the rule of its level', 'src/refs.cho', '    var status = alone(p, w);', '    var status = 0;\n    if false {\n        status = alone(p, w);\n    }'),
@@ -3735,8 +3756,8 @@ WIRE = [
      "        out[0] = byte_of('N');",
      "        out[0] = byte_of('S');"),
     ('serve: an empty query is run', 'src/serve.cho',
-     '                    } else if e == 0 {\n                        op = wire.ready(',
-     '                    } else if false {\n                        op = wire.ready('),
+     '    if count == 0 {\n        return wire.ready(out, wire.empty_query(',
+     '    if false {\n        return wire.ready(out, wire.empty_query('),
     ('serve: a row that does not fit after the others is the end', 'src/serve.cho',
      '                        if next < 0 && p > 0 {',
      '                        if false {'),
@@ -3900,8 +3921,8 @@ WIRE = [
      '    xi[token_len()] = tl;\n',
      '    xi[token_len()] = 0;\n'),
     ('login: a statement is held against no token', 'src/serve.cho',
-     'ar[token_at()..token_at() + xi[token_len()]], 0, out, op, roots, st, sq);',
-     'ar[token_at()..token_at()], 0, out, op, roots, st, sq);'),
+     'buf[5..5 + e], ar[token_at()..token_at() + xi[token_len()]], out, op, roots, st, sq);',
+     'buf[5..5 + e], ar[token_at()..token_at()], out, op, roots, st, sq);'),
     ('login: an Execute is held against no token', 'src/serve.cho',
      '    let tl = xi[token_len()];\n',
      '    let tl = 0;\n'),
@@ -4189,7 +4210,7 @@ def run_wire(cancho):
             if b.returncode != 0:
                 return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
             try:
-                test = "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_wire.py"
+                test = "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_wire.py"
                 r = subprocess.run([sys.executable, str(ROOT / test), str(exe), str(ROOT / "build/enginecheck"), "300", "1"], capture_output=True, text=True, timeout=600, env=dict(os.environ, E2E_DB=db))
                 rc, out = r.returncode, r.stdout + r.stderr
             except subprocess.TimeoutExpired:

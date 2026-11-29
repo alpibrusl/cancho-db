@@ -26,7 +26,8 @@ It comes in two forms that write the same log:
 
 A page file holding a copy-on-write B+tree and two superblocks, crash-tested at every durable step, with a provoked failing
 `fsync` (the server refuses and ends; what it acknowledged is there after a restart). Its server speaks PostgreSQL's
-protocol, simple and extended, to psql and to `cancho-pg`'s client:
+protocol, simple and extended, to psql and to `cancho-pg`'s client (a simple query of several statements too, as one
+implicit transaction):
 
 - **The log is in the page file.** Every commit that changed rows is signed and chained with what it wrote, and the
   three verifiers read it through `logexport`, the export tool. A client logs in with a capability token, and the log
@@ -50,14 +51,16 @@ protocol, simple and extended, to psql and to `cancho-pg`'s client:
 
 How it is held to that: a differential against PostgreSQL (random histories of 3,000 statements on several seeds, over a
 thousand fixed statements, and a list of what is refused on purpose with PostgreSQL's answer beside it), the crash and
-fault tests, and about 1,900 mutants. Each mutant is a deliberate fault that some test must catch.
+fault tests, and about 2,000 mutants. Each mutant is a deliberate fault that some test must catch.
 
 **Its clients.** [`cancho-hooks`](https://github.com/alpibrusl/cancho-hooks) runs on it: its own history test passes 43
 checks across its 11 scenarios. Seven statements that make PostgreSQL roles were cut from a copy of the test; nothing else
 was changed. `cancho-ota` is being measured ([`docs/m3-engine.md`](docs/m3-engine.md) 6bx):
 
-- its 49 migration statements: 45 run as written;
-- its 134 queries: 55 run on that schema, which says a statement was answered, not yet that its answer is right.
+- its 49 migration statements: all 49 run as written, and its own migration tool applies its 17 migrations to the
+  server;
+- its 134 queries: 78 run on that schema, and 11 more are stopped only by a constraint on the values the measure binds;
+  that says a statement was answered, not yet that its answer is right.
 
 Running its own test suite against the engine is the next measure.
 
