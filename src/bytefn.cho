@@ -300,3 +300,57 @@ pub fn substr_at[&s](s: &s [byte], a: int, b: int, from: int, count: int) -> [] 
     }
     return (start, stop);
 }
+
+// Where `split_part`'s field `n` of the text `ar[s0..s1]` cut at the delimiter `ar[d0..d1]` is (docs/m3-engine.md 6cq): (start, end), and an empty one at `s0` where
+// there is no such field. The cuts are the delimiter's places from the left, none overlapping another; `n` < 0 counts the fields from the end; an empty delimiter
+// makes the whole text one field.
+pub fn split_at[&a](ar: &a [byte], s0: int, s1: int, d0: int, d1: int, n: int) -> [] (int, int) {
+    let dn = d1 - d0;
+    if dn == 0 {
+        if n == 1 || n == 0 - 1 {
+            return (s0, s1);
+        }
+        return (s0, s0);
+    }
+    var count = 1;
+    var i = s0;
+    while i + dn <= s1 {
+        if cut_at(ar, i, d0, dn) {
+            count = count + 1;
+            i = i + dn;
+        } else {
+            i = i + 1;
+        }
+    }
+    var want = n;
+    if n < 0 {
+        want = count + n + 1;
+    }
+    if want < 1 || want > count {
+        return (s0, s0);
+    }
+    var field = 1;
+    var start = s0;
+    i = s0;
+    while i + dn <= s1 {
+        if cut_at(ar, i, d0, dn) {
+            if field == want {
+                return (start, i);
+            }
+            field = field + 1;
+            i = i + dn;
+            start = i;
+        } else {
+            i = i + 1;
+        }
+    }
+    return (start, s1);
+}
+
+fn cut_at[&a](ar: &a [byte], at: int, d0: int, dn: int) -> [] bool {
+    var k = 0;
+    while k < dn && ar[at + k] == ar[d0 + k] {
+        k = k + 1;
+    }
+    return k == dn;
+}

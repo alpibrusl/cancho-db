@@ -4505,6 +4505,30 @@ connection's transaction. `tests/engine_sidebyside.py`: refused in a transaction
 call refused, two keys refused, a null key a void, `hashtext` not looked for, a key of any type taken, a parameter key a text, the void a text, the void null; a lock
 that reads; a lock beside the others), all killed.
 
+## 6cq. `split_part`
+
+*Found by running the sibling's own server checks against the engine's server (6bx, step 4): with 6cp in, the refusal they met most was a subquery
+computed first (6ac) whose SELECT calls `split_part`, which the evaluator did not have (`engine-unsupported`, then `subquery`).*
+
+**What PostgreSQL does** (16.15): `split_part(text, delimiter, n)` is the n-th field of the text cut at each place of the delimiter, from the left, the places
+not overlapping (`split_part('aaa', 'aa', 2)` is `a`); a negative n counts the fields from the end; a field past the last (either way) is the empty text; an
+empty delimiter makes the whole text one field (`n` 1 or -1 is the text, any other the empty text); a null operand is null; n 0 is 22023 ("field position must
+not be zero"); n of a type that is not an integer is 42883. Its type is text; it works on bytes, so a multi-byte character is never split by a one-byte delimiter
+it does not contain.
+
+**The design.** A function of `eval`'s text functions (6cc's `bytes_fn`, number 13), its operands text, text and an integer as `substr`'s are converted; the
+field is found in `bytefn.split_at` and is a part of the text, so nothing is copied. As every function of `eval`, an error of constants alone is refused
+(PostgreSQL raises it when it plans).
+
+**Built.** `bytefn.split_at`, `cut_at`; the number and the branch in `src/eval.cho` (1,988 lines).
+
+**Measured.** `tests/engine_check.py`: 18 rows of a table of texts, delimiters and positions (left, right, past either end, an empty text, an empty delimiter
+with 1, -1 and 2, several bytes, overlapping places, a multi-byte character, nulls in each operand), and a WHERE on it, a cast of a field that is a number, a
+position of type bigint (42883), and a position 0 at the row (22023), against PostgreSQL 16.15; and 2 refused on purpose with PostgreSQL's outcome beside them
+(a position 0 of constants alone, 22023; two operands, 42883). No disagreement on seeds 1 to 3 of 3,000. 7 mutants (no such function, a position 0 a field, the
+position a text, a negative position from the left, a field past the last the last, an empty delimiter no field from the end, a field ending after its
+delimiter), all killed.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

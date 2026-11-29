@@ -910,10 +910,10 @@ fn bool3[&w](ws: &!w [int], v: int, state: int, value: int, constant: int) -> []
     return set(ws, v, 2, state, value, 0, constant);
 }
 
-// `substr`, `encode`, `decode`, `sha256` (docs/m3-engine.md 6cc; the bytes are src/bytefn.cho's): `which` as `scalar_fn` numbers them, the operands at `top` and below.
+// `substr`, `encode`, `decode`, `sha256` (docs/m3-engine.md 6cc), `chr` (6cj), `split_part` (6cq) (the bytes are src/bytefn.cho's): `which` as `scalar_fn` numbers them, the operands at `top` and below.
 fn bytes_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int, ws: &!w [int], ar: &!a [byte], info: &!n [int]) -> [] int {
-    // the type each operand must be: substr (text, integer [, integer]), encode (bytea, text), decode (text, text), sha256 (bytea)
-    if which == 8 && (ops < 2 || ops > 3) || (which == 9 || which == 10) && ops != 2 || (which == 11 || which == 12) && ops != 1 {
+    // the type each operand must be: substr (text, integer [, integer]), encode (bytea, text), decode (text, text), sha256 (bytea), split_part (text, text, integer)
+    if which == 8 && (ops < 2 || ops > 3) || (which == 9 || which == 10) && ops != 2 || (which == 11 || which == 12) && ops != 1 || which == 13 && ops != 3 {
         return unsupported();
     }
     var m = 0;
@@ -922,7 +922,7 @@ fn bytes_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int
     while m < ops {
         let v = top - 6 * m;
         var want = 3;
-        if which == 8 && m > 0 || which == 12 {
+        if which == 8 && m > 0 || which == 12 || which == 13 && m == 2 {
             want = 5;
         } else if (which == 9 || which == 11) && m == 0 {
             want = 4;
@@ -985,6 +985,14 @@ fn bytes_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int
             ar[start + 1] = byte_of(128 + n / 64 % 64);
             ar[start + 2] = byte_of(128 + n % 64);
             end = start + 3;
+        }
+    } else if which == 13 {
+        // split_part(text, delimiter, n) (6cq): a part of the text, from the end if n < 0; n 0 is 22023
+        if ws[top - 12 + 2] == 0 {
+            code = 23;
+        } else {
+            let (p0, p1) = bytefn.split_at(ar, sa, sa + sn, ws[top - 6 + 2], ws[top - 6 + 2] + ws[top - 6 + 3], ws[top - 12 + 2]);
+            return set(ws, out, ty, 0, p0, p1 - p0, all_const);
         }
     } else if which == 8 {
         var count = 0 - 1;
@@ -1811,6 +1819,9 @@ pub fn scalar_fn[&x](e: &x [byte], at: int) -> [] int {
     // chr (docs/m3-engine.md 6cj)
     if name_is(e, at + 3, nl, "chr") {
         return 12;
+    }
+    if name_is(e, at + 3, nl, "split_part") {
+        return 13;
     }
     return 0;
 }
