@@ -872,6 +872,8 @@ the same *before* the statement, and in the statement's text: the driver finds t
   of it is an error of a row, not of the statement.
 - PostgreSQL computes the subquery only if it is reached; the engine always. So a subquery that raises an error, or is refused, or has more than one row, refuses the statement.
 - A subquery that names a column of the statement around it is not this (it is computed for each row): its SELECT does not lower alone, and the statement is refused.
+- *Corrected (6co):* what the subquery read was held to no token and was in no record of the commit, which named only the statement with the value in its place.
+  Since 6co the SELECT of each subquery is held to the token and recorded with the statement.
 
 **`insert ... select` with no `from` (design).** It is one row of expressions with a condition: the parser reads it as the `values` row it is, and keeps the condition beside the
 statement as a SELECT of it (as `returning` keeps its items, 6aa); the engine computes the condition first, over nothing, and stores the row or no row. An engine form (the proxy keeps
@@ -4403,6 +4405,67 @@ does not make it the client's, a level taken after a statement, one refused afte
 BEGIN answered, empty statements counted, a cut in a string, a quoted name, a line comment and a comment, a line comment to the end,
 comments not nested, a comment alone a statement, `start transaction` and `begin` not seen), all killed. *The sibling:* its migration
 tool applies its **17 migrations** to the engine's server (it applied none).
+
+## 6cn. A SELECT with no FROM, of constants
+
+*Found by running the sibling's own server checks against the engine's server (step 4 of 6bx's plan), once 6cm let its migrations
+in: the store it puts in front of a database ends what it sends with a SELECT of a constant and no FROM, which the engine refused
+(`cannot-lower`), so that every request that reached the database failed.*
+
+**What PostgreSQL does** (16.15): `select <items>` with no FROM is one row. A literal integer is `integer` if it fits, `bigint` if not;
+a string or a null that nothing gives a type is `text`; an item is named `?column?` unless an alias, a cast (`int4`, `text`) or a
+call names it. An error of constants alone (`1 / 0`, `2147483647 + 1`, `'x' + 1`, `-32768::smallint`) is raised when it plans:
+22012, 22003, 22P02. `select *` is 42601. A WHERE, an ORDER BY or a LIMIT over the one row is as over any row; a DISTINCT is the row.
+
+**The design.** The IR's `Select2` has a FROM of at least one table (`docs/spec/ir.md` 6), and its verifiers hold it to that: a SELECT of
+constants is not given an IR. `drive.run` takes it before the lowering when it is the items and nothing else: no FROM, no other clause,
+no call (a call with no FROM is the IR's statement `Call`, the engine's own functions, and any other is an effect a token must grant),
+no subquery. Each item is lowered alone as a column's default is (`lower.literal`) and computed over no row (`eval.eval`, as
+`src/execc.cho` computes a default), and the row is written into the answer as `facts.last` writes its own; the names are the
+lowering's for any SELECT (`lower.output_names`). An error of constants is refused as the evaluator refuses one (6e: whether
+PostgreSQL raises it depends on where the constant sits), and so is a parameter, which nothing here gives a type. **It reads nothing,
+so it is in no record** (6au), and nothing is asked of the token: it has no effect a token could grant or deny. *A choice:* a record
+of it would be a statement no verifier reads, as no IR says it.
+
+**Built.** `drive.bare` (the shape), the branch of `drive.run` that takes it, `execd.constant_row` (the row). A text that `prepare`
+wrote (6ac: a subquery computed first) is not taken: what its subquery read would be in no record of a statement that reads nothing.
+*A read:* today no such text reaches the branch (`src/subq.cho`, `src/drive.cho` `prepare`): with no FROM, a scalar subquery's value
+and a `nextval` are put in as bound values, which the branch refuses, and an `exists` or an `in (select ...)` is not rewritten and is
+refused when its item is lowered. The check is kept for a rewrite that would write a constant, and has no mutant (none could fail).
+
+**Measured.** `tests/engine_check.py`: 9 fixed statements against PostgreSQL 16.15 (integers either side of 2^31, signs, a string, a
+null, booleans, `||`, `%`, casts, `in`, `like`, `ilike`, `between`, `is null`, an alias with and without AS, a quoted one, `distinct`),
+the rows, the types and the names the same, and two inside a transaction that commits, whose log the three verifiers read
+(`tests/engine_wire.py`); and 16 refused on purpose with PostgreSQL's outcome beside each (the four errors of constants, `select *`, a
+call, `now()`, three subqueries, a WHERE, an ORDER BY, a LIMIT, a number that is no integer, a value bound to a parameter). No
+disagreement on seeds 1 to 3 of 3,000. 8 mutants (lowered as any other, a clause ignored, values bound ignored, a string of no type, a
+refusal answered, no row; held to `tests/engine_wire.py`: recorded, and a call of the engine's own taken for a constant), all killed.
+
+## 6co. What a subquery reads, the statement reads: the token, and the record
+
+*Found while building 6cn, by reading `src/serve.cho` and `src/drive.cho`: every subquery the driver computes before the statement (6ac, 6cf, 6ci, 6ck,
+6cl: a scalar subquery, `exists`, `in (select ...)`, a subquery among the items) was run with no token asked, and the statement the engine then ran was the text
+with the subquery's value in its place: the token was asked for that statement's effects, and the record of its commit named only it.* So a token for one table
+was answered a statement that read another through a subquery, and the log of a commit did not say that table was read: **C187's "a statement is run only if
+the token allows every effect the verifier infers from its IR", and C188's "a commit's effects are exactly its statements'", were false for such a statement
+since 6ac**, and are corrected in place.
+
+**The design.** Every SELECT the driver runs for a statement's subqueries is a statement the engine ran for it: `subq.scalar`, which all of them go through,
+keeps the IR it lowered each to (`Sub.rd`, a u32 length and the bytes each; a probe over no row, as 6ci runs, too: it ran). `drive.run` is given them
+(`reads`, empty for a text `prepare` did not write) and holds each to the token as it holds the statement (`42501 effect-denied`, before anything runs), and
+records each after the statement, as the SELECT of a RETURNING is recorded after its write (6au). A subquery whose IR does not fit what is kept is not run,
+and the statement is refused. *A choice:* the order in the record is the statement and then its subqueries, though they ran first: a record's statements are
+the shapes it ran, and the verifier's effects are their union, which the order does not change.
+
+**Built.** `Sub.rd`, `subq.reads_clear`, `subq.reads`, `keep_read` (`src/subq.cho`); `prepare` clears the reads; `run` takes them; the server and the test program
+give `subq.reads(sub)` for a text `prepare` wrote.
+
+**Measured.** `tests/engine_wire.py` (`logins`): a token that may read and write one table is refused six statements that read another only through a subquery
+(an `in (select ...)`, an `exists`, a scalar subquery among the items and in a WHERE, an `exists` among the items, an update by `in (select ...)`), each
+`42501 effect-denied`; a token for every table is answered each; one that reads its own table through a subquery is answered. And a transaction that wrote one
+table and read the other only through a subquery commits a record whose effects have the read of the other (and the log of that server verifies at L2, as
+before). `tests/engine_check.py` agrees with PostgreSQL on seeds 1 to 3, the test program recording the same. 5 mutants (the reads not asked of the token, not
+recorded, not kept, the reads of the statement before kept, the server not giving them), all killed.
 
 ## 7. Taking over, safely
 

@@ -829,20 +829,20 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
             // more values than the engine binds (6w), or an erase that is refused before it runs: the statement does not run
         } else if el >= 0 {
             // the DELETE that names the row, run as an erase; the commit is told the call
-            after = drive.run(heap, pg, w, m, drive.text(sub)[0..el], on, 4, false, tk);
+            after = drive.run(heap, pg, w, m, drive.text(sub)[0..el], on, 4, false, tk, sql[0..0]);
             if drive.outcome(m) == drive.o_ok() && !drive.keep_erase(w, sub) {
                 after = on;
                 pre = 3;
             }
         } else if starts {
             // the isolation level was read above; what is run is the BEGIN
-            after = drive.run(heap, pg, w, m, "begin", on, mode, false, tk);
+            after = drive.run(heap, pg, w, m, "begin", on, mode, false, tk, sql[0..0]);
         } else if lost || nothing {
-            after = drive.run(heap, pg, w, m, "rollback", on, mode, false, tk);
+            after = drive.run(heap, pg, w, m, "rollback", on, mode, false, tk, sql[0..0]);
         } else if pl >= 0 {
-            after = drive.run(heap, pg, w, m, drive.text(sub)[0..pl], on, mode, true, tk);
+            after = drive.run(heap, pg, w, m, drive.text(sub)[0..pl], on, mode, true, tk, subq.reads(sub));
         } else {
-            after = drive.run(heap, pg, w, m, sql, on, mode, false, tk);
+            after = drive.run(heap, pg, w, m, sql, on, mode, false, tk, sql[0..0]);
         }
         let o = drive.outcome(m);
         if beside && after != on {
