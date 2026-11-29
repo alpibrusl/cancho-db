@@ -4296,7 +4296,10 @@ parameter, in an update with `returning` and a delete), and 5 refused on purpose
 left side that is no column, one that names the statement around it, two columns, a subquery in it, integer = text). Two cases that
 6ac pinned as refused are answered now, and its check of refusal tags takes a correlated `in` for its example. No disagreement on
 seeds 1 to 3. 5 mutants (a null left out, an empty subquery null, `not in` of an empty one `in`, among the items refused, the values
-not read), all killed, and 6ac's mutant of the output columns rewritten. *Found while it was built:* the left side `t.c` was first
+not read), all killed, and 6ac's mutant of the output columns rewritten. *Corrected after CI:* 6ac's mutant that takes a scalar
+subquery after any word for a value survived, and was dropped: a subquery after `in` is this section's now, before the scalar one
+is looked at, and after any other word (`from`, `any`) the text written in its place is refused as the subquery was; the case that
+killed it before, `n not in (select ...)` of no row, is answered now. *Found while it was built:* the left side `t.c` was first
 read as `c` (the one-token column was tried before the three-token one), leaving `t.` before the rewritten text. *The sibling:*
 **77 of 134** queries run (76).
 
