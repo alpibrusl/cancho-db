@@ -1153,7 +1153,7 @@ is listed below as what it is.
 - *Startup.* An `SSLRequest` or `GSSENCRequest` is answered `N` (no TLS: loopback only; *since 6bq* a server given a certificate answers `S`). A startup of protocol 3.0 is answered `AuthenticationOk`, the parameters a client
   reads (`server_version`, `server_encoding` and `client_encoding` `UTF8`, `DateStyle`, `integer_datetimes`, `standard_conforming_strings`), `BackendKeyData` and
   `ReadyForQuery`. A cancel request is closed: nothing runs long enough to cancel.
-- *A query* (`Q`) is one statement. The server does what the test program does and nothing else: `session.open`, `drive.prepare`, `drive.run`, `session.close` (6ae, 6aj,
+- *A query* (`Q`) is one statement (*corrected:* several since 6cm, each run as one is here, in an implicit transaction). The server does what the test program does and nothing else: `session.open`, `drive.prepare`, `drive.run`, `session.close` (6ae, 6aj,
   6ak). The answer is written from the `Run` and the rows where they are: `RowDescription` (each column's name and type; no table or column number, the engine has none to
   give that a client could use), a `DataRow` per row in text, `CommandComplete` with the tag (C164); or `ErrorResponse` with the SQLSTATE the engine gave; then
   `ReadyForQuery` with the session's state (`I`, `T`, `E`). An empty query is `EmptyQueryResponse`.
@@ -4347,6 +4347,62 @@ after its last token, a name not folded, a correlated and an uncorrelated whole 
 own name refused), all killed after one case was added (an item with its own name first among the items, where the comma before it no
 longer lets it through); 6ac's four rewritten to the new code, two of them dropped with the check they changed. *The sibling:* **78 of
 134** queries run (77); most of its other scalar subqueries are in statements refused for something else too.
+
+## 6cm. A Query message of several statements
+
+*Found by running the sibling's own tools against the server (step 4 of 6bx's plan): its migration tool sends each migration as one
+Query message of several statements, `begin;` first and `commit;` last, and the server took one statement a message. It refused the
+first migration whole.*
+
+**What PostgreSQL does** (16.15, measured over the protocol, a message at a time; `t(k integer primary key, v text)`):
+
+| A Query message | PostgreSQL |
+|---|---|
+| `insert ...; insert ...` | each answered in turn (description, rows, CommandComplete), one ReadyForQuery after the last |
+| `insert (3); insert (3); insert (4)` | INSERT, then 23505, and nothing after: the third is not run, and **the first is rolled back**: the statements of a message outside a transaction are one, implicit |
+| `begin; insert; commit;` | BEGIN, INSERT, COMMIT: the client's own transaction, as if sent one by one |
+| `begin; insert (6); insert (6); commit;` | BEGIN, INSERT, 23505; the COMMIT is not run, and the transaction is left failed (ReadyForQuery `E`) |
+| `insert (7); begin; insert (8); commit; insert (9)` | all five answered, all three rows there: a BEGIN makes the implicit transaction the client's, and its COMMIT ends it |
+| `insert (16); begin; insert (17)` | the transaction is left open (`T`), both rows in it |
+| `insert (10); commit; insert (10)` | a warning, COMMIT, then 23505: the COMMIT committed the first row, the error rolls back only what is after it |
+| `insert (11); rollback; insert (12)` | a warning, ROLLBACK; 11 is not there, 12 is |
+| `insert; begin isolation level serializable; ...` | 25001 at the BEGIN: a level is set before a transaction's first statement, and this one's was run (as `repeatable read`; `read committed`, the level it has, is taken) |
+| `;;`, `; -- nothing` | EmptyQueryResponse |
+| `select ...;;select ...; -- the end` | the two selects: an empty statement, or one of blanks and comments, is no statement |
+| `'a;b'`, `"a;b"`, `-- x;`, `/* a /* b; */ c; */` | no cut: a semicolon in a string, a quoted name, a line comment or a comment (nested, as PostgreSQL's are) is none |
+
+**The design.** The server cuts the message's text into statements at each `;` that is in no string, quoted name or comment, and drops
+the ones that are blanks and comments only. None is the empty query; one is run as a message of one statement always was (6al). Of
+several, each is run in order and answered as a simple query is, without its ReadyForQuery, and the first that fails ends the message:
+one ReadyForQuery comes after it, with the transaction's state. A statement other than a BEGIN (or `start transaction`) that is run
+while the connection is in no transaction first begins one, quietly (nothing is answered for that BEGIN unless it fails), and the message
+remembers it is implicit: after the last statement it is committed, quietly, and when a statement failed it is rolled back, quietly. A
+BEGIN in it makes it the client's (the message no longer ends it), and is answered as a BEGIN inside a transaction is; one with a level
+there is PostgreSQL's 25001, refused `level-after-statement`. A COMMIT or ROLLBACK in it ends it as PostgreSQL's does, and what comes after
+begins another. A COMMIT or ROLLBACK when there is no transaction is run in one begun for it: the engine answers either as it does alone,
+where PostgreSQL warns.
+
+The cut does not look for a dollar quote or an escape string (`E'...'`, in which a backslash takes the quote after it): the engine's
+lexer refuses both, so the statement either begins in is refused whatever it is cut into, and as it is the first that fails, nothing
+after it is run. *A choice:* when the lexer takes either, the cut must too, and the test's two checks of their refusal will fail first.
+Whether a message waits for another connection's transaction is decided for the whole message, as before: a message of several is not
+one statement that only reads (6bs), so it waits. A message between an error of the extended protocol and its Sync is answered, as one
+of one statement always was there (PostgreSQL skips it), and what follows it is still skipped.
+
+**Built.** `wire.statement_end` and `wire.no_statement` cut the text; `serve.queries` runs the pieces, `serve.quiet` the BEGIN, COMMIT
+and ROLLBACK of an implicit transaction (an `answer` of `ext` 3, whose output is dropped unless it failed); `drive.begins` tells a BEGIN.
+No new state: whether the message's transaction is implicit is the message's, and ends with it.
+
+**Measured.** `tests/engine_multi.py`: 36 messages, each sent to the engine's server and to PostgreSQL 16.15 on one connection each,
+and after each both tables read back on both; the messages, tags, SQLSTATEs, column names, rows and transaction states are the same
+(notices are not compared: the engine sends none). Then what only the engine answers: a refusal among several is the one it is alone; a
+dollar quote, tagged or not, and an escape string are refused whole and nothing after them runs; `start transaction` makes an implicit
+transaction the client's; a message between an error and its Sync leaves what follows skipped. 20 mutants (one statement run for
+several, the rest run after a failure, no implicit transaction, one left open after a failure, one rolled back at the end, a BEGIN that
+does not make it the client's, a level taken after a statement, one refused after a COMMIT, what was skipping not restored, the quiet
+BEGIN answered, empty statements counted, a cut in a string, a quoted name, a line comment and a comment, a line comment to the end,
+comments not nested, a comment alone a statement, `start transaction` and `begin` not seen), all killed. *The sibling:* its migration
+tool applies its **17 migrations** to the engine's server (it applied none).
 
 ## 7. Taking over, safely
 

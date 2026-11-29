@@ -277,3 +277,75 @@ pub fn query_end[&b](body: &b [byte]) -> [] int {
     }
     return e;
 }
+
+// Where the comment, string or quoted name that starts at `at` ends (the index after it, or `end` if it does not), or `at` itself if none starts there (6cm).
+fn skip[&b](body: &b [byte], at: int, end: int) -> [] int {
+    let c = int_of(body[at]);
+    var i = at + 1;
+    if c == '-' && i < end && int_of(body[i]) == '-' {
+        while i < end && int_of(body[i]) != 10 {
+            i = i + 1;
+        }
+        return i;
+    }
+    if c == '/' && i < end && int_of(body[i]) == '*' {
+        // nested, as PostgreSQL's are
+        var depth = 1;
+        i = i + 1;
+        while i < end && depth > 0 {
+            if int_of(body[i]) == '*' && i + 1 < end && int_of(body[i + 1]) == '/' {
+                depth = depth - 1;
+                i = i + 1;
+            } else if int_of(body[i]) == '/' && i + 1 < end && int_of(body[i + 1]) == '*' {
+                depth = depth + 1;
+                i = i + 1;
+            }
+            i = i + 1;
+        }
+        return i;
+    }
+    if c == '\'' || c == '"' {
+        // a quote doubled is one quote inside, and ends nothing; a backslash is no escape (the engine's lexer refuses PostgreSQL's escape strings, E'…', whatever
+        // they are cut into)
+        while i < end && int_of(body[i]) != c {
+            i = i + 1;
+        }
+        if i >= end {
+            return end;
+        }
+        return i + 1;
+    }
+    return at;
+}
+
+// The statements of a Query message (6cm): where the one that starts at `at` ends, at the first `;` that is in no comment, string or quoted name, or `end`. What is
+// not closed runs to `end`, and the statement is refused as it would be alone. A dollar quote is not looked for: the engine's lexer refuses it, so the statement it begins
+// in is refused whatever it is cut into, and nothing after it is run.
+pub fn statement_end[&b](body: &b [byte], at: int, end: int) -> [] int {
+    var i = at;
+    while i < end && int_of(body[i]) != ';' {
+        let j = skip(body, i, end);
+        if j == i {
+            i = i + 1;
+        } else {
+            i = j;
+        }
+    }
+    return i;
+}
+
+// Whether `body[a..b]` is blanks and comments only: no statement, and nothing is answered for it.
+pub fn no_statement[&b](body: &b [byte], a: int, b: int) -> [] bool {
+    var i = a;
+    while i < b {
+        let c = int_of(body[i]);
+        if blank(c) {
+            i = i + 1;
+        } else if (c == '-' || c == '/') && skip(body, i, b) != i {
+            i = skip(body, i, b);
+        } else {
+            return false;
+        }
+    }
+    return true;
+}

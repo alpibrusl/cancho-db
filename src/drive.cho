@@ -559,6 +559,16 @@ pub fn side_begin[&b, &s](b: &!b subq.Sub, sql: &s [byte]) -> [] int {
 }
 
 // Whether the statement `sql` ends a transaction: 1 for a commit (`commit`, `end`), 2 for a rollback (`rollback`, `abort`), 0 for anything else.
+// Whether `sql` begins a transaction (`begin`, or `start transaction`), however it goes on: in a Query message of several statements, what ends an implicit one (6cm).
+pub fn begins[&b, &s](b: &!b subq.Sub, sql: &s [byte]) -> [] bool {
+    if 4 * (len(sql) + 4) > 32768 {
+        return false;
+    }
+    let toks = contents(b.t2);
+    let n = lex.tokenize(sql, toks);
+    return parse.kw(sql, toks, 0, n, "begin") || parse.kw(sql, toks, 0, n, "start") && parse.kw(sql, toks, 1, n, "transaction");
+}
+
 pub fn ends_txn[&b, &s](b: &!b subq.Sub, sql: &s [byte]) -> [] int {
     if 4 * (len(sql) + 4) > 32768 {
         return 0;

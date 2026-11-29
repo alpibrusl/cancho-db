@@ -484,8 +484,9 @@ def durability(d):
     c.s.sendall(message(b"Q", b"  ;  \0"))
     seen = b"".join(t for t, _ in c.until_ready())
     semi = c.query("select count(*) from dur ; ")
-    two = c.query("select 1 from dur; select 2 from dur")
-    check("an empty query is EmptyQueryResponse; one semicolon ends a statement; two statements are refused", seen == b"IZ" and semi[4] == [[b"41"]] and two[0] == "0A000", (seen, semi, two))
+    two = c.query("select count(*) from dur; select count(*) + 1 from dur")
+    # (two statements were refused until 6cm; tests/engine_multi.py holds a message of several against PostgreSQL)
+    check("an empty query is EmptyQueryResponse; one semicolon ends a statement; two statements are each answered", seen == b"IZ" and semi[4] == [[b"41"]] and two[4] == [[b"41"], [b"42"]] and two[6] == b"TDCTDCZ", (seen, semi, two))
     # an answer larger than the server's buffer (1 MiB): every row arrives, in order
     c.query("create table big (k integer primary key, v text)")
     for i in range(0, 30000, 500):
