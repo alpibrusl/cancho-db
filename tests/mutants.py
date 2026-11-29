@@ -1767,6 +1767,8 @@ def run_eval(cancho):
 # The engine's statements (src/exec.cho, src/execw.cho, src/tables.cho, and the assignment of src/eval.cho), judged by tests/engine_check.py: the random history against PostgreSQL, the fixed statements that
 # must be answered, and the page file after a delete and a drop.
 ENGINE = [
+    # a parameter in a join (docs/m3-engine.md 6cs)
+    ('quiet: a parameter is not quiet', 'src/execs.cho', 'let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8', 'let ok = tag == 0 || tag == 1 || tag == 8'),
     # an EXISTS with a disjunction among its conjuncts (docs/m3-engine.md 6cr)
     ('spread: a disjunction among conjuncts is not spread', 'src/subq.cho', '        if nj > 0 && dj < 0 {', '        if nj > 0 {'),
     ('spread: the other conjuncts are left out', 'src/subq.cho', '                        if k != dj {', '                        if false {'),
@@ -2216,8 +2218,8 @@ ENGINE = [
      '        } else if minus_constant(e, ga) {\n',
      '        } else if false {\n'),
     ('join: arithmetic counted as unable to raise', 'src/execs.cho',
-     '        let ok = tag == 0 || tag == 1 || tag == 8 || tag == 5 && int_of(e[at + 1]) <= 7 || tag == 7',
-     '        let ok = tag == 0 || tag == 1 || tag == 8 || tag == 5 || tag == 7'),
+     '        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 && int_of(e[at + 1]) <= 7 || tag == 7',
+     '        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 || tag == 7'),
     ('join: a WHERE that can raise is taken', 'src/execs.cho',
      '        if !quiet(e, wpos, end) {\n            return exec.unsupported();\n        }',
      '        if false {\n            return exec.unsupported();\n        }'),
