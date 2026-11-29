@@ -2,6 +2,7 @@ edition 9;
 module cdb.drive;
 
 import cdb.lex;
+import cdb.commit;
 import cdb.parse;
 import cdb.stmt;
 import cdb.lower;
@@ -103,6 +104,7 @@ pub fn free[&h](heap: &!h Heap, b: subq.Sub) -> [heap] int {
 // parameter and a cast in its place, bound to the value. The length of the new text; -1 if the statement has no subquery (it runs as it is); -2 if it has one that is not answered (the
 // statement, run as it is, is then refused by the parser as it always was).
 pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {
+    subq.reads_clear(b);
     if 4 * (len(sql) + 4) > 32768 || len(sql) + 256 > 16384 {
         return 0 - 1;
     }
@@ -1138,7 +1140,9 @@ fn bare[&n, &k](nodes: &n [int], kids: &k [int], top: int, count: int) -> [] boo
     return true;
 }
 
-pub fn run[&h, &z, &q, &m, &s, &k](heap: &!h Heap, pg: &!z pager.Pager, w: &!q exec.Work, m: &!m Run, sql: &s [byte], root: int, mode: int, part: bool, tk: &k [byte]) -> [heap, file_read, file_write] int {
+// `reads`: the IR of each SELECT `prepare` ran for the statement's subqueries (`subq.reads`; empty for a text it did not write): each is held to the token as the statement is,
+// and recorded after it (6co), as the SELECT of a RETURNING is after its write.
+pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &!q exec.Work, m: &!m Run, sql: &s [byte], root: int, mode: int, part: bool, tk: &k [byte], reads: &r [byte]) -> [heap, file_read, file_write] int {
     let hw = contents(m.how);
     exec.stmts_clear(w);
     done(hw, o_ok(), 0);
@@ -1263,6 +1267,16 @@ pub fn run[&h, &z, &q, &m, &s, &k](heap: &!h Heap, pg: &!z pager.Pager, w: &!q e
         if !permitted(heap, tk, e) {
             done(hw, o_denied(), kind);
             return root;
+        }
+        // what its subqueries read, it reads (6co)
+        var ra = 0;
+        while ra + 4 <= len(reads) {
+            let rl = commit.be(reads, ra, 4);
+            if !permitted(heap, tk, reads[ra + 4..ra + 4 + rl]) {
+                done(hw, o_denied(), 6);
+                return root;
+            }
+            ra = ra + 4 + rl;
         }
         // a parameter used more than once with no cast (6cg): its uses are noted in every part of the statement that is lowered (its subqueries were, by
         // `prepare`), and it is answered only if each met one type from a column
@@ -1421,6 +1435,13 @@ pub fn run[&h, &z, &q, &m, &s, &k](heap: &!h Heap, pg: &!z pager.Pager, w: &!q e
         kept = keep_named(w, sql, contents(m.tb), contents(m.nb)[6 * top + 1], 4, 0);
     } else if mode != 2 && mode != 4 && !constant {
         kept = exec.stmt_add(w, contents(m.ir)[0..hw[5]]);
+        // and the SELECTs its subqueries were computed by (6co), after it
+        var rb = 0;
+        while kept && rb + 4 <= len(reads) {
+            let rl = commit.be(reads, rb, 4);
+            kept = exec.stmt_add(w, reads[rb + 4..rb + 4 + rl]);
+            rb = rb + 4 + rl;
+        }
     }
     if !kept {
         done(hw, o_refused(), exec.too_big());

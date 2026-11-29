@@ -3401,6 +3401,12 @@ ENGINE = [
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
 WIRE = [
+    # what a subquery the driver computes first reads, the statement reads (docs/m3-engine.md 6co): held to tests/engine_wire.py's login
+    ("subtoken: a subquery's reads are not asked of the token", 'src/drive.cho', 'if !permitted(heap, tk, reads[ra + 4..ra + 4 + rl]) {', 'if false {'),
+    ("subtoken: a subquery's reads are not recorded", 'src/drive.cho', 'kept = exec.stmt_add(w, reads[rb + 4..rb + 4 + rl]);', 'kept = true;'),
+    ('subtoken: a subquery run is not kept', 'src/subq.cho', '    if !keep_read(b, ln) {', '    if false && !keep_read(b, ln) {'),
+    ("subtoken: the reads of the statement before are this one's", 'src/drive.cho', '    subq.reads_clear(b);\n', ''),
+    ('subtoken: the server does not give the reads', 'src/serve.cho', 'tk, subq.reads(sub));', 'tk, sql[0..0]);'),
     # a SELECT with no FROM (docs/m3-engine.md 6cn): the engine's own calls, which engine_wire.py makes, are no constants
     ('nofrom: it is recorded', 'src/drive.cho', 'mode != 4 && !constant {', 'mode != 4 {'),
     ('nofrom: a call is a constant', 'src/drive.cho', 'if j != top && nodes[6 * j] == parse.n_call() {', 'if false {'),

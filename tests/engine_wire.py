@@ -970,6 +970,17 @@ def logins(d):
     r3 = [blind.query("insert into lt values (5, 'e')"), blind.query("insert into lt values (6, 'f') returning v"), blind.query("update lt set v = 'g' where k = 5")]
     check("a token that may write a table and not read it: an insert, but not what it returns, nor an update that reads to find its rows",
           r3[0][5] == "INSERT 0 1" and [x[0] for x in r3[1:]] == ["42501", "42501"], [(x[0], x[5]) for x in r3])
+    # what a subquery reads the statement reads (6co): of each kind the driver computes before the statement, a token for one table is refused one that reads another
+    # through it, and a token for both is answered
+    through = ["select k from lt where k in (select k from lu) order by k", "select k from lt where exists (select 1 from lu where lu.k = lt.k) order by k",
+               "select k, (select count(*) from lu) from lt order by k", "select k from lt where k = (select max(k) from lu)",
+               "select k, exists (select 1 from lu where lu.k = lt.k) from lt order by k", "update lt set v = 'q' where k in (select k from lu)"]
+    denied = [one.query(q) for q in through]
+    allowed = [a.query(q) for q in through]
+    own = one.query("select k from lt where k in (select k from lt) order by k")
+    check("a subquery's reads are the statement's: a token for one table is refused each kind of subquery of another (in, exists, scalar, an item, in an update), and one for both is answered",
+          all((x[0], x[1]) == ("42501", "cancho-db: refused effect-denied") for x in denied) and all(x[0] is None for x in allowed) and own[0] is None and own[4] == [[b"5"]],
+          [(x[0], x[1]) for x in denied] + [(x[0], x[1]) for x in allowed] + [own[:2]])
     # in a transaction a statement that is not allowed fails it; by the extended protocol it is the same refusal
     one.query("begin")
     t1 = [one.query("insert into lt values (7, 'h')"), one.query("insert into lu values (7, 'h')"), one.query("select v from lt"), one.query("commit")]
@@ -979,6 +990,8 @@ def logins(d):
     check("a statement not allowed fails its transaction, and nothing of it stays; by the extended protocol the same refusal",
           (t1[0][5], t1[1][0], t1[2][0], t1[3][5]) == ("INSERT 0 1", "42501", "25P02", "ROLLBACK") and (ext[0], ext[1], ext[6]) == ("42501", "cancho-db: refused effect-denied", b"12EZ")
           and here == [[b"5"]] and there == [[b"1"]], (t1, ext, here, there))
+    # and what it read is in the record of its commit (6co): the last commit, a transaction that wrote one table and read the other only through a subquery
+    told = [a.query("begin"), a.query("insert into lt values (9, 'r')"), a.query("select k from lt where k in (select k from lu)"), a.query("commit")]
     for c in (a, ro, one, blind):
         c.close()
     t9 = int(time.time() * 1000)
@@ -993,6 +1006,8 @@ def logins(d):
     check("every record names its token and its time: %d commits under %d tokens (the read-only one made none), each time within the test's and none before the one before" % (len(recs), len(kept)),
           len(recs) >= 6 and len(kept) == 3 and all(i[2] in ids for i in infos) and len(set(i[2] for i in infos)) == 3 and all(t0 - 1000 <= t <= t9 + 1000 for t in times) and times == sorted(times)
           and all(i[1] == bytes(32) for i in infos), (len(recs), len(kept), times[:3], t0, t9))
+    check("a read made only through a subquery is in the record of its commit, with the statement's own effects",
+          [x[5] for x in told] == ["BEGIN", "INSERT 0 1", "SELECT 0", "COMMIT"] and (0, b"lu") in infos[-1][3] and (1, b"lt") in infos[-1][3], (told, infos[-1][3]))
     verified(d, os.path.join(d, "login.db"), ["create table lt ", "create table lu "], "a server with a login", login=True)
     # the whole of a random history under a login, against the test program's answers (which is asked nothing about who): a token that allows everything changes no answer
     srv = Server(os.path.join(d, "login2.db"), login=True)

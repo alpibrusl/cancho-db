@@ -223,7 +223,7 @@ fn put_changes[&i, &q](io: &!i Io, w: &!q exec.Work) -> [io_write] int {
 }
 
 // Run one statement over the tree `root`: the tree after it (`root` itself unless the statement is done).
-fn run_sql[&h, &i, &z, &q, &s, &f](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, sql: &s [byte], root: int, mode: int, flag: &!f [int], part: bool) -> [heap, io_write, file_read, file_write] int {
+fn run_sql[&h, &i, &z, &q, &s, &f, &r](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, sql: &s [byte], root: int, mode: int, flag: &!f [int], part: bool, reads: &r [byte]) -> [heap, io_write, file_read, file_write] int {
     var run = drive.run_new(heap, len(sql));
     var out = root;
     borrow mut run as &!m in {
@@ -235,7 +235,7 @@ fn run_sql[&h, &i, &z, &q, &s, &f](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pag
                 tk[ti] = byte_of(flag[49 + ti]);
                 ti = ti + 1;
             }
-            out = drive.run(heap, pg, w, m, sql, root, mode, part, tk);
+            out = drive.run(heap, pg, w, m, sql, root, mode, part, tk, reads);
         }
         let o = drive.outcome(m);
         flag[0] = 0;
@@ -901,7 +901,7 @@ fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, 
                 } else if begins(all, ls, le, "!erase ") {
                     // the row a `delete from T where KEY = CONSTANT` names, and its past
                     if view < 0 {
-                        rs[cur] = run_sql(heap, io, pg, w, all[ls + 7..le], rs[cur], 2, fl, false);
+                        rs[cur] = run_sql(heap, io, pg, w, all[ls + 7..le], rs[cur], 2, fl, false, all[0..0]);
                         put_str(io, "S I\n.\n");
                     }
                 } else if begins(all, ls, le, "!fork ") {
@@ -937,7 +937,7 @@ fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, 
                 } else if le > ls {
                     if view >= 0 {
                         w.past = true;
-                        run_sql(heap, io, pg, w, all[ls..le], view, 1, fl, false);
+                        run_sql(heap, io, pg, w, all[ls..le], view, 1, fl, false, all[0..0]);
                         w.past = false;
                         put_str(io, "S I\n.\n");
                     } else {
@@ -955,9 +955,9 @@ fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, 
                             }
                             var after = 0;
                             if pl >= 0 {
-                                after = run_sql(heap, io, pg, w, drive.text(sub)[0..pl], on, mode, fl, true);
+                                after = run_sql(heap, io, pg, w, drive.text(sub)[0..pl], on, mode, fl, true, subq.reads(sub));
                             } else {
-                                after = run_sql(heap, io, pg, w, all[ls..le], on, mode, fl, false);
+                                after = run_sql(heap, io, pg, w, all[ls..le], on, mode, fl, false, all[0..0]);
                             }
                             region cr {
                                 // commits of the first branch are records of the log once a key was given (`!log`)

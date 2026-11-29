@@ -2,6 +2,7 @@ edition 9;
 module cdb.subq;
 
 import cdb.lex;
+import cdb.build;
 import cdb.parse;
 import cdb.stmt;
 import cdb.lower;
@@ -34,14 +35,17 @@ pub struct Sub {
     ir: Box[[byte]],
     text: Box[[byte]],
     vtx: Box[[byte]],
+    // the IR of every SELECT run for the statement's subqueries (6co), each a u32 length and the bytes, and how much of `rd` they fill
+    rd: Box[[byte]],
+    rf: Box[[int]],
 }
 
 pub fn new[&h](heap: &!h Heap) -> [heap] Sub {
-    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)) };
+    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)), rd: box_slice(heap, 32768, byte_of(0)), rf: box_slice(heap, 2, 0) };
 }
 
 pub fn free[&h](heap: &!h Heap, b: Sub) -> [heap] int {
-    let Sub { tb, t2, nb, kb, vb, ob, rb, st, gb, cb, sc, schema, ir, text, vtx } = b;
+    let Sub { tb, t2, nb, kb, vb, ob, rb, st, gb, cb, sc, schema, ir, text, vtx, rd, rf } = b;
     unbox_slice(heap, tb);
     unbox_slice(heap, t2);
     unbox_slice(heap, nb);
@@ -57,7 +61,39 @@ pub fn free[&h](heap: &!h Heap, b: Sub) -> [heap] int {
     unbox_slice(heap, ir);
     unbox_slice(heap, text);
     unbox_slice(heap, vtx);
+    unbox_slice(heap, rd);
+    unbox_slice(heap, rf);
     return 0;
+}
+
+// What the statement's subqueries were computed by (6co): none yet, before `prepare` runs any.
+pub fn reads_clear[&b](b: &!b Sub) -> [] int {
+    contents(b.rf)[0] = 0;
+    return 0;
+}
+
+// The IR of each SELECT run for the statement's subqueries, each a u32 length and the bytes: what the token is asked for beside the statement, and what is recorded with it.
+pub fn reads[&b](b: &b Sub) -> [] &b [byte] {
+    return contents(b.rd)[0..contents(b.rf)[0]];
+}
+
+// Keep the IR the SELECT just lowered to (`ln` bytes of `ir`) among the reads: false if there is no room for it. (One run twice, a probe and then for its rows, is kept twice: it ran
+// twice.)
+fn keep_read[&b](b: &!b Sub, ln: int) -> [] bool {
+    let rd = contents(b.rd);
+    let ir = contents(b.ir);
+    let fill = contents(b.rf)[0];
+    if fill + 4 + ln > len(rd) {
+        return false;
+    }
+    build.put_be(rd, fill, ln, 4);
+    var i = 0;
+    while i < ln {
+        rd[fill + 4 + i] = ir[i];
+        i = i + 1;
+    }
+    contents(b.rf)[0] = fill + 4 + ln;
+    return true;
 }
 
 // Run the SELECT `sql` (a subquery's text) on the tree `root`: 0 with its rows left in `w`, or anything else (a refusal, an error).
@@ -83,6 +119,10 @@ pub fn scalar[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub,
     let ln = lower.lower(sql, contents(b.tb), contents(b.nb), contents(b.kb), top, contents(b.schema)[0..sl], contents(b.rb), contents(b.ir), contents(b.sc));
     if ln < 0 {
         return exec.unsupported();
+    }
+    // what it reads is the statement's to be allowed and recorded (6co): a subquery the statement cannot be told with is not run
+    if !keep_read(b, ln) {
+        return exec.too_big();
     }
     // the uses of the statement's parameters in it (6cg)
     let pr = ptype.record(pg, w, root, contents(b.ir)[0..ln]);
