@@ -4193,6 +4193,32 @@ rewritten to the new branch; a first run left two alive: a `limit` after a later
 `between`'s `and`, which changed nothing (the text around the conjunct taken out is copied whole) and was removed. *The sibling:*
 **49 of 49** migrations, **69 of 134** queries run (68); most of its other correlated `exists` are under an `or`, which is next.
 
+**Built next: a disjunction, several correlations, an item.**
+
+* *A WHERE that is a disjunction* at the subquery's own depth: the `exists` of `a or b` is the `exists` of `a` or the `exists` of `b`,
+  so each disjunct (its own parentheses taken off) is an `exists` of its own, keyed or, if it names nothing of the statement around, a
+  constant computed once; they are written or'd in parentheses. A disjunction inside a conjunct stays refused.
+* *Several correlations:* each conjunct `a = b` of two columns is classified alone: a side that lowers over the subquery's tables with
+  `where false` (nothing is read) is the subquery's own; one side so and the other not is a correlation, both so is a conjunct of its
+  own. All the correlations are taken out together and the inner sides computed as one SELECT: one correlation is written as before,
+  several as `coalesce((o1 = 'v'::t and o2 = ...) or ..., false)`, a row with a null left out, and with none a comparison of each
+  outer side with a null of its type.
+* *Among the items* of a SELECT or a `returning`: where a value stands, or as a whole item, whose column PostgreSQL names `exists`; the
+  rewritten item is given ` as "exists"` then (an item with its own name keeps it; an item that is more than the `exists` is named as
+  PostgreSQL names it, `?column?`).
+
+**Measured.** 20 more fixed statements against PostgreSQL 16.15 (a disjunction with a constant disjunct each way, of two keyed ones, of
+parenthesised conjunctions with a parameter, under `not`; two correlations, with a conjunct kept, of an integer and a text, with no
+value, beside an equality of the subquery's own columns; `exists` as each item, the first, named, under `not`, uncorrelated, compared,
+under `distinct`), and 4 more refused on purpose (a disjunction inside a conjunct, an expression of the outer row, a parameter among a
+`returning`'s items). Five cases pinned as refused by 6cf and 6ci are answered now. No disagreement on seeds 1 to 3. 12 mutants for the three (the first step's rewritten to the new code: four as they were, its two of a conjunct dropped made one,
+its `limit` unchanged; and an equality of its own taken for a correlation, the rows of two correlations and-ed, a disjunct with no correlation false, a disjunct's parentheses kept, a whole
+item not named, the first item refused), all killed; a thirteenth, an `exists` taken wherever it stands among the items, changed
+nothing any statement can show (an `exists` stands after an operator or a word an expression follows, which `value_place` takes,
+or else the statement is not SQL before or after; the one other place, a simple `case exists (...) when`, is rewritten to what
+PostgreSQL answers), and was dropped. *The sibling:* **70 of 134** queries run (69): its other `exists` are in
+statements that are refused for something else too, most of them a `string_agg` with an `order by`.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

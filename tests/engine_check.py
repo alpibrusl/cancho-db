@@ -2198,18 +2198,41 @@ FIXED += [
     ("update fc39 set s = 'seen' where exists (select 1 from fc40 where fc40.v = fc39.y) returning k, s", "write"),
     ("delete from fc39 where not exists (select 1 from fc40 where fc40.v = fc39.y)", "write"),
     ("select k, s from fc39 order by k", "order"),
+    # EXISTS of a disjunction, of two correlations, among the items (6ci)
+    ("create table fc41 (k integer primary key, y integer, w integer, s text)", "ddl"),
+    ("create table fc42 (k integer primary key, v integer, z integer, s text)", "ddl"),
+    ("insert into fc41 values (1, 1, 0, 'a'), (2, 2, 5, 'b'), (3, null, 1, null), (4, 4, 2, 'd'), (5, 0, null, 'e')", "write"),
+    ("insert into fc42 values (1, 1, 0, 'a'), (2, null, 0, 'x'), (3, 4, 1, null), (4, 4, 2, 'd'), (5, 0, 7, 'e')", "write"),
+    ("select k from fc41 where exists (select 1 from fc42 where fc42.v = fc41.y or fc42.z = 9) order by k", "order"),
+    ("select k from fc41 where exists (select 1 from fc42 where fc42.v = fc41.y or fc42.z = 2) order by k", "order"),
+    ("select k from fc41 where exists (select 1 from fc42 where (fc42.v = fc41.y and fc42.z = 1) or (fc42.z = fc41.y and fc42.v is null)) order by k", "order"),
+    ("select k from fc41 where not exists (select 1 from fc42 where fc42.k = fc41.y or fc42.v = fc41.y) order by k", "order"),
+    (P("select k from fc41 a where exists (select 1 from fc42 b where (b.v = $1::integer and b.z = a.w) or (b.z = a.y and b.v = $1::integer)) order by k", "4"), "order"),
+    ("select k from fc41 where exists (select 1 from fc42 where fc42.v = fc41.y and fc42.z = fc41.w) order by k", "order"),
+    ("select k from fc41 where not exists (select 1 from fc42 where fc42.v = fc41.y and fc41.w = fc42.z) order by k", "order"),
+    ("select k from fc41 where exists (select 1 from fc42 where fc42.v = fc41.y and fc42.z = fc41.w and fc42.k > 3) order by k", "order"),
+    ("select k from fc41 where exists (select 1 from fc42 where fc42.v = fc42.k and fc42.z = fc41.w) order by k", "order"),   # an equality of its own beside the correlation
+    ("select k from fc41 where exists (select 1 from fc42 where fc42.v = fc41.y and fc42.s = fc41.s) order by k", "order"),     # an integer and a text, a null in each
+    ("select k from fc41 where exists (select 1 from fc42 where fc42.v = 77 and fc42.v = fc41.y and fc42.z = fc41.w) order by k", "order"),   # no value
+    ("select k, exists (select 1 from fc42 where fc42.v = fc41.y) from fc41 order by k", "order"),
+    ("select exists (select 1 from fc42 where fc42.v = fc41.y), k from fc41 order by k", "order"),
+    ("select k, exists (select 1 from fc42 where fc42.v = fc41.y) as e from fc41 order by k", "order"),
+    ("select k, not exists (select 1 from fc42 where fc42.v = fc41.y) from fc41 order by k", "order"),
+    ("select k, exists (select 1 from fc42 where fc42.z = 7) from fc41 order by k", "order"),
+    ("select distinct exists (select 1 from fc42 where fc42.v = fc41.y) from fc41", "set"),
+    ("select k, exists (select 1 from fc42 where fc42.v = fc41.y) = true from fc41 order by k", "order"),
 ]
 
 UNSUP = [
-    ("select k from fz where exists (select 1 from fw where fw.wk = fz.k or fw.m = 9)", None),        # the correlation under an OR
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s)", "42883"),                 # integer = text
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s and fz.k > 99)", "42883"),   # and over no value
-    ("select k from fz where exists (select 1 from fw where fw.wk = fz.k and fw.m = fz.n)", None),   # two of them
     ("select k from fz where exists (select 1 from fw where fw.wk > fz.k)", None),                   # not an equality
+    ("select k from fz where exists (select 1 from fw where fw.wk = fz.k and (fw.m = fz.n or fw.m = 0))", None),   # under an OR inside a conjunct
+    ("select k from fz where exists (select 1 from fw where fw.wk = fz.k + 1)", None),               # an expression of the outer row
+    ("insert into fz values (9, 9) returning k, exists (select 1 from fw)", None),                    # a parameter among the items of a RETURNING
     ("select k from fz where exists (select 1 from fw where fw.wk = fz.k limit 1)", None),           # a LIMIT, which DISTINCT would change
     ("select k from fz where exists (select 1 from fw where fw.wk = fz.k and fw.m >= 0 limit 1)", None),   # and after another conjunct
     ("select k from fz where exists (select 1 from fw join fz z2 on z2.k = fz.k where fw.wk = fz.k)", None),   # in a join's ON
-    ("select k, exists (select 1 from fw where fw.wk = fz.k) from fz", None),                        # among the items
     ("select nullif('a', s) from ft", None),                # a string first: its type is the one it meets
     (P("select nullif($1, k) from fz", "1"), None),          # a parameter first
     ("select nullif(null, k) from fz", None),
@@ -2229,8 +2252,6 @@ UNSUP = [
     (P("select k from ft where $1 between k and s", "1"), "42883"),         # BETWEEN's two uses, of two types
     (P("select k from fz where n > $1 or k = $1::integer", "1"), None),     # one use bare, one cast
     ("select k from fz where exists (select 1 / m from fw)", None),             # PostgreSQL computes no item of an EXISTS; the engine would (1 / 0 at a row), and refuses
-    ("select k, exists (select 1 from fw) from fz", None),                      # among the items: its column would be named exists
-    ("insert into fz values (9, 9) returning k, exists (select 1 from fw)", None),
     ("insert into fz values (1, 1) on conflict (n) do nothing", "42P10"),                       # no unique index on it
     ("insert into fz values (1, 1) on conflict (k) do update set k = excluded.k", None),           # the key, assigned
     ("insert into fz values (1, 1) on conflict (k) do update set n = 5", None),                   # a value that is not the proposed row's
