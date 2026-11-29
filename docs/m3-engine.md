@@ -4287,8 +4287,18 @@ parser cases. *The sibling:* **76 of 134** queries run (70, of which the four of
 **The design.** As `exists` (6cf): computed once before the statement, and its parentheses written as a list of constants of its
 column's type, `y in ('1'::integer, ...)`; a null among the values adds one `null::type`, which makes a value that matches nothing
 null as PostgreSQL's is. An empty subquery is false whatever `y` is, which no list says: the whole `y in (...)` is written
-`(y in (null::type) and false)` (false, the comparison still made), and `not in` its negation, where `y` is a column; otherwise it is
+`(false and y in (null::type))` (false, the comparison still made), and `not in` its negation, where `y` is a column; otherwise it is
 refused. A subquery that names the statement around it, or of more than one column, is refused as before.
+
+**Measured.** 17 fixed statements against PostgreSQL 16.15 (`in` and `not in` with a null among the values, with none, of an empty
+subquery, the left side qualified, in a `where` beside another condition, of text with a quote in it, of an expression, with a
+parameter, in an update with `returning` and a delete), and 5 refused on purpose with PostgreSQL's outcome beside each (empty with a
+left side that is no column, one that names the statement around it, two columns, a subquery in it, integer = text). Two cases that
+6ac pinned as refused are answered now, and its check of refusal tags takes a correlated `in` for its example. No disagreement on
+seeds 1 to 3. 5 mutants (a null left out, an empty subquery null, `not in` of an empty one `in`, among the items refused, the values
+not read), all killed, and 6ac's mutant of the output columns rewritten. *Found while it was built:* the left side `t.c` was first
+read as `c` (the one-token column was tried before the three-token one), leaving `t.` before the rewritten text. *The sibling:*
+**77 of 134** queries run (76).
 
 ## 7. Taking over, safely
 
