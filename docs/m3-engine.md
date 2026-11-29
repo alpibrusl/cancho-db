@@ -4303,6 +4303,32 @@ killed it before, `n not in (select ...)` of no row, is answered now. *Found whi
 read as `c` (the one-token column was tried before the three-token one), leaving `t.` before the rewritten text. *The sibling:*
 **77 of 134** queries run (76).
 
+## 6cl. A scalar subquery that names the statement around it, and a subquery among the items
+
+*Found by the sibling's queries (6bx): about 8 of the 57 it still sends that are not answered have a scalar subquery that names a
+column of the statement around it, most of them among the items, where 6ac refuses any subquery.*
+
+**What PostgreSQL does** (16.15, `sa(k, y)` and `sb(k, x, z)`, a null among each's values; `x` has 4 twice):
+
+| | PostgreSQL |
+|---|---|
+| `(select count(*) from sb where sb.x = sa.y)` | the count, 0 where nothing matches (a null `y` too) |
+| `(select max(z) ...)`, `(select coalesce(max(z), -1) ...)` | the aggregate over the rows that match; over none, what it is over no row (null, -1) |
+| `(select z from sb where sb.x = sa.y)` | the value; null where none matches; 21000 at a row two match, and only there |
+| the name of an item that is the subquery | the name of the subquery's item: `count`, `max`, its alias, its column, `?column?` for an expression |
+| under a call (`coalesce(...)`), or an operand (`+ 1`) | the call's name, `?column?` |
+| under a cast, or the `else` of a `case` | the subquery's item's name, through the cast or the case |
+
+**The design.** As 6ci for `exists`: the subquery's conjuncts `inner = outer` are the correlations (each classified alone), the others
+kept. Its item over no row (`select item from ... where false`) says what it is: one row, an aggregate, whose value is the default for
+an outer value that matches nothing; no row, a value, whose default is null. An aggregate is computed `group by` the inner sides,
+a value is computed with them, and a key that two rows have is PostgreSQL's 21000 at the rows that reach it: refused. Its place is
+written `(case outer when k1 then v1 ... else default end)` (several correlations: `case when o1 = k and o2 = ... then`), with no key
+`case when outer = null::type then default else default end` (the comparison still made). Among the items, a subquery that is the
+whole item is given the name PostgreSQL gives it (` as "count"`); one under a cast or as a case's `else`, whose name PostgreSQL takes
+through them, is refused; elsewhere the name is the expression's around it, which the rewritten text keeps. The same holds of an
+uncorrelated scalar subquery (6ac), which 6ac refused among the items.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
