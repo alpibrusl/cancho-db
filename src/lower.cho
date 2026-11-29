@@ -890,6 +890,36 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
                 }
                 return r;
             }
+            if parse.word_is(sql, a, l, "nullif") {
+                // NULLIF(a, b) is `CASE WHEN a = b THEN NULL ELSE a END`, as PostgreSQL defines it (docs/m3-engine.md 6ch): a `Case` of one pair and an else, `a`
+                // written twice. Its type is the type `a` has after it meets `b`, which the second `a` read alone would not have if it had none of its own (a
+                // string, a parameter, a null): refused
+                if count != 2 || nodes[6 * node + 4] == 1 {
+                    return fail(sc, data, e_cannot_lower());
+                }
+                let ak = nodes[6 * kids[first]];
+                if ak == parse.n_str() || ak == parse.n_param() || ak == parse.n_null() {
+                    return fail(sc, data, e_cannot_lower());
+                }
+                r = w8(out, sc, 9);
+                if r >= 0 {
+                    r = w32(out, sc, 1);
+                }
+                if r >= 0 {
+                    r = w8(out, sc, 1);
+                }
+                if r >= 0 {
+                    r = w8(out, sc, 5);
+                }
+                if r >= 0 {
+                    r = w8(out, sc, 0);
+                }
+                if r < 0 {
+                    return r;
+                }
+                sc[4] = 0;
+                return 0;
+            }
             r = w8(out, sc, 4);
             if r >= 0 {
                 r = wname_tok(sql, toks, data, out, sc);
@@ -912,6 +942,22 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
                 sc[4] = 0;
             }
             return 0;
+        }
+        if parse.word_is(sql, parse.tstart(toks, data), parse.tlen(toks, data), "nullif") {
+            // NULLIF's steps: `a`, `b`, then the null and `a` again
+            if step == 1 || step == 2 {
+                sc[4] = 0;
+                return kids[first + step - 1];
+            }
+            r = w8(out, sc, 1);
+            if r >= 0 {
+                r = w8(out, sc, 0);
+            }
+            if r < 0 {
+                return r;
+            }
+            sc[4] = 1;
+            return kids[first];
         }
         if step == count {
             sc[4] = 1;

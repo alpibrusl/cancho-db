@@ -4124,6 +4124,28 @@ condition of an `insert ... select` not noted* changed nothing: that condition r
 count refuses it whether it is noted or not; the code that noted it was removed.
 *The sibling:* **67 of 134** queries run (63).
 
+## 6ch. `nullif`
+
+*Found by the sibling's queries (6bx): with 6cg, the last thing some of them were refused for was `nullif`, a reserved word that
+the parser refused where a call stands.*
+
+**What PostgreSQL does.** `nullif(a, b)` is defined as `case when a = b then null else a end`: the comparison is resolved as `a = b`
+is (an operator of the two types, 42883 if there is none, a string read as the other side's type), and the result has the type `a`
+has after it. It has exactly two arguments (its own grammar: one is 42601).
+
+**The design.** The parser reads `nullif` as a call, as it reads `coalesce`, `greatest` and `least`; the lowering writes it as the
+`Case` it is defined as, with `a` written twice (`Case(1 pair, else: Op eq(a, b), null, a)`), so its comparison, its errors and its
+type are the evaluator's for that `case`, and its column is named `nullif` (a call's name). No call of a function is in the IR, so a
+token needs to grant nothing new. *The one difference:* the second `a` is read alone, so where `a` has no type of its own (a string,
+a parameter, a null) it would be text where PostgreSQL's is `b`'s type; such a `nullif` is refused (`cannot-lower`).
+
+**Measured.** 16 fixed statements against PostgreSQL 16.15 (each type, `a` an expression, under `coalesce` and a cast, in a `where`,
+in an aggregate, a division by zero in `a`, `integer = text`, a cast parameter in a SELECT and in an `insert ... select`, an update
+with `returning`), and 6 refused on purpose with PostgreSQL's outcome beside each (a string, a parameter or a null first, one
+argument, `'x'` read as an integer before any row, a value out of `smallint`'s range). No disagreement on seeds 1 to 3. 5 mutants
+(the else `b`, `<>` for `=`, a string or a parameter first taken, a null first taken, not read as a call), all killed, and the mutant
+of 6ac's parser rewritten with `nullif` among the calls. *The sibling:* **68 of 134** queries run (67).
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
