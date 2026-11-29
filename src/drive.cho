@@ -157,6 +157,239 @@ fn put_text[&o](out: &!o [byte], at: int, text: &static [byte]) -> [] int {
     return at + len(text);
 }
 
+// Where token `i` begins in the text, its quote included (a string's and a quoted name's token is what is between the quotes).
+fn raw_at[&t](toks: &t [int], i: int, n: int, size: int) -> [] int {
+    if i >= n {
+        return size;
+    }
+    let k = toks[4 * i];
+    if k == lex.t_string() || k == lex.t_quoted() {
+        return toks[4 * i + 1] - 1;
+    }
+    return toks[4 * i + 1];
+}
+
+fn put_range[&s, &o](sql: &s [byte], a: int, z: int, out: &!o [byte], at: int) -> [] int {
+    if at < 0 || at + (z - a) > len(out) {
+        return 0 - 1;
+    }
+    var k = a;
+    var q = at;
+    while k < z {
+        out[q] = sql[k];
+        q = q + 1;
+        k = k + 1;
+    }
+    return q;
+}
+
+// Whether tokens `i` to `j` (exclusive) are a column: `c` or `t.c`.
+fn is_column[&s, &t](sql: &s [byte], toks: &t [int], i: int, j: int, n: int) -> [] bool {
+    let named = j > i && (toks[4 * i] == lex.t_ident() || toks[4 * i] == lex.t_quoted()) && !parse.is_reserved(sql, toks[4 * i + 1], toks[4 * i + 2]);
+    if j == i + 1 {
+        return named;
+    }
+    return j == i + 3 && named && tok_is(sql, toks, i + 1, n, '.') && (toks[4 * (i + 2)] == lex.t_ident() || toks[4 * (i + 2)] == lex.t_quoted());
+}
+
+// Run `select distinct <tokens c0..c1> from <tokens f0..w0> [where <the conjuncts of w1..s1 but the one from x0 to x1>]` (docs/m3-engine.md 6ci): 0 with its rows
+// in `w`, or anything else.
+fn keyed_run[&z, &q, &b, &s, &t](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], toks: &t [int], n: int, c0: int, c1: int, f0: int, w0: int, w1: int, s1: int, x0: int, x1: int, root: int) -> [file_read] int {
+    var rc = 0;
+    region g {
+        let text = alloc_slice[g](4096, byte_of(0));
+        var o = put_text(text, 0, "select distinct ");
+        o = put_range(sql, raw_at(toks, c0, n, len(sql)), raw_at(toks, c1, n, len(sql)), text, o);
+        if o >= 0 && o + 1 < len(text) {
+            o = put_text(text, o, " ");
+        }
+        o = put_range(sql, raw_at(toks, f0 - 1, n, len(sql)), raw_at(toks, w0, n, len(sql)), text, o);
+        // the conjuncts before the one taken out, and after it
+        let before = x0 > w1;
+        let after = x1 < s1;
+        if before || after {
+            if o >= 0 && o + 7 < len(text) {
+                o = put_text(text, o, " where ");
+            } else {
+                o = 0 - 1;
+            }
+            if before {
+                // (up to the `and` that ends them)
+                o = put_range(sql, raw_at(toks, w1, n, len(sql)), raw_at(toks, x0 - 1, n, len(sql)), text, o);
+            }
+            if before && after && o >= 0 && o + 5 < len(text) {
+                o = put_text(text, o, " and ");
+            }
+            if after {
+                // (from the token after the `and` that ends it)
+                o = put_range(sql, raw_at(toks, x1 + 1, n, len(sql)), raw_at(toks, s1, n, len(sql)), text, o);
+            }
+        }
+        if o < 0 {
+            rc = exec.too_big();
+        } else {
+            rc = scalar(pg, w, b, text[0..o], root);
+        }
+    }
+    return rc;
+}
+
+// An EXISTS whose subquery (tokens `s0`, its `select`, to `s1`, its closing parenthesis) names the statement around it only in one conjunct of its WHERE,
+// `inner = outer` (docs/m3-engine.md 6ci): computed once, as `select distinct inner ... where` the other conjuncts, and written into `out` from `o` as
+// `coalesce((outer) in (v1::type, ...), false)`. Where it ends, or -1 (the statement is then refused as it was).
+fn keyed[&z, &q, &b, &s, &t, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], toks: &t [int], n: int, s0: int, s1: int, root: int, out: &!o [byte], o: int) -> [file_read] int {
+    // its FROM and WHERE at its own depth, and nothing after them that a DISTINCT would change
+    var f0 = 0 - 1;
+    var w0 = 0 - 1;
+    var depth = 0;
+    var i = s0 + 1;
+    while i < s1 {
+        if tok_is(sql, toks, i, n, '(') {
+            depth = depth + 1;
+        } else if tok_is(sql, toks, i, n, ')') {
+            depth = depth - 1;
+        } else if depth == 0 {
+            if parse.kw(sql, toks, i, n, "from") && f0 < 0 {
+                f0 = i + 1;
+            } else if parse.kw(sql, toks, i, n, "where") && w0 < 0 {
+                w0 = i;
+            } else if parse.kw(sql, toks, i, n, "group") || parse.kw(sql, toks, i, n, "having") || parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "limit") || parse.kw(sql, toks, i, n, "offset") || parse.kw(sql, toks, i, n, "union") || parse.kw(sql, toks, i, n, "except") || parse.kw(sql, toks, i, n, "intersect") || parse.kw(sql, toks, i, n, "select") {
+                return 0 - 1;
+            }
+        }
+        i = i + 1;
+    }
+    if f0 < 0 || w0 < 0 || w0 <= f0 {
+        return 0 - 1;
+    }
+    // the conjuncts of its WHERE: each `inner = outer` is tried, the side of its own tables being the one whose SELECT lowers alone
+    let w1 = w0 + 1;
+    var found = 0 - 1;
+    var cx0 = 0;
+    var cx1 = 0;
+    var out0 = 0;
+    var out1 = 0;
+    var x0 = w1;
+    depth = 0;
+    i = w1;
+    while i <= s1 && found < 0 {
+        var cut = i == s1;
+        if !cut {
+            if tok_is(sql, toks, i, n, '(') {
+                depth = depth + 1;
+            } else if tok_is(sql, toks, i, n, ')') {
+                depth = depth - 1;
+            } else if depth == 0 && parse.kw(sql, toks, i, n, "and") {
+                // (BETWEEN's own AND cuts its conjunct in two, neither an equality: the text before and after the one taken out is copied whole)
+                cut = true;
+            }
+        }
+        if cut {
+            // the conjunct from x0 to i: a column, `=`, a column
+            var e = x0;
+            while e < i && !(toks[4 * e] == lex.t_operator() && toks[4 * e + 2] == 1 && int_of(sql[toks[4 * e + 1]]) == '=') {
+                e = e + 1;
+            }
+            if e < i && is_column(sql, toks, x0, e, n) && is_column(sql, toks, e + 1, i, n) {
+                var side = 0;
+                while side < 2 && found < 0 {
+                    var a0 = x0;
+                    var a1 = e;
+                    var b0 = e + 1;
+                    var b1 = i;
+                    if side == 1 {
+                        a0 = e + 1;
+                        a1 = i;
+                        b0 = x0;
+                        b1 = e;
+                    }
+                    // this side lowers alone with the rest, and the other side does not: it is of the statement around
+                    if keyed_run(pg, w, b, sql, toks, n, b0, b1, f0, w0, w1, s1, x0, i, root) != 0 && keyed_run(pg, w, b, sql, toks, n, a0, a1, f0, w0, w1, s1, x0, i, root) == 0 {
+                        found = side;
+                        cx0 = a0;
+                        cx1 = a1;
+                        out0 = b0;
+                        out1 = b1;
+                    }
+                    side = side + 1;
+                }
+            }
+            x0 = i + 1;
+        }
+        i = i + 1;
+    }
+    if found < 0 || exec.columns_of(w) != 1 {
+        return 0 - 1;
+    }
+    // the values, as constants of the inner column's type; a null equals nothing
+    let ty = exec.type_of(w, 0);
+    var tn = "";
+    if ty == 1 {
+        tn = "bigint";
+    } else if ty == 5 {
+        tn = "integer";
+    } else if ty == 6 {
+        tn = "smallint";
+    } else if ty == 2 {
+        tn = "boolean";
+    } else if ty == 3 {
+        tn = "text";
+    } else if ty == 7 {
+        tn = "timestamp";
+    } else if ty == 8 {
+        tn = "timestamptz";
+    } else {
+        return 0 - 1;
+    }
+    var q = put_text(out, o, "coalesce((");
+    q = put_range(sql, raw_at(toks, out0, n, len(sql)), raw_at(toks, out1, n, len(sql)), out, q);
+    if q < 0 || q + 8 > len(out) {
+        return 0 - 1;
+    }
+    q = put_text(out, q, ") in (");
+    var any = false;
+    var r = 0;
+    while r < exec.count_of(w) && q >= 0 {
+        let vn = answer.text(ty, exec.rows_of(w), exec.row_at(w, r), contents(b.vtx), 0);
+        if vn < 0 - 1 {
+            q = 0 - 1;
+        } else if vn >= 0 {
+            // a quote doubled, and the cast; room for all of it
+            if q + 2 * vn + 24 > len(out) {
+                q = 0 - 1;
+            } else {
+                if any {
+                    q = put_text(out, q, ", ");
+                }
+                q = put_text(out, q, "'");
+                var k = 0;
+                while k < vn {
+                    out[q] = contents(b.vtx)[k];
+                    q = q + 1;
+                    if int_of(contents(b.vtx)[k]) == 39 {
+                        out[q] = byte_of(39);
+                        q = q + 1;
+                    }
+                    k = k + 1;
+                }
+                q = put_text(out, q, "'::");
+                q = put_text(out, q, tn);
+                any = true;
+            }
+        }
+        r = r + 1;
+    }
+    if q < 0 || q + 40 > len(out) {
+        return 0 - 1;
+    }
+    if !any {
+        // none: the comparison is still made, as PostgreSQL makes it, over no value
+        q = put_text(out, q, "null::");
+        q = put_text(out, q, tn);
+    }
+    return put_text(out, q, "), false)");
+}
+
 // The subqueries of the statement `sql` (docs/m3-engine.md 6ac): each `(select ...)` that stands where a value does is run, and the statement is written again into `b.text` with a
 // parameter and a cast in its place, bound to the value. The length of the new text; -1 if the statement has no subquery (it runs as it is); -2 if it has one that is not answered (the
 // statement, run as it is, is then refused by the parser as it always was).
@@ -215,17 +448,6 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
             let a = contents(b.t2)[4 * (i + 2) + 1];
             let z = contents(b.t2)[4 * close + 1];
             let rc = scalar(pg, w, b, sql[a..z], root);
-            if rc != 0 {
-                return 0 - 2;
-            }
-            var vn = put_text(contents(b.vtx), 0, "false");
-            if exec.count_of(w) > 0 {
-                vn = put_text(contents(b.vtx), 0, "true");
-            }
-            let num = exec.params_inner(w);
-            if num > 99 || !exec.param_add(w, contents(b.vtx)[0..vn], false) {
-                return 0 - 2;
-            }
             let start = contents(b.t2)[4 * i + 1];
             if o + (start - from) + 32 > 16384 {
                 return 0 - 2;
@@ -236,7 +458,24 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
                 o = o + 1;
                 k = k + 1;
             }
-            o = put_param(contents(b.text), o, num, "::boolean");
+            if rc != 0 {
+                // one that names the statement around it, by one equality (6ci)
+                let kq = keyed(pg, w, b, sql, contents(b.t2), n, i + 2, close, root, contents(b.text), o);
+                if kq < 0 {
+                    return 0 - 2;
+                }
+                o = kq;
+            } else {
+                var vn = put_text(contents(b.vtx), 0, "false");
+                if exec.count_of(w) > 0 {
+                    vn = put_text(contents(b.vtx), 0, "true");
+                }
+                let num = exec.params_inner(w);
+                if num > 99 || !exec.param_add(w, contents(b.vtx)[0..vn], false) {
+                    return 0 - 2;
+                }
+                o = put_param(contents(b.text), o, num, "::boolean");
+            }
             from = z + 1;
             // (the subquery's own parentheses are no longer the statement's)
             i = after;

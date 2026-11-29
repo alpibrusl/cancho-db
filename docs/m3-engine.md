@@ -4146,6 +4146,53 @@ argument, `'x'` read as an integer before any row, a value out of `smallint`'s r
 (the else `b`, `<>` for `=`, a string or a parameter first taken, a null first taken, not read as a call), all killed, and the mutant
 of 6ac's parser rewritten with `nullif` among the calls. *The sibling:* **68 of 134** queries run (67).
 
+## 6ci. A subquery that names the statement around it
+
+*Found by the sibling's queries (6bx): about 30 of the 55 it still sends that are refused are refused for a subquery that names a
+column of the statement around it (an `exists`, a scalar subquery, an `in (select ...)`), and so is its last migration.*
+
+**What PostgreSQL does** (16.15, `ca(k, y)` and `cb(k, x, z)` with a null among each's values):
+
+| expression, for each row of `ca` | PostgreSQL |
+|---|---|
+| `exists (select 1 from cb where cb.x = ca.y)` | true or false, never null (false where `ca.y` is null) |
+| `not exists (...)` | the opposite, never null |
+| `(select count(*) from cb where cb.x = ca.y)` | 0 where nothing matches |
+| `(select max(z) from cb where cb.x = ca.y)` | null where nothing matches |
+| `(select z from cb where cb.x = ca.y)` | the value; null if none; 21000 where two match, at that row only |
+| `y in (select x from cb)` | true, or null where no match and the subquery has a null, else false |
+| `y not in (select x from cb)` | null for every row that matches nothing if the subquery has a null |
+
+**The design (a choice): a keyed subquery.** Where the subquery names the statement around it only in conjuncts of its own `where`
+of the form `inner = outer` (`inner` an expression of its own tables, `outer` one of the statement's columns or a parameter), its
+value for a row depends on that row only through `outer`. So it is computed once, before the statement, as the driver computes an
+uncorrelated one (6ac, 6cf), grouped by `inner`: `select distinct inner ...` for an `exists`, `select inner, agg(...) ... group by
+inner` for a scalar aggregate, `select inner, v ...` for a scalar value. Its place is then written as an expression of `outer` over
+constants: `coalesce(outer in (c1, ...), false)` for `exists` (`false` when there is none), `case outer when c1 then v1 ... else d end`
+for a scalar (`d` 0 for `count`, null otherwise). A key seen twice for a scalar value is PostgreSQL's 21000 only at a row that reaches
+it, so it is refused. A null `inner` is dropped (it equals nothing).
+
+Everything else stays refused: a correlation that is not such an equality, or is under an `or` or a `not`, a subquery that names the
+statement in its items or a join's `on`, nested correlation, `in (select ...)` (its nulls, above, are for later), and a subquery whose
+computed form is larger than the statement may be.
+
+**Built: the `exists` of one equality.** In `prepare` (src/drive.cho), an `exists (...)` whose subquery does not lower alone is tried
+as a keyed one: for each conjunct of its `where` that is a column, `=`, a column, the SELECT of one side with the other conjuncts is
+run, and the side is the subquery's own if it runs and the other side's SELECT does not. The values are written with the inner
+column's type (`'v'::integer`, a quote doubled), a null dropped, and with no value `outer in (null::type)`, so that a comparison of two
+types PostgreSQL has no operator for is still the error it is (42883). The scalar subquery and `in (select ...)` are not built yet.
+
+**Measured.** 21 fixed statements against PostgreSQL 16.15 (`exists` and `not exists`, under `and` and `or` around them, with another
+conjunct before and after the equality and on either side of it, with a parameter and a `between`, a column of text with a quote in
+it, a bigint beside an integer, a time, no value, a null on each side, in an update with `returning` and a delete), and 9 refused on
+purpose with PostgreSQL's outcome beside each (the correlation under an `or`, two of them, not an equality, a `limit` after it and
+after another conjunct, in a join's `on`, among the items, integer = text with values and with none). The case that 6cf pinned as
+refused (a correlated `exists`) is answered now. No disagreement on seeds 1 to 3. 7 mutants (no value an untyped null, a null value
+kept, no `coalesce`, a quote not doubled, a `limit` taken, the conjunct before and the one after dropped), all killed, and 6cf's two
+rewritten to the new branch; a first run left two alive: a `limit` after a later conjunct, which was added, and the handling of
+`between`'s `and`, which changed nothing (the text around the conjunct taken out is copied whole) and was removed. *The sibling:*
+**49 of 49** migrations, **69 of 134** queries run (68); most of its other correlated `exists` are under an `or`, which is next.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
