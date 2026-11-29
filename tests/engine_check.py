@@ -2305,6 +2305,18 @@ FIXED += [
     ("insert into fc48 values (1)", "write"),
     ("select 'x', 2", "set"),
     ("commit", "ddl"),
+    # pg_advisory_xact_lock (6cp): a plain transaction has the database to itself, so the lock is held; one row, a void, null for a null key
+    ("select pg_advisory_xact_lock(5)", "set"),
+    ("select pg_advisory_xact_lock(hashtext('a'))", "set"),
+    ("select pg_advisory_xact_lock(null)", "set"),
+    ("select pg_advisory_xact_lock(hashtext(null))", "set"),
+    ("select pg_advisory_xact_lock(1, 2)", "set"),
+    ("select pg_advisory_xact_lock(9999999999)", "set"),
+    ("begin", "ddl"),
+    (P("select pg_advisory_xact_lock(hashtext($1))", "a key"), "set"),
+    (P("select pg_advisory_xact_lock($1)", "12"), "set"),
+    ("insert into fc48 values (2)", "write"),
+    ("commit", "ddl"),
 ]
 
 UNSUP = [
@@ -2345,7 +2357,17 @@ UNSUP = [
     (P("select 1 + $1", "2"), None),
     ("select 1 order by 1", None),
     ("select 1 limit 1", None),
-    ("select 1.5", None),                                     # beyond U+D7FF: PostgreSQL has it (in UTF8), the engine does not write it
+    ("select 1.5", None),
+    # an advisory lock (6cp): a key that is no number, a call of no such function, the other locks
+    ("select pg_advisory_xact_lock('x')", "22P02"),
+    (P("select pg_advisory_xact_lock($1)", "x"), "22P02"),
+    ("select pg_advisory_xact_lock(1.5)", "42883"),
+    ("select pg_advisory_xact_lock(1, 2, 3)", "42883"),
+    ("select pg_advisory_xact_lock(9999999999, 1)", "42883"),
+    ("select pg_advisory_xact_lock('a'::text)", "42883"),
+    ("select pg_advisory_lock(1)", None),
+    ("select pg_try_advisory_xact_lock(1)", None),
+    ("select pg_advisory_xact_lock(k) from fz", None),                                     # beyond U+D7FF: PostgreSQL has it (in UTF8), the engine does not write it
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s)", "42883"),                 # integer = text
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s and fz.k > 99)", "42883"),   # and over no value
     ("select k from fz where exists (select 1 from fw where fw.wk > fz.k)", None),                   # not an equality

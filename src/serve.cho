@@ -817,6 +817,10 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
             pre = 6;
         }
     }
+    if side && pre == 0 && drive.locks(sub, sql) {
+        // a transaction beside the others (6bv) does not have the database to itself, so it holds no lock: refused (6cp)
+        pre = 7;
+    }
     var pl = 0 - 1;
     if mode == 0 && bound && el == 0 - 1 {
         pl = drive.prepare(pg, w, sub, sql, on);
@@ -952,6 +956,8 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
             } else if lost {
                 // PostgreSQL's code for a transaction that is to be run again
                 p = wire.error(out, p, false, "40001", "cancho-db: refused ", "serialization-failure");
+            } else if pre == 7 {
+                p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", "lock-beside");
             } else if pre == 6 {
                 p = wire.error(out, p, false, "25001", "cancho-db: refused ", "erase-beside-transaction");
             } else if pre == 1 {

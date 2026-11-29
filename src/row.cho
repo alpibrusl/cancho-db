@@ -48,6 +48,12 @@ pub fn t_tstz() -> [] int {
     return 8;
 }
 
+// The type of an answer that is no value, PostgreSQL's `void` (docs/m3-engine.md 6cp): what `pg_advisory_xact_lock` returns. No column is of it: it is answered,
+// never stored.
+pub fn t_void() -> [] int {
+    return 9;
+}
+
 // Whether `ty` is one of the two types of time.
 pub fn is_time(ty: int) -> [] bool {
     return ty == 7 || ty == 8;

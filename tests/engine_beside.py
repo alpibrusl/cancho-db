@@ -88,6 +88,8 @@ def rules(d):
              ("a select that sets a sequence", lambda c: c.ask("select setval('sq', 5) from one")),
              ("a select into a table", lambda c: c.ask("select k into two from one")),
              ("a select of one of the engine's own functions", lambda c: c.ask("select cancho_erase('one', '9')")),
+             ("an advisory lock (6cp)", lambda c: c.ask("select pg_advisory_xact_lock(1)")),
+             ("an advisory lock by the extended protocol", lambda c: ext(c, b"", "select pg_advisory_xact_lock(hashtext($1))", ["k"])),
              ("a begin", lambda c: c.ask("begin")),
              ("a read and a write in one query", lambda c: c.ask("select k from one; delete from one")),
              ("a write by the extended protocol", lambda c: ext(c, b"", "insert into one values ($1, 'x')", ["3"])),

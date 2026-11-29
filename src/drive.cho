@@ -501,6 +501,23 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
 // erases by.
 // Whether the statement `sql` only reads (docs/m3-engine.md 6bs), from its tokens (a `;` that ends the text is not one of them): one `select`, with none of the words by which a select writes (a sequence drawn from
 // or set, a table made, the engine's own functions). It errs on the side of no: what it refuses waits, and loses nothing.
+// Whether `sql` takes an advisory lock (6cp): a transaction beside the others does not have the database to itself, so it holds none.
+pub fn locks[&b, &s](b: &!b subq.Sub, sql: &s [byte]) -> [] bool {
+    if 4 * (len(sql) + 4) > 32768 {
+        return false;
+    }
+    let toks = contents(b.t2);
+    let n = lex.tokenize(sql, toks);
+    var i = 0;
+    while i < n {
+        if parse.kw(sql, toks, i, n, "pg_advisory_xact_lock") {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
 pub fn reads_only[&b, &s](b: &!b subq.Sub, sql: &s [byte]) -> [] bool {
     if 4 * (len(sql) + 4) > 32768 {
         return false;
@@ -516,6 +533,10 @@ pub fn reads_only[&b, &s](b: &!b subq.Sub, sql: &s [byte]) -> [] bool {
             return false;
         }
         if parse.kw(sql, toks, i, n, "nextval") || parse.kw(sql, toks, i, n, "setval") || parse.kw(sql, toks, i, n, "into") {
+            return false;
+        }
+        // a lock (6cp) is held by having the database to oneself: one taken beside a transaction would be held by two
+        if parse.kw(sql, toks, i, n, "pg_advisory_xact_lock") {
             return false;
         }
         if parse.tkind(toks, i) == lex.t_ident() && parse.tlen(toks, i) >= 7 && parse.word_is(sql, parse.tstart(toks, i), 7, "cancho_") {
@@ -1394,6 +1415,10 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
         } else if kind == 4 && ln > 1 && int_of(e[1]) == 4 {
             rc = execd.drop_index(pg, w, root, e, sql, contents(m.tb), contents(m.nb), top);
             kind = answer.k_drop_index();
+        } else if kind == 5 && (is_call(e, "pg_advisory_xact_lock", 1) || is_call(e, "pg_advisory_xact_lock", 2)) {
+            // the lock a plain transaction holds already (6cp): answered as PostgreSQL answers it
+            rc = execd.advisory(w, e, contents(m.sc), root);
+            kind = 6;
         } else if kind == 5 && is_call(e, "cancho_history_trim", 0) && len(e) == 7 + 19 {
             // what the rows were before, taken out of the page file (6bb)
             rc = facts.trim(pg, w, root);
