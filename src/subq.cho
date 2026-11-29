@@ -799,4 +799,3 @@ pub fn keyed_write[&q, &b, &s, &t, &k, &o](w: &!q exec.Work, b: &!b Sub, sql: &s
     }
     return put_text(out, q, ", false)");
 }
-
