@@ -4467,6 +4467,44 @@ table and read the other only through a subquery commits a record whose effects 
 before). `tests/engine_check.py` agrees with PostgreSQL on seeds 1 to 3, the test program recording the same. 5 mutants (the reads not asked of the token, not
 recorded, not kept, the reads of the statement before kept, the server not giving them), all killed.
 
+## 6cp. `pg_advisory_xact_lock`: the lock a plain transaction holds already
+
+*Found by running the sibling's own server checks against the engine's server (6bx, step 4): with 6cm and 6cn in, most of the refusals they met
+(`engine-unsupported`) were of PostgreSQL's transaction-scoped advisory lock.*
+
+**What PostgreSQL does** (16.15, measured over the protocol): one row, a column named `pg_advisory_xact_lock` of type `void` (oid 2278, size 4), whose value
+is an empty text; the lock is held until the transaction ends, and outside one until the statement does. The function is strict: a null key (`null`,
+`hashtext(null)`, a null parameter) answers null and takes no lock. One key is a `bigint` (`hashtext` of a text is an integer), two are `integer`s; a
+parameter alone is typed as the key; `'x'` is 22P02; `1.5`, three keys, a bigint and an integer, and a text are 42883 (no such function).
+
+**The design.** A plain transaction already has the database to itself (6aq): while it is open every other connection's statement waits, except a read
+beside it (6bs), which takes no lock. So every lock such a transaction asks for is held, by it alone, until it ends, and a lock asked for outside a
+transaction is held while the statement runs and nobody else's transaction is open: **the lock is answered, and nothing more is done**; the exclusion is
+the one the engine gives anyway, and is stronger than the lock's (it holds against every other writer, not only the ones that ask for the same key).
+Three things keep that true:
+
+- a statement that takes a lock is not one that only reads (`drive.reads_only`), so it is not let through beside another connection's transaction (6bs):
+  it waits, as PostgreSQL's waits for the holder of the same key;
+- a transaction beside the others (6bv) does not have the database to itself, so it is refused a lock, `lock-beside`, and has failed (a lock no
+  other transaction respects is not given);
+- only `pg_advisory_xact_lock` is answered. A session's lock (`pg_advisory_lock`), which outlives its transaction, and the ones that try
+  (`pg_try_advisory_xact_lock`) are refused as before.
+
+The call is the IR's statement `Call` (a call with no FROM), so a token is asked for it (and for `hashtext`) as for any call, and it is recorded as any statement
+in a transaction that commits. Its keys are computed as a column's default is, over no row, for whether one is null: one key a bigint or `hashtext` of a text,
+two integers, a parameter given the key's type; any other is refused. The answer's type is the engine's first that is no column's: `row.t_void`, oid 2278.
+
+**Built.** `execd.advisory`, the branch of `drive.run` that takes the call, `drive.locks` and the refusal in `serve.answer` (`pre` 7), the word in
+`drive.reads_only`, `row.t_void` and its oid and size.
+
+**Measured.** `tests/engine_check.py`: 8 fixed statements against PostgreSQL 16.15 (a bigint key, a key above 2^31, `hashtext` of a string, two keys, a null
+key and `hashtext(null)`, and in a transaction that commits, a parameter as the key and inside `hashtext`), the rows, types, names and nulls the same; and 9 refused on
+purpose with PostgreSQL's outcome beside each (`'x'` and a parameter that is no number, 22P02; four calls of no such function, 42883; the session's lock and the one
+that tries, and a lock over a table's rows). No disagreement on seeds 1 to 3 of 3,000. `tests/engine_beside.py`: a lock, by either protocol, waits beside another
+connection's transaction. `tests/engine_sidebyside.py`: refused in a transaction beside the others, which has then failed; answered in a plain one. 10 mutants (the
+call refused, two keys refused, a null key a void, `hashtext` not looked for, a key of any type taken, a parameter key a text, the void a text, the void null; a lock
+that reads; a lock beside the others), all killed.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

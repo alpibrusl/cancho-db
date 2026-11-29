@@ -8,8 +8,8 @@ import cdb.time;
 // What a client is sent for an answer of the engine (docs/m3-engine.md 6s, J1), as PostgreSQL sends it in the text format: a column's type identifier, a value as text, a command's tag. Pure functions
 // on bytes: the proxy frames them, and tests/engine_check.py holds them against the bytes of PostgreSQL's own messages.
 
-// PostgreSQL's identifier of an engine type (src/row.cho): bigint 20, integer 23, smallint 21, boolean 16, text 25, bytea 17, timestamp 1114, timestamptz 1184; anything
-// else is `unknown`, 705.
+// PostgreSQL's identifier of an engine type (src/row.cho): bigint 20, integer 23, smallint 21, boolean 16, text 25, bytea 17, timestamp 1114, timestamptz 1184, and the void of an
+// answer 2278; anything else is `unknown`, 705.
 pub fn oid(ty: int) -> [] int {
     if ty == row.t_int() {
         return 20;
@@ -34,6 +34,9 @@ pub fn oid(ty: int) -> [] int {
     }
     if ty == row.t_tstz() {
         return 1184;
+    }
+    if ty == row.t_void() {
+        return 2278;
     }
     // a literal that never met a type: PostgreSQL's `unknown`, which it does not send for a column (the executor makes it text first)
     return 705;

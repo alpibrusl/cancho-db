@@ -223,7 +223,7 @@ class Client:
                     names.append(body[at:end])
                     table, col, oid, size, mod, fmt = struct.unpack(">IHIhiH", body[end + 1:end + 19])
                     oids.append(oid)
-                    if (table, col, mod, fmt) != (0, 0, -1, 0) or size != {16: 1, 20: 8, 21: 2, 23: 4}.get(oid, -1):
+                    if (table, col, mod, fmt) != (0, 0, -1, 0) or size != {16: 1, 20: 8, 21: 2, 23: 4, 2278: 4}.get(oid, -1):
                         check("a column is described as PostgreSQL's protocol has it", False, (table, col, oid, size, mod, fmt))
                     at = end + 19
             elif t == b"D":

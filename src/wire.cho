@@ -181,6 +181,9 @@ fn type_size(oid: int) -> [] int {
     if oid == 16 {
         return 1;
     }
+    if oid == 2278 {
+        return 4;
+    }
     return 65535;
 }
 

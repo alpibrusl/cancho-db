@@ -1767,6 +1767,15 @@ def run_eval(cancho):
 # The engine's statements (src/exec.cho, src/execw.cho, src/tables.cho, and the assignment of src/eval.cho), judged by tests/engine_check.py: the random history against PostgreSQL, the fixed statements that
 # must be answered, and the page file after a delete and a drop.
 ENGINE = [
+    # pg_advisory_xact_lock (docs/m3-engine.md 6cp)
+    ('lock: the call is refused', 'src/drive.cho', '} else if kind == 5 && (is_call(e, "pg_advisory_xact_lock", 1) || is_call(e, "pg_advisory_xact_lock", 2)) {', '} else if false {'),
+    ('lock: two keys are refused', 'src/drive.cho', ' || is_call(e, "pg_advisory_xact_lock", 2)) {', ') {'),
+    ('lock: a null key is a void', 'src/execd.cho', '                null = true;', '                null = false;'),
+    ('lock: hashtext is not looked for', 'src/execd.cho', '        } else if hashed(e, at) {', '        } else if false {'),
+    ('lock: a key of any type is taken', 'src/execd.cho', "            } else if !(want == row.t_text() && ty == row.t_text()", "            } else if false && !(want == row.t_text() && ty == row.t_text()"),
+    ('lock: a parameter key is a text', 'src/execd.cho', '        var want = row.t_int();', '        var want = row.t_text();'),
+    ('lock: a void is a text', 'src/answer.cho', '    if ty == row.t_void() {\n        return 2278;', '    if ty == row.t_void() {\n        return 25;'),
+    ('lock: a void is null', 'src/execd.cho', '    if !null {\n        // an empty text', '    if false {\n        // an empty text'),
     # a SELECT with no FROM whose items are constants (docs/m3-engine.md 6cn)
     ('nofrom: the SELECT is lowered as any other', 'src/drive.cho', '    } else if head == parse.n_select() && bare(', '    } else if false && bare('),
     ('nofrom: a clause is no matter', 'src/drive.cho', '    if nodes[6 * top + 3] != 1 || nodes', '    if nodes'),
@@ -3401,6 +3410,9 @@ ENGINE = [
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
 WIRE = [
+    # an advisory lock (docs/m3-engine.md 6cp): held to tests/engine_beside.py and tests/engine_sidebyside.py
+    ('beside: an advisory lock reads', 'src/drive.cho', 'if parse.kw(sql, toks, i, n, "pg_advisory_xact_lock") {\n            return false;', 'if false {\n            return false;'),
+    ('side: a lock is taken beside the others', 'src/serve.cho', '    if side && pre == 0 && drive.locks(sub, sql) {', '    if false {'),
     # what a subquery the driver computes first reads, the statement reads (docs/m3-engine.md 6co): held to tests/engine_wire.py's login
     ("subtoken: a subquery's reads are not asked of the token", 'src/drive.cho', 'if !permitted(heap, tk, reads[ra + 4..ra + 4 + rl]) {', 'if false {'),
     ("subtoken: a subquery's reads are not recorded", 'src/drive.cho', 'kept = exec.stmt_add(w, reads[rb + 4..rb + 4 + rl]);', 'kept = true;'),

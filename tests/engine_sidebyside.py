@@ -298,6 +298,14 @@ def fixed(d):
     a.query("delete from t")
     aborted = a.query("abort")
     check("END is refused as COMMIT is, and ABORT rolls back", ended[0] == "40001" and aborted[5] == "ROLLBACK" and a.status == "I" and c.query("select count(*) from t")[4] != [[b"0"]], (ended[:2], aborted[5]))
+    # an advisory lock (6cp): one beside the others does not have the database to itself, so it holds none, and is refused one; a plain transaction is answered it
+    a.query(side)
+    lk = a.query("select pg_advisory_xact_lock(7)")
+    after = a.query("select v from t where k = 1")
+    a.query("rollback")
+    plain = [c.query("begin"), c.query("select pg_advisory_xact_lock(7)"), c.query("commit")]
+    check("an advisory lock is refused in one beside the others (lock-beside), which has then failed; a plain transaction is answered it",
+          (lk[0], lk[1]) == ("0A000", "cancho-db: refused lock-beside") and after[0] == "25P02" and [x[5] for x in plain] == ["BEGIN", "SELECT 1", "COMMIT"], (lk[:2], after[:2], [x[:2] for x in plain]))
     # by the extended protocol, as a driver sends it
     x = a.extended(side, [])
     a.extended("update t set v = v + $1 where k = $2", ["1", "2"])
