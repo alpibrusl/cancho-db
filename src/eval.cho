@@ -913,7 +913,7 @@ fn bool3[&w](ws: &!w [int], v: int, state: int, value: int, constant: int) -> []
 // `substr`, `encode`, `decode`, `sha256` (docs/m3-engine.md 6cc; the bytes are src/bytefn.cho's): `which` as `scalar_fn` numbers them, the operands at `top` and below.
 fn bytes_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int, ws: &!w [int], ar: &!a [byte], info: &!n [int]) -> [] int {
     // the type each operand must be: substr (text, integer [, integer]), encode (bytea, text), decode (text, text), sha256 (bytea)
-    if which == 8 && (ops < 2 || ops > 3) || (which == 9 || which == 10) && ops != 2 || which == 11 && ops != 1 {
+    if which == 8 && (ops < 2 || ops > 3) || (which == 9 || which == 10) && ops != 2 || (which == 11 || which == 12) && ops != 1 {
         return unsupported();
     }
     var m = 0;
@@ -922,7 +922,7 @@ fn bytes_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int
     while m < ops {
         let v = top - 6 * m;
         var want = 3;
-        if which == 8 && m > 0 {
+        if which == 8 && m > 0 || which == 12 {
             want = 5;
         } else if (which == 9 || which == 11) && m == 0 {
             want = 4;
@@ -966,7 +966,27 @@ fn bytes_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int
     var code = 0;
     var start = info[0];
     var end = start;
-    if which == 8 {
+    if which == 12 {
+        // chr(n): the code point n as UTF-8; a negative one is 22023; 0 (54000) and those beyond U+D7FF (some 54000) are not here
+        let n = ws[top + 2];
+        if n < 0 {
+            code = 23;
+        } else if n == 0 || n > 55295 || start + 4 > len(ar) {
+            return unsupported();
+        } else if n < 128 {
+            ar[start] = byte_of(n);
+            end = start + 1;
+        } else if n < 2048 {
+            ar[start] = byte_of(192 + n / 64);
+            ar[start + 1] = byte_of(128 + n % 64);
+            end = start + 2;
+        } else {
+            ar[start] = byte_of(224 + n / 4096);
+            ar[start + 1] = byte_of(128 + n / 64 % 64);
+            ar[start + 2] = byte_of(128 + n % 64);
+            end = start + 3;
+        }
+    } else if which == 8 {
         var count = 0 - 1;
         if ops == 3 {
             count = ws[top - 12 + 2];
@@ -1787,6 +1807,10 @@ pub fn scalar_fn[&x](e: &x [byte], at: int) -> [] int {
     }
     if name_is(e, at + 3, nl, "sha256") {
         return 11;
+    }
+    // chr (docs/m3-engine.md 6cj)
+    if name_is(e, at + 3, nl, "chr") {
+        return 12;
     }
     return 0;
 }

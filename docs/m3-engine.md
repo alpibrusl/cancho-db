@@ -4219,6 +4219,56 @@ or else the statement is not SQL before or after; the one other place, a simple 
 PostgreSQL answers), and was dropped. *The sibling:* **70 of 134** queries run (69): its other `exists` are in
 statements that are refused for something else too, most of them a `string_agg` with an `order by`.
 
+## 6cj. `string_agg` with an `order by`, and `chr`
+
+*Found by the sibling's queries (6bx): about 8 of the 64 it still sends that are not answered need `string_agg(x, sep order by k)`,
+several with `chr(10)` as the separator; for most of them it is the last thing refused after 6ci.*
+
+**What PostgreSQL does** (16.15, measured):
+
+| | PostgreSQL |
+|---|---|
+| `string_agg(s, ',' order by s)` over `b`, `a` | `a,b`; a null value is left out (no separator for it) |
+| over no row, or only nulls | null |
+| `string_agg(s, null order by s)` | the values with nothing between them |
+| `order by n desc`, `nulls first` | as an `order by` of a SELECT orders (a key's ties in an order PostgreSQL does not promise) |
+| `string_agg(k, ...)`, `k` an integer | 42883: there is no `string_agg(integer, unknown)` |
+| `chr(65)`, `chr(233)` | `A`, `é` (a code point, as UTF-8) |
+| `chr(0)`, `chr(-1)`, `chr(1114112)` | 54000, 22023, 54000 |
+
+**The design (a choice).** The parser reads `order by` (with `asc`, `desc`, `nulls first|last`) after the arguments of a call, and the
+lowering writes `string_agg(x, sep order by k)` as a `Call` of four arguments, `string_agg(x, sep, k, dir)`, `dir` a constant of
+the direction and the nulls: the IR's grammar has no such clause and needs none, a call's name being free (an effect `call
+string_agg`). The grouped executor (6l) keeps, for each such aggregate, the group's values and keys in a buffer of the statement,
+sorts them by the key when the group is complete, and joins them; two equal keys whose values differ are an order PostgreSQL does
+not promise, so the statement is refused (`engine-order-dependent`), as is a `string_agg` with no `order by` over more than one
+value, and a result larger than a stored value may be. `chr(n)` is a function of the evaluator, its errors PostgreSQL's.
+
+**Built.** The parser takes `order by <one key> [asc|desc] [nulls first|last]` before a call's `)` (the call's frame keeps the
+direction in its second field, below 0 as every frame's is; a second key is a syntax error), and renders it back; the lowering writes
+`string_agg(x, sep, dir, key)` and refuses an `order by` in any other call (`cannot-lower`). The grouped executor makes the separator
+and the key two parts of each row's record after the value; a row's key, value and separator are kept in the statement's room for
+checks (`w.ck`, which a SELECT does not use) and, when the group is complete, sorted by the key (an insertion sort, of at most 4,096
+values a group) and joined into a stored text, read as the aggregate's value. A null value is left out, a null separator is none,
+no value is null. `chr` is the evaluator's, for an integer from 1 to U+D7FF; a negative one is 22023; 0 and the code points above
+are refused: 0 and a surrogate are PostgreSQL's 54000, which the evaluator has no code for yet, and the code points after the
+surrogates PostgreSQL answers in a UTF8 database, which the engine does not write yet. *Corrected while it was measured:* a check of
+`chr` through `psql` against a database that is not UTF8 says 54000 for every code point above 127; the differential's database is
+UTF8, and is the one the table above and the tests hold to.
+
+*The measure, corrected:* `scripts/measure_client.py` read four of the sibling's statements with the `@` its client puts a number in
+before sending them, which no server takes; it puts `1` there now, as it puts `1` for the parameters. That is part of the change in
+its count below, not the engine's.
+
+**Measured.** 22 fixed statements against PostgreSQL 16.15 (each direction and each place of the nulls, a null separator, no row, a
+null value, a group with `having`, a time key, a text with a quote, an expression as the value, `coalesce` around it, `chr(10)` as the
+separator, an integer value's 42883; `chr` of one, two and three bytes, of an expression, of a null, of a bigint's 42883), and 8 refused
+on purpose with PostgreSQL's outcome beside each (no `order by`, equal keys of different values, two keys, another aggregate's `order
+by`, a parameter among its arguments, `chr(0)`, a surrogate, a code point after the surrogates, `chr` of a negative number at a row). 10 mutants (DESC ascending, nulls
+always last, equal keys an answer, a separator before the first value, a group's values kept for the next, a value of any type, the
+direction not written, `chr`'s two bytes one too high, a surrogate taken, DESC parsed as ascending), and 6ch's mutant rewritten; 8
+parser cases. *The sibling:* **76 of 134** queries run (70, of which the four of the measure above).
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
