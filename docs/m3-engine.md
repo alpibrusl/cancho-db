@@ -4219,6 +4219,31 @@ or else the statement is not SQL before or after; the one other place, a simple 
 PostgreSQL answers), and was dropped. *The sibling:* **70 of 134** queries run (69): its other `exists` are in
 statements that are refused for something else too, most of them a `string_agg` with an `order by`.
 
+## 6cj. `string_agg` with an `order by`, and `chr` (design; open)
+
+*Found by the sibling's queries (6bx): about 8 of the 64 it still sends that are not answered need `string_agg(x, sep order by k)`,
+several with `chr(10)` as the separator; for most of them it is the last thing refused after 6ci.*
+
+**What PostgreSQL does** (16.15, measured):
+
+| | PostgreSQL |
+|---|---|
+| `string_agg(s, ',' order by s)` over `b`, `a` | `a,b`; a null value is left out (no separator for it) |
+| over no row, or only nulls | null |
+| `string_agg(s, null order by s)` | the values with nothing between them |
+| `order by n desc`, `nulls first` | as an `order by` of a SELECT orders (a key's ties in an order PostgreSQL does not promise) |
+| `string_agg(k, ...)`, `k` an integer | 42883: there is no `string_agg(integer, unknown)` |
+| `chr(65)`, `chr(233)` | `A`, `é` (a code point, as UTF-8) |
+| `chr(0)`, `chr(-1)`, `chr(1114112)` | 54000, 22023, 54000 |
+
+**The design (a choice).** The parser reads `order by` (with `asc`, `desc`, `nulls first|last`) after the arguments of a call, and the
+lowering writes `string_agg(x, sep order by k)` as a `Call` of four arguments, `string_agg(x, sep, k, dir)`, `dir` a constant of
+the direction and the nulls: the IR's grammar has no such clause and needs none, a call's name being free (an effect `call
+string_agg`). The grouped executor (6l) keeps, for each such aggregate, the group's values and keys in a buffer of the statement,
+sorts them by the key when the group is complete, and joins them; two equal keys whose values differ are an order PostgreSQL does
+not promise, so the statement is refused (`engine-order-dependent`), as is a `string_agg` with no `order by` over more than one
+value, and a result larger than a stored value may be. `chr(n)` is a function of the evaluator, its errors PostgreSQL's.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
