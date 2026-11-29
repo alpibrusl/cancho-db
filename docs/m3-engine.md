@@ -4146,6 +4146,36 @@ argument, `'x'` read as an integer before any row, a value out of `smallint`'s r
 (the else `b`, `<>` for `=`, a string or a parameter first taken, a null first taken, not read as a call), all killed, and the mutant
 of 6ac's parser rewritten with `nullif` among the calls. *The sibling:* **68 of 134** queries run (67).
 
+## 6ci. A subquery that names the statement around it (design; open)
+
+*Found by the sibling's queries (6bx): about 30 of the 55 it still sends that are refused are refused for a subquery that names a
+column of the statement around it (an `exists`, a scalar subquery, an `in (select ...)`), and so is its last migration.*
+
+**What PostgreSQL does** (16.15, `ca(k, y)` and `cb(k, x, z)` with a null among each's values):
+
+| expression, for each row of `ca` | PostgreSQL |
+|---|---|
+| `exists (select 1 from cb where cb.x = ca.y)` | true or false, never null (false where `ca.y` is null) |
+| `not exists (...)` | the opposite, never null |
+| `(select count(*) from cb where cb.x = ca.y)` | 0 where nothing matches |
+| `(select max(z) from cb where cb.x = ca.y)` | null where nothing matches |
+| `(select z from cb where cb.x = ca.y)` | the value; null if none; 21000 where two match, at that row only |
+| `y in (select x from cb)` | true, or null where no match and the subquery has a null, else false |
+| `y not in (select x from cb)` | null for every row that matches nothing if the subquery has a null |
+
+**The design (a choice): a keyed subquery.** Where the subquery names the statement around it only in conjuncts of its own `where`
+of the form `inner = outer` (`inner` an expression of its own tables, `outer` one of the statement's columns or a parameter), its
+value for a row depends on that row only through `outer`. So it is computed once, before the statement, as the driver computes an
+uncorrelated one (6ac, 6cf), grouped by `inner`: `select distinct inner ...` for an `exists`, `select inner, agg(...) ... group by
+inner` for a scalar aggregate, `select inner, v ...` for a scalar value. Its place is then written as an expression of `outer` over
+constants: `coalesce(outer in (c1, ...), false)` for `exists` (`false` when there is none), `case outer when c1 then v1 ... else d end`
+for a scalar (`d` 0 for `count`, null otherwise). A key seen twice for a scalar value is PostgreSQL's 21000 only at a row that reaches
+it, so it is refused. A null `inner` is dropped (it equals nothing).
+
+Everything else stays refused: a correlation that is not such an equality, or is under an `or` or a `not`, a subquery that names the
+statement in its items or a join's `on`, nested correlation, `in (select ...)` (its nulls, above, are for later), and a subquery whose
+computed form is larger than the statement may be.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
