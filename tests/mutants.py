@@ -1767,6 +1767,14 @@ def run_eval(cancho):
 # The engine's statements (src/exec.cho, src/execw.cho, src/tables.cho, and the assignment of src/eval.cho), judged by tests/engine_check.py: the random history against PostgreSQL, the fixed statements that
 # must be answered, and the page file after a delete and a drop.
 ENGINE = [
+    # split_part (docs/m3-engine.md 6cq)
+    ('split_part: no such function', 'src/eval.cho', '    if name_is(e, at + 3, nl, "split_part") {\n        return 13;', '    if name_is(e, at + 3, nl, "split_part") {\n        return 0;'),
+    ('split_part: a position 0 is a field', 'src/eval.cho', '        if ws[top - 12 + 2] == 0 {\n            code = 23;', '        if false {\n            code = 23;'),
+    ('split_part: the position is a text', 'src/eval.cho', ' || which == 13 && m == 2 {', ' {'),
+    ('split_part: a negative position counts from the left', 'src/bytefn.cho', '    if n < 0 {\n        want = count + n + 1;\n    }', '    if n < 0 {\n        want = 0 - n;\n    }'),
+    ('split_part: a field beyond the last is the last', 'src/bytefn.cho', '    if want < 1 || want > count {', '    if want < 1 {'),
+    ('split_part: an empty delimiter is no field from the end', 'src/bytefn.cho', '        if n == 1 || n == 0 - 1 {', '        if n == 1 {'),
+    ('split_part: a field ends after its delimiter', 'src/bytefn.cho', '            if field == want {\n                return (start, i);', '            if field == want {\n                return (start, i + dn);'),
     # pg_advisory_xact_lock (docs/m3-engine.md 6cp)
     ('lock: the call is refused', 'src/drive.cho', '} else if kind == 5 && (is_call(e, "pg_advisory_xact_lock", 1) || is_call(e, "pg_advisory_xact_lock", 2)) {', '} else if false {'),
     ('lock: two keys are refused', 'src/drive.cho', ' || is_call(e, "pg_advisory_xact_lock", 2)) {', ') {'),

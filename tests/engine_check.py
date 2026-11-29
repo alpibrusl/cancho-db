@@ -2317,6 +2317,17 @@ FIXED += [
     (P("select pg_advisory_xact_lock($1)", "12"), "set"),
     ("insert into fc48 values (2)", "write"),
     ("commit", "ddl"),
+    # split_part (6cq): a field from the left, from the right, beyond the last, of an empty text, with an empty delimiter, of several bytes, not overlapping;
+    # nulls; a field of no number is 22023 at the row
+    ("create table fc49 (k integer primary key, s text, d text, n integer)", "ddl"),
+    ("insert into fc49 values (1, 'a b c', ' ', 2), (2, 'a b c', ' ', 4), (3, 'a b c', ' ', -1), (4, 'a b c', ' ', -4), (5, '', ',', 1), (6, 'abc', '', 1), "
+     "(7, 'abc', '', -1), (8, 'abc', '', 2), (9, 'a,,b', ',', 2), (10, 'aXYbXYc', 'XY', 3), (11, 'aaa', 'aa', 2), (12, null, ',', 1), (13, 'ñaña', 'a', 2), "
+     "(14, 'x', null, 1), (15, 'x', ',', null), (16, '12 345 use', ' ', 2), (17, 'aaaa', 'aa', -1), (18, 'a b', ' ', -2)", "write"),
+    ("select k, split_part(s, d, n), split_part(s, d, n) is null from fc49 order by k", "order"),
+    ("select split_part(s, ' ', 2)::bigint + 1 from fc49 where k = 16", "set"),
+    ("select k from fc49 where split_part(s, d, n) = 'c' order by k", "order"),
+    ("select split_part(s, d, 0) from fc49 where k = 1", "set"),
+    ("select split_part(s, ',', 2::bigint) from fc49", "set"),
 ]
 
 UNSUP = [
@@ -2367,7 +2378,10 @@ UNSUP = [
     ("select pg_advisory_xact_lock('a'::text)", "42883"),
     ("select pg_advisory_lock(1)", None),
     ("select pg_try_advisory_xact_lock(1)", None),
-    ("select pg_advisory_xact_lock(k) from fz", None),                                     # beyond U+D7FF: PostgreSQL has it (in UTF8), the engine does not write it
+    ("select pg_advisory_xact_lock(k) from fz", None),
+    # split_part (6cq): an error of constants alone (PostgreSQL raises it when it plans), a position of no such type
+    ("select split_part('a', ',', 0) from fz", "22023"),
+    ("select split_part(s, ',') from ft", "42883"),                                     # beyond U+D7FF: PostgreSQL has it (in UTF8), the engine does not write it
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s)", "42883"),                 # integer = text
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s and fz.k > 99)", "42883"),   # and over no value
     ("select k from fz where exists (select 1 from fw where fw.wk > fz.k)", None),                   # not an equality
