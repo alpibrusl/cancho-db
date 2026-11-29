@@ -2243,10 +2243,35 @@ FIXED += [
     ("select k, chr(k + 64) from fc43 order by k", "order"),
     ("select k, chr(n) from fc43 where n is null order by k", "order"),
     ("select string_agg(k, ',' order by k) from fc43", "set"),                          # an integer: 42883
+    # IN (SELECT ...) with nothing of the statement around it (6ck)
+    ("create table fc44 (k integer primary key, y integer, s text)", "ddl"),
+    ("create table fc45 (k integer primary key, v integer, s text)", "ddl"),
+    ("insert into fc44 values (1, 1, 'a'), (2, 2, 'it''s'), (3, null, null), (4, 4, 'd')", "write"),
+    ("insert into fc45 values (1, 1, 'a'), (2, null, 'it''s'), (3, 4, null)", "write"),
+    ("select k, y in (select v from fc45) from fc44 order by k", "order"),
+    ("select k, y not in (select v from fc45) from fc44 order by k", "order"),
+    ("select k, y in (select v from fc45 where v is not null) from fc44 order by k", "order"),
+    ("select k, y not in (select v from fc45 where v is not null) from fc44 order by k", "order"),
+    ("select k, y in (select v from fc45 where k > 9) from fc44 order by k", "order"),
+    ("select k, y not in (select v from fc45 where k > 9) from fc44 order by k", "order"),
+    ("select k, fc44.y in (select v from fc45 where k > 9) from fc44 order by k", "order"),
+    ("select k from fc44 where y in (select v from fc45) order by k", "order"),
+    ("select k from fc44 where s in (select s from fc45) order by k", "order"),          # text, a quote in it
+    ("select k from fc44 where y not in (select v from fc45 where v > 1) and k > 1 order by k", "order"),
+    ("select k from fc44 where y in (select v + 1 from fc45 where v is not null) order by k", "order"),
+    (P("select k from fc44 where y in (select v from fc45 where k = $1::integer) order by k", "3"), "order"),
+    ("update fc44 set s = 'in' where y in (select v from fc45) returning k, s", "write"),
+    ("delete from fc44 where y not in (select v from fc45 where v is not null)", "write"),
+    ("select k, y, s from fc44 order by k", "order"),
     ("select chr(k::bigint) from fc43", "set"),                                           # 42883
 ]
 
 UNSUP = [
+    ("select k from fz where k + 0 in (select wk from fw where wk > 99)", None),        # empty, and the left side not a column
+    ("select k from fz where k in (select wk from fw where fw.m = fz.n)", None),       # one that names the statement around it
+    ("select k from fz where k in (select wk, m from fw)", "42601"),                   # two columns
+    ("select k from ft where k in (select s from ft)", "42883"),                       # integer = text
+    ("select k from fz where k in (select (select max(wk) from fw))", None),           # a subquery in it
     ("select string_agg(s, ',') from ft", None),                              # no ORDER BY: the order is PostgreSQL's to choose
     ("select string_agg(n::text, ',' order by k / k) from fz", None),         # equal keys of different values
     (P("select string_agg(s, $1 order by k) from ft", "+"), None),           # a parameter among its arguments
@@ -2434,8 +2459,6 @@ UNSUP = [
     ("select upper('a') || coalesce('b', 'c') from fz", None),
     # a subquery that is not a value computed once (6ac)
     ("select k from fz where n > (select n from fz)", "21000"),                                       # more than one row
-    ("select k from fz where n in (select n from fz)", None),
-    ("select k from fz where n not in (select n from fz where k = 99)", None),                        # no row: IN of nothing is not IN of a null
     (P("select k from fz where n = (select max(n) from fz) and k = $2", "1", "2"), "42P18"),         # a parameter the statement does not name
     ("select k from fz where n = (select k, n from fz where k = 1)", "42601"),                        # several columns
     ("select k from fz where n = (select nope from fz where k = 1)", "42703"),                        # it fails
@@ -3311,7 +3334,7 @@ def erasure():
             raise SystemExit("engine_check: with no seed the statements answered %s" % heads(out))
         # where a statement is refused is said by its tag: where it is read (the lexer's, the parser's), where it is lowered, or by the engine; and a parameter in a statement that
         # is no query is refused where the statement is lowered or made (docs/m3-engine.md 6ak)
-        out = run_engine(os.path.join(d, "tags.db"), ["create table q (k integer primary key, v integer)", "select 'abc", "select from where", "select nosuch from q", "select k from q where k in (select k from q)",
+        out = run_engine(os.path.join(d, "tags.db"), ["create table q (k integer primary key, v integer)", "select 'abc", "select from where", "select nosuch from q", "select k from q where k in (select q2.k from q q2 where q2.v = q.k)",
                                                       "!params 35", "create table zz (k integer primary key, v integer default $1)", "!params 35", "alter table q add column c integer default $1",
                                                       "!params 35", "create index qi on q (v) where k = $1", "!params 35", "create sequence sq start $1", "select count(*) from q"])
         want = ["ok CREATE 0", "refused unterminated", "refused reserved-word", "refused unknown-column", "refused subquery", "refused unknown-construct", "refused unknown-construct", "refused engine-unsupported", "refused syntax", "ok SELECT 1"]

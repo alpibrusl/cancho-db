@@ -621,7 +621,8 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
         } else if depth0 == 0 && (parse.kw(sql, contents(b.t2), i, n, "from") || parse.kw(sql, contents(b.t2), i, n, "where") || parse.kw(sql, contents(b.t2), i, n, "set")) {
             named = false;
         }
-        if named && tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") {
+        if named && tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") && !(i >= 2 && parse.kw(sql, contents(b.t2), i - 1, n, "in")) {
+            // (an IN's list names no column: 6ck)
             return 0 - 2;
         }
         if parse.kw(sql, contents(b.t2), i, n, "exists") && tok_is(sql, contents(b.t2), i + 1, n, '(') && parse.kw(sql, contents(b.t2), i + 2, n, "select") {
@@ -754,6 +755,104 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
             o = put_text(contents(b.text), o, "::bigint)");
             from = contents(b.t2)[4 * (i + 3) + 1] + 1;
             i = i + 4;
+        } else if tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") && i >= 2 && parse.kw(sql, contents(b.t2), i - 1, n, "in") {
+            // `in (select ...)` with nothing of the statement around it (docs/m3-engine.md 6ck): computed once, its values a list of constants
+            depth0 = depth0 - 1;
+            let after = after_close(sql, contents(b.t2), i, n);
+            if after < 0 {
+                return 0 - 2;
+            }
+            let close = after - 1;
+            let a = contents(b.t2)[4 * (i + 1) + 1];
+            let z = contents(b.t2)[4 * close + 1];
+            if scalar(pg, w, b, sql[a..z], root) != 0 || exec.columns_of(w) != 1 || len(type_name(exec.type_of(w, 0))) == 0 {
+                return 0 - 2;
+            }
+            let ty = exec.type_of(w, 0);
+            // the left side, for an empty subquery: a column, after a NOT if there is one
+            var nt = i - 1;
+            if parse.kw(sql, contents(b.t2), nt - 1, n, "not") {
+                nt = nt - 1;
+            }
+            var ls = 0 - 1;
+            if nt >= 3 && is_column(sql, contents(b.t2), nt - 3, nt, n) {
+                ls = nt - 3;
+            } else if nt >= 1 && is_column(sql, contents(b.t2), nt - 1, nt, n) && !tok_is(sql, contents(b.t2), nt - 2, n, '.') {
+                ls = nt - 1;
+            }
+            var values = 0;
+            var nulls = false;
+            var r = 0;
+            while r < exec.count_of(w) {
+                if int_of(exec.rows_of(w)[exec.row_at(w, r)]) == 0 {
+                    nulls = true;
+                } else {
+                    values = values + 1;
+                }
+                r = r + 1;
+            }
+            var start = contents(b.t2)[4 * i + 1];
+            if values == 0 && !nulls {
+                if ls < 0 {
+                    return 0 - 2;
+                }
+                start = raw_at(contents(b.t2), ls, n, len(sql));
+            }
+            if o + (start - from) + 64 > 16384 {
+                return 0 - 2;
+            }
+            var k = from;
+            while k < start {
+                contents(b.text)[o] = sql[k];
+                o = o + 1;
+                k = k + 1;
+            }
+            if values == 0 && !nulls {
+                // false whatever the left side is, the comparison still made; NOT IN the negation
+                if nt < i - 1 {
+                    o = put_text(contents(b.text), o, "(not ");
+                }
+                o = put_text(contents(b.text), o, "(false and ");
+                o = put_range(sql, raw_at(contents(b.t2), ls, n, len(sql)), raw_at(contents(b.t2), nt, n, len(sql)), contents(b.text), o);
+                if o < 0 || o + 40 > 16384 {
+                    return 0 - 2;
+                }
+                o = put_text(contents(b.text), o, " in (null::");
+                o = put_text(contents(b.text), o, type_name(ty));
+                o = put_text(contents(b.text), o, "))");
+                if nt < i - 1 {
+                    o = put_text(contents(b.text), o, ")");
+                }
+            } else {
+                o = put_text(contents(b.text), o, "(");
+                var any = false;
+                r = 0;
+                while r < exec.count_of(w) && o >= 0 {
+                    let at = exec.row_at(w, r);
+                    if int_of(exec.rows_of(w)[at]) != 0 {
+                        if any && o + 2 < 16384 {
+                            o = put_text(contents(b.text), o, ", ");
+                        }
+                        o = put_const(w, b, ty, at, contents(b.text), o);
+                        any = true;
+                    }
+                    r = r + 1;
+                }
+                if o < 0 || o + 32 > 16384 {
+                    return 0 - 2;
+                }
+                if nulls {
+                    // a null among the values: what matches nothing is null, as PostgreSQL's is
+                    if any {
+                        o = put_text(contents(b.text), o, ", ");
+                    }
+                    o = put_text(contents(b.text), o, "null::");
+                    o = put_text(contents(b.text), o, type_name(ty));
+                }
+                o = put_text(contents(b.text), o, ")");
+            }
+            from = z + 1;
+            i = after;
         } else if tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") {
             depth0 = depth0 - 1;
             // where a value stands: not after IN, EXISTS, a function's name, FROM

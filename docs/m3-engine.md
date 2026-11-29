@@ -4269,6 +4269,40 @@ always last, equal keys an answer, a separator before the first value, a group's
 direction not written, `chr`'s two bytes one too high, a surrogate taken, DESC parsed as ascending), and 6ch's mutant rewritten; 8
 parser cases. *The sibling:* **76 of 134** queries run (70, of which the four of the measure above).
 
+## 6ck. `in (select ...)` with nothing of the statement around it
+
+*Found by the sibling's queries (6bx): 6 of the 17 it sends that are refused for a subquery have an `in (select ...)`.*
+
+**What PostgreSQL does** (16.15, `ia(k, y)` with a null `y`, `ib(k, x)` with a null `x`):
+
+| | PostgreSQL |
+|---|---|
+| `y in (select x from ib)` | true where it matches, otherwise null (the subquery has a null) |
+| `y not in (select x from ib)` | false where it matches, otherwise null |
+| with no null in the subquery | true or false; null only where `y` is null |
+| an empty subquery | `in` false and `not in` true, for every row, a null `y` too |
+| `y in (select x::text ...)`, `y` an integer | 42883 |
+| two columns | 42601 |
+
+**The design.** As `exists` (6cf): computed once before the statement, and its parentheses written as a list of constants of its
+column's type, `y in ('1'::integer, ...)`; a null among the values adds one `null::type`, which makes a value that matches nothing
+null as PostgreSQL's is. An empty subquery is false whatever `y` is, which no list says: the whole `y in (...)` is written
+`(false and y in (null::type))` (false, the comparison still made), and `not in` its negation, where `y` is a column; otherwise it is
+refused. A subquery that names the statement around it, or of more than one column, is refused as before.
+
+**Measured.** 17 fixed statements against PostgreSQL 16.15 (`in` and `not in` with a null among the values, with none, of an empty
+subquery, the left side qualified, in a `where` beside another condition, of text with a quote in it, of an expression, with a
+parameter, in an update with `returning` and a delete), and 5 refused on purpose with PostgreSQL's outcome beside each (empty with a
+left side that is no column, one that names the statement around it, two columns, a subquery in it, integer = text). Two cases that
+6ac pinned as refused are answered now, and its check of refusal tags takes a correlated `in` for its example. No disagreement on
+seeds 1 to 3. 5 mutants (a null left out, an empty subquery null, `not in` of an empty one `in`, among the items refused, the values
+not read), all killed, and 6ac's mutant of the output columns rewritten. *Corrected after CI:* 6ac's mutant that takes a scalar
+subquery after any word for a value survived, and was dropped: a subquery after `in` is this section's now, before the scalar one
+is looked at, and after any other word (`from`, `any`) the text written in its place is refused as the subquery was; the case that
+killed it before, `n not in (select ...)` of no row, is answered now. *Found while it was built:* the left side `t.c` was first
+read as `c` (the one-token column was tried before the three-token one), leaving `t.` before the rewritten text. *The sibling:*
+**77 of 134** queries run (76).
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
