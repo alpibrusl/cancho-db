@@ -7,6 +7,7 @@ import cdb.eval;
 import cdb.pager;
 import cdb.btree;
 import cdb.exec;
+import cdb.build;
 import cdb.via;
 
 // SELECT of the engine (docs/m3-engine.md 6g to 6i) over one table: the rows the WHERE lets through, their items, ORDER BY, DISTINCT, LIMIT and OFFSET; and, grouped, aggregates, GROUP BY and HAVING.
@@ -493,6 +494,44 @@ fn agg_code[&x](e: &x [byte], at: int) -> [] int {
     if exec.same(e, at + 3, nl, "max", 0, 3) {
         return 4;
     }
+    if exec.same(e, at + 3, nl, "string_agg", 0, 10) {
+        return 5;
+    }
+    return 0;
+}
+
+// After a string_agg was made aggregate `na - 1` with its value at `arg` (6cj): its separator and its key are two parts of a row's record after it, kinds 6
+// and 7, of no slot; the key's direction (the constant between them: 1 DESC, 2 NULLS FIRST, 4 NULLS LAST) is kept in the key's part. 0 or a refusal.
+fn string_parts[&q, &x](w: &!q exec.Work, e: &x [byte], arg: int, end: int) -> [] int {
+    let (c1, sep) = eval.scan(e, arg, contents(w.ws));
+    if c1 < 0 {
+        return exec.malformed();
+    }
+    let (c2, dir) = eval.scan(e, sep, contents(w.ws));
+    if c2 < 0 || int_of(e[dir]) != 1 || dir + 10 > end {
+        return exec.malformed();
+    }
+    let key = dir + 10;
+    let na = contents(w.pos)[p_marks()];
+    if na + 2 > exec.max_parts() {
+        return exec.too_big();
+    }
+    var k = 0;
+    while k < 2 {
+        let a = exec.p_agg() + 8 * (na + k);
+        contents(w.pos)[a] = sep;
+        contents(w.pos)[a + 1] = end;
+        contents(w.pos)[a + 2] = 6 + k;
+        if k == 0 {
+            contents(w.pos)[a + 3] = sep;
+            contents(w.pos)[a + 4] = 0;
+        } else {
+            contents(w.pos)[a + 3] = key;
+            contents(w.pos)[a + 4] = row.int_at(e, dir + 2);
+        }
+        k = k + 1;
+    }
+    contents(w.pos)[p_marks()] = na + 2;
     return 0;
 }
 
@@ -544,7 +583,8 @@ fn cover[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], from: int,
             let which = agg_code(e, at);
             let nl = commit.be(e, at + 1, 2);
             let arg = at + 3 + nl + 4;
-            if which == 0 || commit.be(e, at + 3 + nl, 4) != 1 || has_call(e, arg, end) {
+            // (string_agg(x, sep, dir, key), docs/m3-engine.md 6cj: with no ORDER BY its order is PostgreSQL's to choose, and it is not here)
+            if which == 0 || which != 5 && commit.be(e, at + 3 + nl, 4) != 1 || which == 5 && commit.be(e, at + 3 + nl, 4) != 4 || has_call(e, arg, end) {
                 return exec.unsupported();
             }
             var argpos = arg;
@@ -565,7 +605,10 @@ fn cover[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], from: int,
             contents(w.pos)[a + 3] = argpos;
             contents(w.pos)[a + 4] = 1;
             contents(w.pos)[p_marks()] = na + 1;
-            let r = add_slot(w, at, end, 0, na);
+            var r = add_slot(w, at, end, 0, na);
+            if r >= 0 && which == 5 {
+                r = string_parts(w, e, arg, end);
+            }
             if r < 0 {
                 return r;
             }
@@ -643,6 +686,8 @@ fn set_slots[&q](w: &!q exec.Work, rec: int, real: bool) -> [] int {
             } else if real && kind == 2 && cnt > 0 {
                 contents(w.cx)[c + 3] = 0;
                 contents(w.cx)[c + 4] = contents(w.pos)[ab + 6] + contents(w.pos)[ab + 7];
+            } else if real && kind == 5 && cnt > 0 {
+                af = decode(contents(w.ck), contents(w.pos)[ab + 6], contents(w.cx), c, contents(w.ar), af);
             } else if real && cnt > 0 {
                 af = decode(contents(w.tmp), 1024 * which, contents(w.cx), c, contents(w.ar), af);
             }
@@ -697,7 +742,137 @@ fn cmp2[&a, &b](x: &a [byte], xa: int, y: &b [byte], ya: int) -> [] int {
     return xn - yn;
 }
 
+// How the keys at `x` and `y` of `ck` (two stored values of one type) order under `dir` (1 DESC, 2 NULLS FIRST, 4 NULLS LAST; a null is last ascending and
+// first descending, as an ORDER BY's).
+fn key_cmp[&c](ck: &c [byte], x: int, y: int, dir: int) -> [] int {
+    let xn = int_of(ck[x]) == 0;
+    let yn = int_of(ck[y]) == 0;
+    let desc = dir % 2 == 1;
+    let first = dir / 2 % 2 == 1 || desc && dir / 4 % 2 == 0;
+    if xn && yn {
+        return 0;
+    }
+    // a null after the others, or before them when they come first
+    if xn {
+        if first {
+            return 0 - 1;
+        }
+        return 1;
+    }
+    if yn {
+        if first {
+            return 1;
+        }
+        return 0 - 1;
+    }
+    let c = cmp2(ck, x, ck, y);
+    if desc {
+        return 0 - c;
+    }
+    return c;
+}
+
+// The groups' string_aggs (6cj), before the group is emitted: each one's entries in `ck` sorted by their key and joined, the value before the first with no
+// separator, a null separator none, into a stored text after the entries, whose place is kept in the aggregate (`ab + 6`). Two equal keys of different values
+// or separators are an order PostgreSQL does not promise. 0 or a refusal.
+fn finish_strings[&q](w: &!q exec.Work) -> [] int {
+    let na = contents(w.pos)[p_marks()];
+    let fill = contents(w.pos)[p_marks() + 3];
+    var out = fill;
+    var j = 0;
+    while j < na {
+        let ab = exec.p_agg() + 8 * j;
+        if contents(w.pos)[ab + 2] == 5 && contents(w.pos)[ab + 5] > 0 {
+            let dir = contents(w.pos)[exec.p_agg() + 8 * (j + 2) + 4];
+            var bad = 0;
+            region g {
+                let ix = alloc_slice[g](4096, 0);
+                var m = 0;
+                var q = 0;
+                while q < fill && bad == 0 {
+                    let kp = q + 1;
+                    let vp = after(contents(w.ck), kp);
+                    let sp = after(contents(w.ck), vp);
+                    if int_of(contents(w.ck)[q]) == j && m < 4096 {
+                        ix[m] = q;
+                        m = m + 1;
+                    }
+                    q = after(contents(w.ck), sp);
+                }
+                // by the kp, an insertion sort; equal neighbours must be the same value and separator
+                var i = 1;
+                while i < m {
+                    let x = ix[i];
+                    var k = i;
+                    while k > 0 && key_cmp(contents(w.ck), ix[k - 1] + 1, x + 1, dir) > 0 {
+                        ix[k] = ix[k - 1];
+                        k = k - 1;
+                    }
+                    ix[k] = x;
+                    i = i + 1;
+                }
+                i = 1;
+                while i < m {
+                    let pk = ix[i - 1] + 1;
+                    let ck2 = ix[i] + 1;
+                    if key_cmp(contents(w.ck), pk, ck2, dir) == 0 {
+                        let pv = after(contents(w.ck), pk);
+                        let pe = after(contents(w.ck), after(contents(w.ck), pv));
+                        let cv = after(contents(w.ck), ck2);
+                        let ce = after(contents(w.ck), after(contents(w.ck), cv));
+                        if !exec.same(contents(w.ck), pv, pe - pv, contents(w.ck), cv, ce - cv) {
+                            w.orderdep = true;
+                        }
+                    }
+                    i = i + 1;
+                }
+                // joined
+                let start = out;
+                if start + 3 > len(contents(w.ck)) {
+                    bad = exec.too_big();
+                } else {
+                    var o = start + 3;
+                    var any = false;
+                    i = 0;
+                    while i < m && bad == 0 {
+                        let kp = ix[i] + 1;
+                        let vp = after(contents(w.ck), kp);
+                        let sp = after(contents(w.ck), vp);
+                        let vn = commit.be(contents(w.ck), vp + 1, 2);
+                        var sn = 0;
+                        if int_of(contents(w.ck)[sp]) != 0 {
+                            sn = commit.be(contents(w.ck), sp + 1, 2);
+                        }
+                        if o + sn + vn > len(contents(w.ck)) || o + sn + vn - start - 3 > 65535 {
+                            bad = exec.too_big();
+                        } else {
+                            if any && sn > 0 {
+                                o = exec.copy(contents(w.ck), sp + 3, sn, contents(w.ck), o);
+                            }
+                            o = exec.copy(contents(w.ck), vp + 3, vn, contents(w.ck), o);
+                            any = true;
+                        }
+                        i = i + 1;
+                    }
+                    if bad == 0 {
+                        contents(w.ck)[start] = byte_of(3);
+                        build.put_be(contents(w.ck), start + 1, o - start - 3, 2);
+                        contents(w.pos)[ab + 6] = start;
+                        out = o;
+                    }
+                }
+            }
+            if bad < 0 {
+                return bad;
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
 fn reset_aggs[&q](w: &!q exec.Work) -> [] int {
+    contents(w.pos)[p_marks() + 3] = 0;
     var j = 0;
     while j < contents(w.pos)[p_marks()] {
         let ab = exec.p_agg() + 8 * j;
@@ -717,6 +892,28 @@ fn accumulate[&q](w: &!q exec.Work, j: int, off: int) -> [] int {
     }
     let kind = contents(w.pos)[ab + 2];
     let cnt = contents(w.pos)[ab + 5];
+    if kind == 6 || kind == 7 {
+        return 0;
+    }
+    if kind == 5 {
+        // string_agg (6cj): the row's key, value and separator (the two parts after it) are kept, in `ck` from its fill, for `finish`
+        let sep = after(contents(w.chg), off);
+        let key = after(contents(w.chg), sep);
+        let fill = contents(w.pos)[p_marks() + 3];
+        let kl = after(contents(w.chg), key) - key;
+        let vl = sep - off;
+        let sl = key - sep;
+        if fill + 1 + kl + vl + sl > len(contents(w.ck)) || cnt >= 4096 {
+            return exec.too_big();
+        }
+        contents(w.ck)[fill] = byte_of(j);
+        var q = exec.copy(contents(w.chg), key, kl, contents(w.ck), fill + 1);
+        q = exec.copy(contents(w.chg), off, vl, contents(w.ck), q);
+        q = exec.copy(contents(w.chg), sep, sl, contents(w.ck), q);
+        contents(w.pos)[p_marks() + 3] = q;
+        contents(w.pos)[ab + 5] = cnt + 1;
+        return 0;
+    }
     if kind == 2 {
         // what is above zero and what is below are added apart: if neither leaves the range, no order of the rows does
         let v = row.int_at(contents(w.chg), off + 1);
@@ -1005,6 +1202,15 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
                 if s < 0 {
                     return s;
                 }
+            } else if kind >= 5 {
+                // string_agg's value and separator are texts (a literal is read as one), its key of any type (6cj)
+                let ty = contents(w.ws)[b];
+                if kind == 5 {
+                    contents(w.pos)[ab + 4] = 3;
+                }
+                if kind <= 6 && ty != 0 && ty != 3 {
+                    exec.note(w, 5);
+                }
             } else if kind != 1 {
                 let ty = contents(w.ws)[b];
                 if ty == 0 || kind == 2 && ty == 1 {
@@ -1171,7 +1377,10 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
     // the groups
     var n = 0;
     if ng == 0 {
-        let r = emit_group(w, e, kinds, 0 - 1, hpos, extra, n);
+        var r = finish_strings(w);
+        if r >= 0 {
+            r = emit_group(w, e, kinds, 0 - 1, hpos, extra, n);
+        }
         if r < 0 {
             return r;
         }
@@ -1196,7 +1405,10 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
                 }
                 j = j + 1;
             }
-            let r = emit_group(w, e, kinds, first, hpos, extra, n);
+            var r = finish_strings(w);
+            if r >= 0 {
+                r = emit_group(w, e, kinds, first, hpos, extra, n);
+            }
             if r < 0 {
                 return r;
             }

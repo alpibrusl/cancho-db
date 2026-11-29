@@ -2221,9 +2221,41 @@ FIXED += [
     ("select k, exists (select 1 from fc42 where fc42.z = 7) from fc41 order by k", "order"),
     ("select distinct exists (select 1 from fc42 where fc42.v = fc41.y) from fc41", "set"),
     ("select k, exists (select 1 from fc42 where fc42.v = fc41.y) = true from fc41 order by k", "order"),
+    # string_agg with an ORDER BY, and chr (6cj)
+    ("create table fc43 (k integer primary key, g integer, s text, n integer, t timestamptz)", "ddl"),
+    ("insert into fc43 values (1, 1, 'b', 2, '2026-11-28 10:00:00+00'), (2, 1, 'a', 1, null), (3, 2, 'c', null, '2026-11-27 10:00:00+00'), (4, 2, null, 5, null), (5, 3, null, null, null), (6, 4, 'it''s', 9, null)", "write"),
+    ("select g, string_agg(s, ',' order by s) from fc43 group by g order by g", "order"),
+    ("select g, string_agg(s, ',' order by n desc) from fc43 group by g order by g", "order"),
+    ("select g, string_agg(s, null order by s) from fc43 group by g order by g", "order"),
+    ("select string_agg(s, ',' order by s) from fc43 where k > 9", "set"),
+    ("select string_agg(n::text, '-' order by n nulls first) from fc43", "set"),
+    ("select string_agg(s, '/' order by n desc) from fc43", "set"),
+    ("select string_agg(s, '/' order by n desc nulls last) from fc43", "set"),
+    ("select string_agg(s, '/' order by n nulls first) from fc43", "set"),
+    ("select string_agg(s, '/' order by n asc nulls last) from fc43", "set"),
+    ("select string_agg(s, ', ' order by k) from fc43", "set"),
+    ("select string_agg(s, ',' order by t) from fc43 where t is not null", "set"),
+    ("select coalesce(string_agg(s, chr(10) order by s), '') from fc43 where g = 1", "set"),
+    ("select coalesce(string_agg(s, chr(10) order by s), '') from fc43 where g = 9", "set"),
+    ("select g, count(*), string_agg(k::text, ',' order by k desc), max(s) from fc43 group by g having count(*) > 1 order by g", "order"),
+    ("select string_agg(s || '!', ',' order by s) from fc43", "set"),
+    ("select chr(65), chr(233), chr(10) || 'x', chr(2047), chr(2048), chr(55295) from fc43 where k = 1", "set"),
+    ("select k, chr(k + 64) from fc43 order by k", "order"),
+    ("select k, chr(n) from fc43 where n is null order by k", "order"),
+    ("select string_agg(k, ',' order by k) from fc43", "set"),                          # an integer: 42883
+    ("select chr(k::bigint) from fc43", "set"),                                           # 42883
 ]
 
 UNSUP = [
+    ("select string_agg(s, ',') from ft", None),                              # no ORDER BY: the order is PostgreSQL's to choose
+    ("select string_agg(n::text, ',' order by k / k) from fz", None),         # equal keys of different values
+    (P("select string_agg(s, $1 order by k) from ft", "+"), None),           # a parameter among its arguments
+    ("select chr(k - 3) from fz order by k", "22023"),                        # at a row
+    ("select string_agg(s, ',' order by s, k) from ft", None),                # two keys
+    ("select max(s order by s) from ft", None),                               # another aggregate's ORDER BY
+    ("select chr(0) from fz", "54000"),
+    ("select chr(55296) from fz", "54000"),
+    ("select chr(57344) from fz", None),                                     # beyond U+D7FF: PostgreSQL has it (in UTF8), the engine does not write it
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s)", "42883"),                 # integer = text
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s and fz.k > 99)", "42883"),   # and over no value
     ("select k from fz where exists (select 1 from fw where fw.wk > fz.k)", None),                   # not an equality
@@ -2961,7 +2993,7 @@ def order_dependent(pg):
         pg.query("begin")
         err, _, _, _ = pg.query(sql)
         pg.query("rollback")
-        if ans[:1] not in (["refused engine-unsupported"], ["refused subquery"], ["refused insert-select"], ["refused nondeterministic"], ["refused unsupported-statement"], ["refused syntax"], ["refused engine-ambiguous-error"], ["refused on-conflict"], ["refused reserved-word"], ["refused cannot-lower"]):
+        if ans[:1] not in (["refused engine-unsupported"], ["refused subquery"], ["refused insert-select"], ["refused nondeterministic"], ["refused unsupported-statement"], ["refused syntax"], ["refused engine-ambiguous-error"], ["refused on-conflict"], ["refused reserved-word"], ["refused cannot-lower"], ["refused engine-order-dependent"]):
             raise SystemExit("engine_check: %s: the engine says %s, and this is one it does not answer" % (sql, ans))
         if err != want:
             if PGMAJOR[0] == 16:

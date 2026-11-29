@@ -67,6 +67,8 @@ def main():
     queries, seen = [], set()
     for m in re.finditer(r'"((?:[^"\\]|\\.)*)"', open(SOURCE).read()):
         s = " ".join(m.group(1).replace('\\"', '"').replace("\\n", " ").split())
+        # a statement the client fills in before it sends it has `@` where its number goes: a number, as the parameters are placeholders
+        s = s.replace("@", "1")
         if re.match(r"(select|insert|update|delete|with)\b", s, re.I) and len(s) > 12 and s not in seen:
             seen.add(s)
             queries.append(s)

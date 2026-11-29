@@ -920,6 +920,11 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
                 sc[4] = 0;
                 return 0;
             }
+            let ordered = nodes[6 * node + 5] >= 0;
+            if ordered && !(parse.word_is(sql, a, l, "string_agg") && count == 3) {
+                // an ORDER BY in a call (6cj): string_agg's, of one key
+                return fail(sc, data, e_cannot_lower());
+            }
             r = w8(out, sc, 4);
             if r >= 0 {
                 r = wname_tok(sql, toks, data, out, sc);
@@ -928,6 +933,10 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
                 var argc = count;
                 if nodes[6 * node + 4] == 1 {
                     argc = 1;
+                }
+                if ordered {
+                    // `string_agg(x, sep, dir, key)`: the direction a constant before the key
+                    argc = count + 1;
                 }
                 r = w32(out, sc, argc);
             }
@@ -958,6 +967,18 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
             }
             sc[4] = 1;
             return kids[first];
+        }
+        if step == count && nodes[6 * node + 5] >= 0 {
+            r = w8(out, sc, 1);
+            if r >= 0 {
+                r = w8(out, sc, 1);
+            }
+            if r >= 0 {
+                r = wn(out, sc, nodes[6 * node + 5], 8);
+            }
+            if r < 0 {
+                return r;
+            }
         }
         if step == count {
             sc[4] = 1;
