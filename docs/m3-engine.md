@@ -4955,6 +4955,53 @@ psycopg 3 and psycopg2 against the engine alone, the same rows; pg8000 and async
 Parse now declares `numeric`), `engine_multi.py` (the same), `engine_beside.py`, `engine_sidebyside.py` pass. 14 mutants (13 of `drivers:`, all killed;
 one equivalent dropped with the distinction it held, a time's zone in the text of a binary value), and 2 older ones re-anchored.
 
+## 6da. Drivers on the engine: the description of a statement
+
+*Design, written before the code: 6cz's second piece, asked for by the owner (30 Nov 2026: "then go with describe for pg8000").*
+
+**What pg8000 sends** (seen at a relay in front of PostgreSQL 16): for every statement, `Parse` (unnamed, no types) and `Sync`; then `Describe` of the
+statement and `Sync`; then `Bind` (text values), `Execute` and `Sync`. It ignores the `ParameterDescription` it is sent (its handler does nothing) and
+decodes the rows by the types of the `RowDescription`. The engine refuses the `Describe` (`describe-statement`, 6am): its columns are known when it has run.
+
+**What the engine answers.** A `Describe` of a statement (the unnamed one, or one by name; `26000` if there is none) is answered with a
+`ParameterDescription` and then:
+
+- for a statement that only reads (6bs's test, `drive.reads_only`): it is **run once with every parameter null**, and its `RowDescription` sent, nothing
+  else (no rows, no tag). A read writes nothing and is held to that (6bs), so running it changes nothing; its cost is paid twice (*a choice*: the engine
+  has no other way to know an expression's type than to compute it);
+- for a statement that may answer rows but is not such a read (a SELECT that draws from a counter, calls one of the engine's functions or an advisory
+  lock's, a SELECT INTO) and for any statement with a `returning`: refused, `describe-statement`, as now (running it would write);
+- for any other statement (an INSERT, UPDATE or DELETE without `returning`, a definition, BEGIN, COMMIT, ROLLBACK): `NoData`, without running it.
+
+**The parameters' types.** `ParameterDescription` gives each `$n` (up to the highest the text names) the type its cast or its declaration (6cz) gives it,
+and `text` (25) to one with neither. *A difference, stated:* PostgreSQL infers a type from where the parameter stands (`k = $1` is the column's type); the
+engine does not, here. pg8000 does not read this message; a driver that does (asyncpg) is 6cz's third piece.
+
+**In a failed transaction** the run is refused as any statement there is (`25P02`), as PostgreSQL refuses a `Describe` of a statement that returns rows.
+
+**Gate, written before the code** (`tests/engine_drivers.py`, beside PostgreSQL where the answer is PostgreSQL's):
+
+1. `Parse`, `Describe` of the statement, `Sync`, for a SELECT with and without parameters, by name and unnamed, over a join, with an expression and a
+   null and a cast: the `RowDescription` (names and types) as PostgreSQL's; an INSERT, an UPDATE, a DELETE, a CREATE TABLE, a BEGIN: `NoData` as
+   PostgreSQL's; the rows of the table the same afterwards (nothing ran).
+2. Refused `describe-statement`: an INSERT with `returning`, a SELECT of `nextval`, of `pg_advisory_unlock_all()`; `26000` for a name that is not there.
+3. pg8000 against the engine alone: a table made, a parametrised insert, a select by parameter, a transaction that commits and one that rolls back, its rows
+   those of psycopg 3; asyncpg still refused.
+
+**Built.** First a move, by concern: `src/serve.cho` was 32 lines under its ceiling, so the extended protocol's messages (Parse, Bind, a portal's
+Describe, Close, and the layout of what a connection keeps) went to `src/messages.cho`, unchanged; `serve.cho` is 1,797 lines with this. Then: in
+`src/wire.cho`, `param_count`, `parameter_description` and `rows_kind` (a first word that may answer rows; any `returning`); in `src/serve.cho`,
+`describe_statement`, which answers or refuses as above and runs a read through `answer` in a fourth mode (4: its description alone, no rows, no tag).
+
+**Measured.** `tests/engine_drivers.py`: a Describe of ten statements beside PostgreSQL 16.15, the same messages and the same columns (a select by
+parameter, one with an expression, a null and a cast, a join of two tables, aggregates, one by a declared type; NoData for an insert, an update, a delete,
+a definition, a begin), one by name, `26000` for a name not there, `25P02` in a failed transaction as PostgreSQL's; the parameters described as `bigint`
+by a cast, `boolean` by a declaration and `text` with neither; the tables the same after them (nothing ran); refused `describe-statement`: a `returning`, a
+select of `nextval`, of `pg_advisory_unlock_all()`, of `pg_advisory_lock($1)`, a `$65`, `values`, `show`. **pg8000 against the engine alone**: a table, a
+parametrised insert, a transaction rolled back, a select by parameter, its rows those of psycopg 3 and psycopg2. asyncpg gets past the description and
+stops where this section said it would: it reads the parameters' types, and `text` is not an integer's. 10 mutants, all killed; 10 of the older ones moved
+with their code to `src/messages.cho`, 3 re-anchored.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

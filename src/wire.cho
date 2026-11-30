@@ -698,3 +698,76 @@ fn word_after[&s](sql: &s [byte], at: int, w: &static [byte]) -> [] int {
     }
     return i + len(w);
 }
+
+// ---- the description of a statement (docs/m3-engine.md 6da)
+
+// The highest `$n` the text names outside strings, quoted names and comments (64 at most counts), or -1 if one is over 64.
+pub fn param_count[&s](text: &s [byte]) -> [] int {
+    var most = 0;
+    var i = 0;
+    while i < len(text) {
+        let j = skip(text, i, len(text));
+        if j > i {
+            i = j;
+        } else if int_of(text[i]) == '$' {
+            var e = i + 1;
+            var k = 0;
+            while e < len(text) && digit(int_of(text[e])) && k < 100000 {
+                k = k * 10 + int_of(text[e]) - '0';
+                e = e + 1;
+            }
+            if k > 64 {
+                return 0 - 1;
+            }
+            if k > most {
+                most = k;
+            }
+            i = e;
+        } else {
+            i = i + 1;
+        }
+    }
+    return most;
+}
+
+// ParameterDescription for the `n` parameters of `text`: each the type its cast says (6cz), else `text` (25).
+pub fn parameter_description[&o, &s](out: &!o [byte], at: int, text: &s [byte], n: int) -> [] int {
+    var p = be(out, open(out, at, 't'), n, 2);
+    var k = 1;
+    while k <= n {
+        var oid = param_oid(text, k);
+        if oid == 0 {
+            oid = 25;
+        }
+        p = be(out, p, oid, 4);
+        k = k + 1;
+    }
+    return shut(out, at, p);
+}
+
+// What a Describe of the statement `text` can say without running it (6da): 0 that it answers no rows (NoData), 1 that it may (it is to be run to say
+// which), 2 that it is not described (a `returning`). By its first word, and any `returning` outside strings, quoted names and comments.
+pub fn rows_kind[&s](text: &s [byte]) -> [] int {
+    var i = 0;
+    while i < len(text) {
+        let j = skip(text, i, len(text));
+        if j > i {
+            i = j;
+        } else if !name_char(int_of(text[i])) {
+            i = i + 1;
+        } else {
+            var e = i;
+            while e < len(text) && name_char(int_of(text[e])) {
+                e = e + 1;
+            }
+            if e - i == 9 && same_word(text, i, "returning") {
+                return 2;
+            }
+            i = e;
+        }
+    }
+    if word_after(text, 0, "select") >= 0 || word_after(text, 0, "with") >= 0 || word_after(text, 0, "values") >= 0 || word_after(text, 0, "table") >= 0 || word_after(text, 0, "show") >= 0 {
+        return 1;
+    }
+    return 0;
+}
