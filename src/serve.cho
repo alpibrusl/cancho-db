@@ -11,6 +11,7 @@ import cdb.exec;
 import cdb.drive;
 import cdb.execd;
 import cdb.messages;
+import cdb.branches;
 import cdb.subq;
 import cdb.session;
 import cdb.facts;
@@ -158,8 +159,36 @@ pub fn g_pub() -> [] int {
     return g_waits() + max_places();
 }
 
-pub fn globals() -> [] int {
+// The names of the branches, one for each slot of the page file (6dc; `branches.table_size()` ints).
+pub fn g_names() -> [] int {
     return g_pub() + 32;
+}
+
+pub fn globals() -> [] int {
+    return g_names() + branches.table_size();
+}
+
+// The names the trees give their branches, read into the globals when the server starts (6dc): 0, or an error.
+pub fn branches_load[&z, &q, &r, &g](pg: &!z pager.Pager, w: &!q exec.Work, roots: &r [int], gs: &!g [int]) -> [file_read] int {
+    branches.clear(gs, g_names());
+    var s = 1;
+    while s < branches.slots() {
+        if roots[s] != 0 {
+            var n = 0;
+            region b {
+                let name = alloc_slice[b](64, byte_of(0));
+                n = branches.tree_name(pg, w, roots[s], name);
+                if n > 0 {
+                    branches.set_name(gs, g_names(), s, name[0..n]);
+                }
+            }
+            if n <= 0 {
+                return 0 - 1;
+            }
+        }
+        s = s + 1;
+    }
+    return 0;
 }
 
 // The connection (its place and one) that holds the key `key`, or 0 (6cw).
@@ -381,9 +410,10 @@ pub fn reclaim[&h, &g, &z, &q, &r](heap: &!h Heap, gs: &!g [int], pg: &!z pager.
 // transaction; 8 to 15 its session (src/session.cho); 16 whether the client has closed its side; 17 whether the server is reading it;
 // 18 whether it is from another machine (6br); 19 how many bytes of its room for ciphertext are held (6bq); 20 its clock, the time of its transaction's beginning (6bs);
 // 21 and 22 the address of a client from another machine (6bt); 23 in a transaction beside the others (6bv), the tree it began on and one;
-// 24 the tree of the keys it has written, and 25 its level: 1 serializable, 2 repeatable read (6bw).
+// 24 the tree of the keys it has written, and 25 its level: 1 serializable, 2 repeatable read (6bw); 26 its statement waits for a key (6cw); 27 in a Query of
+// several (6cm); 28 its branch: the slot of the page file (6dc), or -1 for a name no branch has.
 pub fn stride() -> [] int {
-    return 28;
+    return 29;
 }
 
 // A connection's buffer: a message is at most this long.
@@ -526,6 +556,13 @@ fn startup_step[&t, &g, &b, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n t
     region r {
         let at = alloc_slice[r](6, 0);
         kind = login.parse_startup(buf[4..4 + n], at);
+        if kind == login.kind_startup() {
+            // its branch, by the database it names (6dc): with no login, a name no branch has is `main`, as it always was
+            st[28] = branches.find(gs, g_names(), buf[4 + at[2]..4 + at[2] + at[3]]);
+            if st[28] < 0 && gs[g_login()] == 0 {
+                st[28] = 0;
+            }
+        }
         if kind == login.kind_startup() && gs[g_login()] == 1 {
             // the database it names is kept until its password comes: it must be the branch the token is for (6at)
             xi[token_len()] = 0;
@@ -617,7 +654,8 @@ fn password_step[&t, &g, &b, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n 
         }
         if bn >= 0 {
             let now = gs[g_now()];
-            rule = login.check(blob[0..bn], ar[token_at()..token_at() + xi[token_len()]], "main", root, now / 4294967296, now % 4294967296);
+            // the branch is the database it named, if there is one by that name (6dc)
+            rule = login.check(blob[0..bn], ar[token_at()..token_at() + xi[token_len()]], ar[token_at()..token_at() + xi[token_len()]], root, now / 4294967296, now % 4294967296);
             if rule == login.login_ok() && bn - 32 > max_token() {
                 rule = login.login_bad_token();
             }
@@ -635,6 +673,12 @@ fn password_step[&t, &g, &b, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n 
         } else {
             push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, "28P01", "cancho-db: refused ", "login-revoked")]);
         }
+        st[3] = 1;
+        return 1;
+    }
+    if rule == login.login_ok() && st[28] < 0 {
+        xi[token_len()] = 0;
+        push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, "3D000", "cancho-db: refused ", "login-branch-unknown")]);
         st[3] = 1;
         return 1;
     }
@@ -691,6 +735,13 @@ fn forget[&x](xi: &!x [int]) -> [] int {
 // portal was described (a description, or NoData); 2: an Execute (the rows alone); 3: a statement of a Query message of several (6cm), as 0 without the ReadyForQuery; 4: a Describe of a statement (6da), its description alone (no rows, no tag). An error or a refusal of an Execute sets `st[2]`: what follows is skipped up to the Sync (and of a
 // statement of several, 3: what follows it in the message is not run).
 fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, sql: &s [byte], vals: &v [byte], nv: int, tk: &y [byte], ext: int, out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
+    // a fork (6dc): its own statement, of the server's and not the engine's
+    region fk {
+        let ln = alloc_slice[fk](1, 0);
+        if branches.fork_name(sql, ln) != 0 - 1 && ext != 3 {
+            return fork_step(gs, pg, w, sql, tk, ext, out, at, roots, st);
+        }
+    }
     exec.params_clear(w);
     var va = 0;
     var i = 0;
@@ -721,7 +772,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
     // it wrote and the branch has moved since it began: it has lost (first committer wins), and its commit is run as a rollback
     // (a number drawn from a counter is written too: the counter is in the tree, so the transaction's tree is another than the one it began on)
     let wrote = side && session.wrote(st[8..16], st[23] - 1);
-    var lost = side && ends == 1 && session.state(st[8..16]) == session.open_txn() && wrote && roots[0] != st[23] - 1;
+    var lost = side && ends == 1 && session.state(st[8..16]) == session.open_txn() && wrote && roots[st[28]] != st[23] - 1;
     // it wrote nothing: its commit is a rollback that says COMMIT (there is no tree to make the branch's, and the branch may have moved)
     let nothing = side && ends == 1 && session.state(st[8..16]) == session.open_txn() && !wrote;
     // the draws from counters this connection's transaction has made (6bv): its own, not whoever's ran last
@@ -740,7 +791,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
         region lk {
             let key = alloc_slice[lk](4, 0);
             let failed = session.state(st[8..16]) == session.failed();
-            if drive.lock_key(pg, w, sub, sql, roots[0], key) == 0 && !(failed && key[3] != 1) {
+            if drive.lock_key(pg, w, sub, sql, roots[st[28]], key) == 0 && !(failed && key[3] != 1) {
                 let h = lock_holder(gs, key);
                 if key[3] == 3 {
                     // an unlock (6cx) never waits: it answers whether the session held the key
@@ -770,18 +821,18 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
         return at;
     }
     let wr = pager.begin(pg);
-    var on = session.open(pg, w, st[8..16], roots[0]);
+    var on = session.open(pg, w, st[8..16], roots[st[28]]);
     if lost && st[25] == 2 && wr >= 0 && on >= 0 {
         // at `repeatable read` it has lost only if someone else wrote a row it wrote, drew from a counter it drew from, or defined something, or it did (6bw):
         // otherwise its rows are put on the branch as it is now, and that tree is the one it commits
         exec.track(w, 0 - 1);
         var put = merge.conflict();
-        let s1 = session.schema_same(heap, pg, w, st[23] - 1, roots[0]);
+        let s1 = session.schema_same(heap, pg, w, st[23] - 1, roots[st[28]]);
         let s2 = session.schema_same(heap, pg, w, st[23] - 1, session.tree(st[8..16]));
         if s1 < 0 || s2 < 0 {
             on = 0 - 1;
         } else if s1 == 1 && s2 == 1 {
-            put = merge.onto(pg, w, st[23] - 1, session.tree(st[8..16]), roots[0], st[24], sq);
+            put = merge.onto(pg, w, st[23] - 1, session.tree(st[8..16]), roots[st[28]], st[24], sq);
             if put >= 0 {
                 put = exec.seq_replay(pg, w, put);
             }
@@ -820,6 +871,9 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
             pre = 1;
         } else if el >= 0 && !drive.may_erase(tk) {
             pre = 2;
+        } else if el >= 0 && branches.count(gs, g_names()) > 1 {
+            // a fork shares its source's pages: what is erased on one branch is still in the file through the other (6dc)
+            pre = 11;
         } else if el >= 0 && gs[g_sides()] > 0 {
             // a transaction beside the others is open, and its tree is pages no committed tree names: nothing is purged under it (6bv)
             pre = 6;
@@ -889,7 +943,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                 build.put_be(who, 64, gs[g_now()], 8);
                 build.put_bytes(who, facts.who_fixed(), tk);
             }
-            nr = session.close(heap, pg, w, st[8..16], roots[0], after, !bound || pre != 0 || o != drive.o_ok() && o != drive.o_control(), key, who, rec);
+            nr = session.close(heap, pg, w, st[8..16], roots[st[28]], after, !bound || pre != 0 || o != drive.o_ok() && o != drive.o_control(), key, who, rec);
         }
         if session.state(st[8..16]) == session.idle() {
             // its transaction has ended, or it had none: what it held is given up (6cw); the session's keys are kept (6cx)
@@ -900,14 +954,14 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
             st[24] = exec.tracked(w);
         }
         exec.track(w, 0 - 1);
-        if beside && nr >= 0 && nr != roots[0] {
+        if beside && nr >= 0 && nr != roots[st[28]] {
             // (and nothing its ending wrote either)
-            nr = roots[0];
+            nr = roots[st[28]];
             pre = 4;
         }
         // a transaction beside the others begins on the branch's tree as it is, and is counted; when it ends, however it ends, it is one no more
         if starts && session.state(st[8..16]) == session.open_txn() {
-            st[23] = roots[0] + 1;
+            st[23] = roots[st[28]] + 1;
             st[24] = 0;
             st[25] = level;
             gs[g_sides()] = gs[g_sides()] + 1;
@@ -915,19 +969,19 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
             st[23] = 0;
             gs[g_sides()] = gs[g_sides()] - 1;
         }
-        if nr >= 0 && nr != roots[0] {
+        if nr >= 0 && nr != roots[st[28]] {
             // durable before it is acknowledged: the page file's commit comes before the answer
-            roots[0] = nr;
+            roots[st[28]] = nr;
             if session.state(st[8..16]) == session.idle() {
                 // what the commits before left behind is taken back when the file has grown enough (6aw); the commit before a sweep says so in the tree (6az)
                 // (and after an erase always, 6bf: what was erased is to be gone from the file when the client is answered, not when the file has next grown)
                 let erasing = el >= 0 && pre == 0 && o == drive.o_ok();
                 // (not while a transaction beside the others is open, 6bv: its tree is pages no committed tree names, and a sweep would free them)
                 let due = (sweep_due(gs, pg) || erasing) && gs[g_sides()] == 0;
-                let told = announce(gs, pg, w, roots[0], due);
+                let told = announce(gs, pg, w, roots[st[28]], due);
                 var seq = told;
                 if told >= 0 {
-                    roots[0] = told;
+                    roots[st[28]] = told;
                     seq = pstore.commit(pg, exec.scratch(w), roots, gs[g_seq()]);
                 }
                 if seq >= 0 && erasing {
@@ -970,6 +1024,8 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
             } else if lost {
                 // PostgreSQL's code for a transaction that is to be run again
                 p = wire.error(out, p, false, "40001", "cancho-db: refused ", "serialization-failure");
+            } else if pre == 11 {
+                p = wire.error(out, p, false, "55000", "cancho-db: refused ", "erase-branches");
             } else if pre == 8 {
                 p = wire.error(out, p, false, "40P01", "cancho-db: refused ", "deadlock");
             } else if pre == 9 {
@@ -1220,6 +1276,72 @@ fn describe_statement[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](he
     return q;
 }
 
+// `select cancho_fork('<name>')` (docs/m3-engine.md 6dc), which `answer` gives here: the connection's branch forked as `<name>`, into the first slot that has
+// no branch, and the page file's commit made before the answer; or refused, and why. Answered as `answer` answers (`ext`).
+fn fork_step[&g, &z, &q, &s, &y, &o, &r, &t](gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sql: &s [byte], tk: &y [byte], ext: int, out: &!o [byte], at: int, roots: &!r [int], st: &!t [int]) -> [file_read, file_write] int {
+    var code = 0;
+    var p = at;
+    region fb {
+        let ln = alloc_slice[fb](1, 0);
+        let start = branches.fork_name(sql, ln);
+        let s = branches.free_slot(gs, g_names());
+        if start < 0 {
+            code = 1;
+        } else if session.state(st[8..16]) != session.idle() {
+            code = 2;
+        } else if !drive.may_fork(tk) {
+            code = 3;
+        } else if branches.find(gs, g_names(), sql[start..start + ln[0]]) >= 0 {
+            code = 4;
+        } else if s < 0 {
+            code = 5;
+        } else {
+            pager.begin(pg);
+            let nt = branches.fork_tree(pg, w, roots[st[28]], sql[start..start + ln[0]]);
+            if nt == branches.no_commit() {
+                code = 6;
+            } else if nt < 0 {
+                code = 7;
+            } else {
+                roots[s] = nt;
+                let seq = pstore.commit(pg, exec.scratch(w), roots, gs[g_seq()]);
+                if seq < 0 {
+                    roots[s] = 0;
+                    code = 7;
+                } else {
+                    gs[g_seq()] = seq;
+                    branches.set_name(gs, g_names(), s, sql[start..start + ln[0]]);
+                    p = wire.one_text(out, at, "cancho_fork", sql[start..start + ln[0]], ext != 2);
+                }
+            }
+        }
+    }
+    if code == 1 {
+        p = wire.error(out, at, false, wire.refused_state(), "cancho-db: refused ", "fork-malformed");
+    } else if code == 2 {
+        p = wire.error(out, at, false, "25001", "cancho-db: refused ", "fork-in-transaction");
+    } else if code == 3 {
+        p = wire.error(out, at, false, "42501", "cancho-db: refused ", "effect-denied");
+    } else if code == 4 {
+        p = wire.error(out, at, false, "42P04", "cancho-db: refused ", "branch-exists");
+    } else if code == 5 {
+        p = wire.error(out, at, false, "53400", "cancho-db: refused ", "branch-limit");
+    } else if code == 6 {
+        p = wire.error(out, at, false, "55000", "cancho-db: refused ", "fork-no-commit");
+    } else if code == 7 {
+        // the page file cannot be written: the server stops, as for a commit
+        gs[g_stop()] = 7;
+        p = wire.error(out, at, true, "58030", "cancho-db: the page file cannot be written", "");
+    }
+    if code != 0 && ext != 0 {
+        st[2] = 1;
+    }
+    if ext == 0 {
+        p = wire.ready(out, p, session.state(st[8..16]));
+    }
+    return p;
+}
+
 // Whether a simple query's body is one statement that only reads (6bs).
 fn reads[&b, &i](sub: &!b subq.Sub, body: &i [byte]) -> [] bool {
     let e = wire.query_end(body);
@@ -1426,18 +1548,18 @@ fn finish[&h, &c, &g, &z, &q, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Tab
         // (one beside the others, ending while another connection has the database to itself, writes nothing: what it drew from counters is lost, 6bv)
         exec.seq_give(w, sq);
         pager.begin(pg);
-        var nr = session.open(pg, w, st[8..16], roots[0]);
+        var nr = session.open(pg, w, st[8..16], roots[st[28]]);
         if nr >= 0 {
             region kr {
                 let key = alloc_slice[kr](0, byte_of(0));
                 let rec = alloc_slice[kr](1, byte_of(0));
-                nr = session.close(heap, pg, w, st[8..16], roots[0], session.is_rollback(), false, key, key, rec);
+                nr = session.close(heap, pg, w, st[8..16], roots[st[28]], session.is_rollback(), false, key, key, rec);
             }
         }
         if nr < 0 {
             gs[g_stop()] = 7;
         } else {
-            roots[0] = nr;
+            roots[st[28]] = nr;
         }
         exec.seq_take(w, sq);
     }

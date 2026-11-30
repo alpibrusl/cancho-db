@@ -118,6 +118,10 @@ fn listen_on[&h, &n, &o, &k, &z, &q, &b, &y, &j, &f, &e, &d, &s](heap: &!h Heap,
             if seq >= 0 && serve.reclaim(heap, gs, pg, w, rs, true) < 0 {
                 seq = 0 - 1;
             }
+            // the branches the file has, by name (docs/m3-engine.md 6dc): a login reads no file
+            if seq >= 0 && serve.branches_load(pg, w, rs, gs) < 0 {
+                seq = 0 - 1;
+            }
             if seq < 0 {
                 status = 5;
             } else {

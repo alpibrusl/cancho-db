@@ -813,6 +813,11 @@ pub fn may_erase[&k](tk: &k [byte]) -> [] bool {
     return len(tk) == 0 || allows(tk, 3, "cancho_erase");
 }
 
+// Whether the token may fork its branch (docs/m3-engine.md 6dc).
+pub fn may_fork[&k](tk: &k [byte]) -> [] bool {
+    return len(tk) == 0 || allows(tk, 3, "cancho_fork");
+}
+
 // The erase that just ran is told to the transaction as the call it was (`erase_text` left it): false if it does not fit.
 pub fn keep_erase[&q, &b](w: &!q exec.Work, b: &b subq.Sub) -> [] bool {
     return exec.stmt_add(w, contents(b.ir)[0..contents(b.st)[15]]);

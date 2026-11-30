@@ -302,6 +302,69 @@ fn put_kept[&i, &q, &z](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, root:
     } else {
         put_str(io, "CHODBST3");
     }
+    return put_kept_items(io, pg, w, root, kind);
+}
+
+// The tokens (7) or statements (8) every branch keeps (6dc): one header, then each tree's. A tree forked from another holds what that one held then, so an item
+// may come twice: a reader keeps it by its id, once.
+fn put_kept_all[&i, &q, &z, &r](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, roots: &r [int], kind: int) -> [io_write, file_read] int {
+    var status = put_kept(io, pg, w, roots[0], kind);
+    var s = 1;
+    while s < pstore.slots() && status == 0 {
+        if roots[s] != 0 {
+            status = put_kept_items(io, pg, w, roots[s], kind);
+        }
+        s = s + 1;
+    }
+    return status;
+}
+
+// The other branches' own commits (6dc), slot by slot: each branch's records after those it was forked with (its entry says how many), as many as its
+// head's `seq` and one, unless its head is still the commit it was forked at (it has none of its own).
+fn put_branches[&i, &q, &z, &r, &c](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, roots: &r [int], rec: &!c [byte]) -> [io_write, file_read] int {
+    var s = 1;
+    while s < pstore.slots() {
+        if roots[s] != 0 {
+            let bk = tables.branch_key(contents(w.key));
+            let br = btree.get(pg, contents(w.sc), roots[s], contents(w.key)[0..bk], contents(w.cur));
+            if br < 1 {
+                return damaged();
+            }
+            let bl = int_of(contents(w.cur)[0]);
+            if bl < 1 || br != 1 + bl + 48 {
+                return damaged();
+            }
+            let fseq = commit.be(contents(w.cur), 1 + bl, 8);
+            let base = commit.be(contents(w.cur), 1 + bl + 40, 8);
+            var mine = 0;
+            region h {
+                let fid = alloc_slice[h](32, byte_of(0));
+                exec.copy(contents(w.cur), 1 + bl + 8, 32, fid, 0);
+                let hk = tables.head_key(contents(w.key));
+                let hr = btree.get(pg, contents(w.sc), roots[s], contents(w.key)[0..hk], contents(w.cur));
+                if hr != 72 {
+                    return damaged();
+                }
+                if !(commit.be(contents(w.cur), 0, 8) == fseq && exec.same(contents(w.cur), 8, 32, fid, 0, 32)) {
+                    mine = commit.be(contents(w.cur), 0, 8) + 1;
+                }
+            }
+            var i = 0;
+            while i < mine {
+                let n = facts.record(pg, w, roots[s], base + 1 + i, rec);
+                if n <= 0 {
+                    return damaged();
+                }
+                put_raw(io, rec, 0, n);
+                i = i + 1;
+            }
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
+fn put_kept_items[&i, &q, &z](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, root: int, kind: int) -> [io_write, file_read] int {
     var status = 0;
     region g {
         let ident = alloc_slice[g](32, byte_of(0));
@@ -545,7 +608,8 @@ fn put_usage[&i, &z, &q](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, root
 }
 
 // The thing asked for, from the tree `root`: 0, or a refusal's code.
-fn export[&i, &z, &q, &a](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, root: int, what: &a [byte], upto: int, from: int, swept: int) -> [io_write, file_read] int {
+fn export[&i, &z, &q, &a, &r](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, roots: &r [int], what: &a [byte], upto: int, from: int, swept: int) -> [io_write, file_read] int {
+    let root = roots[0];
     var status = 0;
     region g {
         let rec = alloc_slice[g](facts.max_record(), byte_of(0));
@@ -610,14 +674,18 @@ fn export[&i, &z, &q, &a](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, roo
             putchar(io, '\n');
         } else if same(what, "log") {
             status = put_log(io, pg, w, root, from, stop, rec);
+            if status == 0 && upto < 0 {
+                // and the other branches' own commits (docs/m3-engine.md 6dc), each after the branch it was forked from: a branch's source is in a slot before its own
+                status = put_branches(io, pg, w, roots, rec);
+            }
         } else if same(what, "facts") {
             status = put_facts(io, pg, w, root, from, stop, rec);
         } else if same(what, "tokens") {
-            status = put_kept(io, pg, w, root, 7);
+            status = put_kept_all(io, pg, w, roots, 7);
         } else if same(what, "stmts") && upto >= 0 {
             status = put_stmts(io, pg, w, root, from, stop, rec);
         } else if same(what, "stmts") {
-            status = put_kept(io, pg, w, root, 8);
+            status = put_kept_all(io, pg, w, roots, 8);
         } else if same(what, "floor") {
             put_str(io, "floor ");
             put_int(io, kept);
@@ -808,7 +876,7 @@ fn main(world: World) -> [] int {
                                                 }
                                             } else {
                                                 borrow mut io as &!oo in {
-                                                    status = export(oo, pp, ww, contents(rw)[0], arg(g, 2), upto, from, swept);
+                                                    status = export(oo, pp, ww, contents(rw), arg(g, 2), upto, from, swept);
                                                 }
                                             }
                                         }

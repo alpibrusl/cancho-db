@@ -929,7 +929,7 @@ def logins(d):
                ("a token without the seed of its last key", mint("password", "--effects", ALL, "--wrong-seed"), "main", "28P01", "cancho-db: refused login-bad-proof"),
                ("a token that has expired", mint("password", "--effects", ALL, "--expiry", "1000"), "main", "28P01", "cancho-db: refused login-expired"),
                ("a token for another branch", mint("password", "--effects", ALL, "--branch", "other"), "main", "3D000", "cancho-db: refused login-branch-denied"),
-               ("a database that is not the branch", full, "postgres", "3D000", "cancho-db: refused login-branch-denied")]
+               ("a database that is no branch (6dc)", full, "postgres", "3D000", "cancho-db: refused login-branch-unknown")]
     wrong = []
     for name, password, database, state, text in refused:
         if password is None:

@@ -3048,8 +3048,8 @@ ENGINE = [
      '            nw = btree.put(p, contents(w.sc), nw, contents(w.key)[0..rk], out[ra..ra + pl]);\n            if nw < 0 {\n                return exec.tree_err(nw);\n            }\n',
      ''),
     ('log: a record of several parts keeps its first', 'src/facts.cho',
-     '            if pl > 700 {\n                pl = 700;\n            }\n            let rk = tables.record_key(seq, part, contents(w.key));',
-     '            if pl > 700 {\n                pl = 700;\n            }\n            let rk = tables.record_key(seq, 0, contents(w.key));'),
+     '            if pl > 700 {\n                pl = 700;\n            }\n            let rk = tables.record_key(place, part, contents(w.key));',
+     '            if pl > 700 {\n                pl = 700;\n            }\n            let rk = tables.record_key(place, 0, contents(w.key));'),
     ('log: the facts of every commit are kept under the first', 'src/facts.cho',
      '                    let dk = tables.fact_key(seq, contents(w.lit));',
      '                    let dk = tables.fact_key(0, contents(w.lit));'),
@@ -3501,6 +3501,22 @@ WIRE = [
     ('drivers: DEALLOCATE ALL forgets nothing', 'src/serve.cho', '                            xi[1] = 0;\n                            xi[2] = messages.named_at();', '                            xi[2] = xi[2];'),
     ('drivers: DEALLOCATE ALL runs in a failed transaction', 'src/serve.cho', '                        if session.state(st[8..16]) == session.failed() {\n                            op = wire.error(out, op, false, "25P02"', '                        if false {\n                            op = wire.error(out, op, false, "25P02"'),
     ('drivers: a time is described as of no fixed size', 'src/wire.cho', '    if oid == 1114 || oid == 1184 {\n        // (a time is eight bytes', '    if false {\n        // (a time is eight bytes'),
+    # branches on the engine's server (docs/m3-engine.md 6dc, stage A): held to tests/engine_branches.py
+    ('branches: the first commit of a branch follows the numbers of main', 'src/facts.cho', '                seq = 0;\n', ''),
+    ('branches: the records of a branch are under their seq', 'src/facts.cho', 'place = commit.be(contents(w.cur), 1 + bl + 40, 8) + 1 + seq;', 'place = seq;'),
+    ('branches: the commits of a branch are named main', 'src/facts.cho', '            exec.copy(contents(w.cur), 1, bl, bname, 0);\n', '            bl = exec.copy("main", 0, 4, bname, 0);\n'),
+    ('branches: a branch with no commit of its own is forked after its fork point', 'src/branches.cho', '                place = base;\n', ''),
+    ('branches: an empty or too long name is taken', 'src/branches.cho', '    if i < 0 || n < 1 || n > max_name() {', '    if i < 0 {'),
+    ('branches: a fork in a transaction is made', 'src/serve.cho', '        } else if session.state(st[8..16]) != session.idle() {\n            code = 2;', '        } else if false {\n            code = 2;'),
+    ('branches: a fork needs no call in the token', 'src/serve.cho', '        } else if !drive.may_fork(tk) {', '        } else if false {'),
+    ('branches: a name taken is taken again', 'src/serve.cho', '        } else if branches.find(gs, g_names(), sql[start..start + ln[0]]) >= 0 {', '        } else if false {'),
+    ('branches: a fork with no slot left is made', 'src/serve.cho', '        } else if s < 0 {\n            code = 5;', '        } else if false {\n            code = 5;'),
+    ('branches: a fork is not made durable before its answer', 'src/serve.cho', '                let seq = pstore.commit(pg, exec.scratch(w), roots, gs[g_seq()]);\n                if seq < 0 {\n                    roots[s] = 0;', '                let seq = gs[g_seq()];\n                if seq < 0 {\n                    roots[s] = 0;'),
+    ('branches: a name no branch has is main, with a login', 'src/serve.cho', '            if st[28] < 0 && gs[g_login()] == 0 {', '            if st[28] < 0 {'),
+    ('branches: a login to no branch is let in', 'src/serve.cho', '    if rule == login.login_ok() && st[28] < 0 {', '    if false {'),
+    ('branches: an erase with branches is made', 'src/serve.cho', '        } else if el >= 0 && branches.count(gs, g_names()) > 1 {', '        } else if false {'),
+    ('branches: the names are not read when the server starts', 'src/serve.cho', '        if roots[s] != 0 {\n            var n = 0;', '        if false {\n            var n = 0;'),
+    ('branches: a statement runs on main whatever the branch', 'src/serve.cho', '    var on = session.open(pg, w, st[8..16], roots[st[28]]);', '    var on = session.open(pg, w, st[8..16], roots[0]);'),
     # the signing key's public half, derived once (docs/m3-engine.md 6db): held to the verifiers over tests/engine_wire.py's logs
     ("keypub: the log's key is taken from the seed's bytes", 'src/facts.cho', '            exec.copy(seed, 32, 32, sig, 0);', '            exec.copy(seed, 0, 32, sig, 0);'),
     ("keypub: the seed is given as the public key", 'src/facts.cho', 'build.sign_with_public(seed[0..32], seed[32..64], head[8..40], sig);', 'build.sign_with_public(seed[0..32], seed[0..32], head[8..40], sig);'),
@@ -3593,11 +3609,11 @@ WIRE = [
      '                if false {'),
     # transactions side by side (docs/m3-engine.md 6bv): held to tests/engine_sidebyside.py
     ('side: one that wrote commits though the branch has moved', 'src/serve.cho',
-     '&& wrote && roots[0] != st[23] - 1;',
+     '&& wrote && roots[st[28]] != st[23] - 1;',
      '&& wrote && false;'),
     ('side: one that wrote nothing is refused when the branch has moved', 'src/serve.cho',
-     'session.open_txn() && wrote && roots[0] != st[23] - 1;',
-     'session.open_txn() && roots[0] != st[23] - 1;'),
+     'session.open_txn() && wrote && roots[st[28]] != st[23] - 1;',
+     'session.open_txn() && roots[st[28]] != st[23] - 1;'),
     ("side: a transaction's draws are not given back to it", 'src/serve.cho',
      '    exec.seq_give(w, sq);\n    // and the keys it writes',
      '    // and the keys it writes'),
@@ -3850,10 +3866,10 @@ WIRE = [
      '    return "0A000";',
      '    return "XX000";'),
     ('serve: a commit is acknowledged before it is on the disk', 'src/serve.cho',
-     '                if told >= 0 {\n                    roots[0] = told;\n                    seq = pstore.commit(pg, exec.scratch(w), roots, gs[g_seq()]);\n                }',
-     '                if told >= 0 {\n                    roots[0] = told;\n                }'),
+     '                if told >= 0 {\n                    roots[st[28]] = told;\n                    seq = pstore.commit(pg, exec.scratch(w), roots, gs[g_seq()]);\n                }',
+     '                if told >= 0 {\n                    roots[st[28]] = told;\n                }'),
     ("serve: what a statement wrote is not the branch's", 'src/serve.cho',
-     '            roots[0] = nr;\n            if session.state',
+     '            roots[st[28]] = nr;\n            if session.state',
      '            if session.state'),
     ('serve: a connection that ends in a transaction leaves it open', 'src/serve.cho',
      '    if st[0] == 2 && session.state(st[8..16]) != session.idle() && gs[g_stop()] == 0 && (st[23] == 0 || gs[g_owner()] == 0) {',
@@ -4163,6 +4179,9 @@ WIRE = [
 
 # The export tool (docs/m3-engine.md 6av): judged by tests/engine_log.py with the mutant as the tool; those of the race, by tests/engine_wire.py.
 EXPORT = [
+    ('export: branches: only the commits of main are written', 'proxy/logexport.cho', '                status = put_branches(io, pg, w, roots, rec);', '                status = 0;'),
+    ('export: branches: a branch with no commit of its own has those of its fork point', 'proxy/logexport.cho', '                if !(commit.be(contents(w.cur), 0, 8) == fseq && exec.same(contents(w.cur), 8, 32, fid, 0, 32)) {', '                if true {'),
+    ('export: branches: only the tokens and statements of main are written', 'proxy/logexport.cho', '            status = put_kept_items(io, pg, w, roots[s], kind);', '            status = 0;'),
     ("export: the anchor's id is the first commit's", 'proxy/logexport.cho',
      '    exec.copy(contents(w.cur), 8, 32, ident, 0);\n    return commit.be(contents(w.cur), 0, 8) + 1;',
      '    exec.copy(contents(w.cur), 40, 32, ident, 0);\n    return commit.be(contents(w.cur), 0, 8) + 1;'),
@@ -4192,8 +4211,8 @@ EXPORT = [
      'if int_of(fv[33 * side]) == 1 {',
      'if int_of(fv[33 * side]) == 2 {'),
     ('export: the statements are given for the tokens', 'proxy/logexport.cho',
-     'status = put_kept(io, pg, w, root, 7);',
-     'status = put_kept(io, pg, w, root, 8);'),
+     'status = put_kept_all(io, pg, w, roots, 7);',
+     'status = put_kept_all(io, pg, w, roots, 8);'),
     ('export: tables late in the alphabet are not dumped', 'proxy/logexport.cho',
      'if int_of(at[4]) > 12 {',
      "if int_of(at[4]) > 12 && int_of(at[4]) < 'n' {"),
@@ -4279,6 +4298,8 @@ def run_export(cancho):
             env = dict(os.environ, LOGEXPORT=str(exe))
             if label.startswith("export: beside"):
                 cmd = [sys.executable, str(ROOT / "tests/engine_wire.py"), str(ROOT / "build/engine"), str(ROOT / "build/enginecheck"), "300", "1"]
+            elif label.startswith("export: branches"):
+                cmd = [sys.executable, str(ROOT / "tests/engine_branches.py"), str(ROOT / "build/engine"), str(ROOT / "build/enginecheck")]
             else:
                 cmd = [sys.executable, str(ROOT / "tests/engine_log.py"), str(ROOT / "build/enginecheck"), "300", "1"]
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=900, env=env)
@@ -4310,7 +4331,7 @@ def run_wire(cancho):
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "exec.cho", "via.cho", "uniq.cho", "execs.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
-    served = ("messages.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
+    served = ("messages.cho", "branches.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -4328,7 +4349,7 @@ def run_wire(cancho):
             if b.returncode != 0:
                 return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
             try:
-                test = "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_wire.py"
+                test = "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_wire.py"
                 r = subprocess.run([sys.executable, str(ROOT / test), str(exe), str(ROOT / "build/enginecheck"), "300", "1"], capture_output=True, text=True, timeout=600, env=dict(os.environ, E2E_DB=db))
                 rc, out = r.returncode, r.stdout + r.stderr
             except subprocess.TimeoutExpired:

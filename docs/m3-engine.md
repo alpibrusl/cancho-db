@@ -5023,6 +5023,59 @@ syncs, commits that share one) are each a section of their own when they are tak
 log's; 2 mutants (the public key taken from the wrong bytes of the 64; the seed given as the public key), both killed. That `sign_with_public` is used
 at all is not a behaviour: a mutant back to `sign` is equivalent, and only the measure tells them apart (a smoke run of it is in the gate).
 
+## 6dc. Branches on the engine's server: fork, serve, merge (design)
+
+*Design, written before the code. Asked for by the owner (30 Nov 2026: "then fork and merge"). The proxy has them (`docs/m2-branches.md` D1 to D42); the
+engine's page file and test program have a fork (6o: a copied slot) and `AS OF`; its server serves one branch, `main`, and its log names no other. What a
+client sees is to be the proxy's; how it is done is the engine's.*
+
+**What a client sees (the proxy's, unchanged).**
+
+- `select cancho_fork('<name>')`, outside a transaction, under a token that grants `call cancho_fork`: the connection's branch is forked as `<name>`
+  (a name not taken; 1 to 63 bytes of `[a-z0-9_]`). The answer is one row, the new branch's name. (D2, D3.)
+- The database a client logs in to is its branch; a name that is no branch is `3D000` (`login-branch-unknown`), one the token does not allow is as now.
+  (D1, D3.)
+- `select cancho_merge('<source>')`, outside a transaction, on the target branch: a three-way merge by key (D34); any conflict aborts it (`40001`,
+  `merge-conflict`, naming up to ten keys and their tables); a schema that differs is `merge-schema-differs`; the token needs `call cancho_merge` and `write`
+  on every table of the target (D38); one commit with two parents. (D34 to D40.)
+- The log is one log of chains (D4, `spec/commit.md` section 6): a branch's first commit has `seq` 0 and one parent, the commit it was forked at.
+
+**How the engine does it.**
+
+1. *A branch is a slot.* The page file has 16 root slots, kept together in each superblock (M3a), so a commit that touches two of them is still one
+   superblock write. Slot 0 is `main`. A fork takes the first empty slot and gives it the connection's branch's tree: **O(1)**, the tree shared page for page
+   (6o). At most 15 branches; a fork beyond is `53400` (`branch-limit`), and a branch is not deleted in this section.
+2. *A branch knows its name and its fork point*: an entry of the catalog (log space, kind 16; `branch_key`) in its own tree, written by the fork in the new tree:
+   the name, the source branch's name, and the fork point (the source's last commit id, its state, its `seq`). `main` has none.
+3. *Its chain starts at the fork.* The fork resets the new tree's head (log space, kind 4) to `seq` 0, the fork point as the only parent and its state as
+   the parent state; `facts.seal` writes the branch's name, not `main`. Nothing is written to the log by the fork itself (*a choice*: the proxy's fork
+   appends a first commit, D2; here the branch's first commit is its first write, whose parent says where it came from, as `spec/commit.md` allows).
+4. *One log, read out in an order the verifier accepts.* Each branch's records stay in its own tree, keyed by its `seq` (6as); a forked tree carries the
+   source's records up to the fork point, which are not its own. `logexport ... log` reads every branch and writes **a linearisation of the commit graph**:
+   a commit after its parents, a branch's commits in `seq` order. Any such order verifies (section 6 of the spec asks only that a parent be earlier).
+5. *An erase while there is more than one branch is refused* (`erase-branches`, stage A): a fork shares its source's pages, so a row erased on one branch
+   is still in the file through the other; erasing on every branch is a later section.
+6. *Serving a branch.* A connection has a slot; every place the server uses `roots[0]` for "the branch" uses the connection's slot. A plain transaction
+   still has the whole database to itself (6aq), whatever branch it is on (*a choice*: simpler, and it keeps every rule of 6aq to 6cx as it is).
+7. *Merge* (stage B): the base is the nearest common ancestor of the two tips (the fork point, or the last merge); the base's rows are read `AS OF` it in
+   the target's tree (the history is in the tree, so it is there). For each table, by key: source unchanged since the base, the target's row stays; target
+   unchanged, the source's row (or its absence) is applied; both the same, nothing; else a conflict. All tables are judged before anything is applied. The
+   rows are applied by the engine's own writes, so the commit's facts are what was applied, and its record has two parents, the target's tip and the
+   source's.
+
+**Stages.** **A**, this section's first PR: fork, serving a branch, the branch's chain, the export. **B**, the second: merge.
+
+**Gate, written before the code.**
+
+- *A:* `tests/engine_branches.py` (new): a fork from `main` and from a branch; writes on each, the other unchanged; a login to each, to a name that is no
+  branch (`3D000`), and with a token whose branch pattern does not allow it; `AS OF` on a branch, at a commit before the fork and after; a fork in a
+  transaction refused; a sixteenth branch refused; an erase with two branches refused; a restart (the branches are there, with their names); the log exported and verified by the three
+  verifiers at L1 and L2, `branches=N`; a crash between the fork and the next commit (the fork is durable, or it is not there; never half).
+- *B:* an oracle as D41: random writes on two branches, a Python reference of the three-way merge over the rows, compared with the target after the merge,
+  every key; conflicts named and the target unchanged and no commit; the commit's two parents verified; `merge-schema-differs`; the token's `write`;
+  a merge raced by a commit on either side.
+- Mutants on each rule.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

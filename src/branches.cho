@@ -1,0 +1,260 @@
+edition 9;
+module cdb.branches;
+
+import cdb.commit;
+import cdb.build;
+import cdb.pager;
+import cdb.btree;
+import cdb.tables;
+import cdb.exec;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// Branches on the engine's server (docs/m3-engine.md 6dc): a branch is a slot of the page file, `main` slot 0. Its name and where its chain began are an entry of
+// its own tree (`tables.branch_key`); the server keeps the names of all of them in its globals too, so that a login, which reads no file, can be given its
+// branch. Here: that table of names, the statement that forks, and the tree a fork makes.
+
+// How many slots there are (src/pstore.cho), and the longest name.
+pub fn slots() -> [] int {
+    return 16;
+}
+
+pub fn max_name() -> [] int {
+    return 63;
+}
+
+// The server's table of names, from `base` of its globals: for each slot, a length and up to 63 bytes, one an int. `main` is slot 0's, always.
+pub fn table_size() -> [] int {
+    return 64 * slots();
+}
+
+pub fn set_name[&g, &n](gs: &!g [int], base: int, slot: int, name: &n [byte]) -> [] int {
+    let at = base + 64 * slot;
+    gs[at] = len(name);
+    var i = 0;
+    while i < len(name) {
+        gs[at + 1 + i] = int_of(name[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+pub fn clear[&g](gs: &!g [int], base: int) -> [] int {
+    var s = 0;
+    while s < slots() {
+        gs[base + 64 * s] = 0;
+        s = s + 1;
+    }
+    set_name(gs, base, 0, "main");
+    return 0;
+}
+
+// The slot whose branch is named `name`, or -1.
+pub fn find[&g, &n](gs: &g [int], base: int, name: &n [byte]) -> [] int {
+    var s = 0;
+    while s < slots() {
+        let at = base + 64 * s;
+        if gs[at] == len(name) && len(name) > 0 {
+            var same = true;
+            var i = 0;
+            while i < len(name) && same {
+                same = gs[at + 1 + i] == int_of(name[i]);
+                i = i + 1;
+            }
+            if same {
+                return s;
+            }
+        }
+        s = s + 1;
+    }
+    return 0 - 1;
+}
+
+// The name of the branch at `slot` into `out`: its length (0: no branch there).
+pub fn name_of[&g, &o](gs: &g [int], base: int, slot: int, out: &!o [byte]) -> [] int {
+    let at = base + 64 * slot;
+    var i = 0;
+    while i < gs[at] && i < len(out) {
+        out[i] = byte_of(gs[at + 1 + i]);
+        i = i + 1;
+    }
+    return gs[at];
+}
+
+// How many branches there are, and the first slot that has none (-1 if all have one).
+pub fn count[&g](gs: &g [int], base: int) -> [] int {
+    var n = 0;
+    var s = 0;
+    while s < slots() {
+        if gs[base + 64 * s] > 0 {
+            n = n + 1;
+        }
+        s = s + 1;
+    }
+    return n;
+}
+
+pub fn free_slot[&g](gs: &g [int], base: int) -> [] int {
+    var s = 1;
+    while s < slots() {
+        if gs[base + 64 * s] == 0 {
+            return s;
+        }
+        s = s + 1;
+    }
+    return 0 - 1;
+}
+
+fn blank(c: int) -> [] bool {
+    return c == ' ' || c == 9 || c == 10 || c == 13;
+}
+
+fn skip_blanks[&s](sql: &s [byte], at: int) -> [] int {
+    var i = at;
+    while i < len(sql) && blank(int_of(sql[i])) {
+        i = i + 1;
+    }
+    return i;
+}
+
+// Where the word `w` (any case) ends if it is next in `sql` from `at` after blanks, or -1.
+fn word[&s](sql: &s [byte], at: int, w: &static [byte]) -> [] int {
+    let i = skip_blanks(sql, at);
+    if i + len(w) > len(sql) {
+        return 0 - 1;
+    }
+    var k = 0;
+    while k < len(w) {
+        var c = int_of(sql[i + k]);
+        if c >= 'A' && c <= 'Z' {
+            c = c + 32;
+        }
+        if c != int_of(w[k]) {
+            return 0 - 1;
+        }
+        k = k + 1;
+    }
+    return i + len(w);
+}
+
+fn name_char(c: int) -> [] bool {
+    return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_';
+}
+
+// The statement `select cancho_fork('<name>')` (6dc), and nothing more but blanks and a `;`: where the name begins in `sql` (its length in `at[0]`), -1 if the
+// statement is not a call of `cancho_fork`, -2 if it is one that is malformed (a name that is not 1 to 63 bytes of `[a-z0-9_]`, anything more).
+pub fn fork_name[&s, &a](sql: &s [byte], at: &!a [int]) -> [] int {
+    var i = word(sql, 0, "select");
+    if i < 0 {
+        return 0 - 1;
+    }
+    i = word(sql, i, "cancho_fork");
+    if i < 0 || i < len(sql) && name_char(int_of(sql[i])) {
+        return 0 - 1;
+    }
+    i = word(sql, i, "(");
+    if i < 0 {
+        return 0 - 2;
+    }
+    i = word(sql, i, "'");
+    if i < 0 {
+        return 0 - 2;
+    }
+    let start = i;
+    while i < len(sql) && name_char(int_of(sql[i])) {
+        i = i + 1;
+    }
+    let n = i - start;
+    i = word(sql, i, "'");
+    if i < 0 || n < 1 || n > max_name() {
+        return 0 - 2;
+    }
+    i = word(sql, i, ")");
+    if i < 0 {
+        return 0 - 2;
+    }
+    i = skip_blanks(sql, i);
+    if i < len(sql) && int_of(sql[i]) == ';' {
+        i = skip_blanks(sql, i + 1);
+    }
+    if i != len(sql) {
+        return 0 - 2;
+    }
+    at[0] = n;
+    return start;
+}
+
+// That a fork needs a commit to start from: the branch forked has none yet.
+pub fn no_commit() -> [] int {
+    return 0 - 900;
+}
+
+// The tree a fork of the branch whose tree is `root` makes, named `name` (6dc): the same tree, with its branch entry (the name; the fork point, the head
+// `root` has: its `seq` and id; and the place of that head's record in the tree, after which the new branch's own are numbered). The new root, `no_commit()`,
+// or an error of the tree.
+pub fn fork_tree[&z, &q, &n](p: &!z pager.Pager, w: &!q exec.Work, root: int, name: &n [byte]) -> [file_read, file_write] int {
+    var nw = 0 - 1;
+    region f {
+        let head = alloc_slice[f](72, byte_of(0));
+        let entry = alloc_slice[f](1 + max_name() + 48, byte_of(0));
+        let hk = tables.head_key(contents(w.key));
+        let hr = btree.get(p, contents(w.sc), root, contents(w.key)[0..hk], contents(w.cur));
+        if hr == btree.not_found() {
+            return no_commit();
+        }
+        if hr < 0 {
+            return exec.tree_err(hr);
+        }
+        if hr != 72 {
+            return exec.damaged();
+        }
+        exec.copy(contents(w.cur), 0, 72, head, 0);
+        let seq = commit.be(head, 0, 8);
+        // the place of the head's record: its `seq` on `main`; on a branch, after the records it was forked with (none of its own yet: the fork point's)
+        var place = seq;
+        let bk = tables.branch_key(contents(w.key));
+        let br = btree.get(p, contents(w.sc), root, contents(w.key)[0..bk], contents(w.cur));
+        if br >= 1 {
+            let bl = int_of(contents(w.cur)[0]);
+            if bl < 1 || bl > max_name() || br != 1 + bl + 48 {
+                return exec.damaged();
+            }
+            let base = commit.be(contents(w.cur), 1 + bl + 40, 8);
+            place = base + 1 + seq;
+            if seq == commit.be(contents(w.cur), 1 + bl, 8) && exec.same(head, 8, 32, contents(w.cur), 1 + bl + 8, 32) {
+                place = base;
+            }
+        } else if br != btree.not_found() {
+            return exec.tree_err(br);
+        }
+        entry[0] = byte_of(len(name));
+        var e = exec.copy(name, 0, len(name), entry, 1);
+        build.put_be(entry, e, seq, 8);
+        e = exec.copy(head, 8, 32, entry, e + 8);
+        build.put_be(entry, e, place, 8);
+        e = e + 8;
+        let bk2 = tables.branch_key(contents(w.key));
+        nw = btree.put(p, contents(w.sc), root, contents(w.key)[0..bk2], entry[0..e]);
+        if nw < 0 {
+            return exec.tree_err(nw);
+        }
+    }
+    return nw;
+}
+
+// The name a tree's branch entry gives, into `out`: its length, 0 if the tree has none (it is `main`), or an error.
+pub fn tree_name[&z, &q, &o](p: &!z pager.Pager, w: &!q exec.Work, root: int, out: &!o [byte]) -> [file_read] int {
+    let bk = tables.branch_key(contents(w.key));
+    let br = btree.get(p, contents(w.sc), root, contents(w.key)[0..bk], contents(w.cur));
+    if br == btree.not_found() {
+        return 0;
+    }
+    if br < 1 {
+        return exec.tree_err(br);
+    }
+    let bl = int_of(contents(w.cur)[0]);
+    if bl < 1 || bl > max_name() || br != 1 + bl + 48 || bl > len(out) {
+        return exec.damaged();
+    }
+    return exec.copy(contents(w.cur), 1, bl, out, 0);
+}
