@@ -4833,6 +4833,70 @@ killed (a session's key not taken, not counted, every count given up at once, an
 a session's key given up with its transaction, `unlock_all` giving up nothing, an idle session's holder ended, an unlock waiting for a plain
 transaction, an unlock answering a void); 6cw's five whose text moved re-anchored and killed, and 6cp's three.
 
+## 6cy. A join in a subquery, a UNION in an `in`, and a subquery in a join's WHERE
+
+*Design, written before the code. Asked for by the owner (30 Nov 2026: "then the subquery"), after 6cx left the sibling's server checks with one
+refusal tagged `subquery`. What the engine refuses there, each alone, over tables `t(k, g)` and `u(k)`:*
+
+| | the engine before this |
+|---|---|
+| `select b.k from t a join t b on a.g = b.g where a.k = 1`: a table joined with itself, even as the statement | `engine-unsupported` |
+| `k in (select k from t where ... union select k from u where ...)` | `subquery` |
+| a join whose WHERE holds `k in (select ...)`, or a `not exists (...)` that names the statement around it (6ci) | `engine-unsupported` |
+
+A join of two different tables inside an `in` is answered already, and so is a `not exists` whose WHERE holds an OR (6cr).
+
+**Why a table cannot meet itself.** The IR names a column by its table's name, never the alias (`docs/spec/ir.md` section 2, `Col table column`), so
+two aliases of one table are one table to the evaluator. Giving the IR aliases changes its grammar, its verifiers and the ids of stored statements:
+*not this* (a choice, stated). What this does instead is narrower, and exact where it applies.
+
+**(a) What names no column is quiet in a join.** 6k runs a join only if every condition is *quiet*, so that no error comes from a row PostgreSQL
+would not have reached: columns, constants, parameters, comparisons, AND, OR, NOT, IN, a cast to text. The driver writes a computed subquery as
+casts of constants (`'7'::bigint`, 6ck) or `coalesce((y) in (...), false)` (6ci), which are not on that list. The rule gains two things: a part
+of the condition that names no column is quiet whatever it is, because its value is the same for every row and an error computed from constants
+alone is refused already (`src/eval.cho`: PostgreSQL folds constants when it plans); and `coalesce(...)` is quiet when what it is given is.
+
+**(b) An `in` of SELECTs joined by UNION.** `y in (S1 union S2 ...)`, `union all` too, no `Si` naming the statement around it: each is computed as
+6ck computes one, and the lists are put together. Exact: `in` asks whether a value is among them, so removing duplicates changes nothing, and a null
+in any part is a null in the list. Each part has one column, all of one type (integers of two widths, which PostgreSQL widens, are refused here);
+an empty part adds nothing, and all empty is 6ck's empty subquery.
+
+**(c) A join of two tables in an `in`, a table with itself among them.** `y in (select a.c from t a join v b on a.x = b.z where ...)`: the item
+names one of the two (`a`), the ON is one equality of a column of each, and each conjunct of the WHERE names one of them only. Computed in two
+steps, each a SELECT of one table: `select distinct b.z from v b where <b's conjuncts>`, then `select a.c from t a where <a's conjuncts> and a.x
+in (<those values>)`. Exact because the outer `in` asks only membership: the join gives `a.c` once for each `b` that meets it, the two steps once,
+and `in` cannot tell. (A null `a.x` or `b.z` meets nothing either way; a null among `b`'s values makes the inner `in` null where it would be false,
+which a WHERE drops as it drops false.) `inner join` is the same join; a `left` join, a third table, an item of both, an ON of more than one
+equality, or a conjunct naming both, is refused as before. A part of (b) may be a join of (c).
+
+**Gate, written before the code** (`tests/engine_check.py`, beside PostgreSQL 16, over `fc58` to `fc61`):
+
+1. A table joined with itself in an `in`, by constant and by parameter; conjuncts on either side; nulls in the joined columns; no row meeting; `not in`.
+2. `in (S1 union S2)` and `union all`: with nulls, an empty part, both empty; parts that are joins of (c).
+3. An inner and a left join whose WHERE holds an `in (select ...)`, a correlated `not exists (...)`, and both under an OR; `coalesce` among the items.
+4. The three in one statement, with ORDER BY, LIMIT and a parameter.
+5. Refused, PostgreSQL's outcome beside each: an item of both tables, a third table, a left join inside the `in`, a conjunct naming both, a part
+   of two columns, parts of integer and of text.
+
+**Built.** In `src/execs.cho`, `quiet` lets a cast of constants through (`constant_end`: no column, nothing the server chooses, no call, so no
+aggregate either; found by the gate, where a `count(*)` under a cast had been taken for a constant) and `coalesce` as quiet as what it is given. In
+`src/subq.cho`, `in_list` cuts an `in`'s text at each UNION (and UNION ALL) of its own depth, runs each part (`part_run`), and writes the values that are
+not null into a buffer of their own (`lst`); `join_plan` reads a join of two tables (its item, its tables and aliases, the ON, each conjunct's table by
+`side_of`, which refuses a column whose table is not said) and `joined` writes and runs its two steps in a second buffer (`q2`). In `src/drive.cho`, 6ck's
+branch takes its list from `in_list`. The gate found two more things the engine now answers, both by (a): an EXISTS among a RETURNING's items, which the driver
+writes as a cast parameter (refused until now as "a parameter among the items of a RETURNING"), and a RETURNING's scalar subquery, computed before the
+statement as PostgreSQL's sees the table before it; both are moved from the refused cases to the fixed ones, compared with PostgreSQL.
+
+**Measured.** `tests/engine_check.py`, seeds 1 to 3: 24 more statements beside PostgreSQL 16.15 (8 of (c), 7 of (b), 4 of (a), 3 of RETURNING, and the three
+in one statement twice, by parameter, with ORDER BY and LIMIT), and 13 more refused with PostgreSQL's outcome beside them (an item of both tables, a third
+table, a left join and a conjunct of both inside the `in`, an ON of two equalities, a part of two columns, parts of integer and text and of two integer
+widths, a column of the other table with its table not said, a column both have, a cast of a column in a join, an aggregate under a cast in a RETURNING,
+two forms). `tests/engine_beside.py`, `engine_wire.py`, `engine_multi.py`, `engine_sidebyside.py` as before. 13 mutants, all killed (a cast of constants not
+quiet, `coalesce` not quiet, a column or a call taken for a constant, a UNION not cut, UNION ALL taken for a part, parts of two types put together, a part's
+null lost, either table's conjuncts dropped, no value of the other table taken for every value, the ON's sides swapped, a column whose table is not said
+taken for either); 6k's of a cast to text and 6ck's of the values computed re-anchored and killed; one equivalent dropped with the check it held (a star
+under a constant, which only a call holds).
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

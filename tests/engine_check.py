@@ -2326,6 +2326,44 @@ FIXED += [
     ("select pg_advisory_unlock(null)", "set"),
     ("select pg_advisory_unlock(hashtext(null))", "set"),
     ("select pg_advisory_unlock_all()", "set"),
+    # a join in a subquery, a UNION in an `in`, a subquery in a join's WHERE (6cy)
+    ("create table fc58 (k bigint primary key, g text, v bigint)", "ddl"),
+    ("insert into fc58 values (1, 'p', 10), (2, 'p', 20), (3, 'q', null), (4, null, 40), (5, 'r', 50), (6, 'q', 60)", "write"),
+    ("create table fc59 (k bigint primary key, nm text)", "ddl"),
+    ("insert into fc59 values (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd'), (5, 'e'), (6, 'f'), (7, 'g')", "write"),
+    ("create table fc60 (k bigint primary key, tone integer, s text)", "ddl"),
+    ("insert into fc60 values (1, 5, 'x'), (3, 7, null), (6, null, 'z')", "write"),
+    ("create table fc61 (a bigint, b bigint, primary key (a, b))", "ddl"),
+    ("insert into fc61 values (1, 2), (3, 1), (5, 6)", "write"),
+    # (c) a table joined with itself in an `in`
+    ("select k from fc59 where k in (select b.k from fc58 a join fc58 b on a.g = b.g where a.k = 1) order by k", "order"),
+    ("select k from fc59 where k in (select b.k from fc58 a join fc58 b on b.g = a.g where a.k = 3 and b.v is not null) order by k", "order"),
+    (P("select k from fc59 where k in (select b.k from fc58 a join fc58 b on a.g = b.g where a.k = $1) order by k", "6"), "order"),
+    ("select k from fc59 where k in (select b.k from fc58 a inner join fc58 b on a.g = b.g where a.k = 4) order by k", "order"),
+    ("select k from fc59 where k not in (select b.k from fc58 a join fc58 b on a.g = b.g where a.k = 2) order by k", "order"),
+    ("select k from fc59 where k in (select a.v from fc58 a join fc58 b on a.k = b.k where b.g = 'q') order by k", "order"),
+    ("select k from fc59 where k in (select b.k from fc58 a join fc58 b on a.g = b.g where a.k = 99) order by k", "order"),
+    ("select k from fc59 where k in (select a.k from fc58 a join fc61 b on a.k = b.a where b.b > 1) order by k", "order"),
+    # (b) an `in` of SELECTs joined by UNION
+    ("select k from fc59 where k in (select k from fc58 where g = 'p' union select a from fc61) order by k", "order"),
+    ("select k from fc59 where k in (select k from fc58 where g = 'p' union all select k from fc58 where g = 'p') order by k", "order"),
+    ("select k from fc59 where k in (select v from fc58 union select b from fc61) order by k", "order"),
+    ("select k from fc59 where k not in (select v from fc58 union select b from fc61) order by k", "order"),
+    ("select k from fc59 where k in (select k from fc58 where k > 99 union select a from fc61 where a = 5) order by k", "order"),
+    ("select k from fc59 where k in (select k from fc58 where k > 99 union select a from fc61 where a > 99) order by k", "order"),
+    (P("select k from fc59 where k in (select b.k from fc58 a join fc58 b on a.g = b.g where a.k = $1 union select a2.b from fc61 a1 join fc61 a2 on a1.a = a2.a where a1.b = $1) order by k", "2"), "order"),
+    # (a) a cast of constants is quiet: an EXISTS among a RETURNING's items, which the driver writes as a cast parameter
+    ("insert into fc59 values (8, 'h') returning k, exists (select 1 from fc61)", "returning"),
+    ("insert into fc59 values (9, 'i') returning k, exists (select 1 from fc61 where a > 99), nm", "returning"),
+    ("delete from fc59 where k = 9 returning k, (select count(*) from fc59)", "returning"),
+    # (a) a subquery in a join's WHERE
+    ("select p.k, a.tone from fc59 p join fc60 a on a.k = p.k where p.k in (select k from fc58 where g = 'q') order by p.k", "order"),
+    ("select p.k, coalesce(a.tone, -1), coalesce(a.s, '') from fc59 p left join fc60 a on a.k = p.k where p.k in (select k from fc58 where g = 'p' or g = 'q') order by p.k", "order"),
+    ("select p.k from fc59 p left join fc60 a on a.k = p.k where not exists (select 1 from fc61 b where (b.a = 1 and b.b = p.k) or (b.a = p.k and b.b = 1)) order by p.k", "order"),
+    ("select p.k from fc59 p left join fc60 a on a.k = p.k where p.k = 7 or p.k in (select k from fc58 where g = 'r') order by p.k", "order"),
+    # the three in one statement
+    (P("select p.k, p.nm, coalesce(a.tone, -1), coalesce(a.s, '') from fc59 p left join fc60 a on a.k = p.k where (p.k = $1 or (p.k in (select b.k from fc58 a1 join fc58 b on a1.g = b.g where a1.k = $1 union select a2.b from fc61 a1 join fc61 a2 on a1.a = a2.a where a1.b = $1) and not exists (select 1 from fc61 c where (c.a = $1 and c.b = p.k) or (c.a = p.k and c.b = $1)))) order by p.k limit 200", "1"), "order"),
+    (P("select p.k, p.nm, coalesce(a.tone, -1), coalesce(a.s, '') from fc59 p left join fc60 a on a.k = p.k where (p.k = $1 or (p.k in (select b.k from fc58 a1 join fc58 b on a1.g = b.g where a1.k = $1 union select a2.b from fc61 a1 join fc61 a2 on a1.a = a2.a where a1.b = $1) and not exists (select 1 from fc61 c where (c.a = $1 and c.b = p.k) or (c.a = p.k and c.b = $1)))) order by p.k limit 2", "3"), "order"),
     # split_part (6cq): a field from the left, from the right, beyond the last, of an empty text, with an empty delimiter, of several bytes, not overlapping;
     # nulls; a field of no number is 22023 at the row
     ("create table fc49 (k integer primary key, s text, d text, n integer)", "ddl"),
@@ -2454,6 +2492,20 @@ UNSUP = [
     ("select pg_advisory_unlock_all(1)", "42883"),
     ("select pg_try_advisory_lock(1)", None),
     ("select pg_advisory_lock(k) from fz", None),
+    # a join in an `in`, and a UNION there (6cy): what is not computed in two steps or put together
+    ("select k from fz where k in (select a.k + b.k from fz a join fz b on a.n = b.n)", None),
+    ("select k from fz where k in (select a.k from fz a join fz b on a.n = b.n join fw c on c.wk = a.k)", None),
+    ("select k from fz where k in (select a.k from fz a left join fz b on b.n = a.k)", None),
+    ("select k from fz where k in (select a.k from fz a join fz b on a.n = b.n where a.k < b.k)", None),
+    ("select k from fz where k in (select a.k from fz a join fz b on a.n = b.n and a.k = b.k)", None),
+    ("select k from fz where k in (select k, n from fz union select k, n from fz)", "42601"),
+    ("select k from fz where k in (select k from fz union select s from ft)", "42804"),
+    ("select k from fz where k in (select a.k from fz a join fw b on a.k = b.wk where a.k < m)", None),   # a column of the other table, its table not said
+    ("select p.k from fz p join fw q on q.wk = p.k where cast(p.n as smallint) > 0", None),          # a cast of a column is not quiet in a join (6k, 6cy)
+    ("insert into fz values (9, 9) returning cast(count(1) as text)", "42803"),                         # an aggregate under a cast is no constant
+    ("select k from fz where k in (select k from fz union select c from fi)", None),                  # integers of two widths, which PostgreSQL widens
+    ("select k from fz where k in (select a.k from fz a join fu b on a.k = b.u where a.n > k)", "42702"),   # a column both tables have, its table not said
+    ("insert into fz values (9, 9) returning cast(count(*) as text)", "42803"),
     ("select pg_try_advisory_xact_lock(1)", None),
     ("select pg_advisory_xact_lock(k) from fz", None),
     # split_part (6cq): an error of constants alone (PostgreSQL raises it when it plans), a position of no such type
@@ -2478,7 +2530,6 @@ UNSUP = [
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s and fz.k > 99)", "42883"),   # and over no value
     ("select k from fz where exists (select 1 from fw where fw.wk > fz.k)", None),                   # not an equality
     ("select k from fz where exists (select 1 from fw where fw.wk = fz.k + 1)", None),               # an expression of the outer row
-    ("insert into fz values (9, 9) returning k, exists (select 1 from fw)", None),                    # a parameter among the items of a RETURNING
     ("select k from fz where exists (select 1 from fw where fw.wk = fz.k limit 1)", None),           # a LIMIT, which DISTINCT would change
     ("select k from fz where exists (select 1 from fw where fw.wk = fz.k and fw.m >= 0 limit 1)", None),   # and after another conjunct
     ("select k from fz where exists (select 1 from fw join fz z2 on z2.k = fz.k where fw.wk = fz.k)", None),   # in a join's ON
@@ -2657,7 +2708,6 @@ UNSUP = [
     ("select k from fz where n > (select count(*) from fz where n > (select 5 from fz where k = 1))", None),   # one in another
     ("select k from fz where cast((select 'x' from fz where k = 1) as integer) = 1 and k > 99", "22P02"),  # a condition with no column in it is computed once, before any row
     ("select cast((select count(*) from fz) as text) from fz", None),
-    ("delete from fz where k = 1 returning (select count(*) from fz)", None),
     ("select k from fz where n = (select 1 / (k - 1) from fz where k = 1)", "22012"),
     ("insert into fz select 9, 9 from fw", "23505"),
     ("insert into fz select 9, 9 where n > 0", "42703"),

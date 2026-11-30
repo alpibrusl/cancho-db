@@ -97,7 +97,7 @@ fn name_len[&x](e: &x [byte], at: int) -> [] int {
 }
 
 // The bytes one node takes at `at` (not its operands) and how many operands it has: (size, operands), or (-1, 0) if it is not a node.
-fn node[&x](e: &x [byte], at: int) -> [] (int, int) {
+pub fn node[&x](e: &x [byte], at: int) -> [] (int, int) {
     if at >= len(e) {
         return (0 - 1, 0);
     }

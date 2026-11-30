@@ -286,10 +286,11 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
             let close = after - 1;
             let a = contents(b.t2)[4 * (i + 1) + 1];
             let z = contents(b.t2)[4 * close + 1];
-            if subq.scalar(pg, w, b, sql[a..z], root) != 0 || exec.columns_of(w) != 1 || len(subq.type_name(exec.type_of(w, 0))) == 0 {
+            // its SELECTs, joined by UNION or not, each computed, a join of two tables in two steps (6cy)
+            let (lf, values, nulls, ty) = subq.in_list(pg, w, b, sql[a..z], root);
+            if lf < 0 {
                 return 0 - 2;
             }
-            let ty = exec.type_of(w, 0);
             // the left side, for an empty subquery: a column, after a NOT if there is one
             var nt = i - 1;
             if parse.kw(sql, contents(b.t2), nt - 1, n, "not") {
@@ -300,17 +301,6 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
                 ls = nt - 3;
             } else if nt >= 1 && subq.is_column(sql, contents(b.t2), nt - 1, nt, n) && !subq.tok_is(sql, contents(b.t2), nt - 2, n, '.') {
                 ls = nt - 1;
-            }
-            var values = 0;
-            var nulls = false;
-            var r = 0;
-            while r < exec.count_of(w) {
-                if int_of(exec.rows_of(w)[exec.row_at(w, r)]) == 0 {
-                    nulls = true;
-                } else {
-                    values = values + 1;
-                }
-                r = r + 1;
             }
             var start = contents(b.t2)[4 * i + 1];
             if values == 0 && !nulls {
@@ -346,19 +336,8 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
                 }
             } else {
                 o = subq.put_text(contents(b.text), o, "(");
-                var any = false;
-                r = 0;
-                while r < exec.count_of(w) && o >= 0 {
-                    let at = exec.row_at(w, r);
-                    if int_of(exec.rows_of(w)[at]) != 0 {
-                        if any && o + 2 < 16384 {
-                            o = subq.put_text(contents(b.text), o, ", ");
-                        }
-                        o = subq.put_const(w, b, ty, at, contents(b.text), o);
-                        any = true;
-                    }
-                    r = r + 1;
-                }
+                o = subq.put_range(subq.list(b), 0, lf, contents(b.text), o);
+                let any = values > 0;
                 if o < 0 || o + 32 > 16384 {
                     return 0 - 2;
                 }
