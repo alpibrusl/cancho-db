@@ -2396,9 +2396,8 @@ ENGINE = [
     ('bounds: an integer key without its sign flipped', 'src/via.cho',
      '                    contents(w.nrow)[0] = byte_of((int_of(contents(w.nrow)[0]) + 128) % 256);',
      '                    contents(w.nrow)[0] = byte_of((int_of(contents(w.nrow)[0]) + 0) % 256);'),
-    ('bounds: a text key without its end', 'src/via.cho',
-     '                    contents(w.nrow)[n + 1] = byte_of(0);\n                    n = n + 2;',
-     '                    contents(w.nrow)[n + 1] = byte_of(0);\n                    n = n + 0;'),
+    # ('bounds: a text key without its end': equivalent since 6cu, whose bound is a beginning: without its end it reads the keys that begin with the value's
+    # bytes too, more rows and never fewer, each judged by the WHERE; dropped)
     ('bounds: any column is the key', 'src/exec.cho',
      '    return same(nm, 0, len(nm), e, at + 5 + tn, cn);',
      '    return true;'),

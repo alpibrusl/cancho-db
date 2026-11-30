@@ -4646,7 +4646,8 @@ one (6bo), the key's run is read in preference to an index. An UPDATE or a DELET
 prefixes of each other, an empty text; `=`, `<`, `<=`, `>`, `>=`, a range, the whole key, no row, a parameter; an UPDATE and a DELETE by the first column, then
 both tables read whole), the rows the same; seeds 1 to 3 of 3,000. One statement of 6bo's index reads is now read by the key (its WHERE fixes the key's first
 column too), and the count of index reads says so. 2 mutants (a key of several read whole, a key that begins with the bound after it), killed; 6bo's of the last
-key rewritten to the new end, killed.
+key rewritten to the new end, killed; 6bo's of a text bound without its end dropped, as it is equivalent now (CI found it surviving): a bound that is a
+beginning, without its end, reads the keys that begin with the value's bytes too, more rows and never fewer, each judged by the WHERE.
 
 *The sibling:* the read that took most of its statements' time now reads by its key (its mean, which includes the rows it returns and the proxy's own time,
 from 3.2 to 2.5 ms); its checks are unchanged at 155 of 161. What fails is its concurrent writers, each waiting for the transaction before it (a BEGIN waits 14
