@@ -4897,6 +4897,64 @@ null lost, either table's conjuncts dropped, no value of the other table taken f
 taken for either); 6k's of a cast to text and 6ck's of the values computed re-anchored and killed; one equivalent dropped with the check it held (a star
 under a constant, which only a call holds).
 
+## 6cz. Drivers on the engine: declared parameter types and binary parameters
+
+*Design, written before the code. Asked for by the owner (30 Nov 2026: "do it"), after a measure of the Python drivers against the engine alone (no
+proxy, no PostgreSQL), the same five steps for each (a table made, an insert by parameters, a select by parameter):*
+
+| driver | what it sends (seen at a relay in front of PostgreSQL 16) | the engine |
+|---|---|---|
+| psycopg2 | text it has filled in itself: simple queries | answered |
+| psycopg 3 | `Parse` declaring each parameter's type (an integer as `int2`, a text as unknown, 0); `Bind` with an integer in binary | `parameter-types` |
+| pg8000 | `Parse` with no types, `Describe` of the statement, text values | `describe-statement` |
+| asyncpg | `Parse` with no types, `Describe` of the statement, binary values and binary results | `describe-statement` |
+
+Three pieces, in order: (1) declared types and binary parameters, this section, for psycopg 3; (2) the description of a statement, for pg8000; (3) binary
+results, for asyncpg. Each is a section of its own, written before its code.
+
+**Declared types are casts.** PostgreSQL gives a parameter whose type `Parse` declares that type, exactly as a cast `$n::type` would: the same type for
+every use, the same operators chosen, the same errors. So the server writes the declaration into the statement's text when it keeps it: each `$n` outside a
+string, a quoted name or a comment, whose declared type is one of the engine's (16 `boolean`, 20 `bigint`, 21 `smallint`, 23 `integer`, 25 `text`, 1114
+`timestamp`, 1184 `timestamptz`), is followed by `::` and the type's name *(corrected while building: the design named `bytea` and `varchar` too, which
+the engine has neither as a column nor as a cast, so a parameter of either would only have been refused later; they are refused here as `numeric` is)*. A type of 0 (and 705, unknown) declares nothing. Any
+other type is refused as before (`parameter-types`). *(Corrected: the design read a `$` after a letter, a digit or `_` as part of a name, not a
+parameter; the engine's lexer refuses a name with a `$` in it, so the distinction changed no answer and is not made.)*
+
+**Binary values are turned into text.** A value `Bind` sends in binary is read by its parameter's type, which the cast says (`$n::name` in the kept
+text), and written in the form the engine reads text in: `int2`, `int4` and `int8` as big-endian two's complement (their digits), `bool` one byte (`t`
+or `f`), `text` the bytes themselves, `timestamp` and `timestamptz` microseconds since 2000-01-01 as an `int8` (the engine's own count, 6bp, written as
+the engine writes a time, with no zone: it is read through the declared type's cast, and a time with none is UTC to the engine). A binary value of a parameter with no declared type, of a length its
+type does not have, or of a time out of the engine's range, is refused (`binary-format`, as before). Results stay text: a binary result is (3).
+
+**Gate, written before the code.**
+
+1. `tests/engine_wire.py` *(as built, `tests/engine_drivers.py`)*, beside PostgreSQL: `Parse` with declared types, each of the seven *(nine as first
+   written, see above)*, by text and by binary values (the least and greatest of each integer, a negative, a null, a quote and an empty text, a time
+   before 2000 and after), the answers byte for byte as PostgreSQL's; a
+   `$1` inside a string, a comment and a quoted name left alone; a declared type the engine has not (`numeric`) refused `parameter-types`; a binary value
+   with no declared type, and an `int4` of three bytes, refused `binary-format`.
+2. `tests/engine_drivers.py` (new): psycopg2 and psycopg 3 against the engine alone, each through a parametrised insert, `executemany`, a select by
+   parameter, a transaction that commits and one that rolls back; their rows the same; pg8000 and asyncpg refused with their tags until (2) and (3).
+
+**Also needed, found by the gate:** psycopg 3 sends `DEALLOCATE ALL` after every rollback. The server now answers `deallocate [prepare] all` in a Query
+alone: the connection's named statements are forgotten (`DEALLOCATE ALL`), and in a failed transaction it is `25P02`, as every statement there is.
+`deallocate` of one name is not answered (refused as before). And the engine described a `timestamp` and a `timestamptz` column as of no fixed size
+(-1) where PostgreSQL says 8 (the test client's check of a description did not know the two types); corrected.
+
+**Built.** In `src/wire.cho`: `declared` (the seven types), `types_known`, `typed` (the text kept with the casts written in), `param_oid` (a parameter's
+type read back from its cast), `bind_types` and `bind_text` (each value's format, and a binary one as text), `deallocate_all`, the sizes of the two time
+types. In `src/serve.cho`: `parse_message` keeps the typed text and refuses a type the engine has not; `bind_message` reads the format codes and turns
+binary values into text; the Query of `deallocate all`. A `$` after a name is not looked for apart: the engine's lexer refuses a name with a `$` in it.
+
+**Measured.** `tests/engine_drivers.py` (new, in the gate): beside PostgreSQL 16.15, 15 steps the same message for message (the seven types by binary
+values at their ends, before and after 2000 and at the ends of the engine's time range, a null; by text; by name with binary and text mixed and a
+type of 0; unknown, 705; a `$1` in a string, a comment and a quoted name; a declared bigint changing a sum's type; `deallocate all` and `deallocate prepare
+all`, a named statement gone after it, `25P02` in a failed transaction); refused with their tags: `numeric` and `varchar` declared, a binary value of an
+undeclared parameter, an `int4` of three and of five bytes, a boolean byte of 2, format codes of 2 for 3 values and of 3 for 1, a code of 2. The drivers:
+psycopg 3 and psycopg2 against the engine alone, the same rows; pg8000 and asyncpg refused `describe-statement`. `tests/engine_wire.py` (its refused
+Parse now declares `numeric`), `engine_multi.py` (the same), `engine_beside.py`, `engine_sidebyside.py` pass. 14 mutants (13 of `drivers:`, all killed;
+one equivalent dropped with the distinction it held, a time's zone in the text of a binary value), and 2 older ones re-anchored.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

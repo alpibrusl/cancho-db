@@ -146,7 +146,10 @@ def message(t, body):
 class Client:
     """The simple query protocol, and the bytes of anything else."""
 
-    def __init__(self, port, ssl_first=False, rcvbuf=None, password=None, database="anything", tls=None, host="127.0.0.1"):
+    # the engine's descriptions and errors are held to the form it sends (no table, no modifier, four fields); PostgreSQL's say more
+    strict = True
+
+    def __init__(self, port, ssl_first=False, rcvbuf=None, password=None, database="anything", tls=None, host="127.0.0.1", user="tester"):
         self.s = socket.socket()
         if rcvbuf:
             self.s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
@@ -165,7 +168,7 @@ class Client:
             if self.ssl_answer != b"S":
                 raise SystemExit("engine_wire: TLS was asked for and the server answered %r" % self.ssl_answer)
             self.s = tls.wrap_socket(self.s, server_hostname="localhost")
-        body = struct.pack(">I", 196608) + b"user\0tester\0database\0" + database.encode() + b"\0\0"
+        body = struct.pack(">I", 196608) + b"user\0" + user.encode() + b"\0database\0" + database.encode() + b"\0\0"
         self.s.sendall(struct.pack(">I", len(body) + 4) + body)
         self.asked = None
         if password is not None:
@@ -195,7 +198,9 @@ class Client:
                 return out
             out.append((t, body))
             if t == b"S":
-                k, v = body.rstrip(b"\0").split(b"\0")
+                # (a value may be empty: PostgreSQL's application_name)
+                k, _, v = body[:-1].partition(b"\0")
+                v = v.rstrip(b"\0")
                 self.params[k.decode()] = v.decode()
             if t == b"Z":
                 self.status = body.decode()
@@ -208,7 +213,7 @@ class Client:
             if t == b"E":
                 fields = body.split(b"\0")
                 # severity twice (S, and V which is never translated), the SQLSTATE, the message; then the zero that ends the list
-                if [f[:1] for f in fields] != [b"S", b"V", b"C", b"M", b"", b""] or fields[0][1:] != fields[1][1:] or fields[0][1:] not in (b"ERROR", b"FATAL"):
+                if self.strict and ([f[:1] for f in fields] != [b"S", b"V", b"C", b"M", b"", b""] or fields[0][1:] != fields[1][1:] or fields[0][1:] not in (b"ERROR", b"FATAL")):
                     check("an error has its fields as PostgreSQL's protocol has them", False, body)
                 for f in fields:
                     if f[:1] == b"C":
@@ -223,7 +228,7 @@ class Client:
                     names.append(body[at:end])
                     table, col, oid, size, mod, fmt = struct.unpack(">IHIhiH", body[end + 1:end + 19])
                     oids.append(oid)
-                    if (table, col, mod, fmt) != (0, 0, -1, 0) or size != {16: 1, 20: 8, 21: 2, 23: 4, 2278: 4}.get(oid, -1):
+                    if self.strict and ((table, col, mod, fmt) != (0, 0, -1, 0) or size != {16: 1, 20: 8, 21: 2, 23: 4, 2278: 4, 1114: 8, 1184: 8}.get(oid, -1)):
                         check("a column is described as PostgreSQL's protocol has it", False, (table, col, oid, size, mod, fmt))
                     at = end + 19
             elif t == b"D":
@@ -573,7 +578,7 @@ def extended_protocol(srv):
     check("an error skips everything up to the Sync, and the next batch is answered", (skipped[0], skipped[6]) == ("26000", b"1EZ") and after[0] == "26000" and fine[4] == [[b"5"]] and fine[6] == b"12TDCZ", (skipped, after, fine))
     # what is refused, each with its tag
     refusals = [("describe-statement", parse(b"", "select 1 from ext") + M(b"D", b"S\0") + sync, b"1EZ"),
-                ("parameter-types", M(b"P", b"\0select $1 from ext\0" + struct.pack(">HI", 1, 23)) + sync, b"EZ"),
+                ("parameter-types", M(b"P", b"\0select $1 from ext\0" + struct.pack(">HI", 1, 1700)) + sync, b"EZ"),   # a type the engine has not (6cz)
                 ("binary-format", parse(b"", "select v from ext where k = $1") + M(b"B", b"\0\0" + struct.pack(">HHHi", 1, 1, 1, 4) + struct.pack(">i", 1) + struct.pack(">H", 0)) + execute + sync, b"1EZ"),
                 ("binary-format", parse(b"", "select v from ext") + M(b"B", b"\0\0" + struct.pack(">HHHH", 0, 0, 1, 1)) + execute + sync, b"1EZ"),
                 ("named-portal", parse(b"", "select v from ext") + M(b"B", b"cur\0\0" + struct.pack(">HHH", 0, 0, 0)) + execute + sync, b"1EZ"),

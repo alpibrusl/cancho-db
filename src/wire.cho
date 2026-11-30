@@ -6,6 +6,7 @@ import cdb.build;
 import cdb.exec;
 import cdb.answer;
 import cdb.session;
+import cdb.time;
 
 // The messages of PostgreSQL's protocol (version 3.0) that the engine's server sends and reads (docs/m3-engine.md 6al). Each `put` writes one whole message into `out` from `at`
 // and gives where it ends, or -1 if it does not fit. Nothing here touches a socket.
@@ -169,6 +170,10 @@ pub fn complete_as[&o](out: &!o [byte], at: int, tag: &static [byte]) -> [] int 
 
 // The size a client is told a type has: its bytes, or -1 for one of no fixed size.
 fn type_size(oid: int) -> [] int {
+    if oid == 1114 || oid == 1184 {
+        // (a time is eight bytes, as PostgreSQL describes it)
+        return 8;
+    }
     if oid == 20 {
         return 8;
     }
@@ -351,4 +356,345 @@ pub fn no_statement[&b](body: &b [byte], a: int, b: int) -> [] bool {
         }
     }
     return true;
+}
+
+// ---- declared parameter types and binary values (docs/m3-engine.md 6cz)
+
+// The name of the engine's type that PostgreSQL's type `oid` is, as a cast says it (the engine has no `bytea` and no `varchar`): "" if the engine has none; "-" for no type (0, and 705, unknown).
+pub fn declared(oid: int) -> [] &static [byte] {
+    if oid == 0 || oid == 705 {
+        return "-";
+    }
+    if oid == 16 {
+        return "boolean";
+    }
+    if oid == 20 {
+        return "bigint";
+    }
+    if oid == 21 {
+        return "smallint";
+    }
+    if oid == 23 {
+        return "integer";
+    }
+    if oid == 25 {
+        return "text";
+    }
+    if oid == 1114 {
+        return "timestamp";
+    }
+    if oid == 1184 {
+        return "timestamptz";
+    }
+    return "";
+}
+
+// Whether every one of the `n` types from `at` of `body` (4 bytes each) is one `declared` names or none.
+pub fn types_known[&b](body: &b [byte], at: int, n: int) -> [] bool {
+    var i = 0;
+    while i < n {
+        if len(declared(commit.be(body, at + 4 * i, 4))) == 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn name_char(c: int) -> [] bool {
+    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c >= 128;
+}
+
+fn digit(c: int) -> [] bool {
+    return c >= '0' && c <= '9';
+}
+
+// The text `src` into `out` from `at`, each `$k` outside a string, a quoted name or a comment that one of the `n` types from `oat` of `body` declares followed by
+// `::` and its name: where it ends, or -1 if it does not fit before `limit`.
+pub fn typed[&s, &b, &o](src: &s [byte], body: &b [byte], oat: int, n: int, out: &!o [byte], at: int, limit: int) -> [] int {
+    var o = at;
+    var i = 0;
+    while i < len(src) {
+        var j = skip(src, i, len(src));
+        if j == i && int_of(src[i]) == '$' && i + 1 < len(src) && digit(int_of(src[i + 1])) {
+            j = i + 1;
+            var k = 0;
+            while j < len(src) && digit(int_of(src[j])) && k < 100000 {
+                k = k * 10 + int_of(src[j]) - '0';
+                j = j + 1;
+            }
+            o = put_span(src, i, j, out, o, limit);
+            if k >= 1 && k <= n {
+                let name = declared(commit.be(body, oat + 4 * (k - 1), 4));
+                if len(name) > 1 {
+                    o = put_span("::", 0, 2, out, o, limit);
+                    o = put_span(name, 0, len(name), out, o, limit);
+                }
+            }
+        } else {
+            if j == i {
+                j = i + 1;
+            }
+            o = put_span(src, i, j, out, o, limit);
+        }
+        i = j;
+    }
+    return o;
+}
+
+fn put_span[&s, &o](src: &s [byte], a: int, z: int, out: &!o [byte], at: int, limit: int) -> [] int {
+    if at < 0 || at + (z - a) > limit || at + (z - a) > len(out) {
+        return 0 - 1;
+    }
+    var k = a;
+    while k < z {
+        out[at + k - a] = src[k];
+        k = k + 1;
+    }
+    return at + (z - a);
+}
+
+// PostgreSQL's type of `$num` by the cast after its first use in `text` (`$num::name`, as `typed` writes it, 6cz), or 0 if it has none.
+pub fn param_oid[&s](text: &s [byte], num: int) -> [] int {
+    var i = 0;
+    while i < len(text) {
+        let j = skip(text, i, len(text));
+        if j > i {
+            i = j;
+        } else if int_of(text[i]) == '$' {
+            var e = i + 1;
+            var k = 0;
+            while e < len(text) && digit(int_of(text[e])) && k < 100000 {
+                k = k * 10 + int_of(text[e]) - '0';
+                e = e + 1;
+            }
+            if e > i + 1 && k == num {
+                return cast_oid(text, e);
+            }
+            i = e;
+        } else {
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+// The type named by `::name` at `at` of `text`, if it is one `declared` names: its oid, else 0.
+fn cast_oid[&s](text: &s [byte], at: int) -> [] int {
+    if at + 2 > len(text) || int_of(text[at]) != ':' || int_of(text[at + 1]) != ':' {
+        return 0;
+    }
+    var e = at + 2;
+    while e < len(text) && name_char(int_of(text[e])) {
+        e = e + 1;
+    }
+    // the oids `declared` names, in order
+    var oid = 0;
+    while oid < 1200 {
+        let name = declared(oid);
+        if len(name) > 1 && e - at - 2 == len(name) && same_word(text, at + 2, name) {
+            return oid;
+        }
+        oid = oid + 1;
+    }
+    return 0;
+}
+
+fn same_word[&s](text: &s [byte], at: int, name: &static [byte]) -> [] bool {
+    var i = 0;
+    while i < len(name) {
+        var c = int_of(text[at + i]);
+        if c >= 'A' && c <= 'Z' {
+            c = c + 32;
+        }
+        if c != int_of(name[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The values of a Bind (a u16 count from `at` of `body`, then each a length and its bytes) into `out` from `oat`, each a length and its bytes as text, before
+// `limit`: the format of value `i` is `formats[i]` (0 text, 1 binary), its type `oids[i]` (6cz). Where they end; -1 if one is binary and cannot be read (no
+// type, a wrong length, a time out of range), -2 if they do not fit.
+pub fn bind_text[&b, &f, &t, &o](body: &b [byte], at: int, formats: &f [int], oids: &t [int], out: &!o [byte], oat: int, limit: int) -> [] int {
+    let n = commit.be(body, at, 2);
+    var p = at + 2;
+    var o = oat;
+    var i = 0;
+    while i < n {
+        let l = commit.be(body, p, 4);
+        p = p + 4;
+        if o + 4 > limit {
+            return 0 - 2;
+        }
+        if l == 4294967295 || formats[i] == 0 {
+            // a null, or text: as it came
+            var k = 0;
+            while k < 4 {
+                out[o + k] = body[p - 4 + k];
+                k = k + 1;
+            }
+            o = o + 4;
+            if l != 4294967295 {
+                o = put_span(body, p, p + l, out, o, limit);
+                if o < 0 {
+                    return 0 - 2;
+                }
+                p = p + l;
+            }
+        } else {
+            if o + 4 + 2 * l + 40 > limit {
+                return 0 - 2;
+            }
+            let e = binary_text(body, p, l, oids[i], out, o + 4);
+            if e < 0 {
+                return e;
+            }
+            be(out, o, e - o - 4, 4);
+            o = e;
+            p = p + l;
+        }
+        i = i + 1;
+    }
+    return o;
+}
+
+// The binary value of `l` bytes from `at` of `body`, of the type `oid`, as text into `out` from `oat`: where it ends; -1 if it cannot be read, -2 if it does
+// not fit.
+fn binary_text[&b, &o](body: &b [byte], at: int, l: int, oid: int, out: &!o [byte], oat: int) -> [] int {
+    if oat + 2 * l + 40 > len(out) {
+        return 0 - 2;
+    }
+    if oid == 25 {
+        return put_span(body, at, at + l, out, oat, len(out));
+    }
+    if oid == 16 {
+        if l != 1 || int_of(body[at]) > 1 {
+            return 0 - 1;
+        }
+        out[oat] = byte_of('f');
+        if int_of(body[at]) == 1 {
+            out[oat] = byte_of('t');
+        }
+        return oat + 1;
+    }
+    var size = 0;
+    if oid == 21 {
+        size = 2;
+    } else if oid == 23 {
+        size = 4;
+    } else if oid == 20 || oid == 1114 || oid == 1184 {
+        size = 8;
+    }
+    if size == 0 || l != size {
+        return 0 - 1;
+    }
+    // two's complement, big-endian, of `size` bytes: a negative one read by its complement, so that nothing overflows
+    let negative = int_of(body[at]) >= 128;
+    var v = 0;
+    var k = 0;
+    while k < size {
+        if negative {
+            v = v * 256 + 255 - int_of(body[at + k]);
+        } else {
+            v = v * 256 + int_of(body[at + k]);
+        }
+        k = k + 1;
+    }
+    if negative {
+        v = 0 - v - 1;
+    }
+    if oid == 1114 || oid == 1184 {
+        // (written with no zone: it is read through the declared type's cast, and a time with none is UTC to the engine, 6bp)
+        let e = time.format(v, false, false, out, oat);
+        if e < 0 {
+            return 0 - 1;
+        }
+        return e;
+    }
+    return put_digits(v, out, oat);
+}
+
+// The digits of `v` (a sign if negative; the least value of 64 bits too) into `out` from `at`: where they end.
+fn put_digits[&o](v: int, out: &!o [byte], at: int) -> [] int {
+    var o = at;
+    if v < 0 {
+        out[o] = byte_of('-');
+        o = o + 1;
+    }
+    // from the negative side, so that the least value has them too
+    var w = v;
+    if w > 0 {
+        w = 0 - w;
+    }
+    var div = 1;
+    while w / div <= 0 - 10 {
+        div = div * 10;
+    }
+    while div > 0 {
+        out[o] = byte_of('0' - w / div % 10);
+        o = o + 1;
+        div = div / 10;
+    }
+    return o;
+}
+
+// The format of each of `nv` values of a Bind (`nf` codes from `fat` of `body`: none, one for them all, or one each) into `fm`, and the type of each binary one
+// by the statement's `text` into `oids` (6cz): 0; -1 if there are not 0, 1 or `nv` codes, or one is neither 0 nor 1.
+pub fn bind_types[&b, &s, &f, &t](body: &b [byte], fat: int, nf: int, nv: int, text: &s [byte], fm: &!f [int], oids: &!t [int]) -> [] int {
+    if nf != 0 && nf != 1 && nf != nv {
+        return 0 - 1;
+    }
+    var i = 0;
+    while i < nv {
+        fm[i] = 0;
+        if nf == 1 {
+            fm[i] = commit.be(body, fat, 2);
+        } else if nf > 1 {
+            fm[i] = commit.be(body, fat + 2 * i, 2);
+        }
+        if fm[i] > 1 {
+            return 0 - 1;
+        }
+        oids[i] = 0;
+        if fm[i] == 1 {
+            oids[i] = param_oid(text, i + 1);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether the Query `sql` is `deallocate [prepare] all` and nothing more (6cz): psycopg 3 sends it after a rollback.
+pub fn deallocate_all[&s](sql: &s [byte]) -> [] bool {
+    var i = word_after(sql, 0, "deallocate");
+    if i < 0 {
+        return false;
+    }
+    let j = word_after(sql, i, "prepare");
+    if j >= 0 {
+        i = j;
+    }
+    i = word_after(sql, i, "all");
+    if i < 0 {
+        return false;
+    }
+    while i < len(sql) && (blank(int_of(sql[i])) || int_of(sql[i]) == ';') {
+        i = i + 1;
+    }
+    return i == len(sql);
+}
+
+// Where the word `w` ends if it is next in `sql` after blanks from `at` (any case, and not the start of a longer name), or -1.
+fn word_after[&s](sql: &s [byte], at: int, w: &static [byte]) -> [] int {
+    var i = at;
+    while i < len(sql) && blank(int_of(sql[i])) {
+        i = i + 1;
+    }
+    if i + len(w) > len(sql) || !same_word(sql, i, w) || i + len(w) < len(sql) && name_char(int_of(sql[i + len(w)])) {
+        return 0 - 1;
+    }
+    return i + len(w);
 }
