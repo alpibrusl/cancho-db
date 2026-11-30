@@ -39,7 +39,8 @@ implicit transaction):
   - indexes, unique ones too, used by `select`, `update` and `delete`;
   - identity columns, `serial` and sequences;
   - `timestamp`, `timestamptz` and `now()`;
-  - `pg_advisory_xact_lock`, held because a plain transaction has the database to itself;
+  - advisory locks by key, `pg_advisory_xact_lock` for a transaction and `pg_advisory_lock` and `pg_advisory_unlock` for a
+    connection, with their waits and deadlocks;
   - `check` constraints of any expression it computes, including `~`, `!~` and `length`;
   - references to another table's key, with `on delete cascade` and `set null`.
 - **History**: `AS OF` a commit, a fork, and an erase that removes a row and every past version of it from the file,

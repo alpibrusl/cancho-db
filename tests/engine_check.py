@@ -2317,6 +2317,15 @@ FIXED += [
     (P("select pg_advisory_xact_lock($1)", "12"), "set"),
     ("insert into fc48 values (2)", "write"),
     ("commit", "ddl"),
+    # the session's advisory locks (6cx): what the test program answers alone (it keeps no table of keys: unlock's answer is the server's, tests/engine_sidebyside.py)
+    ("select pg_advisory_lock(5)", "set"),
+    ("select pg_advisory_lock(1, 2)", "set"),
+    ("select pg_advisory_lock(hashtext('a'))", "set"),
+    ("select pg_advisory_lock(null)", "set"),
+    (P("select pg_advisory_lock($1)", "12"), "set"),
+    ("select pg_advisory_unlock(null)", "set"),
+    ("select pg_advisory_unlock(hashtext(null))", "set"),
+    ("select pg_advisory_unlock_all()", "set"),
     # split_part (6cq): a field from the left, from the right, beyond the last, of an empty text, with an empty delimiter, of several bytes, not overlapping;
     # nulls; a field of no number is 22023 at the row
     ("create table fc49 (k integer primary key, s text, d text, n integer)", "ddl"),
@@ -2440,7 +2449,11 @@ UNSUP = [
     ("select pg_advisory_xact_lock(1, 2, 3)", "42883"),
     ("select pg_advisory_xact_lock(9999999999, 1)", "42883"),
     ("select pg_advisory_xact_lock('a'::text)", "42883"),
-    ("select pg_advisory_lock(1)", None),
+    ("select pg_advisory_lock('x')", "22P02"),
+    ("select pg_advisory_unlock(1.5)", "42883"),
+    ("select pg_advisory_unlock_all(1)", "42883"),
+    ("select pg_try_advisory_lock(1)", None),
+    ("select pg_advisory_lock(k) from fz", None),
     ("select pg_try_advisory_xact_lock(1)", None),
     ("select pg_advisory_xact_lock(k) from fz", None),
     # split_part (6cq): an error of constants alone (PostgreSQL raises it when it plans), a position of no such type

@@ -509,16 +509,13 @@ pub fn constant_row[&q, &s, &t, &n, &k](w: &!q exec.Work, sql: &s [byte], toks: 
     return exec.verdict(w);
 }
 
-// `pg_advisory_xact_lock(key)` and `pg_advisory_xact_lock(key1, key2)` (docs/m3-engine.md 6cp), the IR's statement `Call` `e`: a plain transaction has the database to
-// itself (6aq), so the lock is held already, and what is answered is PostgreSQL's: one row, a void, null if a key is null (the function is strict). One key is a
-// bigint, or `hashtext` of a text; two are integers. 0, PostgreSQL's code for an error it raises too, or a refusal.
 // The key `pg_advisory_xact_lock`'s call `e` asks for (docs/m3-engine.md 6cw), its arguments computed over no row: into `key` its kind and two values (1: a
 // bigint, the value; 2: two integers; 3: `hashtext` of a text, a hash of the text's bytes the engine computes, not PostgreSQL's). 0, 1 if a key is null (no lock is
 // taken), or a refusal; an error PostgreSQL raises too is noted in `w`.
 pub fn advisory_key[&q, &x, &k, &y](w: &!q exec.Work, e: &x [byte], kinds: &k [int], key: &!y [int]) -> [] int {
-    let argc = commit.be(e, 24, 4);
+    let argc = commit.be(e, 3 + int_of(e[2]), 4);
     let b = eval.max_nodes();
-    var at = 28;
+    var at = 7 + int_of(e[2]);
     var null = false;
     key[0] = 1;
     key[1] = 0;
@@ -591,7 +588,23 @@ fn text_hash[&a](ar: &a [byte], at: int, n: int) -> [] int {
     return h;
 }
 
-pub fn advisory[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], root: int) -> [] int {
+// Where the server leaves what `pg_advisory_unlock` answers (6cx): a slot of the evaluation's context, after the clock's two (6bp).
+fn unlock_at() -> [] int {
+    return eval.now_at() + 2;
+}
+
+// What the next `pg_advisory_unlock` answers (6cx): whether the connection held its key at the session's level, as the server's table of keys says.
+pub fn unlock_answer[&q](w: &!q exec.Work, held: bool) -> [] int {
+    contents(w.cx)[unlock_at()] = 0;
+    if held {
+        contents(w.cx)[unlock_at()] = 1;
+    }
+    return 0;
+}
+
+// An advisory lock's function (6cp, 6cx), the IR's statement `Call` `e`, its key taken or given up by the server already: one row, a void (a boolean if `unlock`, as the
+// server said), null if a key is null (the functions are strict).
+pub fn advisory[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], root: int, unlock: bool) -> [] int {
     exec.start(w, root);
     var r = 0;
     region g {
@@ -605,13 +618,20 @@ pub fn advisory[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], roo
     let rows = contents(w.rows);
     var fill = 1;
     rows[0] = byte_of(0);
-    if !null {
+    if !null && unlock {
+        rows[0] = byte_of(row.t_bool());
+        rows[1] = byte_of(contents(w.cx)[unlock_at()]);
+        fill = 2;
+    } else if !null {
         // an empty text, as PostgreSQL sends a void
         rows[0] = byte_of(3);
         build.put_be(rows, 1, 0, 2);
         fill = 3;
     }
     contents(w.pos)[exec.p_itype()] = row.t_void();
+    if unlock {
+        contents(w.pos)[exec.p_itype()] = row.t_bool();
+    }
     contents(w.idx)[0] = 0;
     w.first = 0;
     w.count = 1;
