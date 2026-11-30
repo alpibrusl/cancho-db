@@ -261,6 +261,11 @@ def fixed(d):
     dp.query("select cancho_fork('deeper')")
     dr = client(srv, "deeper")
     dr.query("insert into a values (9, 9)")
+    # two fork points both have (deep's from main, deeper's from deep): the later, deeper's, is the base
+    dp.query("update a set v = 80 where k = 8")
+    r7 = dp.query("select cancho_merge('deeper')")
+    check("of two fork points both branches have, the later is the base: a row the target changed after it and the source never did is the target's",
+          r7[4] == [[b"1"]] and state(dp)["a"][8] == (8, 80) and state(dp)["a"][9] == (9, 9), (r7[:5], state(dp)["a"]))
     nb = m.query("select cancho_merge('deeper')")
     check("a branch whose fork point is no commit of the target's, and no note: merge-no-base", nb[:2] == ("55000", "cancho-db: refused merge-no-base"), nb[:2])
     # refusals
