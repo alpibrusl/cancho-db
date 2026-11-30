@@ -2370,6 +2370,27 @@ FIXED += [
     ("select k from fc50 union select k from fc53", "set"),
     ("insert into fc53 values (5, 1, 'z')", "write"),
     ("commit", "ddl"),
+    # a key of several columns read by its first (6cu): only the keys that begin with the value, or within the range, are read
+    ("create table fc56 (a text not null, b integer not null, v integer, primary key (a, b))", "ddl"),
+    ("insert into fc56 values ('a', 2, 1), ('a', 1, 2), ('ab', 1, 3), ('a b', 1, 4), ('b', 5, 5), ('', 1, 6), ('b', 1, 7), ('ba', 0, 8), ('a', 3, null)", "write"),
+    ("create table fc57 (b integer not null, a text not null, v integer, primary key (b, a))", "ddl"),
+    ("insert into fc57 values (1, 'x', 1), (1, 'w', 2), (2, 'x', 3), (-1, 'y', 4), (10, '', 5), (2, 'a', 6)", "write"),
+    ("select a, b, v from fc56 where a = 'a' order by b", "order"),
+    ("select a, b from fc56 where a = '' order by b", "order"),
+    ("select a, b from fc56 where a = 'b' and b = 1", "set"),
+    ("select a, b from fc56 where a < 'b' order by a, b", "order"),
+    ("select a, b from fc56 where a <= 'b' order by a, b", "order"),
+    ("select a, b from fc56 where a > 'a' order by a, b", "order"),
+    ("select a, b from fc56 where a >= 'a b' and a < 'b' order by a, b", "order"),
+    ("select a, b from fc56 where a = 'zz'", "set"),
+    (P("select b, v from fc56 where a = $1 order by b", "a"), "order"),
+    ("select b, a, v from fc57 where b = 2 order by a", "order"),
+    ("select b, a from fc57 where b < 2 order by b, a", "order"),
+    ("select b, a from fc57 where b >= 2 order by b, a", "order"),
+    ("update fc56 set v = 0 where a = 'a'", "write"),
+    ("delete from fc57 where b = 1", "write"),
+    ("select a, b, v from fc56 order by a, b", "order"),
+    ("select b, a from fc57 order by b, a", "order"),
     ("select k from fc50 o where exists (select 1 from fc51 i where i.k = o.k and (i.c = o.b or i.c = 2)) order by k", "order"),     # as 6ci refused
 ]
 
@@ -2770,7 +2791,7 @@ VIAFIXED = [
     ("insert into fvj values ('a', 1, 'p'), ('a', 2, 'q'), ('', 1, 'p'), ('b', -1, null), ('ab', 1, 'p')", "write", False),
     ("create index fvjv on fvj (v)", "ddl", False),
     ("select * from fvj where v = 'p'", "set", True),
-    ("select * from fvj where v = 'q' and g = 'a'", "set", True),
+    ("select * from fvj where v = 'q' and g = 'a'", "set", False),     # the key's first column is fixed: read by the key (6cu), as a key of one column is (6bo)
     ("select fvi.k, fvj.g from fvi join fvj on fvj.h = fvi.k where fvi.a = 5", "set", False),
     ("update fvj set h = h + 10 where g = 'a'", "write", False),
     ("select * from fvj where v = 'p'", "set", True),

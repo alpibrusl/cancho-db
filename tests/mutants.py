@@ -1767,6 +1767,9 @@ def run_eval(cancho):
 # The engine's statements (src/exec.cho, src/execw.cho, src/tables.cho, and the assignment of src/eval.cho), judged by tests/engine_check.py: the random history against PostgreSQL, the fixed statements that
 # must be answered, and the page file after a delete and a drop.
 ENGINE = [
+    # a key of several columns read by its first (docs/m3-engine.md 6cu)
+    ('key: a key of several columns is read whole', 'src/via.cho', '    if row.key_columns(contents(w.ctx)[64..64 + dl]) < 1 {', '    if row.key_columns(contents(w.ctx)[64..64 + dl]) != 1 {'),
+    ('key: a key that begins with the bound is after it', 'src/exec.cho', '    // a key that begins with all of `h` is not after it: what follows is the key\'s later columns (6cu); a key of one column that does is `h`\n    return false;', '    return kn > hn;'),
     # SELECTs joined by UNION (docs/m3-engine.md 6ct)
     ('union: not looked for', 'src/drive.cho', '    if union_at(sql, contents(m.tb), 0, n) < n {', '    if false {'),
     ('union: UNION ALL is one of each', 'src/drive.cho', 'distinct = !all;', 'distinct = true;'),
@@ -2376,8 +2379,8 @@ ENGINE = [
      '        w.klen = 4 + n;\n        w.fresh = true;',
      '        w.klen = 4 + n;\n        w.fresh = false;'),
     ('bounds: the last key is left out', 'src/exec.cho',
-     '    return kn > hn;\n}',
-     '    return kn >= hn;\n}'),
+     ' a key of one column that does is `h`\n    return false;',
+     ' a key of one column that does is `h`\n    return true;'),
     ('bounds: constant < key read as key < constant', 'src/via.cho',
      '                if op == 2 || op == 3 {\n                    op = op + 2;',
      '                if op == 2 || op == 3 {\n                    op = op + 0;'),
@@ -2393,9 +2396,8 @@ ENGINE = [
     ('bounds: an integer key without its sign flipped', 'src/via.cho',
      '                    contents(w.nrow)[0] = byte_of((int_of(contents(w.nrow)[0]) + 128) % 256);',
      '                    contents(w.nrow)[0] = byte_of((int_of(contents(w.nrow)[0]) + 0) % 256);'),
-    ('bounds: a text key without its end', 'src/via.cho',
-     '                    contents(w.nrow)[n + 1] = byte_of(0);\n                    n = n + 2;',
-     '                    contents(w.nrow)[n + 1] = byte_of(0);\n                    n = n + 0;'),
+    # ('bounds: a text key without its end': equivalent since 6cu, whose bound is a beginning: without its end it reads the keys that begin with the value's
+    # bytes too, more rows and never fewer, each judged by the WHERE; dropped)
     ('bounds: any column is the key', 'src/exec.cho',
      '    return same(nm, 0, len(nm), e, at + 5 + tn, cn);',
      '    return true;'),

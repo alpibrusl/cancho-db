@@ -1541,7 +1541,7 @@ pub fn row_del[&q, &z, &k, &o](p: &!z pager.Pager, w: &!q Work, root: int, k: &k
     return indexed(p, w, nw, k, kn, old, false, old, true);
 }
 
-// Whether the key `k[ka..ka + kn]` is after the key `h[0..hn]` in the tree's order (bytes, a shorter one first).
+// Whether the key `k[ka..ka + kn]` is after the bound `h[0..hn]` in the tree's order (bytes), a key that begins with all of `h` being within it.
 fn after_key[&a, &b](k: &a [byte], ka: int, kn: int, h: &b [byte], hn: int) -> [] bool {
     var i = 0;
     while i < kn && i < hn {
@@ -1551,7 +1551,8 @@ fn after_key[&a, &b](k: &a [byte], ka: int, kn: int, h: &b [byte], hn: int) -> [
         }
         i = i + 1;
     }
-    return kn > hn;
+    // a key that begins with all of `h` is not after it: what follows is the key's later columns (6cu); a key of one column that does is `h`
+    return false;
 }
 
 // Whether the `Col` at `at` of `e` is column `c` of the bound table.
