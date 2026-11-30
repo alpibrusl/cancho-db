@@ -338,7 +338,8 @@ is the cost of having no hash join, and is said here rather than found by a user
 
 **Errors, and why conditions must be quiet.** PostgreSQL pushes a condition down to the table it speaks of, picks the join order and the join method, and so may compute a condition for a row that joins
 with nothing, or never compute it for one that does. Whether a condition that *can* raise an error *does* is therefore the planner's business more than ever. So in a statement with a join **every
-condition of the `where` and of every `on` must be one that cannot raise an error** (columns, constants, comparisons, `AND`, `OR`, `NOT`, `IS NULL`, `IN`: the rule of the lookup by key, 6h); any other is
+condition of the `where` and of every `on` must be one that cannot raise an error** (columns, constants, comparisons, `AND`, `OR`, `NOT`, `IS NULL`, `IN`: the rule of the lookup by key, 6h;
+*corrected (6cs):* and a parameter, refused here until 6cs though its value is the same for every row); any other is
 refused (`engine-unsupported`) before a row is read. With quiet conditions the set of joined rows is the same for every plan, and the items are computed for exactly those rows, so their errors are found as
 for one table.
 
@@ -4557,6 +4558,31 @@ disjunction inside a disjunct). No
 disagreement on seeds 1 to 3 of 3,000. 6 mutants (not spread, the other conjuncts left out, the disjunction kept beside its disjunct, a disjunct not cut at its
 ANDs, a constant disjunct false, a disjunct keeping its parentheses), all killed; 6ci's mutants of the
 conjuncts rewritten to the new code, and killed.
+
+## 6cs. A parameter in a join's condition
+
+*Found by running the sibling's own server checks against the engine's server (6bx, step 4): with 6cr in, the statement 6cr answers given its value as a
+constant was refused when the value came as a parameter, as the sibling sends it. Every join with a parameter in its WHERE or an ON was refused
+(`engine-unsupported`), the simplest among them; with a parameter among its items it was answered.*
+
+**Why it was refused.** A join's conditions must be quiet (6k): PostgreSQL computes a condition for the rows its plan chooses, so one that could raise an error
+for some row would make the answer depend on the plan. A parameter was not on the list of what is quiet.
+
+**What PostgreSQL does:** a parameter's value is converted to the type it meets when the statement is bound, before any row is read: a value that is wrong for it
+(`'abc'` for an integer) is 22P02 whatever the rows, none among them. So a parameter raises nothing that depends on a row: it is as quiet as a constant.
+
+**The design.** A parameter is quiet. That holds because every expression held to the rule is computed over no row before any row is read, where the
+engine finds what is wrong with a parameter's value (and refuses it, as it refuses a parameter wrong for its type on one table): a WHERE by
+`via.where_static`, which runs for a join as for one table; an ON by `join_load`; an item, for its type. *A read* (`src/execs.cho`): that is the order of
+`execs.select`, so nothing else is added.
+
+**Built.** One tag in `execs.quiet`.
+
+**Measured.** `tests/engine_check.py`: 6 fixed statements with parameters against PostgreSQL 16.15 (in a join's WHERE, in a left join's ON, in a comma join's
+WHERE, two of them under an OR, a null one, and the statement of 6cr with one), the rows the same; 3 refused on purpose with PostgreSQL's outcome beside them
+(a value wrong for the type in a WHERE, in an ON, and in a WHERE of a join with no pair of rows to compute it at: 22P02, the engine's refusal before any row). No
+disagreement on seeds 1 to 3 of 3,000, whose parameters reach joins now. 1 mutant (a parameter not quiet), killed; 6k's of the arithmetic rewritten to the new
+line.
 
 ## 7. Taking over, safely
 

@@ -2344,6 +2344,13 @@ FIXED += [
     ("select k from fc50 o where exists (select 1 from fc51 i where (i.r = o.b or i.r = o.k) and i.a = o.a and i.c is not null) order by k", "order"),
     ("update fc50 o set b = 0 where exists (select 1 from fc51 i where i.a = o.a and (i.r = o.k or i.r = 7))", "write"),
     ("select k, b from fc50 order by k", "order"),
+    # a parameter in a join's WHERE and ON (6cs): its value is the same for every row, and computed over no row first
+    (P("select o.k, j.g from fc50 o join fc52 j on j.k = o.k where o.a = $1 order by o.k", "10"), "order"),
+    (P("select o.k, j.g from fc50 o left join fc52 j on j.k = o.k and j.g = $1 order by o.k", "3"), "order"),
+    (P("select o.k from fc50 o, fc51 i where i.a = o.a and i.c = $1 and o.b is not null order by o.k, i.k", "1"), "order"),
+    (P("select o.k, j.g from fc50 o left join fc52 j on j.k = o.k where j.g = $1 or o.a = $2 order by o.k", "7", "20"), "order"),
+    (P("select count(*) from fc50 o join fc51 i on i.a = o.a where i.r > $1", None), "set"),
+    (P("select o.k, exists (select 1 from fc51 i where i.a = o.a and ((i.c = 1 and i.r = o.k) or (i.c = 2 and i.r = j.g))) from fc50 o left join fc52 j on j.k = o.k where o.a = $1 order by o.k", "10"), "order"),
     ("select k from fc50 o where exists (select 1 from fc51 i where i.k = o.k and (i.c = o.b or i.c = 2)) order by k", "order"),     # as 6ci refused
 ]
 
@@ -2398,6 +2405,10 @@ UNSUP = [
     ("select pg_advisory_xact_lock(k) from fz", None),
     # split_part (6cq): an error of constants alone (PostgreSQL raises it when it plans), a position of no such type
     ("select split_part('a', ',', 0) from fz", "22023"),
+    # a parameter in a join whose value is wrong for the type it meets (6cs): PostgreSQL raises it when it binds, the engine refuses it, rows or none
+    (P("select fz.k from fz join fw on fw.wk = fz.k where fz.n = $1", "abc"), "22P02"),
+    (P("select fz.k from fz join fw on fw.wk = fz.k and fw.m = $1", "abc"), "22P02"),
+    (P("select fz.k from fz join fw on fw.wk = fz.k + 100 where fz.n = $1", "abc"), "22P02"),        # and no pair of rows to compute it at
     # a disjunction deeper down, inside a disjunct (6cr): not spread, and the disjunct that holds it does not lower
     ("select k from fz where exists (select 1 from fw where fw.wk = fz.k and (fw.m = 1 and (fw.m = fz.n or fw.wk = fz.n) or fw.m = 0))", None),
     # an EXISTS with two disjunctions among its conjuncts (6cr): the last is spread, and the other, which names the statement around, does not lower
