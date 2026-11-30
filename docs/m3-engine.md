@@ -4683,6 +4683,16 @@ nothing here changes that: what more concurrency buys is the overlap of one tran
 the bound is about five times the writers' throughput; the measure that would hold a built way to it is the sibling's 60 writers answered
 within 20 seconds, all 60.
 
+*Corrected (30 Nov 2026), in place: the measure above was the proxy's, not the engine's or the client's.* The local proxy wrote each message of
+the extended protocol to the engine as a write of its own, with Nagle's algorithm on, so most statements waited about 44 ms for a delayed
+acknowledgement, and its timer put that wait between statements, where it read as the client's. One client sending a prepared insert 40 times,
+each answer timed: 0.7 ms straight to the engine, 44.0 ms through the proxy as it was, 1.1 ms with the proxy's sockets `TCP_NODELAY` and the
+messages up to a Sync written at once. With the proxy so corrected, the same run: 2,034 transactions open 17.6 s in all, 17.2 s of it (98 %) in
+their own statements, 0.4 s waiting on the client, the median open 2.7 ms; and the 60 writers all answered within their 20 seconds, with plain
+transactions. So **the engine was not idle for four fifths of a transaction's time, and the 60 writers need none of the three ways.** With the
+writers' transactions beside the others instead (a level named), the same 60 answered and were no faster (the fastest 30 writes in 0.47 s
+against 0.39 s). The rest of this section stands as design; (b) is built (6cw) as a lock by key, not for a gain measured here.
+
 **(a) Keep it.** One writer at a time, with its waiting. Nothing to build; a client that wants more names a level (6bv).
 
 **(b) Locks for the transactions beside the others, and a client that asks for them.** A client that writes concurrently names
@@ -4719,7 +4729,7 @@ cannot be changed is to be served concurrently.
 **What changes.** `pg_advisory_xact_lock` stops being answered from the database's being one writer's (6cp) and becomes a lock by key that a
 transaction holds until it ends: a plain one, and one beside the others (6bv, 6bw), which until now was refused one (`lock-beside`). So a client
 that names `repeatable read` and runs a transaction again on `40001` can order its own writers by a key while writers of other keys run beside
-each other, as 6cv measured would let them overlap.
+each other, as 6cv measured would let them overlap *(corrected: 6cv's measure was the proxy's own delay; see its correction)*.
 
 **The key** (*a choice*): `pg_advisory_xact_lock(k)` locks the bigint `k`; `(k1, k2)` locks the pair, a key of another kind (PostgreSQL keeps the two
 apart too); `(hashtext(t))` locks the text `t`, by a hash of its bytes the engine computes (64 bits), not PostgreSQL's `hashtext`: so a text and
@@ -4759,7 +4769,8 @@ a holder that idles 1.5 s (the limit given) while another waits is ended `25P03`
 1 to 3; `tests/engine_beside.py` (a lock waits beside a plain transaction), `tests/engine_wire.py`, `tests/engine_multi.py`, all as before. 10 mutants (a held key not
 waited for, a deadlock waited for, a lock in a Query of several waiting, a key not recorded, keys not given up at the end, keys given up after every statement,
 a waiting message read past, a waiting Execute's portal lost, a closed connection's keys kept, a holder that idles left alone); 6cp's of the refusal dropped
-with the refusal, and 6aq's of a portal run again rewritten to its new place. *The sibling's 60 writers* are measured when it names a level (6cv); not here.
+with the refusal, and 6aq's of a portal run again rewritten to its new place. *The sibling's 60 writers* are measured when it names a level (6cv); not here *(corrected: measured in 6cv's correction, all 60
+answered either way, and a level named made them no faster)*.
 
 ## 7. Taking over, safely
 
