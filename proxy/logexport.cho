@@ -349,6 +349,10 @@ fn put_branches[&i, &q, &z, &r, &c](io: &!i Io, pg: &!z pager.Pager, w: &!q exec
                     mine = commit.be(contents(w.cur), 0, 8) + 1;
                 }
             }
+            // the fork point's record is where the entry says, in the branch's tree: the branch's own are numbered after it
+            if facts.record(pg, w, roots[s], base, rec) <= 0 {
+                return damaged();
+            }
             var i = 0;
             while i < mine {
                 let n = facts.record(pg, w, roots[s], base + 1 + i, rec);
