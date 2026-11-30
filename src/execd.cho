@@ -512,12 +512,20 @@ pub fn constant_row[&q, &s, &t, &n, &k](w: &!q exec.Work, sql: &s [byte], toks: 
 // `pg_advisory_xact_lock(key)` and `pg_advisory_xact_lock(key1, key2)` (docs/m3-engine.md 6cp), the IR's statement `Call` `e`: a plain transaction has the database to
 // itself (6aq), so the lock is held already, and what is answered is PostgreSQL's: one row, a void, null if a key is null (the function is strict). One key is a
 // bigint, or `hashtext` of a text; two are integers. 0, PostgreSQL's code for an error it raises too, or a refusal.
-pub fn advisory[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], root: int) -> [] int {
-    exec.start(w, root);
+// The key `pg_advisory_xact_lock`'s call `e` asks for (docs/m3-engine.md 6cw), its arguments computed over no row: into `key` its kind and two values (1: a
+// bigint, the value; 2: two integers; 3: `hashtext` of a text, a hash of the text's bytes the engine computes, not PostgreSQL's). 0, 1 if a key is null (no lock is
+// taken), or a refusal; an error PostgreSQL raises too is noted in `w`.
+pub fn advisory_key[&q, &x, &k, &y](w: &!q exec.Work, e: &x [byte], kinds: &k [int], key: &!y [int]) -> [] int {
     let argc = commit.be(e, 24, 4);
     let b = eval.max_nodes();
     var at = 28;
     var null = false;
+    key[0] = 1;
+    key[1] = 0;
+    key[2] = 0;
+    if argc == 2 {
+        key[0] = 2;
+    }
     var i = 0;
     while i < argc {
         let (cnt, end) = eval.scan(e, at, contents(w.ws));
@@ -556,11 +564,44 @@ pub fn advisory[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], roo
             }
             if contents(w.ws)[b + 1] == 1 {
                 null = true;
+            } else if want == row.t_text() {
+                key[0] = 3;
+                key[1] = text_hash(contents(w.ar), contents(w.ws)[b + 2], contents(w.ws)[b + 3]);
+            } else {
+                key[1 + i] = contents(w.ws)[b + 2];
             }
         }
         at = end;
         i = i + 1;
     }
+    if null {
+        return 1;
+    }
+    return 0;
+}
+
+// A hash of the text `ar[at..at + n]` (6cw): a number below 2^50, the same for the same bytes. Two texts may meet in it, and are then one lock.
+fn text_hash[&a](ar: &a [byte], at: int, n: int) -> [] int {
+    var h = n;
+    var i = 0;
+    while i < n {
+        h = (h * 257 + int_of(ar[at + i]) + 1) % 1000000000000037;
+        i = i + 1;
+    }
+    return h;
+}
+
+pub fn advisory[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], root: int) -> [] int {
+    exec.start(w, root);
+    var r = 0;
+    region g {
+        let key = alloc_slice[g](3, 0);
+        r = advisory_key(w, e, kinds, key);
+    }
+    if r < 0 {
+        return r;
+    }
+    let null = r == 1;
     let rows = contents(w.rows);
     var fill = 1;
     rows[0] = byte_of(0);

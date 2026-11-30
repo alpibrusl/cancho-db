@@ -298,14 +298,48 @@ def fixed(d):
     a.query("delete from t")
     aborted = a.query("abort")
     check("END is refused as COMMIT is, and ABORT rolls back", ended[0] == "40001" and aborted[5] == "ROLLBACK" and a.status == "I" and c.query("select count(*) from t")[4] != [[b"0"]], (ended[:2], aborted[5]))
-    # an advisory lock (6cp): one beside the others does not have the database to itself, so it holds none, and is refused one; a plain transaction is answered it
-    a.query(side)
-    lk = a.query("select pg_advisory_xact_lock(7)")
-    after = a.query("select v from t where k = 1")
-    a.query("rollback")
-    plain = [c.query("begin"), c.query("select pg_advisory_xact_lock(7)"), c.query("commit")]
-    check("an advisory lock is refused in one beside the others (lock-beside), which has then failed; a plain transaction is answered it",
-          (lk[0], lk[1]) == ("0A000", "cancho-db: refused lock-beside") and after[0] == "25P02" and [x[5] for x in plain] == ["BEGIN", "SELECT 1", "COMMIT"], (lk[:2], after[:2], [x[:2] for x in plain]))
+    # advisory locks (6cw): a key one open transaction holds, another waits for until it ends; other keys do not wait; a circle of waits is a deadlock
+    rr = "begin isolation level repeatable read"
+    a.query(rr), b.query(rr)
+    got1 = a.query("select pg_advisory_xact_lock(7)")
+    b.ask("select pg_advisory_xact_lock(7)")
+    held = b.answered(0.5)
+    other = c.query("select pg_advisory_xact_lock(8)")
+    a.query("commit")
+    then = b.answered(5)
+    b.query("commit")
+    check("beside the others a key one transaction holds is waited for by another until the holder commits; a key nobody holds is not",
+          got1[5] == "SELECT 1" and held is None and other[5] == "SELECT 1" and then is not None and then[5] == "SELECT 1", (got1[:2], held, other[:2], then and then[:2]))
+    a.query(rr), b.query(rr)
+    a.query("select pg_advisory_xact_lock(hashtext('x'))"), b.query("select pg_advisory_xact_lock(hashtext('y'))")
+    a.ask("select pg_advisory_xact_lock(hashtext('y'))")
+    waits = a.answered(0.5)
+    dead = b.query("select pg_advisory_xact_lock(hashtext('x'))")
+    failed = b.query("select v from t where k = 1")
+    b.query("rollback")
+    freed = a.answered(5)
+    a.query("commit")
+    check("two that each wait for the other's key: the one that closes the circle is refused 40P01 deadlock and its transaction fails; its rollback lets the other on",
+          waits is None and (dead[0], dead[1]) == ("40P01", "cancho-db: refused deadlock") and failed[0] == "25P02" and freed is not None and freed[5] == "SELECT 1",
+          (waits, dead[:2], failed[:2], freed and freed[:2]))
+    # a plain transaction's key is held against one beside it too, and the extended protocol waits as the simple one does
+    c.query("begin")
+    c.query("select pg_advisory_xact_lock(9)")
+    a.query(rr)
+    a.s.sendall(ew.message(b"P", b"\0select pg_advisory_xact_lock($1)\0\0\0") + a.bind(b"", ["9"]) + ew.message(b"E", b"\0\0\0\0\0") + ew.message(b"S", b""))
+    ext_held = a.answered(0.5)
+    c.query("commit")
+    ext_then = a.answered(5)
+    a.query("commit")
+    check("a plain transaction's key is waited for by one beside it, by the extended protocol too, and given when the plain one commits",
+          ext_held is None and ext_then is not None and ext_then[0] is None and ext_then[6].endswith(b"DCZ"), (ext_held, ext_then))
+    # in a Query of several a lock that would wait is refused, the statements before it having run
+    a.query(rr)
+    a.query("select pg_advisory_xact_lock(10)")
+    busy = b.query("select pg_advisory_xact_lock(11); select pg_advisory_xact_lock(10)")
+    a.query("commit")
+    check("in a Query of several a key another holds is refused 55P03 lock-busy, and the message's implicit transaction is rolled back",
+          busy[0] == "55P03" and busy[1] == "cancho-db: refused lock-busy" and b.status == "I", (busy[:2], b.status))
     # by the extended protocol, as a driver sends it
     x = a.extended(side, [])
     a.extended("update t set v = v + $1 where k = $2", ["1", "2"])
@@ -496,12 +530,45 @@ def pages(d):
     srv.stop()
 
 
+
+def lock_ends(d):
+    """Advisory locks given up when their transaction cannot end itself (6cw): its connection closes; it idles while another waits for its key."""
+    srv = Server(os.path.join(d, "locks.db"), 1500, 10000)
+    a, b = Client(srv.port), Client(srv.port)
+    rr = "begin isolation level repeatable read"
+    a.query(rr)
+    a.query("select pg_advisory_xact_lock(12)")
+    b.query(rr)
+    b.ask("select pg_advisory_xact_lock(12)")
+    held = b.answered(0.5)
+    a.close(False)
+    given = b.answered(5)
+    b.query("commit")
+    check("a key held by a transaction whose connection closes is given to the one that waited for it", held is None and given is not None and given[5] == "SELECT 1",
+          (held, given and given[:2]))
+    a = Client(srv.port)
+    a.query(rr)
+    a.query("select pg_advisory_xact_lock(13)")
+    b.query(rr)
+    b.ask("select pg_advisory_xact_lock(13)")
+    early = b.answered(0.5)
+    late = b.answered(5)
+    ended = a.msg() if late is not None else None
+    b.query("commit")
+    check("one that idles past the limit while another waits for its key is ended (25P03), and the key is given to the waiter",
+          early is None and late is not None and late[5] == "SELECT 1" and ended is not None and ended[0] == b"E" and b"25P03" in ended[1], (early, late and late[:2], ended))
+    for c in (a, b):
+        c.close(False)
+    srv.stop()
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         schedule(d, ew.COUNT, ew.SEED)
         fixed(d)
         rows(d)
         pages(d)
+        lock_ends(d)
     if ew.FAILED:
         print("FAIL engine side by side: %d failed" % len(ew.FAILED))
         return 1

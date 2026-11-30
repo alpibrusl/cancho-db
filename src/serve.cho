@@ -136,8 +136,79 @@ pub fn g_sides() -> [] int {
     return g_tls_on() + max_places() + 2;
 }
 
-pub fn globals() -> [] int {
+// The keys of advisory locks held (6cw): from `g_locks()`, four ints each: the connection that holds it (its place and one; 0, a free entry), the key's kind and
+// its two values (`execd.advisory_key`).
+pub fn g_locks() -> [] int {
     return g_tls_on() + max_places() + 3;
+}
+
+pub fn max_locks() -> [] int {
+    return 256;
+}
+
+// For each connection, from `g_waits()`: the connection (its place and one) whose key its statement waits for, or 0 (6cw).
+pub fn g_waits() -> [] int {
+    return g_locks() + 4 * max_locks();
+}
+
+pub fn globals() -> [] int {
+    return g_waits() + max_places();
+}
+
+// The connection (its place and one) that holds the key `key`, or 0 (6cw).
+fn lock_holder[&g, &y](gs: &g [int], key: &y [int]) -> [] int {
+    var i = 0;
+    while i < max_locks() {
+        let e = g_locks() + 4 * i;
+        if gs[e] != 0 && gs[e + 1] == key[0] && gs[e + 2] == key[1] && gs[e + 3] == key[2] {
+            return gs[e];
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The key `key` held by the connection at `slot` until its transaction ends: false if there is no room for it.
+fn lock_take[&g, &y](gs: &!g [int], key: &y [int], slot: int) -> [] bool {
+    var i = 0;
+    while i < max_locks() {
+        let e = g_locks() + 4 * i;
+        if gs[e] == 0 {
+            gs[e] = slot + 1;
+            gs[e + 1] = key[0];
+            gs[e + 2] = key[1];
+            gs[e + 3] = key[2];
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Every key the connection at `slot` holds, given up: its transaction has ended.
+fn locks_free[&g](gs: &!g [int], slot: int) -> [] int {
+    var i = 0;
+    while i < max_locks() {
+        if gs[g_locks() + 4 * i] == slot + 1 {
+            gs[g_locks() + 4 * i] = 0;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether the connection at `slot`, waiting for the one `holder` names, would close a circle of waits: the holder waits, through others, for it.
+fn deadlock[&g](gs: &g [int], slot: int, holder: int) -> [] bool {
+    var h = holder;
+    var n = 0;
+    while h != 0 && n <= max_places() {
+        if h == slot + 1 {
+            return true;
+        }
+        h = gs[g_waits() + h - 1];
+        n = n + 1;
+    }
+    return false;
 }
 
 // Read the list of revoked tokens again if its file is not the size it was (it is added to, never rewritten: docs/spec/token.md section 3). A list that cannot be
@@ -761,6 +832,34 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
     } else {
         exec.track(w, 0 - 1);
     }
+    // an advisory lock (6cw): a key another connection's transaction holds is waited for (the statement does not run, and its message stays where it is); one
+    // waited for in a circle is a deadlock; in a Query of several, one that would wait is busy (the statements before it have run)
+    var lockpre = 0;
+    gs[g_waits() + slot] = 0;
+    if bound && drive.locks(sub, sql) {
+        region lk {
+            let key = alloc_slice[lk](3, 0);
+            if drive.lock_key(pg, w, sub, sql, roots[0], key) == 0 {
+                let h = lock_holder(gs, key);
+                if h != 0 && h != slot + 1 {
+                    if deadlock(gs, slot, h) {
+                        lockpre = 2;
+                    } else if st[27] != 0 {
+                        lockpre = 3;
+                    } else {
+                        gs[g_waits() + slot] = h;
+                        lockpre = 1;
+                    }
+                } else if h == 0 && session.state(st[8..16]) != session.idle() && !lock_take(gs, key, slot) {
+                    lockpre = 4;
+                }
+            }
+        }
+    }
+    if lockpre == 1 {
+        st[26] = 1;
+        return at;
+    }
     let wr = pager.begin(pg);
     var on = session.open(pg, w, st[8..16], roots[0]);
     if lost && st[25] == 2 && wr >= 0 && on >= 0 {
@@ -817,9 +916,9 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
             pre = 6;
         }
     }
-    if side && pre == 0 && drive.locks(sub, sql) {
-        // a transaction beside the others (6bv) does not have the database to itself, so it holds no lock: refused (6cp)
-        pre = 7;
+    if pre == 0 && lockpre >= 2 {
+        // a deadlock, a lock busy in a Query of several, no room for one more key (6cw): the statement does not run, and its transaction has failed
+        pre = 6 + lockpre;
     }
     var pl = 0 - 1;
     if mode == 0 && bound && el == 0 - 1 {
@@ -880,6 +979,10 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                 build.put_bytes(who, facts.who_fixed(), tk);
             }
             nr = session.close(heap, pg, w, st[8..16], roots[0], after, !bound || pre != 0 || o != drive.o_ok() && o != drive.o_control(), key, who, rec);
+        }
+        if session.state(st[8..16]) == session.idle() {
+            // its transaction has ended, or it had none: what it held is given up (6cw)
+            locks_free(gs, slot);
         }
         exec.seq_take(w, sq);
         if side {
@@ -956,8 +1059,12 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
             } else if lost {
                 // PostgreSQL's code for a transaction that is to be run again
                 p = wire.error(out, p, false, "40001", "cancho-db: refused ", "serialization-failure");
-            } else if pre == 7 {
-                p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", "lock-beside");
+            } else if pre == 8 {
+                p = wire.error(out, p, false, "40P01", "cancho-db: refused ", "deadlock");
+            } else if pre == 9 {
+                p = wire.error(out, p, false, "55P03", "cancho-db: refused ", "lock-busy");
+            } else if pre == 10 {
+                p = wire.error(out, p, false, "53200", "cancho-db: refused ", "too-many-locks");
             } else if pre == 6 {
                 p = wire.error(out, p, false, "25001", "cancho-db: refused ", "erase-beside-transaction");
             } else if pre == 1 {
@@ -1061,9 +1168,10 @@ fn queries[&h, &c, &g, &z, &q, &b, &s, &y, &o, &r, &t, &n, &j](heap: &!h Heap, t
     if count == 1 {
         return answer(heap, tab, eng, slot, gs, pg, w, sub, sql[first..last], sql[0..0], 0, tk, 0, out, at, roots, st, sq);
     }
-    // what an error of the extended protocol was skipping is not this message's to end
+    // what an error of the extended protocol was skipping is not this message's to end; and a lock is not waited for in it (6cw)
     let skipping = st[2];
     st[2] = 0;
+    st[27] = 1;
     var p = at;
     var implicit = false;
     a = 0;
@@ -1100,6 +1208,7 @@ fn queries[&h, &c, &g, &z, &q, &b, &s, &y, &o, &r, &t, &n, &j](heap: &!h Heap, t
         }
     }
     st[2] = skipping;
+    st[27] = 0;
     if p < 0 {
         return p;
     }
@@ -1134,6 +1243,8 @@ fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap:
         ext = 1;
     }
     // the portal is run once
+    let was = xi[3];
+    let described = xi[4];
     xi[3] = 0 - 2;
     xi[4] = 0;
     xi[5] = xi[5] + 1;
@@ -1145,7 +1256,14 @@ fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap:
         }
         return wire.empty_query(out, p);
     }
-    return answer(heap, tab, eng, slot, gs, pg, w, sub, ar[sa..sa + sl], ar[values_at()..values_at() + xi[7]], xi[6], ar[token_at()..token_at() + tl], ext, out, at, roots, st, sq);
+    let p = answer(heap, tab, eng, slot, gs, pg, w, sub, ar[sa..sa + sl], ar[values_at()..values_at() + xi[7]], xi[6], ar[token_at()..token_at() + tl], ext, out, at, roots, st, sq);
+    if st[26] != 0 {
+        // its statement waits for a key (6cw): it did not run, and the portal is as it was, to be run when the Execute is read again
+        xi[3] = was;
+        xi[4] = described;
+        xi[5] = xi[5] - 1;
+    }
+    return p;
 }
 
 // Describe and Close: a letter (`S` a statement, `P` a portal) and a name.
@@ -1338,8 +1456,15 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
                     op = wire.error(out, op, true, wire.violation_state(), "cancho-db: a message of no type this server reads", "");
                     st[3] = 1;
                 }
-                // what was read after this message is the start of the next
-                st[1] = shift(buf, n, st[1]);
+                if st[26] != 0 {
+                    // its statement waits for a key another transaction holds (6cw): the message stays, and is run again
+                    st[26] = 0;
+                    did = 0;
+                    more = false;
+                } else {
+                    // what was read after this message is the start of the next
+                    st[1] = shift(buf, n, st[1]);
+                }
             }
         }
         if op >= 0 && len(out) - op < 65536 {
@@ -1372,6 +1497,9 @@ fn finish[&h, &c, &g, &z, &q, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Tab
         // a transaction beside the others ends with its connection (6bv)
         gs[g_sides()] = gs[g_sides()] - 1;
     }
+    // what it held is given up, and it waits for nothing (6cw)
+    locks_free(gs, slot);
+    gs[g_waits() + slot] = 0;
     if st[0] == 2 && session.state(st[8..16]) != session.idle() && gs[g_stop()] == 0 && (st[23] == 0 || gs[g_owner()] == 0) {
         // (one beside the others, ending while another connection has the database to itself, writes nothing: what it drew from counters is lost, 6bv)
         exec.seq_give(w, sq);
@@ -1698,6 +1826,24 @@ pub fn run[&h, &l, &k, &z, &q, &b, &i, &o, &r, &g, &s, &a, &x, &f, &n, &w, &u, &
                                 }
                             }
                             idler = idler + 1;
+                        }
+                        // a transaction that idles while another connection waits for one of its keys is ended as one that holds the database is (6cw)
+                        var lw = 0;
+                        while lw < gs[g_places()] && gs[g_stop()] == 0 {
+                            let h = gs[g_waits() + lw];
+                            if h != 0 && sts[stride() * lw] == 2 {
+                                let hs = sts[stride() * (h - 1)..stride() * h];
+                                if hs[0] == 2 && gs[g_now()] - hs[5] > gs[g_idle_ms()] {
+                                    borrow mut tab as &!tw in {
+                                        push(tw, eng, h - 1, gs, out[0..wire.error(out, 0, true, "25P03", "cancho-db: the transaction was idle while another connection waited for its lock", "")]);
+                                        finish(heap, tw, eng, h - 1, gs, pg, w, roots, hs, sqs[exec.seq_room() * (h - 1)..exec.seq_room() * h]);
+                                    }
+                                    wait = 0;
+                                } else if wait > 100 {
+                                    wait = 100;
+                                }
+                            }
+                            lw = lw + 1;
                         }
                         // a transaction that idles while another connection waits for it is ended (6aq): `25P03`, as PostgreSQL's idle_in_transaction_session_timeout
                         if gs[g_owner()] != 0 && gs[g_stop()] == 0 {
