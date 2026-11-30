@@ -154,6 +154,10 @@ echo "== drivers on the engine's server alone (docs/m3-engine.md 6cz): declared 
 quiet 2 python3 tests/engine_drivers.py build/engine build/enginecheck
 echo "== branches on the engine's server (docs/m3-engine.md 6dc): a fork, a branch served by its name, its chain in the log for the three verifiers, a restart and a kill"
 quiet 2 python3 tests/engine_branches.py build/engine build/enginecheck
+echo "== a merge on the engine's server (docs/m3-engine.md 6dd): against a reference of the three-way rule on random histories, the fixed cases, the log of merges for the three verifiers"
+for seed in 1 2; do quiet 2 python3 tests/engine_merge.py build/engine build/enginecheck 60 $seed; done
+echo "== a merge's cost (docs/m3-engine.md 6dd): a smoke run of the measure"
+quiet 2 python3 scripts/measure_merge.py build/engine 2000 50
 echo "== a commit's cost, with the log and without (docs/m3-engine.md 6db): a smoke run of the measure (the numbers are in claims C253)"
 quiet 2 python3 scripts/measure_commit.py build/engine 40
 echo "== the engine's server under load for a minute (docs/m3-engine.md 6az): money never made or lost, the journal, a copy of the log kept up beside it, kills;"

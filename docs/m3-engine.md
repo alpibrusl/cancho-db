@@ -5076,6 +5076,117 @@ client sees is to be the proxy's; how it is done is the engine's.*
   a merge raced by a commit on either side.
 - Mutants on each rule.
 
+**As built (stage A).** `src/branches.cho` (new: the table of names in the server's globals, `fork_name`, `fork_tree`), the branch entry
+(`tables.branch_key`, kind 16 of the log space: kind 13 was taken), `facts.seal` naming the branch and numbering its records after its base, and in
+`src/serve.cho` a connection's slot (`st[28]`) wherever the server had used `roots[0]`, the login's database as the branch, and `fork_step`.
+`logexport ... log` writes every branch's own records; with merges (6dd) it writes them in rounds, each record after its parents.
+
+- *Measured:* `python3 tests/engine_branches.py build/engine build/enginecheck` passes all its checks: the forks, the refusals (an empty name and one
+  of 64 bytes among them), a branch of a branch and one of a branch with no commit of its own, the logins, `AS OF` before and after a fork, a restart, a
+  server killed right after a fork, and the log of four, then five, branches verified by the three verifiers at L1 and L2.
+- *Found by a mutant:* a fork of a branch that has no commit of its own numbered the new branch's records after a place no record was at, and nothing
+  noticed (the place is only ever read as a number). The export now checks that the fork point's record is where the entry says; the mutant is killed.
+- *Mutants:* 15 on the rules (`MUTANT_ONLY="branches: " python3 tests/mutants.py wire`), 3 on the export (`"export: branches"`), all killed.
+
+## 6dd. Merge on the engine's server (design, 6dc stage B)
+
+*Design, written before the code. Asked for by the owner (30 Nov 2026: "go ahead with the merge"). What a client sees is the proxy's (`docs/m2-branches.md`
+D34 to D41, M2e-2); how it is found and applied is the engine's, and where the two differ it is said here.*
+
+**What a client sees.** `select cancho_merge('<source>')`, simple protocol, outside a transaction, on the target branch (the connection's). The answer is
+one row, one column `cancho_merge`: how many keys it applied. The commit is on the target, with **two parents**, the target's tip and the source's tip in
+that order; its `state` is the chain over both parents' states (`spec/state.md` section 4); its statement is the call, its effect `call cancho_merge`;
+its `changes` are the facts of the rows it applied. The rule is D34: for every table, by key, over the row's image (its values; the salts of 6ag are not
+compared): the source unchanged since the base, the target's row stays; the target unchanged, the source's row (or its absence) is taken; both changed to
+the same image, nothing; else a conflict. Every table is judged before anything is applied.
+
+**Refusals,** each with its tag: `merge-malformed` (the statement is the call and not of its shape: one quoted name of 1 to 63 bytes of `[a-z0-9_]`; the
+proxy's `merge-bad-name` is this one here, as the fork's is), `merge-in-transaction` (25001), the call not granted (42501, as the fork's),
+`merge-unknown-branch` (3D000), `merge-same-branch` (55000), `merge-denied` (42501: the token may not write every table of the target, D38),
+`merge-no-base` (55000), `merge-schema-differs` (55000), `merge-conflict` (40001, naming up to ten keys as `<table> <key>`), `merge-constraint` (23505 a
+unique value, 23503 a reference), `merge-beside-transaction` (25001: a transaction beside the others is open, as for an erase, 6bv) *(corrected: not
+built, and not needed: a merge is a statement that writes, and a transaction beside the others that commits after it is put on the branch by 6bw's rule,
+which holds each key it wrote to what the branch held when it began, the merge's writes included; an erase is refused there only because of the sweep it
+makes)*. A refused merge leaves the target as it was and the log without a commit. *Departures from the proxy, choices:* a merge that has nothing to take (the source has no commit
+since the base) answers 0 and makes no commit, where the proxy makes one with no facts; `merge-raced` cannot happen, since the server runs one statement
+at a time.
+
+**The base.** The proxy walks the commit graph it rebuilt from the log (D35). The engine keeps, instead, what it needs where it needs it:
+
+1. *A merge leaves a note in the target's tree* (log space, kind 17, `merged_key(<source's name>)`): the source tip it took (its `seq`, id) and when (the
+   page file's commit number, which only grows). That tip is an ancestor of both branches from then on.
+2. *The candidates* for a merge of S into T: T's note for S and S's note for T (each a commit both have as an ancestor: the one merged and, through the
+   merge's second parent, the other), and the two fork points, S's and T's, where a fork point counts only if the other branch's history has it (its
+   `AS OF` key is in that tree: then it is an ancestor of both).
+3. *The nearest:* a note before a fork point (each was made after both branches existed), and of two notes the later; of two fork points the one with the
+   later transaction in T's tree. Between one pair of branches merged back and forth this is the nearest common ancestor (each merge's source tip descends
+   from the tip the merge before it took). Through a third branch it can be an older common ancestor than the graph's nearest: then more keys are judged
+   as changed on both sides, and the merge refuses more (a conflict where the proxy would take one side), or, where a side changed a row and changed it back,
+   takes the other side's change. Said, not solved.
+4. *No candidate:* `merge-no-base`. The base's rows are its tree as of it (`facts.as_of`), in whichever of the two trees has its `AS OF` key (the source's
+   first). A history trimmed past it (6bb) is `merge-no-base` too.
+
+**Schemas.** The base, the target and the source must hold the same schema (the hash of 6bc): `merge-schema-differs` if not (*a choice*, stricter than
+the proxy's, which compares tables and columns: a table's number is the tree's, and two trees that made the same table apart may number it apart).
+
+**Applying.** The keys the source changed since the base are found by walking each table's rows in the base and in the source side by side (the
+catalog's tables, by number: indexes, references and the log space are not rows). They are noted in a tree of keys of the shape `merge.onto` reads (6bw),
+and `merge.branch` (new, beside `onto`) does D34 over them: a pass that judges every key (the target against the base, then against the source), counting
+conflicts and naming the first ten; then a pass that puts the source's row, bytes and salts as they are, or takes the key out, as `onto` does (the record
+of what the key held, 6n; the indexes, 6bo; a unique value another row of the target holds: `merge-constraint`, 23505) *(corrected: a row is put as an
+update puts it, through `exec.row_put` and `exec.row_del`, with its fact (`exec.change`): the key's salt kept and a new salt for the row, 6ag. A copy of
+the source's bytes would have left the merge without facts, which `onto` never needed (its transaction's statements made them), and the rows are judged by
+their images, so their salts need not agree)*. Then each reference (6ca) whose
+table or whose table referenced the merge changed is held over the whole result: every row of the referencing table must find its key, or the merge is
+`merge-constraint` (23503) *(corrected: every reference of every table of the result is held, changed or not: simpler, and linear in the referencing
+tables as the walk is in all of them)*. *A departure:* PostgreSQL would cascade a delete the source made into the target's rows that reference it (`on delete
+cascade`); here that is refused.
+
+**The commit.** The merge runs as a statement of its own: the connection's transaction number, the writes noted as any statement's (`exec.remember`), the
+call kept as its statement (`exec.stmt_add`, as the erase's is), and `session.close` makes the commit. Two things are added to the tree before it does:
+the note of rule 1, and the second parent (kind 18, `parent_key`: the source tip's id and state), which `facts.seal` reads, uses and takes out.
+Sequences are not merged (D39): a counter keeps the target's value.
+
+**The log, read out.** With merges a branch's commit can have a parent on a branch that the export writes later. `logexport ... log` writes in rounds: each
+branch's records in order, as far as each one's parents are written, until all are (*a branch's first commit and a merge are the only records with a
+parent on another branch*); a round that writes nothing with records left is `damaged`.
+
+**Cost,** to be measured: the walk is linear in the rows of every table of the base and the source (as the proxy's join); the references held are linear
+in the referencing tables. A structural walk that skips the pages both trees share would make it linear in what changed: not in this section.
+
+**Gate, written before the code** (`tests/engine_merge.py`, new):
+
+- *The oracle* (D41's, on the engine): random inserts, updates and deletes on `main` and on a fork, on three tables (one with a unique index, one with a
+  reference), then a merge; a Python reference of D34 over the rows read from the three (the base read `AS OF` the fork point) decides conflict or result;
+  the engine must refuse exactly where it does, naming its keys, leave the target and the log as they were, and else hold its result, row for row. Seeds.
+- *Fixed:* the commit's two parents and its effect; a second merge of the same branch (its base is the first merge's source tip: a row the first merge
+  took and the target changed since is the target's, no conflict); a merge the other way (the source's rows and the target's); a merge between two
+  branches forked from `main` (the earlier fork point is the base); `merge-no-base` (a branch of a branch, merged into `main`, which has neither fork point);
+  each refusal of the list above; a token that may not write every table; a unique value and a reference broken by the merge (`merge-constraint`); a
+  restart and a merge after it (the notes are in the trees); the log of forks and merges verified by the three verifiers at L1 and L2, `branches=N`.
+- Mutants on each rule.
+
+**As built.** `merge.changed`, `merge.branch`, `merge.references_hold` (`src/merge.cho`, beside 6bw's `onto`), `refs.holds`, the base and the statement
+in `src/branches.cho` (`merge_base`, `merge_check`, `merge_into`, `merge_refusal`), the second parent in `facts.seal`, two keys of the log space
+(`merged_key`, kind 17; `parent_key`, kind 18), and in `answer` (`src/serve.cho`) the call run as the engine's own writes. A merge that applies nothing
+is still a commit, as the proxy's is: `exec.stmts_define` counts the call as it counts an erase. `logexport ... log` writes the commit graph in rounds
+(`put_graph`); the export of `main` alone from a commit (`log UPTO FROM`) is unchanged, and the walk of the branches it had replaced is gone.
+
+- *The oracle agreed on every trial:* `python3 tests/engine_merge.py build/engine build/enginecheck 60 SEED` at seeds 1 and 2: 120 merges, of them 15
+  conflicts (each naming the keys the reference names, in its words), 6 unique values taken, 2 references broken, 71 merged row for row, 26 with
+  nothing to take; every refused one left the target and its last commit as they were.
+- *Fixed:* the commit's two parents (the target's tip, the source's), its effect `call cancho_merge`, its `state` the chain over both parents' states
+  (recomputed with `tools/state.py`), its facts one for each key taken; a second merge of the same branch on the first one's note; the other way; two
+  branches forked from `main` at different commits (the earlier fork point, and the later commits of `main` the second one has are taken as its
+  changes, as they are); `merge-no-base`; each refusal; a restart and two merges after it; the log of forks and merges verified by the three verifiers
+  at L1 and L2 before and after the restart.
+- *Two of my test's expectations were wrong, the engine right:* a branch that had merged a sibling forked later held that sibling's view of `main`, so a
+  row it then changed was its change alone, not a conflict; and `cancho_last_commit()` counts a branch's commits, one more than the last `seq`.
+- *Found while building:* a byte count one too long for a constant message read past it and stopped the server (the language's bounds check, not a
+  wrong answer); the test's second merge found it.
+- *Measured:* see below.
+- *Mutants:* see below.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

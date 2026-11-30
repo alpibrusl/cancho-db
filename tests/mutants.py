@@ -3501,6 +3501,31 @@ WIRE = [
     ('drivers: DEALLOCATE ALL forgets nothing', 'src/serve.cho', '                            xi[1] = 0;\n                            xi[2] = messages.named_at();', '                            xi[2] = xi[2];'),
     ('drivers: DEALLOCATE ALL runs in a failed transaction', 'src/serve.cho', '                        if session.state(st[8..16]) == session.failed() {\n                            op = wire.error(out, op, false, "25P02"', '                        if false {\n                            op = wire.error(out, op, false, "25P02"'),
     ('drivers: a time is described as of no fixed size', 'src/wire.cho', '    if oid == 1114 || oid == 1184 {\n        // (a time is eight bytes', '    if false {\n        // (a time is eight bytes'),
+    # a merge on the engine's server (docs/m3-engine.md 6dd): held to tests/engine_merge.py and its reference
+    ('merge: a row the source did not change is taken', 'src/merge.cho', '                } else if !same_image(va, r % 1024, vb, nb) {', '                } else if true {'),
+    ('merge: what the source took out is not seen', 'src/merge.cho', '            if keys >= 0 {\n                keys = differ(p, w, base, src', '            if false {\n                keys = differ(p, w, base, src'),
+    ('merge: a row both sides changed alike is a conflict', 'src/merge.cho', '                    } else if !same_image(vt, nt, vs, ns) && pass == 0 {', '                    } else if pass == 0 {'),
+    ('merge: a conflict is not refused', 'src/merge.cho', '            if pass == 0 && told[0] > 0 && out >= 0 {', '            if false {'),
+    ('merge: a row the target changed is taken', 'src/merge.cho', '                    } else if same_image(vt, nt, vb, nb) {\n                        // the target did not change it', '                    } else if true {\n                        // the target did not change it'),
+    ('merge: the salts are part of the image', 'src/merge.cho', '    return na == nb && na >= 32 && exec.same(a, 32, na - 32, b, 32, nb - 32);', '    return na == nb && na >= 32 && exec.same(a, 0, na, b, 0, nb);'),
+    ('merge: a unique value taken is put', 'src/merge.cho', '        if taken == 1 {\n            return unique_taken();', '        if false {\n            return unique_taken();'),
+    ('merge: a row taken has no fact', 'src/merge.cho', '        let cr = exec.change(w, vt[32..max(nt, 32)], nt >= 0, vs[32..ns], true);', '        let cr = 0;'),
+    ('merge: a row taken out has no fact', 'src/merge.cho', '    let cr = exec.change(w, vt[32..nt], true, vs[0..0], false);', '    let cr = 0;'),
+    ('merge: a reference broken is let through', 'src/branches.cho', '        let h = merge.references_hold(p, w, out);', '        let h = 0;'),
+    ('merge: a reference is not looked up', 'src/refs.cho', '                        out = finds(p, w, root, contents(w.cki)[k_count() + 2 + 3 * i]', '                        out = 1 + 0 * finds(p, w, root, contents(w.cki)[k_count() + 2 + 3 * i]'),
+    ('merge: the schemas are not compared', 'src/branches.cho', '        if s1 == 0 || s2 == 0 {\n            return schema_differs();', '        if false {\n            return schema_differs();'),
+    ('merge: the note of a merge is not left', 'src/branches.cho', '        out = btree.put(p, contents(w.sc), out, contents(w.key)[0..mk], note);', '        out = out + 0 * mk;'),
+    ('merge: the later note is not the base', 'src/branches.cho', '        if na == 1 && (nb == 0 || commit.be(a, 40, 8) >= commit.be(b, 40, 8)) {', '        if na == 1 && nb == 0 {'),
+    ('merge: a fork point the target has not is a base', 'src/branches.cho', '                if t >= 0 {\n                    best = t;', '                if true {\n                    best = t;'),
+    ('merge: the earlier fork point is the base', 'src/branches.cho', '                if u >= 0 && t > best {', '                if u >= 0 {'),
+    ('merge: a source with nothing new commits', 'src/branches.cho', '        if exec.same(head, 8, 32, id, 0, 32) {\n            // the source has no commit since the base', '        if false {\n            // the source has no commit since the base'),
+    ('merge: a merge has one parent', 'src/facts.cho', '        if pr == 64 && np == 1 {', '        if false {'),
+    ('merge: the second parent stays in the tree', 'src/facts.cho', '            mroot = btree.del(p, contents(w.sc), root, contents(w.key)[0..pk]);', '            mroot = root;'),
+    ('merge: a merge in a transaction is run', 'src/branches.cho', '    if !idle {\n        return 2;', '    if false {\n        return 2;'),
+    ('merge: the call need not be granted', 'src/branches.cho', '    if !drive.may_merge(tk) {', '    if false {'),
+    ('merge: a branch merges into itself', 'src/branches.cho', '    if s == mine {\n        return 5;', '    if false {\n        return 5;'),
+    ('merge: a table the token may not write is merged', 'src/branches.cho', '            if !drive.may_write(tk, name[0..nl]) {', '            if false {'),
+    ('merge: the commit is not told the call', 'src/branches.cho', '        if !exec.stmt_add(w, ir) {', '        if false {'),
     # branches on the engine's server (docs/m3-engine.md 6dc, stage A): held to tests/engine_branches.py
     ('branches: the first commit of a branch follows the numbers of main', 'src/facts.cho', '                seq = 0;\n', ''),
     ('branches: the records of a branch are under their seq', 'src/facts.cho', 'place = commit.be(contents(w.cur), 1 + bl + 40, 8) + 1 + seq;', 'place = seq;'),
@@ -4179,8 +4204,10 @@ WIRE = [
 
 # The export tool (docs/m3-engine.md 6av): judged by tests/engine_log.py with the mutant as the tool; those of the race, by tests/engine_wire.py.
 EXPORT = [
-    ('export: branches: only the commits of main are written', 'proxy/logexport.cho', '                status = put_branches(io, pg, w, roots, rec);', '                status = 0;'),
-    ('export: branches: a branch with no commit of its own has those of its fork point', 'proxy/logexport.cho', '                if !(commit.be(contents(w.cur), 0, 8) == fseq && exec.same(contents(w.cur), 8, 32, fid, 0, 32)) {', '                if true {'),
+    ('export: branches: only the commits of main are written', 'proxy/logexport.cho', '                status = own_records(pg, w, roots[s], lo, hi, s, rec);', '                status = 0;'),
+    ('export: merge: a record is written before its parents', 'proxy/logexport.cho', '                            ready = known(rec,', '                            ready = true || known(rec,'),
+    ('export: merge: a parent is looked for only as the slot s last', 'proxy/logexport.cho', '    var i = n - 1;\n    while i >= 0 {\n        if exec.same(x, at, 32, ids, 32 * i, 32) {', '    var i = 0 - 1;\n    while i >= 0 {\n        if exec.same(x, at, 32, ids, 32 * i, 32) {'),
+    ('export: branches: a branch with no commit of its own has those of its fork point', 'proxy/logexport.cho', '        if !(commit.be(contents(w.cur), 0, 8) == fseq && exec.same(contents(w.cur), 8, 32, fid, 0, 32)) {', '        if true {'),
     ('export: branches: only the tokens and statements of main are written', 'proxy/logexport.cho', '            status = put_kept_items(io, pg, w, roots[s], kind);', '            status = 0;'),
     ("export: the anchor's id is the first commit's", 'proxy/logexport.cho',
      '    exec.copy(contents(w.cur), 8, 32, ident, 0);\n    return commit.be(contents(w.cur), 0, 8) + 1;',
@@ -4298,6 +4325,8 @@ def run_export(cancho):
             env = dict(os.environ, LOGEXPORT=str(exe))
             if label.startswith("export: beside"):
                 cmd = [sys.executable, str(ROOT / "tests/engine_wire.py"), str(ROOT / "build/engine"), str(ROOT / "build/enginecheck"), "300", "1"]
+            elif label.startswith("export: merge"):
+                cmd = [sys.executable, str(ROOT / "tests/engine_merge.py"), str(ROOT / "build/engine"), str(ROOT / "build/enginecheck"), "20", "1"]
             elif label.startswith("export: branches"):
                 cmd = [sys.executable, str(ROOT / "tests/engine_branches.py"), str(ROOT / "build/engine"), str(ROOT / "build/enginecheck")]
             else:
@@ -4349,7 +4378,7 @@ def run_wire(cancho):
             if b.returncode != 0:
                 return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
             try:
-                test = "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_wire.py"
+                test = "tests/engine_merge.py" if label.startswith("merge") else "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_wire.py"
                 r = subprocess.run([sys.executable, str(ROOT / test), str(exe), str(ROOT / "build/enginecheck"), "300", "1"], capture_output=True, text=True, timeout=600, env=dict(os.environ, E2E_DB=db))
                 rc, out = r.returncode, r.stdout + r.stderr
             except subprocess.TimeoutExpired:

@@ -358,6 +358,52 @@ pub fn row_stored[&q, &z, &r](p: &!z pager.Pager, w: &!q exec.Work, root: int, r
     return alone(p, w);
 }
 
+// Whether every row of the bound table in the tree `root` finds the key each of its references names (`load` read them): 1, 0, or a refusal. A merge holds
+// its result to this (docs/m3-engine.md 6dd), having put rows no statement checked.
+pub fn holds[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_read] int {
+    let n = contents(w.cki)[k_count()];
+    if n == 0 || root == 0 {
+        return 1;
+    }
+    let dl = w.dlen;
+    var out = 1;
+    region g {
+        let key = alloc_slice[g](256, byte_of(0));
+        let next = alloc_slice[g](256, byte_of(0));
+        let v = alloc_slice[g](1024, byte_of(0));
+        build.put_be(key, 0, w.tid, 4);
+        var kl = 4;
+        var more = true;
+        while more && out == 1 {
+            let r = btree.next_after(p, contents(w.sc), root, key[0..kl], false, next, v);
+            if r == btree.not_found() {
+                more = false;
+            } else if r < 0 {
+                out = exec.tree_err(r);
+            } else if r / 1024 < 5 || commit.be(next, 0, 4) != w.tid {
+                more = false;
+            } else if r % 1024 < 32 {
+                out = exec.damaged();
+            } else {
+                kl = exec.copy(next, 0, r / 1024, key, 0);
+                let rv = v[32..r % 1024];
+                var i = 0;
+                while i < n && out == 1 {
+                    let col = contents(w.cki)[k_count() + 1 + 3 * i];
+                    let va = row.value_at(contents(w.ctx)[64..64 + dl], rv, col);
+                    if va < 0 {
+                        out = exec.damaged();
+                    } else if int_of(rv[va]) != 0 {
+                        out = finds(p, w, root, contents(w.cki)[k_count() + 2 + 3 * i], row.col_type(contents(w.ctx)[64..64 + dl], col), rv, va);
+                    }
+                    i = i + 1;
+                }
+            }
+        }
+    }
+    return out;
+}
+
 // A transaction beside the others (6bw) that counts on a row it did not write, or takes one others may count on, is held to the rule of `serializable`: a key of
 // no table is noted among the keys it wrote, which says so to whoever puts it on the branch (src/merge.cho). 0, or a refusal.
 fn alone[&q, &z](p: &!z pager.Pager, w: &!q exec.Work) -> [file_read, file_write] int {

@@ -26,6 +26,7 @@ import std.crypto;
 //     0xFFFFFFFE 0x07 then a token's id (32 bytes) and a part's number -> that part of the token, kept by the first commit made under it (`kept_key`, 6at)
 //     0xFFFFFFFE 0x08 then a statement's id (32 bytes) and a part's number -> that part of the statement's record, its constants gone (`kept_key`, 6au)
 //     0xFFFFFFFE 0x10            -> a branch's name and where its chain began (`branch_key`, 6dc); a commit's record is then under its place in the tree, not its `seq`
+//     0xFFFFFFFE 0x11 then a branch's name -> the tip of that branch a merge took (`merged_key`, 6dd); 0x12: the second parent of the commit being made (`parent_key`)
 //
 // An entry: the table's number (`u32`), the length of its definition (`u16`), the definition (src/row.cho), then for each column one byte of marks (1: `not null`, 2: it has a default, 4: it has a
 // range, 8: it is an identity column, whose values the table's counter gives) and, if it has a default, the default as a stored value (a tag and the value, as in a stored row), and if it has a range (`check (c between lo and hi)`, docs/m3-engine.md 6x) the two
@@ -252,6 +253,27 @@ pub fn indexed_key[&o](out: &!o [byte]) -> [] int {
 pub fn branch_key[&o](out: &!o [byte]) -> [] int {
     build.put_be(out, 0, log_space(), 4);
     out[4] = byte_of(16);
+    return 5;
+}
+
+// What a merge into this branch took from another (docs/m3-engine.md 6dd), one entry for each branch merged from, under its name: the tip it took (its `seq`, 8
+// bytes, and its id, 32) and the page file's commit number when it did (8 bytes: a later merge's is larger). A common ancestor of the two from then on.
+pub fn merged_key[&n, &o](name: &n [byte], out: &!o [byte]) -> [] int {
+    build.put_be(out, 0, log_space(), 4);
+    out[4] = byte_of(17);
+    var k = 0;
+    while k < len(name) {
+        out[5 + k] = name[k];
+        k = k + 1;
+    }
+    return 5 + len(name);
+}
+
+// The second parent of the commit being made (6dd): the source's tip, its id and its `state` (32 bytes each), put by a merge and taken out by the commit that
+// reads it (`facts.seal`).
+pub fn parent_key[&o](out: &!o [byte]) -> [] int {
+    build.put_be(out, 0, log_space(), 4);
+    out[4] = byte_of(18);
     return 5;
 }
 

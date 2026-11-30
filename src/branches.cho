@@ -7,6 +7,11 @@ import cdb.pager;
 import cdb.btree;
 import cdb.tables;
 import cdb.exec;
+import cdb.facts;
+import cdb.merge;
+import cdb.session;
+import cdb.drive;
+import cdb.wire;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -144,11 +149,20 @@ fn name_char(c: int) -> [] bool {
 // The statement `select cancho_fork('<name>')` (6dc), and nothing more but blanks and a `;`: where the name begins in `sql` (its length in `at[0]`), -1 if the
 // statement is not a call of `cancho_fork`, -2 if it is one that is malformed (a name that is not 1 to 63 bytes of `[a-z0-9_]`, anything more).
 pub fn fork_name[&s, &a](sql: &s [byte], at: &!a [int]) -> [] int {
+    return call_name(sql, at, "cancho_fork");
+}
+
+// The same for `select cancho_merge('<source>')` (6dd).
+pub fn merge_name[&s, &a](sql: &s [byte], at: &!a [int]) -> [] int {
+    return call_name(sql, at, "cancho_merge");
+}
+
+fn call_name[&s, &a](sql: &s [byte], at: &!a [int], call: &static [byte]) -> [] int {
     var i = word(sql, 0, "select");
     if i < 0 {
         return 0 - 1;
     }
-    i = word(sql, i, "cancho_fork");
+    i = word(sql, i, call);
     if i < 0 || i < len(sql) && name_char(int_of(sql[i])) {
         return 0 - 1;
     }
@@ -257,4 +271,363 @@ pub fn tree_name[&z, &q, &o](p: &!z pager.Pager, w: &!q exec.Work, root: int, ou
         return exec.damaged();
     }
     return exec.copy(contents(w.cur), 1, bl, out, 0);
+}
+
+// ---- a merge (docs/m3-engine.md 6dd)
+
+// Why a merge is refused once it is looked at: no common ancestor found (or its past trimmed), the schemas differ, a conflict, a unique value taken, a
+// reference broken.
+pub fn no_base() -> [] int {
+    return 0 - 901;
+}
+
+pub fn schema_differs() -> [] int {
+    return 0 - 902;
+}
+
+pub fn merge_conflict() -> [] int {
+    return 0 - 903;
+}
+
+pub fn merge_unique() -> [] int {
+    return 0 - 904;
+}
+
+pub fn merge_reference() -> [] int {
+    return 0 - 905;
+}
+
+// The transaction of the tree `root` that the commit `id` (32 bytes at `at` of `src`) was: its number, -1 if the tree's log has no such commit, or a refusal.
+fn txn_of[&z, &q, &i](p: &!z pager.Pager, w: &!q exec.Work, root: int, src: &i [byte], at: int) -> [file_read] int {
+    var out = 0 - 1;
+    region g {
+        let id = alloc_slice[g](32, byte_of(0));
+        let v = alloc_slice[g](16, byte_of(0));
+        exec.copy(src, at, 32, id, 0);
+        let ak = tables.asof_key(id, contents(w.key));
+        let r = btree.get(p, contents(w.sc), root, contents(w.key)[0..ak], v);
+        if r == 8 {
+            out = commit.be(v, 0, 8);
+        } else if r != btree.not_found() {
+            if r < 0 {
+                out = exec.tree_err(r);
+            } else {
+                out = exec.damaged();
+            }
+        }
+    }
+    return out;
+}
+
+// The note a merge left in the tree `root` for the branch `name` (`tables.merged_key`: the tip it took, then when) into `out` (48 bytes): 1, 0 if none, or a
+// refusal.
+fn note_of[&z, &q, &n, &o](p: &!z pager.Pager, w: &!q exec.Work, root: int, name: &n [byte], out: &!o [byte]) -> [file_read] int {
+    let mk = tables.merged_key(name, contents(w.key));
+    let r = btree.get(p, contents(w.sc), root, contents(w.key)[0..mk], out);
+    if r == btree.not_found() {
+        return 0;
+    }
+    if r < 0 {
+        return exec.tree_err(r);
+    }
+    if r != 48 {
+        return exec.damaged();
+    }
+    return 1;
+}
+
+// A branch's fork point (its id) into `out` (32 bytes): 1, 0 for `main`, or a refusal.
+fn fork_point[&z, &q, &o](p: &!z pager.Pager, w: &!q exec.Work, root: int, out: &!o [byte]) -> [file_read] int {
+    let bk = tables.branch_key(contents(w.key));
+    let br = btree.get(p, contents(w.sc), root, contents(w.key)[0..bk], contents(w.cur));
+    if br == btree.not_found() {
+        return 0;
+    }
+    if br < 1 {
+        return exec.tree_err(br);
+    }
+    let bl = int_of(contents(w.cur)[0]);
+    if bl < 1 || bl > max_name() || br != 1 + bl + 48 {
+        return exec.damaged();
+    }
+    exec.copy(contents(w.cur), 1 + bl + 8, 32, out, 0);
+    return 1;
+}
+
+// The merge base of the source `sroot` (named `sname`) and the target `troot` (named `tname`), as 6dd finds it: which tree to read it in (0: the source's, 1:
+// the target's) into `at[0]`, its transaction there into `at[1]`, its id into `id`. 0, `no_base()`, or a refusal.
+pub fn merge_base[&z, &q, &s, &t, &a, &i](p: &!z pager.Pager, w: &!q exec.Work, troot: int, sroot: int, sname: &s [byte], tname: &t [byte], at: &!a [int], id: &!i [byte]) -> [file_read] int {
+    var out = no_base();
+    region g {
+        let a = alloc_slice[g](48, byte_of(0));
+        let b = alloc_slice[g](48, byte_of(0));
+        // the notes: the target's of the source (a tip of the source, read in the source's tree), the source's of the target (read in the target's); the later
+        let na = note_of(p, w, troot, sname, a);
+        let nb = note_of(p, w, sroot, tname, b);
+        if na < 0 {
+            return na;
+        }
+        if nb < 0 {
+            return nb;
+        }
+        if na == 1 && (nb == 0 || commit.be(a, 40, 8) >= commit.be(b, 40, 8)) {
+            let t = txn_of(p, w, sroot, a, 8);
+            if t < 0 - 1 {
+                return t;
+            }
+            if t >= 0 {
+                at[0] = 0;
+                at[1] = t;
+                exec.copy(a, 8, 32, id, 0);
+                out = 0;
+            }
+        } else if nb == 1 {
+            let t = txn_of(p, w, troot, b, 8);
+            if t < 0 - 1 {
+                return t;
+            }
+            if t >= 0 {
+                at[0] = 1;
+                at[1] = t;
+                exec.copy(b, 8, 32, id, 0);
+                out = 0;
+            }
+        }
+        if out == no_base() {
+            // the fork points: each counts if the other tree's log has it; of two, the later in the target's tree. Read in the source's tree.
+            let fs = fork_point(p, w, sroot, a);
+            let ft = fork_point(p, w, troot, b);
+            if fs < 0 {
+                return fs;
+            }
+            if ft < 0 {
+                return ft;
+            }
+            var best = 0 - 1;
+            if fs == 1 {
+                let t = txn_of(p, w, troot, a, 0);
+                if t < 0 - 1 {
+                    return t;
+                }
+                if t >= 0 {
+                    best = t;
+                    exec.copy(a, 0, 32, id, 0);
+                }
+            }
+            if ft == 1 {
+                let t = txn_of(p, w, troot, b, 0);
+                let u = txn_of(p, w, sroot, b, 0);
+                if t < 0 - 1 {
+                    return t;
+                }
+                if u < 0 - 1 {
+                    return u;
+                }
+                if u >= 0 && t > best {
+                    best = t;
+                    exec.copy(b, 0, 32, id, 0);
+                }
+            }
+            if best >= 0 {
+                let s = txn_of(p, w, sroot, id, 0);
+                if s < 0 {
+                    return exec.damaged();
+                }
+                at[0] = 0;
+                at[1] = s;
+                out = 0;
+            }
+        }
+    }
+    return out;
+}
+
+// The merge of the branch `sroot` (named `sname`) into the connection's, `troot` (named `tname`), as a statement (6dd): `order` is the page file's commit number
+// now, `ir` the call as the log is told it. The tree to commit (`troot` itself: nothing to take, no commit), or `no_base()`, `schema_differs()`,
+// `merge_conflict()` (with `told` and `named` as `merge.branch` leaves them), `merge_unique()`, `merge_reference()`, or a refusal; how many keys were applied in
+// `told[2]`.
+pub fn merge_into[&h, &z, &q, &s, &t, &r, &x, &m](heap: &!h Heap, p: &!z pager.Pager, w: &!q exec.Work, troot: int, sroot: int, sname: &s [byte], tname: &t [byte], order: int, ir: &r [byte], told: &!x [int], named: &!m [byte]) -> [heap, file_read, file_write] int {
+    told[2] = 0;
+    exec.start(w, troot);
+    exec.stmts_clear(w);
+    var out = troot;
+    region g {
+        let at = alloc_slice[g](2, 0);
+        let id = alloc_slice[g](32, byte_of(0));
+        let head = alloc_slice[g](72, byte_of(0));
+        let note = alloc_slice[g](48, byte_of(0));
+        let b = merge_base(p, w, troot, sroot, sname, tname, at, id);
+        if b < 0 {
+            return b;
+        }
+        let hk = tables.head_key(contents(w.key));
+        let hr = btree.get(p, contents(w.sc), sroot, contents(w.key)[0..hk], head);
+        if hr != 72 {
+            return exec.damaged();
+        }
+        if exec.same(head, 8, 32, id, 0, 32) {
+            // the source has no commit since the base: there is nothing to take
+            return troot;
+        }
+        var rt = sroot;
+        if at[0] == 1 {
+            rt = troot;
+        }
+        let view = facts.as_of(p, w, rt, at[1]);
+        if view == exec.trimmed() {
+            return no_base();
+        }
+        if view < 0 {
+            return view;
+        }
+        let s1 = session.schema_same(heap, p, w, view, troot);
+        let s2 = session.schema_same(heap, p, w, view, sroot);
+        if s1 < 0 {
+            return s1;
+        }
+        if s2 < 0 {
+            return s2;
+        }
+        if s1 == 0 || s2 == 0 {
+            return schema_differs();
+        }
+        let keys = merge.changed(p, w, view, sroot);
+        if keys < 0 {
+            return keys;
+        }
+        out = merge.branch(p, w, view, sroot, troot, keys, told, named);
+        if out == merge.conflict() {
+            return merge_conflict();
+        }
+        if out == merge.unique_taken() {
+            return merge_unique();
+        }
+        if out < 0 {
+            return out;
+        }
+        let h = merge.references_hold(p, w, out);
+        if h == merge.reference_broken() {
+            return merge_reference();
+        }
+        if h < 0 {
+            return h;
+        }
+        // the note of what was taken, and the commit's second parent
+        exec.copy(head, 0, 40, note, 0);
+        build.put_be(note, 40, order, 8);
+        let mk = tables.merged_key(sname, contents(w.key));
+        out = btree.put(p, contents(w.sc), out, contents(w.key)[0..mk], note);
+        if out >= 0 {
+            let pk = tables.parent_key(contents(w.key));
+            out = btree.put(p, contents(w.sc), out, contents(w.key)[0..pk], head[8..72]);
+        }
+        if out < 0 {
+            return exec.tree_err(out);
+        }
+        if !exec.stmt_add(w, ir) {
+            return exec.too_big();
+        }
+    }
+    return out;
+}
+
+// The call `cancho_merge('<name>')` as the log is told it (docs/spec/ir.md section 2: `Call` of one string, as the erase's, `drive.erase_text`), into `out`:
+// its length, or -1 if it does not fit.
+pub fn merge_ir[&n, &o](name: &n [byte], out: &!o [byte]) -> [] int {
+    if 1 + 2 + 12 + 4 + 2 + 4 + len(name) > len(out) {
+        return 0 - 1;
+    }
+    out[0] = byte_of(5);
+    var p = build.put_be(out, 1, 12, 2);
+    p = exec.copy("cancho_merge", 0, 12, out, p);
+    p = build.put_be(out, p, 1, 4);
+    out[p] = byte_of(1);
+    out[p + 1] = byte_of(2);
+    p = build.put_be(out, p + 2, len(name), 4);
+    return exec.copy(name, 0, len(name), out, p);
+}
+
+// Whether `sql` is a merge, and whether it may run (6dd): -1 if it is no call of `cancho_merge`; else 0, with the source's slot, where its name begins and its
+// length in `at[0..3]`; or why not: 1 malformed, 2 in a transaction, 3 the call not granted, 4 no such branch, 5 the connection's own, 6 a table of the target
+// the token may not write (or a refusal of the tree, below 0).
+pub fn merge_check[&g, &z, &q, &s, &k, &a](gs: &g [int], base: int, p: &!z pager.Pager, w: &!q exec.Work, sql: &s [byte], tk: &k [byte], idle: bool, mine: int, troot: int, at: &!a [int]) -> [file_read] int {
+    let start = merge_name(sql, at);
+    if start == 0 - 1 {
+        return 0 - 1;
+    }
+    if start < 0 {
+        return 1;
+    }
+    let ln = at[0];
+    if !idle {
+        return 2;
+    }
+    if !drive.may_merge(tk) {
+        return 3;
+    }
+    let s = find(gs, base, sql[start..start + ln]);
+    if s < 0 {
+        return 4;
+    }
+    if s == mine {
+        return 5;
+    }
+    at[0] = s;
+    at[1] = start;
+    at[2] = ln;
+    var out = 0;
+    region g {
+        let name = alloc_slice[g](64, byte_of(0));
+        let id = alloc_slice[g](1, 0);
+        var nl = merge.next_table(p, w, troot, name, 0, id);
+        while nl > 0 && out == 0 {
+            if !drive.may_write(tk, name[0..nl]) {
+                out = 6;
+            } else {
+                nl = merge.next_table(p, w, troot, name, nl, id);
+            }
+        }
+        if nl < 0 {
+            out = 7;
+        }
+    }
+    return out;
+}
+
+// The error a merge is refused with: `code` from `merge_check` (1 to 6), or one of `merge_into`'s (`told` and `named` for a conflict). Where it ends in `out`.
+pub fn merge_refusal[&o, &t, &m](out: &!o [byte], p: int, code: int, told: &t [int], named: &m [byte]) -> [] int {
+    if code == 1 {
+        return wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", "merge-malformed");
+    } else if code == 2 {
+        return wire.error(out, p, false, "25001", "cancho-db: refused ", "merge-in-transaction");
+    } else if code == 3 {
+        return wire.error(out, p, false, "42501", "cancho-db: refused ", "effect-denied");
+    } else if code == 4 {
+        return wire.error(out, p, false, "3D000", "cancho-db: refused ", "merge-unknown-branch");
+    } else if code == 5 {
+        return wire.error(out, p, false, "55000", "cancho-db: refused ", "merge-same-branch");
+    } else if code == 6 {
+        return wire.error(out, p, false, "42501", "cancho-db: refused ", "merge-denied");
+    } else if code == no_base() {
+        return wire.error(out, p, false, "55000", "cancho-db: refused ", "merge-no-base");
+    } else if code == schema_differs() {
+        return wire.error(out, p, false, "55000", "cancho-db: refused ", "merge-schema-differs");
+    } else if code == merge_unique() {
+        return wire.error(out, p, false, "23505", "cancho-db: refused ", "merge-constraint");
+    } else if code == merge_reference() {
+        return wire.error(out, p, false, "23503", "cancho-db: refused ", "merge-constraint");
+    } else if code != merge_conflict() {
+        return wire.error(out, p, false, "XX000", "cancho-db: refused ", "merge-failed");
+    }
+    // a conflict: how many, and the first ten keys
+    var m = 0;
+    region g {
+        let msg = alloc_slice[g](100 + len(named), byte_of(0));
+        m = exec.copy("merge-conflict: ", 0, 16, msg, 0);
+        m = wire.put_digits(told[0], msg, m);
+        m = exec.copy(" key(s) changed differently on both branches: ", 0, 46, msg, m);
+        m = exec.copy(named, 0, told[1], msg, m);
+        m = wire.error(out, p, false, "40001", "cancho-db: refused ", msg[0..m]);
+    }
+    return m;
 }

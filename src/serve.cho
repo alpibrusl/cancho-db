@@ -859,247 +859,284 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
     exec.clock(w, st[20]);
     // whether another connection is in a transaction: this statement was let through as one that only reads, and is held to it
     let beside = gs[g_owner()] != 0 && gs[g_owner()] != slot + 1 && !side && !starts;
-    // an erase (6bf): `select cancho_erase('<table>', '<key>')`, a statement of its own, outside a transaction, for a token that may call it. `pre`: why it does
-    // not run (1 in a transaction, 2 the token, 3 not a table and a key the engine erases by)
-    var el = 0 - 1;
-    var pre = 0;
-    if mode == 0 && bound && nv == 0 {
-        el = drive.erase_text(pg, w, sub, sql, on);
-        if el == drive.erase_malformed() {
-            pre = 3;
-        } else if el >= 0 && session.state(st[8..16]) != session.idle() {
-            pre = 1;
-        } else if el >= 0 && !drive.may_erase(tk) {
-            pre = 2;
-        } else if el >= 0 && branches.count(gs, g_names()) > 1 {
-            // a fork shares its source's pages: what is erased on one branch is still in the file through the other (6dc)
-            pre = 11;
-        } else if el >= 0 && gs[g_sides()] > 0 {
-            // a transaction beside the others is open, and its tree is pages no committed tree names: nothing is purged under it (6bv)
-            pre = 6;
-        }
-    }
-    if pre == 0 && lockpre >= 2 {
-        // a deadlock, a lock busy in a Query of several, no room for one more key (6cw): the statement does not run, and its transaction has failed
-        pre = 6 + lockpre;
-    }
-    var pl = 0 - 1;
-    if mode == 0 && bound && el == 0 - 1 {
-        pl = drive.prepare(pg, w, sub, sql, on);
-    }
-    var run = drive.run_new(heap, len(sql) + 256);
+    // a merge's (6dd): its source's slot, name and length, then its conflicts and what it applied; its texts: the conflicts', the target's name, the call's IR
+    var mat = box_slice(heap, 6, 0);
+    var mtext = box_slice(heap, 1024, byte_of(0));
     var p = at;
-    borrow mut run as &!m in {
-        var after = on;
-        if !bound || pre != 0 {
-            // more values than the engine binds (6w), or an erase that is refused before it runs: the statement does not run
-        } else if el >= 0 {
-            // the DELETE that names the row, run as an erase; the commit is told the call
-            after = drive.run(heap, pg, w, m, drive.text(sub)[0..el], on, 4, false, tk, sql[0..0]);
-            if drive.outcome(m) == drive.o_ok() && !drive.keep_erase(w, sub) {
-                after = on;
-                pre = 3;
-            }
-        } else if starts {
-            // the isolation level was read above; what is run is the BEGIN
-            after = drive.run(heap, pg, w, m, "begin", on, mode, false, tk, sql[0..0]);
-        } else if lost || nothing {
-            after = drive.run(heap, pg, w, m, "rollback", on, mode, false, tk, sql[0..0]);
-        } else if pl >= 0 {
-            after = drive.run(heap, pg, w, m, drive.text(sub)[0..pl], on, mode, true, tk, subq.reads(sub));
-        } else {
-            after = drive.run(heap, pg, w, m, sql, on, mode, false, tk, sql[0..0]);
-        }
-        let o = drive.outcome(m);
-        if beside && after != on {
-            // it wrote (6bs): not committed beside a transaction, whatever let it through
-            pre = 4;
-        }
-        var nr = 0;
-        region kr {
-            // with a key, a commit is recorded in the tree with what it wrote (6as); one that cannot be recorded is not made, and the server stops
-            var kn = 0;
-            if gs[g_logs()] == 1 {
-                kn = 32;
-            }
-            // the seed, and its public key beside it (6db)
-            let key = alloc_slice[kr](2 * kn, byte_of(0));
-            let rec = alloc_slice[kr](1 + kn * facts.max_record() / 32, byte_of(0));
-            var kk = 0;
-            while kk < kn {
-                key[kk] = byte_of(gs[g_key() + kk]);
-                key[kn + kk] = byte_of(gs[g_pub() + kk]);
-                kk = kk + 1;
-            }
-            // who and when (6at): the token's id, its principal, the server's clock, and the token for the log to keep
-            var wn = 0;
-            if kn > 0 && len(tk) > 0 {
-                wn = facts.who_fixed() + len(tk);
-            }
-            let who = alloc_slice[kr](wn, byte_of(0));
-            if wn > 0 {
-                token.prefix_id(tk, token.blocks(tk), who[0..32]);
-                token.principal_of(tk, who[32..64]);
-                build.put_be(who, 64, gs[g_now()], 8);
-                build.put_bytes(who, facts.who_fixed(), tk);
-            }
-            nr = session.close(heap, pg, w, st[8..16], roots[st[28]], after, !bound || pre != 0 || o != drive.o_ok() && o != drive.o_control(), key, who, rec);
-        }
-        if session.state(st[8..16]) == session.idle() {
-            // its transaction has ended, or it had none: what it held is given up (6cw); the session's keys are kept (6cx)
-            locks_free(gs, slot, false, false);
-        }
-        exec.seq_take(w, sq);
-        if side {
-            st[24] = exec.tracked(w);
-        }
-        exec.track(w, 0 - 1);
-        if beside && nr >= 0 && nr != roots[st[28]] {
-            // (and nothing its ending wrote either)
-            nr = roots[st[28]];
-            pre = 4;
-        }
-        // a transaction beside the others begins on the branch's tree as it is, and is counted; when it ends, however it ends, it is one no more
-        if starts && session.state(st[8..16]) == session.open_txn() {
-            st[23] = roots[st[28]] + 1;
-            st[24] = 0;
-            st[25] = level;
-            gs[g_sides()] = gs[g_sides()] + 1;
-        } else if side && session.state(st[8..16]) == session.idle() {
-            st[23] = 0;
-            gs[g_sides()] = gs[g_sides()] - 1;
-        }
-        if nr >= 0 && nr != roots[st[28]] {
-            // durable before it is acknowledged: the page file's commit comes before the answer
-            roots[st[28]] = nr;
-            if session.state(st[8..16]) == session.idle() {
-                // what the commits before left behind is taken back when the file has grown enough (6aw); the commit before a sweep says so in the tree (6az)
-                // (and after an erase always, 6bf: what was erased is to be gone from the file when the client is answered, not when the file has next grown)
-                let erasing = el >= 0 && pre == 0 && o == drive.o_ok();
-                // (not while a transaction beside the others is open, 6bv: its tree is pages no committed tree names, and a sweep would free them)
-                let due = (sweep_due(gs, pg) || erasing) && gs[g_sides()] == 0;
-                let told = announce(gs, pg, w, roots[st[28]], due);
-                var seq = told;
-                if told >= 0 {
-                    roots[st[28]] = told;
-                    seq = pstore.commit(pg, exec.scratch(w), roots, gs[g_seq()]);
+    borrow mut mat as &!ma in {
+        borrow mut mtext as &!mx in {
+            // an erase (6bf): `select cancho_erase('<table>', '<key>')`, a statement of its own, outside a transaction, for a token that may call it. `pre`: why it does
+            // not run (1 in a transaction, 2 the token, 3 not a table and a key the engine erases by)
+            var el = 0 - 1;
+            var pre = 0;
+            if mode == 0 && bound && nv == 0 {
+                el = drive.erase_text(pg, w, sub, sql, on);
+                if el == drive.erase_malformed() {
+                    pre = 3;
+                } else if el >= 0 && session.state(st[8..16]) != session.idle() {
+                    pre = 1;
+                } else if el >= 0 && !drive.may_erase(tk) {
+                    pre = 2;
+                } else if el >= 0 && branches.count(gs, g_names()) > 1 {
+                    // a fork shares its source's pages: what is erased on one branch is still in the file through the other (6dc)
+                    pre = 11;
+                } else if el >= 0 && gs[g_sides()] > 0 {
+                    // a transaction beside the others is open, and its tree is pages no committed tree names: nothing is purged under it (6bv)
+                    pre = 6;
                 }
-                if seq >= 0 && erasing {
-                    // the sweep keeps what either of the file's two last states names, and the one before this commit names the row: the commit is made a
-                    // second time, so that both are the state without it
-                    gs[g_seq()] = seq;
-                    seq = pstore.commit(pg, exec.scratch(w), roots, gs[g_seq()]);
+            }
+            // a merge (6dd): `select cancho_merge('<source>')`, a statement of its own, outside a transaction, for a token that may call it and write every table
+            var mg = 0 - 1;
+            if mode == 0 && bound && nv == 0 && el == 0 - 1 && pre == 0 {
+                mg = branches.merge_check(gs, g_names(), pg, w, sql, tk, session.state(st[8..16]) == session.idle(), st[28], on, contents(ma)[0..3]);
+                if mg != 0 - 1 && mg != 0 {
+                    pre = 12;
                 }
-                if seq < 0 {
-                    nr = seq;
+            }
+            if pre == 0 && lockpre >= 2 {
+                // a deadlock, a lock busy in a Query of several, no room for one more key (6cw): the statement does not run, and its transaction has failed
+                pre = 6 + lockpre;
+            }
+            var pl = 0 - 1;
+            if mode == 0 && bound && el == 0 - 1 && mg == 0 - 1 {
+                pl = drive.prepare(pg, w, sub, sql, on);
+            }
+            var run = drive.run_new(heap, len(sql) + 256);
+            borrow mut run as &!m in {
+                var after = on;
+                if !bound || pre != 0 {
+                    // more values than the engine binds (6w), or an erase that is refused before it runs: the statement does not run
+                } else if mg == 0 {
+                    // the merge, run as the engine's own writes; the commit is told the call, and has the source's tip as its second parent
+                    let sn = sql[contents(ma)[1]..contents(ma)[1] + contents(ma)[2]];
+                    let mt = contents(mx);
+                    let tl = branches.name_of(gs, g_names(), st[28], mt[800..864]);
+                    let il = branches.merge_ir(sn, mt[864..1024]);
+                    after = branches.merge_into(heap, pg, w, on, roots[contents(ma)[0]], sn, mt[800..800 + tl], gs[g_seq()], mt[864..864 + il], contents(ma)[3..6], mt[0..800]);
+                    if after < 0 {
+                        mg = after;
+                        pre = 12;
+                        after = on;
+                    }
+                } else if el >= 0 {
+                    // the DELETE that names the row, run as an erase; the commit is told the call
+                    after = drive.run(heap, pg, w, m, drive.text(sub)[0..el], on, 4, false, tk, sql[0..0]);
+                    if drive.outcome(m) == drive.o_ok() && !drive.keep_erase(w, sub) {
+                        after = on;
+                        pre = 3;
+                    }
+                } else if starts {
+                    // the isolation level was read above; what is run is the BEGIN
+                    after = drive.run(heap, pg, w, m, "begin", on, mode, false, tk, sql[0..0]);
+                } else if lost || nothing {
+                    after = drive.run(heap, pg, w, m, "rollback", on, mode, false, tk, sql[0..0]);
+                } else if pl >= 0 {
+                    after = drive.run(heap, pg, w, m, drive.text(sub)[0..pl], on, mode, true, tk, subq.reads(sub));
                 } else {
-                    gs[g_seq()] = seq;
-                    // an erase finds what to zero from what was written since the last one (6bh); when that cannot be done, or the file has grown enough for a
-                    // sweep anyway, the file is swept
-                    var fr = pstore.no_base();
-                    if erasing && !sweep_due(gs, pg) {
-                        fr = pstore.purge(heap, pg, exec.scratch(w), roots, gs[g_check()] == 1);
-                    }
-                    if fr == pstore.no_base() {
-                        fr = reclaim(heap, gs, pg, w, roots, due);
-                    }
-                    if fr < 0 {
-                        nr = fr;
-                    }
+                    after = drive.run(heap, pg, w, m, sql, on, mode, false, tk, sql[0..0]);
                 }
-            }
-        }
-        if nr < 0 {
-            gs[g_stop()] = 7;
-            push(tab, eng, slot, gs, out[0..wire.error(out, p, true, "58030", "cancho-db: the page file cannot be written", "")]);
-            p = 0 - 1;
-        } else {
-            let said = session.said(st[8..16]);
-            var failed = true;
-            if said == 5 {
-                // the transaction was more than a record of the log holds (6au): it is rolled back, and the client is told
-                p = wire.error(out, p, false, "54000", "cancho-db: refused ", "commit-too-large");
-            } else if said == 4 {
-                p = wire.error(out, p, false, "25P02", "current transaction is aborted, commands ignored until end of transaction block", "");
-            } else if lost {
-                // PostgreSQL's code for a transaction that is to be run again
-                p = wire.error(out, p, false, "40001", "cancho-db: refused ", "serialization-failure");
-            } else if pre == 11 {
-                p = wire.error(out, p, false, "55000", "cancho-db: refused ", "erase-branches");
-            } else if pre == 8 {
-                p = wire.error(out, p, false, "40P01", "cancho-db: refused ", "deadlock");
-            } else if pre == 9 {
-                p = wire.error(out, p, false, "55P03", "cancho-db: refused ", "lock-busy");
-            } else if pre == 10 {
-                p = wire.error(out, p, false, "53200", "cancho-db: refused ", "too-many-locks");
-            } else if pre == 6 {
-                p = wire.error(out, p, false, "25001", "cancho-db: refused ", "erase-beside-transaction");
-            } else if pre == 1 {
-                p = wire.error(out, p, false, "25001", "cancho-db: refused ", "erase-in-transaction");
-            } else if pre == 2 {
-                p = wire.error(out, p, false, "42501", "cancho-db: refused ", "effect-denied");
-            } else if pre == 4 {
-                p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", "read-beside-wrote");
-            } else if pre == 3 {
-                p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", "erase-malformed");
-            } else if !bound {
-                p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", "too-many-values");
-            } else if said == 0 && o == drive.o_error() {
-                p = wire.error(out, p, false, exec.sqlstate(drive.code(m)), "cancho-db: error ", exec.sqlstate(drive.code(m)));
-            } else if said == 0 && o == drive.o_denied() {
-                // the token does not allow it (6at): PostgreSQL's code for a privilege that is missing
-                p = wire.error(out, p, false, "42501", "cancho-db: refused ", drive.refusal(m));
-            } else if said == 0 && o != drive.o_ok() {
-                p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", drive.refusal(m));
-            } else {
-                failed = false;
-                if said == 0 && drive.has_rows(m) {
-                    if ext != 2 {
-                        p = wire.row_description(out, p, drive.names(m), w);
+                var o = drive.outcome(m);
+                if mg == 0 {
+                    o = drive.o_ok();
+                }
+                if beside && after != on {
+                    // it wrote (6bs): not committed beside a transaction, whatever let it through
+                    pre = 4;
+                }
+                var nr = 0;
+                region kr {
+                    // with a key, a commit is recorded in the tree with what it wrote (6as); one that cannot be recorded is not made, and the server stops
+                    var kn = 0;
+                    if gs[g_logs()] == 1 {
+                        kn = 32;
                     }
-                    // a Describe of a statement (6da): the description, and none of the rows
-                    var k = 0;
-                    if ext == 4 {
-                        k = exec.count_of(w);
+                    // the seed, and its public key beside it (6db)
+                    let key = alloc_slice[kr](2 * kn, byte_of(0));
+                    let rec = alloc_slice[kr](1 + kn * facts.max_record() / 32, byte_of(0));
+                    var kk = 0;
+                    while kk < kn {
+                        key[kk] = byte_of(gs[g_key() + kk]);
+                        key[kn + kk] = byte_of(gs[g_pub() + kk]);
+                        kk = kk + 1;
                     }
-                    while k < exec.count_of(w) && p >= 0 {
-                        // as many rows to a write as the buffer holds: the answer may be larger than any buffer, and a write for each message would wait on the client's
-                        // acknowledgement of the one before
-                        var next = wire.data_row(out, p, w, k);
-                        if next < 0 && p > 0 {
-                            if !push(tab, eng, slot, gs, out[0..p]) {
-                                next = 0 - 1;
-                                k = exec.count_of(w);
-                            } else {
-                                next = wire.data_row(out, 0, w, k);
+                    // who and when (6at): the token's id, its principal, the server's clock, and the token for the log to keep
+                    var wn = 0;
+                    if kn > 0 && len(tk) > 0 {
+                        wn = facts.who_fixed() + len(tk);
+                    }
+                    let who = alloc_slice[kr](wn, byte_of(0));
+                    if wn > 0 {
+                        token.prefix_id(tk, token.blocks(tk), who[0..32]);
+                        token.principal_of(tk, who[32..64]);
+                        build.put_be(who, 64, gs[g_now()], 8);
+                        build.put_bytes(who, facts.who_fixed(), tk);
+                    }
+                    nr = session.close(heap, pg, w, st[8..16], roots[st[28]], after, !bound || pre != 0 || o != drive.o_ok() && o != drive.o_control(), key, who, rec);
+                }
+                if session.state(st[8..16]) == session.idle() {
+                    // its transaction has ended, or it had none: what it held is given up (6cw); the session's keys are kept (6cx)
+                    locks_free(gs, slot, false, false);
+                }
+                exec.seq_take(w, sq);
+                if side {
+                    st[24] = exec.tracked(w);
+                }
+                exec.track(w, 0 - 1);
+                if beside && nr >= 0 && nr != roots[st[28]] {
+                    // (and nothing its ending wrote either)
+                    nr = roots[st[28]];
+                    pre = 4;
+                }
+                // a transaction beside the others begins on the branch's tree as it is, and is counted; when it ends, however it ends, it is one no more
+                if starts && session.state(st[8..16]) == session.open_txn() {
+                    st[23] = roots[st[28]] + 1;
+                    st[24] = 0;
+                    st[25] = level;
+                    gs[g_sides()] = gs[g_sides()] + 1;
+                } else if side && session.state(st[8..16]) == session.idle() {
+                    st[23] = 0;
+                    gs[g_sides()] = gs[g_sides()] - 1;
+                }
+                if nr >= 0 && nr != roots[st[28]] {
+                    // durable before it is acknowledged: the page file's commit comes before the answer
+                    roots[st[28]] = nr;
+                    if session.state(st[8..16]) == session.idle() {
+                        // what the commits before left behind is taken back when the file has grown enough (6aw); the commit before a sweep says so in the tree (6az)
+                        // (and after an erase always, 6bf: what was erased is to be gone from the file when the client is answered, not when the file has next grown)
+                        let erasing = el >= 0 && pre == 0 && o == drive.o_ok();
+                        // (not while a transaction beside the others is open, 6bv: its tree is pages no committed tree names, and a sweep would free them)
+                        let due = (sweep_due(gs, pg) || erasing) && gs[g_sides()] == 0;
+                        let told = announce(gs, pg, w, roots[st[28]], due);
+                        var seq = told;
+                        if told >= 0 {
+                            roots[st[28]] = told;
+                            seq = pstore.commit(pg, exec.scratch(w), roots, gs[g_seq()]);
+                        }
+                        if seq >= 0 && erasing {
+                            // the sweep keeps what either of the file's two last states names, and the one before this commit names the row: the commit is made a
+                            // second time, so that both are the state without it
+                            gs[g_seq()] = seq;
+                            seq = pstore.commit(pg, exec.scratch(w), roots, gs[g_seq()]);
+                        }
+                        if seq < 0 {
+                            nr = seq;
+                        } else {
+                            gs[g_seq()] = seq;
+                            // an erase finds what to zero from what was written since the last one (6bh); when that cannot be done, or the file has grown enough for a
+                            // sweep anyway, the file is swept
+                            var fr = pstore.no_base();
+                            if erasing && !sweep_due(gs, pg) {
+                                fr = pstore.purge(heap, pg, exec.scratch(w), roots, gs[g_check()] == 1);
+                            }
+                            if fr == pstore.no_base() {
+                                fr = reclaim(heap, gs, pg, w, roots, due);
+                            }
+                            if fr < 0 {
+                                nr = fr;
                             }
                         }
-                        p = next;
-                        k = k + 1;
                     }
-                } else if ext == 1 {
-                    p = wire.bare(out, p, 'n');
                 }
-                if ext == 4 {
-                    // (described, and not run for its answer: no tag)
-                } else if said == 1 {
-                    p = wire.complete_as(out, p, "BEGIN");
-                } else if said == 2 || said == 3 && nothing {
-                    p = wire.complete_as(out, p, "COMMIT");
-                } else if said == 3 {
-                    p = wire.complete_as(out, p, "ROLLBACK");
+                if nr < 0 {
+                    gs[g_stop()] = 7;
+                    push(tab, eng, slot, gs, out[0..wire.error(out, p, true, "58030", "cancho-db: the page file cannot be written", "")]);
+                    p = 0 - 1;
                 } else {
-                    p = wire.complete(out, p, drive.kind(m), exec.count_of(w));
+                    let said = session.said(st[8..16]);
+                    var failed = true;
+                    if said == 5 {
+                        // the transaction was more than a record of the log holds (6au): it is rolled back, and the client is told
+                        p = wire.error(out, p, false, "54000", "cancho-db: refused ", "commit-too-large");
+                    } else if said == 4 {
+                        p = wire.error(out, p, false, "25P02", "current transaction is aborted, commands ignored until end of transaction block", "");
+                    } else if lost {
+                        // PostgreSQL's code for a transaction that is to be run again
+                        p = wire.error(out, p, false, "40001", "cancho-db: refused ", "serialization-failure");
+                    } else if pre == 12 {
+                        p = branches.merge_refusal(out, p, mg, contents(ma)[3..6], contents(mx)[0..800]);
+                    } else if said == 0 && mg == 0 {
+                        failed = false;
+                        p = wire.one_text(out, p, "cancho_merge", contents(mx)[0..wire.put_digits(contents(ma)[5], contents(mx), 0)], ext != 2);
+                    } else if pre == 11 {
+                        p = wire.error(out, p, false, "55000", "cancho-db: refused ", "erase-branches");
+                    } else if pre == 8 {
+                        p = wire.error(out, p, false, "40P01", "cancho-db: refused ", "deadlock");
+                    } else if pre == 9 {
+                        p = wire.error(out, p, false, "55P03", "cancho-db: refused ", "lock-busy");
+                    } else if pre == 10 {
+                        p = wire.error(out, p, false, "53200", "cancho-db: refused ", "too-many-locks");
+                    } else if pre == 6 {
+                        p = wire.error(out, p, false, "25001", "cancho-db: refused ", "erase-beside-transaction");
+                    } else if pre == 1 {
+                        p = wire.error(out, p, false, "25001", "cancho-db: refused ", "erase-in-transaction");
+                    } else if pre == 2 {
+                        p = wire.error(out, p, false, "42501", "cancho-db: refused ", "effect-denied");
+                    } else if pre == 4 {
+                        p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", "read-beside-wrote");
+                    } else if pre == 3 {
+                        p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", "erase-malformed");
+                    } else if !bound {
+                        p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", "too-many-values");
+                    } else if said == 0 && o == drive.o_error() {
+                        p = wire.error(out, p, false, exec.sqlstate(drive.code(m)), "cancho-db: error ", exec.sqlstate(drive.code(m)));
+                    } else if said == 0 && o == drive.o_denied() {
+                        // the token does not allow it (6at): PostgreSQL's code for a privilege that is missing
+                        p = wire.error(out, p, false, "42501", "cancho-db: refused ", drive.refusal(m));
+                    } else if said == 0 && o != drive.o_ok() {
+                        p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", drive.refusal(m));
+                    } else {
+                        failed = false;
+                        if said == 0 && drive.has_rows(m) {
+                            if ext != 2 {
+                                p = wire.row_description(out, p, drive.names(m), w);
+                            }
+                            // a Describe of a statement (6da): the description, and none of the rows
+                            var k = 0;
+                            if ext == 4 {
+                                k = exec.count_of(w);
+                            }
+                            while k < exec.count_of(w) && p >= 0 {
+                                // as many rows to a write as the buffer holds: the answer may be larger than any buffer, and a write for each message would wait on the client's
+                                // acknowledgement of the one before
+                                var next = wire.data_row(out, p, w, k);
+                                if next < 0 && p > 0 {
+                                    if !push(tab, eng, slot, gs, out[0..p]) {
+                                        next = 0 - 1;
+                                        k = exec.count_of(w);
+                                    } else {
+                                        next = wire.data_row(out, 0, w, k);
+                                    }
+                                }
+                                p = next;
+                                k = k + 1;
+                            }
+                        } else if ext == 1 {
+                            p = wire.bare(out, p, 'n');
+                        }
+                        if ext == 4 {
+                            // (described, and not run for its answer: no tag)
+                        } else if said == 1 {
+                            p = wire.complete_as(out, p, "BEGIN");
+                        } else if said == 2 || said == 3 && nothing {
+                            p = wire.complete_as(out, p, "COMMIT");
+                        } else if said == 3 {
+                            p = wire.complete_as(out, p, "ROLLBACK");
+                        } else {
+                            p = wire.complete(out, p, drive.kind(m), exec.count_of(w));
+                        }
+                    }
+                    if ext == 0 {
+                        p = wire.ready(out, p, session.state(st[8..16]));
+                    } else if failed {
+                        st[2] = 1;
+                    }
                 }
             }
-            if ext == 0 {
-                p = wire.ready(out, p, session.state(st[8..16]));
-            } else if failed {
-                st[2] = 1;
-            }
+            drive.run_free(heap, run);
         }
     }
-    drive.run_free(heap, run);
+    unbox_slice(heap, mat);
+    unbox_slice(heap, mtext);
     return p;
 }
 

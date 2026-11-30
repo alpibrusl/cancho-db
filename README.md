@@ -19,7 +19,7 @@ It comes in two forms that write the same log:
 | M0 Spec and verifier | **Built.** Four specs, 467 golden vectors, three verifiers (cancho, Python, Go) that agree on every one. |
 | M1 The proxy | **Built.** psql and five drivers connect with a capability token as the password; every statement is checked before PostgreSQL sees it. |
 | M2 Branches and replay | **Built.** Row-change capture, branches, `AS OF`, a checked merge, the replay verifier (L3a), erasure. |
-| M3 The engine | **Mostly built and served.** What is not: the shadow run that moves an existing PostgreSQL database onto it, and merge on the engine. |
+| M3 The engine | **Mostly built and served.** What is not: the shadow run that moves an existing PostgreSQL database onto it. |
 | M4 PostgreSQL removed | **Started, client by client.** One sibling project runs on the engine; a second is being measured. |
 
 ### The engine
@@ -43,8 +43,11 @@ implicit transaction):
     connection, with their waits and deadlocks;
   - `check` constraints of any expression it computes, including `~`, `!~` and `length`;
   - references to another table's key, with `on delete cascade` and `set null`.
-- **History**: `AS OF` a commit, a fork, and an erase that removes a row and every past version of it from the file,
+- **History**: `AS OF` a commit, and an erase that removes a row and every past version of it from the file,
   while the log still verifies.
+- **Branches**: `cancho_fork` makes one in constant time, a client logs in to it by its name, and `cancho_merge` brings
+  one branch's changes into another: a three-way merge by key, refused whole on a conflict (naming the keys), a unique
+  value taken or a reference broken, one commit with two parents. Up to 16 branches.
 - **Connections**: up to 128 at once. Clients from other machines are served through TLS (the server ends it itself)
   with a login. Reads go on beside a transaction. Transactions can run side by side at `serializable` or `repeatable
   read`, a loser is refused `40001`.
@@ -73,7 +76,7 @@ Running its own test suite against the engine is the next measure.
 - subqueries in `from` or `exists`, CTEs, set operations, window functions;
 - `on conflict do update`, a statement with `with` that writes;
 - a reference of several columns, `on update` actions;
-- merge;
+- a merge that carries a schema change, or merges counters;
 - taking over a database PostgreSQL holds (the shadow run, M3j).
 
 It is not a speed project: a commit's file writes cost about 0.6 ms on the test disk, its signature 1.6 ms, about 2.7 ms in all with the log *(corrected: the signature was given as 3.8 ms, which was `sign` deriving the public key each time; the engine now derives it once, 6db)*.

@@ -618,7 +618,7 @@ fn binary_text[&b, &o](body: &b [byte], at: int, l: int, oid: int, out: &!o [byt
 }
 
 // The digits of `v` (a sign if negative; the least value of 64 bits too) into `out` from `at`: where they end.
-fn put_digits[&o](v: int, out: &!o [byte], at: int) -> [] int {
+pub fn put_digits[&o](v: int, out: &!o [byte], at: int) -> [] int {
     var o = at;
     if v < 0 {
         out[o] = byte_of('-');

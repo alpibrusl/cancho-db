@@ -818,6 +818,15 @@ pub fn may_fork[&k](tk: &k [byte]) -> [] bool {
     return len(tk) == 0 || allows(tk, 3, "cancho_fork");
 }
 
+// Whether the token may merge into its branch (docs/m3-engine.md 6dd), and write the table `name` (a merge writes every table, D38).
+pub fn may_merge[&k](tk: &k [byte]) -> [] bool {
+    return len(tk) == 0 || allows(tk, 3, "cancho_merge");
+}
+
+pub fn may_write[&k, &n](tk: &k [byte], name: &n [byte]) -> [] bool {
+    return len(tk) == 0 || allows(tk, 1, name);
+}
+
 // The erase that just ran is told to the transaction as the call it was (`erase_text` left it): false if it does not fit.
 pub fn keep_erase[&q, &b](w: &!q exec.Work, b: &b subq.Sub) -> [] bool {
     return exec.stmt_add(w, contents(b.ir)[0..contents(b.st)[15]]);

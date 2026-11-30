@@ -272,13 +272,35 @@ pub fn seal[&q, &z, &s, &y, &m, &o](p: &!z pager.Pager, w: &!q exec.Work, root: 
                 kl = exec.copy(contents(w.key2), 0, nk, contents(w.key), 0);
             }
         }
-        state.state(np, head[40..40 + 32 * np], chg, st);
+        // a merge's commit has a second parent, the source's tip (6dd): put in the tree by the merge, read here and taken out
+        let pids = alloc_slice[g](64, byte_of(0));
+        let psts = alloc_slice[g](64, byte_of(0));
+        exec.copy(head, 8, 32, pids, 0);
+        exec.copy(head, 40, 32, psts, 0);
+        var mroot = root;
+        let pk = tables.parent_key(contents(w.key));
+        let pr = btree.get(p, contents(w.sc), root, contents(w.key)[0..pk], contents(w.cur));
+        if pr == 64 && np == 1 {
+            np = 2;
+            exec.copy(contents(w.cur), 0, 32, pids, 32);
+            exec.copy(contents(w.cur), 32, 32, psts, 32);
+            mroot = btree.del(p, contents(w.sc), root, contents(w.key)[0..pk]);
+            if mroot < 0 {
+                return exec.tree_err(mroot);
+            }
+        } else if pr != btree.not_found() {
+            if pr < 0 {
+                return exec.tree_err(pr);
+            }
+            return exec.damaged();
+        }
+        state.state(np, psts[0..32 * np], chg, st);
         // who and when (6at): the id of the token the commit was made under, its principal and the time, if the caller has them; zeros and 0 if not
         var en = 0;
         if len(who) >= who_fixed() {
-            en = build.encode(enc, head[8..8 + 32 * np], bname[0..bl], seq, sch, ids[0..il], effs[0..el], who[0..32], who[32..64], zero[0..0], 0, zero[0..0], chg, st, 0, zero[0..0], commit.be(who, 64, 8));
+            en = build.encode(enc, pids[0..32 * np], bname[0..bl], seq, sch, ids[0..il], effs[0..el], who[0..32], who[32..64], zero[0..0], 0, zero[0..0], chg, st, 0, zero[0..0], commit.be(who, 64, 8));
         } else {
-            en = build.encode(enc, head[8..8 + 32 * np], bname[0..bl], seq, sch, ids[0..il], effs[0..el], zero, zero, zero[0..0], 0, zero[0..0], chg, st, 0, zero[0..0], 0);
+            en = build.encode(enc, pids[0..32 * np], bname[0..bl], seq, sch, ids[0..il], effs[0..el], zero, zero, zero[0..0], 0, zero[0..0], chg, st, 0, zero[0..0], 0);
         }
         if en < 0 || 4 + en + 64 > len(out) {
             return exec.too_big();
@@ -294,7 +316,7 @@ pub fn seal[&q, &z, &s, &y, &m, &o](p: &!z pager.Pager, w: &!q exec.Work, root: 
         build.log_record(out, 0, enc[0..en], sig);
         exec.copy(st, 0, 32, head, 40);
         let hk2 = tables.head_key(contents(w.key));
-        nw = btree.put(p, contents(w.sc), root, contents(w.key)[0..hk2], head);
+        nw = btree.put(p, contents(w.sc), mroot, contents(w.key)[0..hk2], head);
         if nw < 0 {
             return exec.tree_err(nw);
         }
