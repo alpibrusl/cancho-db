@@ -4584,6 +4584,35 @@ WHERE, two of them under an OR, a null one, and the statement of 6cr with one), 
 disagreement on seeds 1 to 3 of 3,000, whose parameters reach joins now. 1 mutant (a parameter not quiet), killed; 6k's of the arithmetic rewritten to the new
 line.
 
+## 6ct. SELECTs joined by UNION and UNION ALL
+
+*Found by running the sibling's own server checks against the engine's server (6bx, step 4): with 6cs in, the refusal they met most (`set-operation`) was a
+UNION of two SELECTs.*
+
+**What PostgreSQL does** (16.15): the SELECTs' rows put together from the left (`a union b union all c` is `(a union b) union all c`); after a UNION one of each
+row (nulls equal, as DISTINCT has them), after a UNION ALL all of them; the columns named as the first SELECT names them; each column of one type in every
+SELECT, or integers of several (the widest: bigint over integer over smallint); `integer` beside `text` is 42804, a different number of columns 42601; the order
+of the rows is the plan's (none is promised); an ORDER BY, a LIMIT or an OFFSET at the statement's own depth is the whole result's.
+
+**The design.** The IR has no set operation (`docs/spec/ir.md` 6), and its verifiers would have to learn one: instead the driver runs each SELECT as a statement of
+its own, as it runs a subquery's (6ac), and puts their rows together. `drive.run` looks for a UNION at the statement's own depth before it parses; `union_run`
+then, for each SELECT, parses, lowers, holds it to the token, runs it, and records it (each SELECT is a statement of the commit, as a subquery's is, 6co), and
+appends its rows; after a UNION the rows so far are made one of each by `execs.distinct_rows`, the DISTINCT a SELECT has (the stored bytes of the items
+compared: equal values of the integer types are stored alike). The columns are the first's, named by the lowering; their types are checked against each SELECT's,
+integers widened, any other mix refused. An ORDER BY, a LIMIT or an OFFSET at the statement's own depth is refused (it would otherwise be the last SELECT's), as
+are the other set operations, a SELECT with no table (6cn's is not taken here), and a transaction beside the others' reading (no mode but the plain one).
+
+**Built.** `union_at`, `union_run`, `to_answer`, `from_answer`, `is_integer`, `widest` (`src/drive.cho`); `execs.distinct_rows`. The rows so far are on the heap
+(16 MiB, as the answer's own): a region holds 64 KiB.
+
+**Measured.** `tests/engine_check.py`: 13 fixed statements against PostgreSQL 16.15 (a UNION of one column with nulls, a UNION ALL of two, the left-to-right
+chain both ways, integers widened either way, text with a literal, aggregates, a join and a subquery among the SELECTs, a parameter used in two SELECTs, and one
+in a transaction that commits, whose log the verifiers read), the rows (as sets), types and names the same; 6 refused on purpose with PostgreSQL's outcome beside
+each (an ORDER BY and a LIMIT over the whole, a different number of columns, integer and text, SELECTs of no table, EXCEPT). No disagreement on seeds 1 to 3 of
+3,000. `tests/engine_wire.py`: a token for one table is refused a UNION that reads another, and a UNION's read is in its commit's record. 9 mutants (not
+looked for, UNION ALL one of each, UNION every row, integers not widened, any two types taken, an ORDER BY the last SELECT's, a different number of columns
+taken; a SELECT not held to the token, not recorded), all killed.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

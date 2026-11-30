@@ -978,6 +978,10 @@ def logins(d):
     denied = [one.query(q) for q in through]
     allowed = [a.query(q) for q in through]
     own = one.query("select k from lt where k in (select k from lt) order by k")
+    # and so does each SELECT of a UNION (6ct)
+    joined = [one.query("select k from lt union select k from lu"), a.query("select k from lt union select k from lu"), one.query("select k from lt union all select k from lt")]
+    check("each SELECT of a UNION is held to the token: one for one table is refused a UNION with another, one for both is answered, and one of its own table alone too",
+          (joined[0][0], joined[0][1]) == ("42501", "cancho-db: refused effect-denied") and joined[1][0] is None and joined[2][0] is None, [x[:2] for x in joined])
     check("a subquery's reads are the statement's: a token for one table is refused each kind of subquery of another (in, exists, scalar, an item, in an update), and one for both is answered",
           all((x[0], x[1]) == ("42501", "cancho-db: refused effect-denied") for x in denied) and all(x[0] is None for x in allowed) and own[0] is None and own[4] == [[b"5"]],
           [(x[0], x[1]) for x in denied] + [(x[0], x[1]) for x in allowed] + [own[:2]])
@@ -992,6 +996,8 @@ def logins(d):
           and here == [[b"5"]] and there == [[b"1"]], (t1, ext, here, there))
     # and what it read is in the record of its commit (6co): the last commit, a transaction that wrote one table and read the other only through a subquery
     told = [a.query("begin"), a.query("insert into lt values (9, 'r')"), a.query("select k from lt where k in (select k from lu)"), a.query("commit")]
+    # and what a UNION's SELECTs read is in the record of its commit (6ct): the last commit
+    told2 = [a.query("begin"), a.query("insert into lt values (10, 's')"), a.query("select k from lt where k = 10 union select k from lu"), a.query("commit")]
     for c in (a, ro, one, blind):
         c.close()
     t9 = int(time.time() * 1000)
@@ -1007,7 +1013,9 @@ def logins(d):
           len(recs) >= 6 and len(kept) == 3 and all(i[2] in ids for i in infos) and len(set(i[2] for i in infos)) == 3 and all(t0 - 1000 <= t <= t9 + 1000 for t in times) and times == sorted(times)
           and all(i[1] == bytes(32) for i in infos), (len(recs), len(kept), times[:3], t0, t9))
     check("a read made only through a subquery is in the record of its commit, with the statement's own effects",
-          [x[5] for x in told] == ["BEGIN", "INSERT 0 1", "SELECT 0", "COMMIT"] and (0, b"lu") in infos[-1][3] and (1, b"lt") in infos[-1][3], (told, infos[-1][3]))
+          [x[5] for x in told] == ["BEGIN", "INSERT 0 1", "SELECT 0", "COMMIT"] and (0, b"lu") in infos[-2][3] and (1, b"lt") in infos[-2][3], (told, infos[-2][3]))
+    check("a read made only through a UNION is in the record of its commit",
+          [x[5] for x in told2] == ["BEGIN", "INSERT 0 1", "SELECT 2", "COMMIT"] and (0, b"lu") in infos[-1][3] and (1, b"lt") in infos[-1][3], (told2, infos[-1][3]))
     verified(d, os.path.join(d, "login.db"), ["create table lt ", "create table lu "], "a server with a login", login=True)
     # the whole of a random history under a login, against the test program's answers (which is asked nothing about who): a token that allows everything changes no answer
     srv = Server(os.path.join(d, "login2.db"), login=True)

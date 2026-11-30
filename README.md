@@ -34,7 +34,7 @@ implicit transaction):
   records who wrote and which statements ran.
 - **SQL**, each statement answered as PostgreSQL answers it (16 here, 18 in CI) or refused with a rule tag:
   - `create table`, `insert`, `update`, `delete`, `select` with joins, aggregates, `group by`, `having`, `order by`,
-    `limit`, `distinct`, `case`, `cast`, `like`, `in`, a scalar subquery, and a `select` of constants with no `from`;
+    `limit`, `distinct`, `case`, `cast`, `like`, `in`, a scalar subquery, `union`, and a `select` of constants with no `from`;
   - `returning`, `on conflict do nothing`, `truncate`, `alter table add column` and `rename`;
   - indexes, unique ones too, used by `select`, `update` and `delete`;
   - identity columns, `serial` and sequences;

@@ -1767,6 +1767,14 @@ def run_eval(cancho):
 # The engine's statements (src/exec.cho, src/execw.cho, src/tables.cho, and the assignment of src/eval.cho), judged by tests/engine_check.py: the random history against PostgreSQL, the fixed statements that
 # must be answered, and the page file after a delete and a drop.
 ENGINE = [
+    # SELECTs joined by UNION (docs/m3-engine.md 6ct)
+    ('union: not looked for', 'src/drive.cho', '    if union_at(sql, contents(m.tb), 0, n) < n {', '    if false {'),
+    ('union: UNION ALL is one of each', 'src/drive.cho', 'distinct = !all;', 'distinct = true;'),
+    ('union: UNION keeps every row', 'src/drive.cho', 'distinct = !all;', 'distinct = false;'),
+    ('union: integers are not widened', 'src/drive.cho', '                            types[c] = widest(t, types[c]);', '                            types[c] = t;'),
+    ('union: any two types are taken', 'src/drive.cho', '                        if is_integer(t) && is_integer(types[c]) {', '                        if true {'),
+    ('union: an ORDER BY over the whole is the last SELECT\'s', 'src/drive.cho', ' && (parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "limit")', ' && (parse.kw(sql, toks, i, n, "limit")'),
+    ('union: a different number of columns is taken', 'src/drive.cho', '                if exec.columns_of(w) != ni {', '                if false {'),
     # a parameter in a join (docs/m3-engine.md 6cs)
     ('quiet: a parameter is not quiet', 'src/execs.cho', 'let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8', 'let ok = tag == 0 || tag == 1 || tag == 8'),
     # an EXISTS with a disjunction among its conjuncts (docs/m3-engine.md 6cr)
@@ -2931,8 +2939,8 @@ ENGINE = [
      '            ss[2] = 0;\n            ss[3] = 0;\n            ss[5] = 1;',
      '            ss[2] = 0;\n            ss[5] = 1;'),
     ('run: a failed transaction runs its statements', 'src/drive.cho',
-     '    if mode == 3 {',
-     '    if false {'),
+     '    if mode == 3 {\n        // the transaction has failed',
+     '    if false {\n        // the transaction has failed'),
     ('run: a sequence is made on a tree read AS OF', 'src/drive.cho',
      "        // CREATE SEQUENCE has no IR: it is the engine's alone\n        if mode != 0 || exec.params_bound(w) > 0 {",
      "        // CREATE SEQUENCE has no IR: it is the engine's alone\n        if exec.params_bound(w) > 0 {"),
@@ -2952,8 +2960,8 @@ ENGINE = [
      '        if head == parse.n_commit() {\n            return session.is_commit();',
      '        if head == parse.n_commit() {\n            return session.is_rollback();'),
     ('run: an error is a refusal', 'src/drive.cho',
-     '        done(hw, o_error(), rc);',
-     '        done(hw, o_refused(), rc);'),
+     '    if rc > 0 {\n        done(hw, o_error(), rc);',
+     '    if rc > 0 {\n        done(hw, o_refused(), rc);'),
     ("run: the names of a RETURNING are the statement's", 'src/drive.cho',
      '            top2 = returned;\n',
      ''),
@@ -2967,8 +2975,8 @@ ENGINE = [
      '    return exec.root_of(w);\n}',
      '    return root;\n}'),
     ('run: a refusal where the statement is lowered is one where it is read', 'src/drive.cho',
-     '            done(hw, o_lower(), 0 - ln);',
-     '            done(hw, o_parse(), 0 - ln);'),
+     '        if ln < 0 {\n            done(hw, o_lower(), 0 - ln);',
+     '        if ln < 0 {\n            done(hw, o_parse(), 0 - ln);'),
     ('truncate: the rows stay', 'src/execd.cho',
      '    // the table stays: what is left is its tree with no row of it\n    w.root = nroot;',
      '    // the table stays: what is left is its tree with no row of it\n    w.root = root;'),
@@ -3427,11 +3435,14 @@ ENGINE = [
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
 WIRE = [
+    # UNION (docs/m3-engine.md 6ct): each SELECT held to the token and recorded, by tests/engine_wire.py's login
+    ('union: a SELECT is not held to the token', 'src/drive.cho', '                } else if !permitted(heap, tk, contents(m.ir)[0..ln]) {', '                } else if false {'),
+    ('union: a SELECT is not recorded', 'src/drive.cho', '                } else if !exec.stmt_add(w, contents(m.ir)[0..ln]) {', '                } else if false {'),
     # an advisory lock (docs/m3-engine.md 6cp): held to tests/engine_beside.py and tests/engine_sidebyside.py
     ('beside: an advisory lock reads', 'src/drive.cho', 'if parse.kw(sql, toks, i, n, "pg_advisory_xact_lock") {\n            return false;', 'if false {\n            return false;'),
     ('side: a lock is taken beside the others', 'src/serve.cho', '    if side && pre == 0 && drive.locks(sub, sql) {', '    if false {'),
     # what a subquery the driver computes first reads, the statement reads (docs/m3-engine.md 6co): held to tests/engine_wire.py's login
-    ("subtoken: a subquery's reads are not asked of the token", 'src/drive.cho', 'if !permitted(heap, tk, reads[ra + 4..ra + 4 + rl]) {', 'if false {'),
+    ("subtoken: a subquery's reads are not asked of the token", 'src/drive.cho', '            let rl = commit.be(reads, ra, 4);\n            if !permitted(heap, tk, reads[ra + 4..ra + 4 + rl]) {', '            let rl = commit.be(reads, ra, 4);\n            if false {'),
     ("subtoken: a subquery's reads are not recorded", 'src/drive.cho', 'kept = exec.stmt_add(w, reads[rb + 4..rb + 4 + rl]);', 'kept = true;'),
     ('subtoken: a subquery run is not kept', 'src/subq.cho', '    if !keep_read(b, ln) {', '    if false && !keep_read(b, ln) {'),
     ("subtoken: the reads of the statement before are this one's", 'src/drive.cho', '    subq.reads_clear(b);\n', ''),
