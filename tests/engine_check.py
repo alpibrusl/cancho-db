@@ -2351,6 +2351,25 @@ FIXED += [
     (P("select o.k, j.g from fc50 o left join fc52 j on j.k = o.k where j.g = $1 or o.a = $2 order by o.k", "7", "20"), "order"),
     (P("select count(*) from fc50 o join fc51 i on i.a = o.a where i.r > $1", None), "set"),
     (P("select o.k, exists (select 1 from fc51 i where i.a = o.a and ((i.c = 1 and i.r = o.k) or (i.c = 2 and i.r = j.g))) from fc50 o left join fc52 j on j.k = o.k where o.a = $1 order by o.k", "10"), "order"),
+    # UNION and UNION ALL (6ct): each SELECT run alone, the rows put together from the left, one of each after a UNION
+    ("create table fc53 (k integer primary key, n bigint, s text)", "ddl"),
+    ("insert into fc53 values (1, 10, 'x'), (2, null, 'y'), (3, 10, 'x'), (4, 9999999999, null)", "write"),
+    ("select a from fc50 union select a from fc51", "set"),
+    ("select a, b from fc50 union all select a, c from fc51", "set"),
+    ("select k from fc50 union select k from fc52 union all select k from fc51", "set"),
+    ("select k from fc50 union all select k from fc52 union select k from fc51", "set"),
+    ("select a from fc50 union select n from fc53", "set"),
+    ("select n from fc53 union select a from fc50", "set"),
+    ("select n, s from fc53 union select n, s from fc53", "set"),
+    ("select s as x from fc53 union select 'q' from fc50", "set"),
+    ("select count(*) from fc50 union all select count(*) from fc51 union all select count(*) from fc53", "set"),
+    ("select o.k from fc50 o join fc52 j on j.k = o.k union select k from fc53 where s is null", "set"),
+    (P("select k from fc50 where a = $1 union select k from fc51 where a = $1", "10"), "set"),
+    ("select k from fc50 where k in (select k from fc52) union select k from fc53 where k > 3", "set"),
+    ("begin", "ddl"),
+    ("select k from fc50 union select k from fc53", "set"),
+    ("insert into fc53 values (5, 1, 'z')", "write"),
+    ("commit", "ddl"),
     ("select k from fc50 o where exists (select 1 from fc51 i where i.k = o.k and (i.c = o.b or i.c = 2)) order by k", "order"),     # as 6ci refused
 ]
 
@@ -2405,6 +2424,13 @@ UNSUP = [
     ("select pg_advisory_xact_lock(k) from fz", None),
     # split_part (6cq): an error of constants alone (PostgreSQL raises it when it plans), a position of no such type
     ("select split_part('a', ',', 0) from fz", "22023"),
+    # UNION (6ct): over the whole, an ORDER BY or a LIMIT; columns that do not match; SELECTs of no table; the other set operations
+    ("select k from fz union select n from fz order by 1", None),
+    ("select k from fz union select n from fz limit 1", None),
+    ("select k from fz union select k, n from fz", "42601"),
+    ("select k from fz union select 'x'::text from fz", "42804"),
+    ("select 1 union select 2", None),
+    ("select k from fz except select n from fz", None),
     # a parameter in a join whose value is wrong for the type it meets (6cs): PostgreSQL raises it when it binds, the engine refuses it, rows or none
     (P("select fz.k from fz join fw on fw.wk = fz.k where fz.n = $1", "abc"), "22P02"),
     (P("select fz.k from fz join fw on fw.wk = fz.k and fw.m = $1", "abc"), "22P02"),
@@ -3145,7 +3171,7 @@ def order_dependent(pg):
         pg.query("begin")
         err, _, _, _ = pg.query(sql)
         pg.query("rollback")
-        if ans[:1] not in (["refused engine-unsupported"], ["refused subquery"], ["refused insert-select"], ["refused nondeterministic"], ["refused unsupported-statement"], ["refused syntax"], ["refused engine-ambiguous-error"], ["refused on-conflict"], ["refused reserved-word"], ["refused cannot-lower"], ["refused engine-order-dependent"]):
+        if ans[:1] not in (["refused engine-unsupported"], ["refused subquery"], ["refused insert-select"], ["refused nondeterministic"], ["refused unsupported-statement"], ["refused syntax"], ["refused engine-ambiguous-error"], ["refused on-conflict"], ["refused reserved-word"], ["refused cannot-lower"], ["refused engine-order-dependent"], ["refused set-operation"]):
             raise SystemExit("engine_check: %s: the engine says %s, and this is one it does not answer" % (sql, ans))
         if err != want:
             if PGMAJOR[0] == 16:

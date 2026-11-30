@@ -244,6 +244,13 @@ fn bound[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], at: int, w
 }
 
 // The rows of an answer, `n` of them in `idx`: DISTINCT, then the ORDER BY, then OFFSET and LIMIT (-1: none). 0.
+// The `n` rows of the answer in `w` (from the start of `idx`), one of each (docs/m3-engine.md 6ct, UNION): how many are kept, which `w.first` and `w.count` say.
+pub fn distinct_rows[&q](w: &!q exec.Work, n: int) -> [] int {
+    w.norder = 0;
+    finish(w, n, true, 0 - 1, 0);
+    return w.count;
+}
+
 fn finish[&q](w: &!q exec.Work, n0: int, distinct: bool, limit: int, offset: int) -> [] int {
     var n = n0;
     let ni = w.nitems;

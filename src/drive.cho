@@ -1145,6 +1145,268 @@ fn permitted_name[&k, &s, &t](tk: &k [byte], sql: &s [byte], toks: &t [int], tok
     return yes;
 }
 
+// Where the first UNION at the statement's own depth is among tokens `a` to `n`: its index, or `n` if there is none.
+fn union_at[&s, &t](sql: &s [byte], toks: &t [int], a: int, n: int) -> [] int {
+    var depth = 0;
+    var i = a;
+    while i < n {
+        if subq.tok_is(sql, toks, i, n, '(') {
+            depth = depth + 1;
+        } else if subq.tok_is(sql, toks, i, n, ')') {
+            depth = depth - 1;
+        } else if depth == 0 && parse.kw(sql, toks, i, n, "union") {
+            return i;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+// SELECTs joined by UNION and UNION ALL (6ct), the `n` tokens of `sql`: each is parsed, lowered, held to the token, run and recorded as a statement of its own, and
+// their rows put together from the left, one of each after a UNION (PostgreSQL's DISTINCT: nulls equal), all of them after a UNION ALL. The columns are the first's,
+// named as it names them; each has one type in every SELECT, or integers of several, the widest; another mix is refused, as is an ORDER BY, a LIMIT or an OFFSET at
+// the statement's own depth (PostgreSQL's apply to the whole: not built). The answer is left in `w` and `m` as a SELECT's.
+fn union_run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &!q exec.Work, m: &!m Run, sql: &s [byte], n: int, sl: int, root: int, tk: &k [byte], reads: &r [byte]) -> [heap, file_read] int {
+    let hw = contents(m.how);
+    let toks = contents(m.tb);
+    // (the rows so far, where each starts, the first's names and the columns' types: on the heap, for they are larger than a region holds)
+    var accb = box_slice(heap, exec.rows_size(), byte_of(0));
+    var aixb = box_slice(heap, exec.max_rows(), 0);
+    var namesb = box_slice(heap, 8192, byte_of(0));
+    var typesb = box_slice(heap, exec.max_items(), 0);
+    borrow mut accb as &!aw in {
+        borrow mut aixb as &!xw in {
+            borrow mut namesb as &!nw in {
+                borrow mut typesb as &!tw in {
+                    let acc = contents(aw);
+                    let aix = contents(xw);
+                    let names = contents(nw);
+                    let types = contents(tw);
+                    var nl = 0;
+                    var ni = 0;
+                    var na = 0;
+                    var fill = 0;
+                    var distinct = false;
+                    var a = 0;
+                    var go = true;
+                    while go && a < n {
+                        let u = union_at(sql, toks, a, n);
+                        var i = a;
+                        var depth = 0;
+                        while i < u {
+                            if subq.tok_is(sql, toks, i, n, '(') {
+                                depth = depth + 1;
+                            } else if subq.tok_is(sql, toks, i, n, ')') {
+                                depth = depth - 1;
+                            } else if depth == 0 && (parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "limit") || parse.kw(sql, toks, i, n, "offset")) {
+                                go = false;
+                            }
+                            i = i + 1;
+                        }
+                        parse.reset(contents(m.st));
+                        var q0 = 0 - 1;
+                        if go {
+                            q0 = stmt.statement(sql, toks, a, u, contents(m.nb), contents(m.kb), contents(m.vb), contents(m.ob), contents(m.gb), contents(m.cb), contents(m.st));
+                        }
+                        let top = contents(m.st)[2];
+                        if !go {
+                            done(hw, o_refused(), exec.unsupported());
+                        } else if q0 < 0 {
+                            done(hw, o_parse(), 0 - q0);
+                            go = false;
+                        } else if contents(m.nb)[6 * top] != parse.n_select() {
+                            done(hw, o_refused(), exec.unsupported());
+                            go = false;
+                        }
+                        var ln = 0 - 1;
+                        if go {
+                            ln = lower.lower(sql, toks, contents(m.nb), contents(m.kb), top, contents(m.schema)[0..sl], contents(m.rb), contents(m.ir), contents(m.sc));
+                            if ln < 0 {
+                                done(hw, o_lower(), 0 - ln);
+                                go = false;
+                            } else if !permitted(heap, tk, contents(m.ir)[0..ln]) {
+                                done(hw, o_denied(), 6);
+                                go = false;
+                            } else if ptype.any(w) && ptype.record(pg, w, root, contents(m.ir)[0..ln]) < 0 {
+                                done(hw, o_refused(), exec.unsupported());
+                                go = false;
+                            }
+                        }
+                        var rc = 0;
+                        if go {
+                            rc = execs.select(pg, w, root, contents(m.ir)[0..ln], contents(m.sc));
+                            if rc < 0 {
+                                done(hw, o_refused(), rc);
+                                go = false;
+                            } else if rc > 0 {
+                                done(hw, o_error(), rc);
+                                go = false;
+                            } else if !exec.stmt_add(w, contents(m.ir)[0..ln]) {
+                                done(hw, o_refused(), exec.too_big());
+                                go = false;
+                            }
+                        }
+                        if go && a == 0 {
+                            ni = exec.columns_of(w);
+                            var c = 0;
+                            while c < ni {
+                                types[c] = exec.type_of(w, c);
+                                c = c + 1;
+                            }
+                            nl = lower.output_names(sql, toks, contents(m.nb), contents(m.kb), top, contents(m.schema)[0..sl], contents(m.sc), names);
+                        } else if go {
+                            if exec.columns_of(w) != ni {
+                                // (PostgreSQL's 42601: not reproduced)
+                                done(hw, o_refused(), exec.unsupported());
+                                go = false;
+                            }
+                            var c = 0;
+                            while go && c < ni {
+                                let t = exec.type_of(w, c);
+                                if t != types[c] {
+                                    if is_integer(t) && is_integer(types[c]) {
+                                        types[c] = widest(t, types[c]);
+                                    } else {
+                                        done(hw, o_refused(), exec.unsupported());
+                                        go = false;
+                                    }
+                                }
+                                c = c + 1;
+                            }
+                        }
+                        if go {
+                            // this SELECT's rows after the ones before
+                            let rows = exec.rows_of(w);
+                            var k = 0;
+                            while go && k < exec.count_of(w) {
+                                let r0 = exec.row_at(w, k);
+                                var r1 = r0;
+                                var c = 0;
+                                while c < ni {
+                                    r1 = answer.skip(rows, r1);
+                                    c = c + 1;
+                                }
+                                if na >= len(aix) || fill + r1 - r0 > len(acc) {
+                                    done(hw, o_refused(), exec.too_big());
+                                    go = false;
+                                } else {
+                                    aix[na] = fill;
+                                    fill = exec.copy(rows, r0, r1 - r0, acc, fill);
+                                    na = na + 1;
+                                }
+                                k = k + 1;
+                            }
+                        }
+                        if go && distinct {
+                            // after a UNION, one of each of all the rows so far
+                            fill = to_answer(w, acc, aix, na, fill, ni);
+                            na = execs.distinct_rows(w, na);
+                            fill = from_answer(w, acc, aix, na, ni);
+                        }
+                        if u < n {
+                            let all = parse.kw(sql, toks, u + 1, n, "all");
+                            distinct = !all;
+                            a = u + 1;
+                            if all {
+                                a = u + 2;
+                            }
+                        } else {
+                            a = n;
+                        }
+                    }
+                    if go {
+                        // (the reads of the subqueries `prepare` computed are the statement's too, 6co)
+                        var ra = 0;
+                        while go && ra + 4 <= len(reads) {
+                            let rl = commit.be(reads, ra, 4);
+                            if !permitted(heap, tk, reads[ra + 4..ra + 4 + rl]) {
+                                done(hw, o_denied(), 6);
+                                go = false;
+                            } else if !exec.stmt_add(w, reads[ra + 4..ra + 4 + rl]) {
+                                done(hw, o_refused(), exec.too_big());
+                                go = false;
+                            }
+                            ra = ra + 4 + rl;
+                        }
+                    }
+                    if go && ptype.any(w) && !ptype.settled(w) {
+                        done(hw, o_refused(), exec.unsupported());
+                        go = false;
+                    }
+                    if go {
+                        to_answer(w, acc, aix, na, fill, ni);
+                        w.first = 0;
+                        w.count = na;
+                        w.nitems = ni;
+                        var c = 0;
+                        while c < ni {
+                            contents(w.pos)[exec.p_itype() + c] = types[c];
+                            c = c + 1;
+                        }
+                        exec.copy(names, 0, nl, contents(m.ir), 0);
+                        hw[2] = 6;
+                        hw[3] = 1;
+                        hw[4] = nl;
+                    }
+                }
+            }
+        }
+    }
+    unbox_slice(heap, accb);
+    unbox_slice(heap, aixb);
+    unbox_slice(heap, namesb);
+    unbox_slice(heap, typesb);
+    return 0;
+}
+
+// The rows `acc` holds (`na` of them, where they start in `aix`, `fill` bytes) put into `w` as its answer's rows: the bytes they fill.
+fn to_answer[&q, &c, &x](w: &!q exec.Work, acc: &c [byte], aix: &x [int], na: int, fill: int, ni: int) -> [] int {
+    exec.copy(acc, 0, fill, contents(w.rows), 0);
+    var k = 0;
+    while k < na {
+        contents(w.idx)[k] = aix[k];
+        k = k + 1;
+    }
+    w.rfill = fill;
+    w.nitems = ni;
+    return fill;
+}
+
+// The rows of `w`'s answer that `w.first` and `w.count` say, taken back into `acc`: the bytes they fill.
+fn from_answer[&q, &c, &x](w: &!q exec.Work, acc: &!c [byte], aix: &!x [int], na: int, ni: int) -> [] int {
+    let rows = exec.rows_of(w);
+    var fill = 0;
+    var k = 0;
+    while k < na {
+        let r0 = exec.row_at(w, k);
+        var r1 = r0;
+        var c = 0;
+        while c < ni {
+            r1 = answer.skip(rows, r1);
+            c = c + 1;
+        }
+        aix[k] = fill;
+        fill = exec.copy(rows, r0, r1 - r0, acc, fill);
+        k = k + 1;
+    }
+    return fill;
+}
+
+fn is_integer(t: int) -> [] bool {
+    return t == row.t_int() || t == row.t_int4() || t == row.t_int2();
+}
+
+// Of two integer types, the one PostgreSQL's UNION gives them: bigint over integer over smallint.
+fn widest(a: int, b: int) -> [] int {
+    if a == row.t_int() || b == row.t_int() {
+        return row.t_int();
+    }
+    if a == row.t_int4() || b == row.t_int4() {
+        return row.t_int4();
+    }
+    return row.t_int2();
+}
+
 // Whether the SELECT at `top` (of `count` nodes) is one of items alone, with no FROM and no other clause, that call nothing (6cn): a call with no FROM is the IR's
 // statement `Call` (the engine's own functions), or an effect a token must grant. (A DISTINCT of its one row is that row; a subquery is refused when its item is lowered.)
 fn bare[&n, &k](nodes: &n [int], kids: &k [int], top: int, count: int) -> [] bool {
@@ -1183,6 +1445,17 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
     }
     if !exec.params_fit(w, sql, contents(m.tb), n, part) {
         done(hw, o_refused(), exec.unsupported());
+        return root;
+    }
+    if union_at(sql, contents(m.tb), 0, n) < n {
+        // SELECTs joined by UNION (6ct): each run as a statement of its own, and their rows put together
+        if mode == 3 {
+            done(hw, o_error(), exec.e_aborted());
+        } else if mode != 0 {
+            done(hw, o_refused(), exec.unsupported());
+        } else {
+            union_run(heap, pg, w, m, sql, n, sl, root, tk, reads);
+        }
         return root;
     }
     parse.reset(contents(m.st));
