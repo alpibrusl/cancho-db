@@ -10,6 +10,7 @@ import cdb.pstore;
 import cdb.exec;
 import cdb.drive;
 import cdb.execd;
+import cdb.messages;
 import cdb.subq;
 import cdb.session;
 import cdb.facts;
@@ -647,19 +648,6 @@ fn password_step[&t, &g, &b, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n 
     return 1;
 }
 
-// What a connection keeps for the extended protocol (docs/m3-engine.md 6am), in `ar` and `xi`. `ar`: the unnamed statement's text from 0, the named statements' names and texts
-// from `named_at()`, the values of the last Bind from `values_at()`. `xi[0]`: the unnamed statement's length (-1: none); `xi[1]`: how many places for named statements are in use
-// (`max_named()` at most; a closed statement's place is taken by the next); `xi[2]`: where the next name goes; `xi[3]`: the statement the portal is bound to (-2: none, -1: the unnamed, else a named one's number); `xi[4]`:
-// whether the portal's description was asked for; `xi[5]`: how many statements ran since the last Sync; `xi[6]` and `xi[7]`: how many values are bound, and their bytes.
-// A named statement is four ints from `xi[8 + 4 * k]`: where its name is and how long (-1: it was closed), where its text is and how long.
-pub fn named_at() -> [] int {
-    return 1048576;
-}
-
-pub fn values_at() -> [] int {
-    return 2097152;
-}
-
 // The connection's token (6at), and before its login the name of the database it asked for: `xi[token_len()]` bytes from here.
 pub fn token_at() -> [] int {
     return 2097152 + 65536;
@@ -673,10 +661,6 @@ pub fn arena_size() -> [] int {
     return 2097152 + 65536 + 8192;
 }
 
-pub fn max_named() -> [] int {
-    return 64;
-}
-
 pub fn index_size() -> [] int {
     return 8 + 4 * 64 + 1;
 }
@@ -688,7 +672,7 @@ pub fn token_len() -> [] int {
 fn forget[&x](xi: &!x [int]) -> [] int {
     xi[0] = 0 - 1;
     xi[1] = 0;
-    xi[2] = named_at();
+    xi[2] = messages.named_at();
     xi[3] = 0 - 2;
     xi[4] = 0;
     xi[5] = 0;
@@ -697,164 +681,9 @@ fn forget[&x](xi: &!x [int]) -> [] int {
     return 0;
 }
 
-// The named statement `name`: its number, or -1.
-fn named[&a, &x, &n](ar: &a [byte], xi: &x [int], name: &n [byte]) -> [] int {
-    var k = 0;
-    while k < xi[1] {
-        let e = 8 + 4 * k;
-        if xi[e + 1] == len(name) {
-            var same = true;
-            var i = 0;
-            while i < len(name) && same {
-                same = int_of(ar[xi[e] + i]) == int_of(name[i]);
-                i = i + 1;
-            }
-            if same {
-                return k;
-            }
-        }
-        k = k + 1;
-    }
-    return 0 - 1;
-}
-
-// An error of the extended protocol into `out` at `at`: what follows is skipped up to the Sync (`st[2]`).
-fn fails[&o, &t](out: &!o [byte], at: int, st: &!t [int], state: &static [byte], lead: &static [byte], rest: &static [byte]) -> [] int {
-    st[2] = 1;
-    return wire.error(out, at, false, state, lead, rest);
-}
-
-// A message that cannot be read: the connection ends after the error is sent (`st[3]`).
-fn broken[&o, &t](out: &!o [byte], at: int, st: &!t [int]) -> [] int {
-    st[3] = 1;
-    return wire.error(out, at, true, wire.violation_state(), "cancho-db: a message that is not whole", "");
-}
-
-// Parse: the statement's text is kept under its name, and not read (6am).
-fn parse_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &!a [byte], xi: &!x [int], out: &!o [byte], at: int, st: &!t [int]) -> [] int {
-    let ne = wire.string_end(body, 0);
-    let se = wire.string_end(body, ne + 1);
-    if ne < 0 || se < 0 {
-        return broken(out, at, st);
-    }
-    if se + 3 > len(body) || se + 3 + 4 * commit.be(body, se + 1, 2) != len(body) {
-        return broken(out, at, st);
-    }
-    // the types it declares (6cz) are written into its text as casts; one the engine has not is refused
-    let nt = commit.be(body, se + 1, 2);
-    if !wire.types_known(body, se + 3, nt) {
-        return fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "parameter-types");
-    }
-    let sl = wire.query_end(body[ne + 1..se + 1]);
-    // (a statement is shorter than its message, which is at most a connection's buffer: it fits the place of the unnamed statement)
-    if ne == 0 {
-        // the unnamed statement: the one before it is gone, and the portal with it
-        xi[0] = wire.typed(body[ne + 1..ne + 1 + sl], body, se + 3, nt, ar, 0, named_at());
-        if xi[0] < 0 {
-            return fails(out, at, st, "54000", "cancho-db: refused ", "statement-size");
-        }
-        if xi[3] == 0 - 1 {
-            xi[3] = 0 - 2;
-        }
-    } else {
-        if named(ar, xi, body[0..ne]) >= 0 {
-            return fails(out, at, st, "42P05", "cancho-db: a prepared statement of that name is there already", "");
-        }
-        // the place of a statement that was closed is taken again; its text is not (it stays until the connection ends)
-        var k = 0;
-        while k < xi[1] && xi[8 + 4 * k + 1] >= 0 {
-            k = k + 1;
-        }
-        if k >= max_named() || xi[2] + ne + sl > values_at() {
-            return fails(out, at, st, "53200", "cancho-db: refused ", "too-many-statements");
-        }
-        let e = 8 + 4 * k;
-        xi[e] = xi[2];
-        xi[e + 1] = ne;
-        xi[e + 2] = copy(body, 0, ne, ar, xi[2]);
-        xi[2] = wire.typed(body[ne + 1..ne + 1 + sl], body, se + 3, nt, ar, xi[e + 2], values_at());
-        if xi[2] < 0 {
-            xi[2] = xi[e];
-            return fails(out, at, st, "54000", "cancho-db: refused ", "statement-size");
-        }
-        xi[e + 3] = xi[2] - xi[e + 2];
-        if k == xi[1] {
-            xi[1] = xi[1] + 1;
-        }
-    }
-    return wire.bare(out, at, '1');
-}
-
-// Bind: the values are kept for the unnamed portal, bound to the statement named.
-fn bind_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &!a [byte], xi: &!x [int], out: &!o [byte], at: int, st: &!t [int]) -> [] int {
-    let pe = wire.string_end(body, 0);
-    let se = wire.string_end(body, pe + 1);
-    if pe < 0 || se < 0 {
-        return broken(out, at, st);
-    }
-    // the values' formats (6cz): text, or binary, which is turned into text by the type the statement gives the parameter
-    if se + 3 > len(body) || se + 3 + 2 * commit.be(body, se + 1, 2) > len(body) {
-        return broken(out, at, st);
-    }
-    let nf = commit.be(body, se + 1, 2);
-    let fe = se + 3 + 2 * nf;
-    var ve = 0 - 1;
-    var re = 0 - 1;
-    if fe >= 0 {
-        ve = wire.values_end(body, fe);
-        if ve < 0 {
-            return broken(out, at, st);
-        }
-        re = wire.zeros_end(body, ve, 2);
-        if re == 0 - 1 || re >= 0 && re != len(body) {
-            return broken(out, at, st);
-        }
-    }
-    xi[3] = 0 - 2;
-    xi[4] = 0;
-    if pe != 0 {
-        return fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "named-portal");
-    }
-    if re < 0 {
-        return fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "binary-format");
-    }
-    var which = 0 - 1;
-    if se > pe + 1 {
-        which = named(ar, xi, body[pe + 1..se]);
-    }
-    if which < 0 && (se > pe + 1 || xi[0] < 0) {
-        return fails(out, at, st, "26000", "cancho-db: no prepared statement of that name", "");
-    }
-    let nv = commit.be(body, fe, 2);
-    if nv > 64 || ve - fe - 2 - 4 * nv > 65536 - 256 {
-        return fails(out, at, st, "54000", "cancho-db: refused ", "too-many-values");
-    }
-    var sa = 0;
-    var sl = xi[0];
-    if which >= 0 {
-        sa = xi[8 + 4 * which + 2];
-        sl = xi[8 + 4 * which + 3];
-    }
-    var vend = 0 - 1;
-    region bv {
-        let fm = alloc_slice[bv](64, 0);
-        let oids = alloc_slice[bv](64, 0);
-        if wire.bind_types(body, se + 3, nf, nv, ar[sa..sa + sl], fm, oids) == 0 {
-            vend = wire.bind_text(body, fe, fm, oids, ar, values_at(), token_at());
-        }
-    }
-    if vend < 0 {
-        return fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "binary-format");
-    }
-    xi[6] = nv;
-    xi[7] = vend - values_at();
-    xi[3] = which;
-    return wire.bare(out, at, '2');
-}
-
 // Run one statement and write its answer into `out` from `at`, sending what does not fit: how much of `out` is still to send, or -1 if the connection is gone or the server
 // must stop (`st[1]`). `vals` are `nv` values to bind (as a Bind has them). `ext` 0: a simple query (a description before its rows, ReadyForQuery after); 1: an Execute whose
-// portal was described (a description, or NoData); 2: an Execute (the rows alone); 3: a statement of a Query message of several (6cm), as 0 without the ReadyForQuery. An error or a refusal of an Execute sets `st[2]`: what follows is skipped up to the Sync (and of a
+// portal was described (a description, or NoData); 2: an Execute (the rows alone); 3: a statement of a Query message of several (6cm), as 0 without the ReadyForQuery; 4: a Describe of a statement (6da), its description alone (no rows, no tag). An error or a refusal of an Execute sets `st[2]`: what follows is skipped up to the Sync (and of a
 // statement of several, 3: what follows it in the message is not run).
 fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, sql: &s [byte], vals: &v [byte], nv: int, tk: &y [byte], ext: int, out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
     exec.params_clear(w);
@@ -1165,7 +994,11 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                     if ext != 2 {
                         p = wire.row_description(out, p, drive.names(m), w);
                     }
+                    // a Describe of a statement (6da): the description, and none of the rows
                     var k = 0;
+                    if ext == 4 {
+                        k = exec.count_of(w);
+                    }
                     while k < exec.count_of(w) && p >= 0 {
                         // as many rows to a write as the buffer holds: the answer may be larger than any buffer, and a write for each message would wait on the client's
                         // acknowledgement of the one before
@@ -1184,7 +1017,9 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                 } else if ext == 1 {
                     p = wire.bare(out, p, 'n');
                 }
-                if said == 1 {
+                if ext == 4 {
+                    // (described, and not run for its answer: no tag)
+                } else if said == 1 {
                     p = wire.complete_as(out, p, "BEGIN");
                 } else if said == 2 || said == 3 && nothing {
                     p = wire.complete_as(out, p, "COMMIT");
@@ -1294,17 +1129,17 @@ fn queries[&h, &c, &g, &z, &q, &b, &s, &y, &o, &r, &t, &n, &j](heap: &!h Heap, t
 fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, body: &i [byte], ar: &a [byte], xi: &!x [int], out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
     let pe = wire.string_end(body, 0);
     if pe < 0 || pe + 5 != len(body) {
-        return broken(out, at, st);
+        return messages.broken(out, at, st);
     }
     if pe != 0 || xi[3] == 0 - 2 {
-        return fails(out, at, st, "34000", "cancho-db: no portal of that name", "");
+        return messages.fails(out, at, st, "34000", "cancho-db: no portal of that name", "");
     }
     if commit.be(body, pe + 1, 4) != 0 {
-        return fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "row-limit");
+        return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "row-limit");
     }
     if xi[5] > 0 && session.state(st[8..16]) == session.idle() {
         // PostgreSQL would run this and the statement before it as one transaction; here each is its own, so it is not run
-        return fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "pipeline");
+        return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "pipeline");
     }
     var sa = 0;
     var sl = xi[0];
@@ -1331,7 +1166,7 @@ fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap:
         }
         return wire.empty_query(out, p);
     }
-    let p = answer(heap, tab, eng, slot, gs, pg, w, sub, ar[sa..sa + sl], ar[values_at()..values_at() + xi[7]], xi[6], ar[token_at()..token_at() + tl], ext, out, at, roots, st, sq);
+    let p = answer(heap, tab, eng, slot, gs, pg, w, sub, ar[sa..sa + sl], ar[messages.values_at()..messages.values_at() + xi[7]], xi[6], ar[token_at()..token_at() + tl], ext, out, at, roots, st, sq);
     if st[26] != 0 {
         // its statement waits for a key (6cw): it did not run, and the portal is as it was, to be run when the Execute is read again
         xi[3] = was;
@@ -1341,48 +1176,41 @@ fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap:
     return p;
 }
 
-// Describe and Close: a letter (`S` a statement, `P` a portal) and a name.
-fn describe_message[&b, &x, &o, &t](body: &b [byte], xi: &!x [int], out: &!o [byte], at: int, st: &!t [int]) -> [] int {
-    if len(body) < 2 || wire.string_end(body, 1) != len(body) - 1 || int_of(body[0]) != 'S' && int_of(body[0]) != 'P' {
-        return broken(out, at, st);
+// Describe of a statement (6da): its parameters' types (6cz), and its columns if it answers rows. A statement that only reads is run once with every parameter
+// null to know them, and nothing of that run is sent but the description; one that would write to answer rows is refused; any other is NoData, not run.
+fn describe_statement[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, body: &i [byte], ar: &a [byte], xi: &!x [int], out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
+    if len(body) < 2 || wire.string_end(body, 1) != len(body) - 1 {
+        return messages.broken(out, at, st);
     }
-    if int_of(body[0]) == 'S' {
-        // the types of a statement's parameters are not known before values are bound (6w)
-        return fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "describe-statement");
-    }
-    if len(body) != 2 || xi[3] == 0 - 2 {
-        return fails(out, at, st, "34000", "cancho-db: no portal of that name", "");
-    }
-    // the columns are known when the statement has run: the description goes out with the Execute's answer
-    xi[4] = 1;
-    return at;
-}
-
-fn close_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &a [byte], xi: &!x [int], out: &!o [byte], at: int, st: &!t [int]) -> [] int {
-    if len(body) < 2 || wire.string_end(body, 1) != len(body) - 1 || int_of(body[0]) != 'S' && int_of(body[0]) != 'P' {
-        return broken(out, at, st);
-    }
-    if int_of(body[0]) == 'P' {
-        if len(body) == 2 {
-            xi[3] = 0 - 2;
-            xi[4] = 0;
-        }
-    } else if len(body) == 2 {
-        xi[0] = 0 - 1;
-        if xi[3] == 0 - 1 {
-            xi[3] = 0 - 2;
-        }
-    } else {
-        let k = named(ar, xi, body[1..len(body) - 1]);
+    var sa = 0;
+    var sl = xi[0];
+    if len(body) > 2 {
+        let k = messages.named(ar, xi, body[1..len(body) - 1]);
+        sl = 0 - 1;
         if k >= 0 {
-            // its name is free again; its text stays where it is until the connection ends
-            xi[8 + 4 * k + 1] = 0 - 1;
-            if xi[3] == k {
-                xi[3] = 0 - 2;
-            }
+            sa = xi[8 + 4 * k + 2];
+            sl = xi[8 + 4 * k + 3];
         }
     }
-    return wire.bare(out, at, '3');
+    if sl < 0 {
+        return messages.fails(out, at, st, "26000", "cancho-db: no prepared statement of that name", "");
+    }
+    let np = wire.param_count(ar[sa..sa + sl]);
+    let kind = wire.rows_kind(ar[sa..sa + sl]);
+    if np < 0 || kind == 2 || kind == 1 && (!drive.reads_only(sub, ar[sa..sa + sl]) || drive.locks(sub, ar[sa..sa + sl])) {
+        return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "describe-statement");
+    }
+    let p = wire.parameter_description(out, at, ar[sa..sa + sl], np);
+    if kind == 0 {
+        return wire.bare(out, p, 'n');
+    }
+    var q = p;
+    region nv {
+        // every value a null: a length of -1
+        let vals = alloc_slice[nv](4 * np, byte_of(255));
+        q = answer(heap, tab, eng, slot, gs, pg, w, sub, ar[sa..sa + sl], vals, np, ar[token_at()..token_at() + xi[token_len()]], 4, out, p, roots, st, sq);
+    }
+    return q;
 }
 
 // Whether a simple query's body is one statement that only reads (6bs).
@@ -1462,7 +1290,7 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
                 if t == 'Q' {
                     op = wire.ready(out, wire.error(out, op, false, "54000", "cancho-db: refused ", "statement-too-long"), session.state(st[8..16]));
                 } else if st[2] == 0 {
-                    op = fails(out, op, st, "54000", "cancho-db: refused ", "statement-too-long");
+                    op = messages.fails(out, op, st, "54000", "cancho-db: refused ", "statement-too-long");
                 }
                 st[4] = n - st[1];
                 st[1] = 0;
@@ -1500,7 +1328,7 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
                             op = wire.error(out, op, false, "25P02", "cancho-db: error ", "25P02");
                         } else {
                             xi[1] = 0;
-                            xi[2] = named_at();
+                            xi[2] = messages.named_at();
                             op = wire.complete_as(out, op, "DEALLOCATE ALL");
                         }
                         op = wire.ready(out, op, session.state(st[8..16]));
@@ -1518,23 +1346,25 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
                 } else if t == 'P' || t == 'B' || t == 'D' || t == 'E' || t == 'C' || t == 'H' || t == 'F' {
                     if st[2] == 0 {
                         if t == 'P' {
-                            op = parse_message(buf[5..n], ar, xi, out, op, st);
+                            op = messages.parse_message(buf[5..n], ar, xi, out, op, st);
                         } else if t == 'B' {
-                            op = bind_message(buf[5..n], ar, xi, out, op, st);
+                            op = messages.bind_message(buf[5..n], ar, xi, out, op, st);
+                        } else if t == 'D' && n > 5 && int_of(buf[5]) == 'S' {
+                            op = describe_statement(heap, tab, eng, slot, gs, pg, w, sub, buf[5..n], ar, xi, out, op, roots, st, sq);
                         } else if t == 'D' {
-                            op = describe_message(buf[5..n], xi, out, op, st);
+                            op = messages.describe_message(buf[5..n], xi, out, op, st);
                         } else if t == 'E' {
                             op = execute_message(heap, tab, eng, slot, gs, pg, w, sub, buf[5..n], ar, xi, out, op, roots, st, sq);
                         } else if t == 'C' {
-                            op = close_message(buf[5..n], ar, xi, out, op, st);
+                            op = messages.close_message(buf[5..n], ar, xi, out, op, st);
                         } else if t == 'H' {
                             if xi[4] == 1 {
                                 // a client that waits for the description before it sends the Execute would wait for ever (6am)
-                                op = fails(out, op, st, wire.refused_state(), "cancho-db: refused ", "describe-before-execute");
+                                op = messages.fails(out, op, st, wire.refused_state(), "cancho-db: refused ", "describe-before-execute");
                             }
                             more = false;
                         } else {
-                            op = fails(out, op, st, wire.refused_state(), "cancho-db: refused ", "function-call");
+                            op = messages.fails(out, op, st, wire.refused_state(), "cancho-db: refused ", "function-call");
                         }
                     }
                 } else {

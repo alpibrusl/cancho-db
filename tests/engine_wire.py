@@ -148,6 +148,7 @@ class Client:
 
     # the engine's descriptions and errors are held to the form it sends (no table, no modifier, four fields); PostgreSQL's say more
     strict = True
+    last_params = None
 
     def __init__(self, port, ssl_first=False, rcvbuf=None, password=None, database="anything", tls=None, host="127.0.0.1", user="tester"):
         self.s = socket.socket()
@@ -220,6 +221,9 @@ class Client:
                         err = f[1:].decode()
                     elif f[:1] == b"M":
                         text = f[1:].decode()
+            elif t == b"t":
+                # a ParameterDescription (6da): the parameters' types, kept for a test to read
+                self.last_params = list(struct.unpack(">" + "I" * struct.unpack(">H", body[:2])[0], body[2:]))
             elif t == b"T":
                 n = struct.unpack(">H", body[:2])[0]
                 at, names, oids = 2, [], []
@@ -577,7 +581,7 @@ def extended_protocol(srv):
     fine = c.extended("select count(*) from ext", [])
     check("an error skips everything up to the Sync, and the next batch is answered", (skipped[0], skipped[6]) == ("26000", b"1EZ") and after[0] == "26000" and fine[4] == [[b"5"]] and fine[6] == b"12TDCZ", (skipped, after, fine))
     # what is refused, each with its tag
-    refusals = [("describe-statement", parse(b"", "select 1 from ext") + M(b"D", b"S\0") + sync, b"1EZ"),
+    refusals = [("describe-statement", parse(b"", "insert into ext values (9, $1) returning k") + M(b"D", b"S\0") + sync, b"1EZ"),
                 ("parameter-types", M(b"P", b"\0select $1 from ext\0" + struct.pack(">HI", 1, 1700)) + sync, b"EZ"),   # a type the engine has not (6cz)
                 ("binary-format", parse(b"", "select v from ext where k = $1") + M(b"B", b"\0\0" + struct.pack(">HHHi", 1, 1, 1, 4) + struct.pack(">i", 1) + struct.pack(">H", 0)) + execute + sync, b"1EZ"),
                 ("binary-format", parse(b"", "select v from ext") + M(b"B", b"\0\0" + struct.pack(">HHHH", 0, 0, 1, 1)) + execute + sync, b"1EZ"),

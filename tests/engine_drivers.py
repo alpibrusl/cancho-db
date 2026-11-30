@@ -143,9 +143,68 @@ def wire_beside(d):
           codes[:2] == three[:2] == code2[:2] == ("0A000", "cancho-db: refused binary-format"), (codes[:2], three[:2], code2[:2]))
     check("an int4 of five bytes is refused binary-format", five[:2] == ("0A000", "cancho-db: refused binary-format"), five[:2])
     check("the server is alive after them", eng.query("select count(*) from tp")[4] == pg.query("select count(*) from tp")[4])
+    described(eng, pg)
     for c in (eng, pg):
         c.close()
     srv.stop()
+
+
+STMT = message(b"D", b"S\0")
+
+
+def described(eng, pg):
+    """A Describe of a statement (6da), beside PostgreSQL: the columns of what reads, NoData for what does not answer rows, and nothing run."""
+    for c in (eng, pg):
+        c.query("create table tr (k integer primary key, w text)")
+        c.query("insert into tr values (1, 'one'), (4, 'four')")
+    before = [c.query("select * from tp order by k")[4] for c in (eng, pg)]
+    cases = [
+        ("select k, t, ts from tp where k = $1", []),
+        ("select k, i2 + 1 as up, b, null::integer as nothing, cast(i8 as text) from tp", []),
+        ("select a.k, b.w from tp a join tr b on a.k = b.k where a.k > $1 and b.w <> $2", []),
+        ("select count(*), max(t) from tp where k < $1::integer", []),
+        ("select t from tp where k = $1", [23]),
+        ("insert into tp (k) values ($1)", []),
+        ("update tp set t = $1 where k = $2", []),
+        ("delete from tp where k = $1", []),
+        ("create table tq (k integer primary key)", []),
+        ("begin", []),
+    ]
+    for sql, oids in cases:
+        got = []
+        for c in (eng, pg):
+            a = run(c, [parse(b"", sql, oids), STMT])
+            got.append((a[0], a[2], a[3], a[6]))
+        check("a Describe of the statement %r: its columns, or NoData, as PostgreSQL's" % sql[:60], got[0] == got[1], got)
+    # by name
+    got = []
+    for c in (eng, pg):
+        run(c, [parse(b"named_d", "select k as key from tp where t = $1", [])])
+        a = run(c, [message(b"D", b"Snamed_d\0")])
+        got.append((a[2], a[3], a[6]))
+    check("a Describe of a statement by name, as PostgreSQL's", got[0] == got[1], got)
+    missing = run(eng, [message(b"D", b"Snope\0")])
+    check("a Describe of a statement that is not there is 26000", missing[0] == "26000", missing[:2])
+    # the parameters' types: a cast's, a declaration's, else text
+    params = run(eng, [parse(b"", "select k from tp where k = $1::bigint and t = $2 and b = $3", [0, 0, 16]), STMT])
+    raw = [x for x in params[6:7]]
+    check("the parameters are described by their cast or declaration, else as text", eng.last_params == [20, 25, 16], (eng.last_params, raw))
+    after = [c.query("select * from tp order by k")[4] for c in (eng, pg)]
+    check("nothing described was run: the rows are as they were", before == after and before[0] == before[1], (before, after))
+    for sql in ("insert into tp (k) values ($1) returning k", "select nextval('sq')", "select pg_advisory_unlock_all()", "select pg_advisory_lock($1)",
+                "select k from tp where k = $65", "values (1, 2)", "show server_version"):
+        a = run(eng, [parse(b"", sql, []), STMT])
+        check("a Describe of %r is refused describe-statement" % sql, a[:2] == ("0A000", "cancho-db: refused describe-statement"), a[:2])
+    # in a failed transaction, as PostgreSQL: 25P02
+    got = []
+    for c in (eng, pg):
+        c.query("begin")
+        c.query("select k from nope")
+        a = run(c, [parse(b"", "select k from tp", []), STMT])
+        got.append(a[0])
+        c.query("rollback")
+    check("a Describe of a statement that reads, in a failed transaction, is 25P02 as PostgreSQL's", got == ["25P02", "25P02"], got)
+    run(eng, [parse(b"", "select 1", [])])
 
 
 DRIVERS = r'''
@@ -179,7 +238,17 @@ def psycopg2_():
 def pg8000_():
     import pg8000.native
     c = pg8000.native.Connection("u", host="127.0.0.1", port=port, database="main", password="x")
-    return c.run("select k from p2 where k = :k", k=1)
+    c.run("create table p8 (k bigint primary key, v text, n integer)")
+    c.run("insert into p8 values (:k, :v, :n)", k=1, v="a", n=-5)
+    for k, v, n in [(2, "b", 7), (3, "it's", None), (4000000000, "", 2147483647)]:
+        c.run("insert into p8 values (:k, :v, :n)", k=k, v=v, n=n)
+    c.run("begin")
+    c.run("insert into p8 values (:k, :v, :n)", k=5, v="gone", n=0)
+    c.run("rollback")
+    r = [tuple(x) for x in c.run("select k, v, n from p8 where k >= :k order by k", k=2)]
+    r.append(tuple(c.run("select count(*) from p8")[0]))
+    c.close()
+    return r
 def asyncpg_():
     import asyncpg
     async def go():
@@ -204,8 +273,9 @@ def drivers(d):
     want = "ok [(2, 'b', 7), (3, \"it's\", None), (4000000000, '', 2147483647), (4,)]"
     check("psycopg 3 against the engine alone: parameters, executemany, a commit and a rollback", lines.get("psycopg 3") == want, (lines.get("psycopg 3"), out.stderr[-300:]))
     check("psycopg2 against the engine alone, the same rows", lines.get("psycopg2") == want, lines.get("psycopg2"))
-    check("pg8000 is refused describe-statement (6cz's next piece)", lines.get("pg8000", "").startswith("error") and "describe-statement" in lines.get("pg8000", ""), lines.get("pg8000"))
-    check("asyncpg is refused describe-statement", lines.get("asyncpg", "").startswith("error") and "describe-statement" in lines.get("asyncpg", ""), lines.get("asyncpg"))
+    check("pg8000 against the engine alone (6da), the same rows", lines.get("pg8000") == want, lines.get("pg8000"))
+    check("asyncpg is not yet served: it reads the parameters' types, which are text where PostgreSQL infers them (6cz's third piece)",
+          lines.get("asyncpg", "").startswith("error") and "expected str, got int" in lines.get("asyncpg", ""), lines.get("asyncpg"))
     check("the server is alive after the drivers", srv.alive())
     srv.stop()
 
