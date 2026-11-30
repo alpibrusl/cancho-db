@@ -201,6 +201,11 @@ def schedule(d, units, seed):
     ew.verified(d, os.path.join(d, "side.db"), history, "transactions side by side")
 
 
+# What PostgreSQL 16 answers for 6cx's sequences (measured there by psql, docs/m3-engine.md 6cx): a void is an empty text
+SESSION_SEQ = [[[b""]], [[b""]], [[b"t"]], [[b"t"]], [[b"f"]]]
+SESSION_MORE = ([[b"f"]], [[b"t"]], [[b"f"]], [[b""]], [[b"f"]], [[b"f"]], [[None]])
+
+
 def fixed(d):
     srv = Server(os.path.join(d, "fixed.db"))
     a, b, c = Client(srv.port), Client(srv.port), Client(srv.port)
@@ -340,6 +345,41 @@ def fixed(d):
     a.query("commit")
     check("in a Query of several a key another holds is refused 55P03 lock-busy, and the message's implicit transaction is rolled back",
           busy[0] == "55P03" and busy[1] == "cancho-db: refused lock-busy" and b.status == "I", (busy[:2], b.status))
+    # the session's advisory locks (6cx): held for the connection, counted, across a rollback; unlock answers whether it held one at that level
+    seq = [a.query(q)[4] for q in ("select pg_advisory_lock(20)", "select pg_advisory_lock(20)", "select pg_advisory_unlock(20)", "select pg_advisory_unlock(20)",
+                                   "select pg_advisory_unlock(20)")]
+    check("a session's key locked twice is unlocked twice: void, void, true, true, then false", seq == SESSION_SEQ, seq)
+    a.query("begin")
+    a.query("select pg_advisory_xact_lock(21)")
+    xact = a.query("select pg_advisory_unlock(21)")[4]
+    a.query("select pg_advisory_lock(22)")
+    a.query("rollback")
+    kept, gone = a.query("select pg_advisory_unlock(22)")[4], a.query("select pg_advisory_unlock(22)")[4]
+    a.query("select pg_advisory_lock(23)"), a.query("select pg_advisory_lock(2, 3)")
+    alls = a.query("select pg_advisory_unlock_all()")[4]
+    after_all, pair = a.query("select pg_advisory_unlock(23)")[4], a.query("select pg_advisory_unlock(2, 3)")[4]
+    nul = a.query("select pg_advisory_unlock(null)")[4]
+    check("a transaction's key is not a session's to unlock; a session's key outlives a rollback; unlock_all gives every one up; a null key is null",
+          (xact, kept, gone, alls, after_all, pair, nul) == SESSION_MORE, (xact, kept, gone, alls, after_all, pair, nul))
+    # and waited for: by another's session lock outside any transaction, by a transaction's lock, and a transaction's key by a session's lock
+    a.query("select pg_advisory_lock(24)")
+    b.ask("select pg_advisory_lock(24)")
+    s_held = b.answered(0.5)
+    a.query("select pg_advisory_unlock(24)")
+    s_then = b.answered(5)
+    c.query("begin")
+    c.ask("select pg_advisory_xact_lock(24)")
+    x_held = c.answered(0.5)
+    b.query("select pg_advisory_unlock(24)")
+    x_then = c.answered(5)
+    b.ask("select pg_advisory_lock(24)")
+    t_held = b.answered(0.5)
+    c.query("commit")
+    t_then = b.answered(5)
+    b.query("select pg_advisory_unlock(24)")
+    check("a session's key is waited for by another session's lock and by a transaction's lock, and a transaction's key by a session's lock, each until given",
+          s_held is None and x_held is None and t_held is None and all(r is not None and r[5] == "SELECT 1" for r in (s_then, x_then, t_then)),
+          (s_held, x_held, t_held, s_then and s_then[:2], x_then and x_then[:2], t_then and t_then[:2]))
     # by the extended protocol, as a driver sends it
     x = a.extended(side, [])
     a.extended("update t set v = v + $1 where k = $2", ["1", "2"])
@@ -557,6 +597,24 @@ def lock_ends(d):
     b.query("commit")
     check("one that idles past the limit while another waits for its key is ended (25P03), and the key is given to the waiter",
           early is None and late is not None and late[5] == "SELECT 1" and ended is not None and ended[0] == b"E" and b"25P03" in ended[1], (early, late and late[:2], ended))
+    # a session's key (6cx): its holder idling outside a transaction is not ended; the key is given when it is unlocked the second time, or its connection closes
+    a = Client(srv.port)
+    a.query("select pg_advisory_lock(31)"), a.query("select pg_advisory_lock(31)")
+    b.ask("select pg_advisory_lock(31)")
+    s_early = b.answered(0.5)
+    s_idle = b.answered(2.5)
+    a.query("select pg_advisory_unlock(31)")
+    s_once = b.answered(0.5)
+    a.query("select pg_advisory_unlock(31)")
+    s_twice = b.answered(5)
+    check("a session's key whose holder idles past the limit outside a transaction is kept; locked twice, it is given at the second unlock",
+          s_early is None and s_idle is None and s_once is None and s_twice is not None and s_twice[5] == "SELECT 1", (s_early, s_idle, s_once, s_twice and s_twice[:2]))
+    a.query("select pg_advisory_lock(32)")
+    b.ask("select pg_advisory_lock(32)")
+    c_held = b.answered(0.5)
+    a.close(False)
+    c_given = b.answered(5)
+    check("a session's key is given when its holder's connection closes", c_held is None and c_given is not None and c_given[5] == "SELECT 1", (c_held, c_given and c_given[:2]))
     for c in (a, b):
         c.close(False)
     srv.stop()

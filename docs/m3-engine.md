@@ -4772,6 +4772,67 @@ a waiting message read past, a waiting Execute's portal lost, a closed connectio
 with the refusal, and 6aq's of a portal run again rewritten to its new place. *The sibling's 60 writers* are measured when it names a level (6cv); not here *(corrected: measured in 6cv's correction, all 60
 answered either way, and a level named made them no faster)*.
 
+## 6cx. The session's advisory locks
+
+*Design, written before the code. Asked for by the owner (30 Nov 2026: "go with the advisory lock, then the subquery"), after the sibling's own server
+checks were left with these refusals by tag: engine-unsupported 7, all of them this function; unknown-table 2, syntax 2, subquery 1.*
+
+**What changes.** `pg_advisory_lock(k)` and `(k1, k2)`, `pg_advisory_unlock` of the same keys, and `pg_advisory_unlock_all()`, refused until now
+(6cp, 6cw: `engine-unsupported`), are answered as PostgreSQL 16 answers them (measured there, `psql` against the throwaway server):
+
+- `pg_advisory_lock` holds its key **for the connection**, not its transaction: across commits and rollbacks (one taken in a transaction that rolls
+  back is still held), until it is unlocked or the connection ends. It answers one row, a `void`.
+- It counts: a key locked twice is held until it is unlocked twice.
+- `pg_advisory_unlock` answers a `boolean`: true if the connection held the key at the session's level (one count is given up), false if not, a key
+  held only by its transaction (`pg_advisory_xact_lock`) included. PostgreSQL also sends a WARNING with the false; the engine sends no notices, so
+  that line is not sent (*a difference, stated*).
+- `pg_advisory_unlock_all()` gives up every key the connection holds at the session's level, and answers a `void`; its transaction's keys stay.
+- A null key: the functions are strict, so null is answered and nothing is locked or unlocked.
+- The key is 6cw's: a bigint, a pair of integers, or a text by the engine's hash. A key is one key whatever level holds it: a session's key is waited
+  for by another connection's transaction lock and the other way round.
+
+**Waiting** is 6cw's, unchanged: a `pg_advisory_lock` asking for a key another connection holds, at either level, does not run and waits (its
+message kept), in a transaction or out of one; a circle is `40P01`; in a Query of several it is `55P03`. An unlock never waits.
+
+**Holding.** 6cw's table gains, for each entry, the level it is held at (0: the transaction's; `n` > 0: the session's, `n` times). A transaction's end
+gives up its level-0 entries only; the connection's end gives up all of them. 6cw's rule that ends a holder idling while another waits for its key
+ends it only if it is in a transaction (`25P03`, as before): a connection that holds a session's key between transactions is not idling in one, and
+PostgreSQL does not end it either. A waiter then waits until the key is unlocked or its holder's connection ends.
+
+**Where the answer comes from.** The table is the server's, and the statement is run by the engine: the server takes or gives up the key before the
+statement runs (as 6cw takes a transaction's), and for `pg_advisory_unlock` it tells the run what to answer, in a slot of the evaluation's
+context next to the clock's (6bp).
+
+**Not in it.** `pg_try_advisory_lock` and `pg_try_advisory_xact_lock`, the shared forms (`_shared`), PostgreSQL's WARNING, and `pg_locks` (as before).
+
+**Gate, written before the code** (`tests/engine_sidebyside.py`, in `fixed`, and `tests/engine_check.py` beside PostgreSQL):
+
+1. Against PostgreSQL: lock, lock, unlock, unlock, unlock answers void, void, true, true, false; an xact-held key's unlock is false; a key locked in a
+   transaction that rolls back is still held (its unlock is true); `pg_advisory_unlock_all()` answers void and the next unlock is false; a null key
+   answers null.
+2. Two connections: a session's key held by one is waited for by the other's `pg_advisory_lock` outside any transaction, and given at the first's
+   unlock; at its connection's close; a transaction's lock waits for a session's key, and a session's lock for a transaction's key.
+3. A holder of a session's key that idles past the limit, outside a transaction, while another waits, is **not** ended.
+4. A key held twice is given only at the second unlock.
+
+**Built.** In `src/serve.cho`: 6cw's table of keys takes a fifth int, the level (`session_entry`, `lock_take` with the level, `lock_give` for an unlock,
+`locks_free` that gives up the transaction's keys, or the session's, or both); in `answer` the function asked for (`key[3]`) decides: an unlock gives up one
+count and tells the run what to answer (`execd.unlock_answer`), `unlock_all` gives up the session's keys, a session's lock is taken whether a transaction is
+open or not, and nothing is done in a failed transaction (the statement is refused there as every one is); `finish` gives up both levels; the rule that
+ends an idle holder asks that it be in a transaction. In `src/drive.cho`, `advisory_op` (which function), `lock_word` (the words the server looks for), and
+`reads_only` keeps only the transaction's lock waiting for a plain transaction: a session's lock waits only for its key, and an unlock for nothing (found by
+the gate: a plain transaction waiting for a session's key while the unlock that would give it waited for the plain transaction, neither going on). In
+`src/execd.cho`, `advisory` answers an unlock's boolean from the slot after the clock's, and `advisory_key` reads the arguments of a call of any name.
+
+**Measured.** `tests/engine_sidebyside.py`, the four of the gate, all as PostgreSQL 16.15 answered them in `psql` (void, void, true, true, false; false for a
+transaction's key; true after a rollback, then false; void for `unlock_all`, then false for both keys; null for a null key); the waits by both levels both
+ways; a holder idling 3 s past a 1.5 s limit outside a transaction kept, and its key given at the second unlock, and at its connection's close.
+`tests/engine_check.py` seeds 1 to 3, with 8 more fixed statements (locks of each kind of key, a parameter, a null, an unlock of a null, `unlock_all`)
+and 5 refused beside PostgreSQL's outcome; `tests/engine_beside.py`, `tests/engine_wire.py`, `tests/engine_multi.py` as before. 10 mutants, all
+killed (a session's key not taken, not counted, every count given up at once, an unlock answering true, a transaction's key unlockable as a session's,
+a session's key given up with its transaction, `unlock_all` giving up nothing, an idle session's holder ended, an unlock waiting for a plain
+transaction, an unlock answering a void); 6cw's five whose text moved re-anchored and killed, and 6cp's three.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
