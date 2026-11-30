@@ -3437,12 +3437,22 @@ ENGINE = [
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
 WIRE = [
+    # advisory locks by key, and their waits (docs/m3-engine.md 6cw): held to tests/engine_sidebyside.py
+    ('side: a key another holds is not waited for', 'src/serve.cho', '                if h != 0 && h != slot + 1 {\n                    if deadlock(gs, slot, h) {', '                if false {\n                    if deadlock(gs, slot, h) {'),
+    ('side: a deadlock is waited for', 'src/serve.cho', '                    if deadlock(gs, slot, h) {', '                    if false {'),
+    ('side: a lock in a Query of several waits', 'src/serve.cho', '                    } else if st[27] != 0 {', '                    } else if false {'),
+    ('side: a key is not recorded', 'src/serve.cho', '                } else if h == 0 && session.state(st[8..16]) != session.idle() && !lock_take(gs, key, slot) {', '                } else if false {'),
+    ('side: keys are not given up at the end', 'src/serve.cho', '            // its transaction has ended, or it had none: what it held is given up (6cw)\n            locks_free(gs, slot);', '            // its transaction has ended, or it had none: what it held is given up (6cw)'),
+    ('side: keys are given up after every statement', 'src/serve.cho', '        if session.state(st[8..16]) == session.idle() {\n            // its transaction has ended, or it had none', '        if true {\n            // its transaction has ended, or it had none'),
+    ('side: a waiting message is read past', 'src/serve.cho', '                if st[26] != 0 {\n                    // its statement waits for a key', '                if false {\n                    // its statement waits for a key'),
+    ("side: a waiting Execute's portal is lost", 'src/serve.cho', '        xi[3] = was;\n', ''),
+    ("side: a closed connection's keys are kept", 'src/serve.cho', '    // what it held is given up, and it waits for nothing (6cw)\n    locks_free(gs, slot);', '    // what it held is given up, and it waits for nothing (6cw)'),
+    ('side: a holder that idles while another waits is left alone', 'src/serve.cho', '                                if hs[0] == 2 && gs[g_now()] - hs[5] > gs[g_idle_ms()] {', '                                if false {'),
     # UNION (docs/m3-engine.md 6ct): each SELECT held to the token and recorded, by tests/engine_wire.py's login
     ('union: a SELECT is not held to the token', 'src/drive.cho', '                } else if !permitted(heap, tk, contents(m.ir)[0..ln]) {', '                } else if false {'),
     ('union: a SELECT is not recorded', 'src/drive.cho', '                } else if !exec.stmt_add(w, contents(m.ir)[0..ln]) {', '                } else if false {'),
     # an advisory lock (docs/m3-engine.md 6cp): held to tests/engine_beside.py and tests/engine_sidebyside.py
     ('beside: an advisory lock reads', 'src/drive.cho', 'if parse.kw(sql, toks, i, n, "pg_advisory_xact_lock") {\n            return false;', 'if false {\n            return false;'),
-    ('side: a lock is taken beside the others', 'src/serve.cho', '    if side && pre == 0 && drive.locks(sub, sql) {', '    if false {'),
     # what a subquery the driver computes first reads, the statement reads (docs/m3-engine.md 6co): held to tests/engine_wire.py's login
     ("subtoken: a subquery's reads are not asked of the token", 'src/drive.cho', '            let rl = commit.be(reads, ra, 4);\n            if !permitted(heap, tk, reads[ra + 4..ra + 4 + rl]) {', '            let rl = commit.be(reads, ra, 4);\n            if false {'),
     ("subtoken: a subquery's reads are not recorded", 'src/drive.cho', 'kept = exec.stmt_add(w, reads[rb + 4..rb + 4 + rl]);', 'kept = true;'),
@@ -3859,8 +3869,8 @@ WIRE = [
      '    if xi[5] > 0 && session.state(st[8..16]) == session.idle() {',
      '    if xi[5] > 0 {'),
     ('serve: a portal is run again', 'src/serve.cho',
-     '    // the portal is run once\n    xi[3] = 0 - 2;\n',
-     '    // the portal is run once\n'),
+     '    let described = xi[4];\n    xi[3] = 0 - 2;\n',
+     '    let described = xi[4];\n'),
     ('serve: a description asked for is not sent', 'src/serve.cho',
      '    if xi[4] == 1 {\n        ext = 1;',
      '    if xi[4] == 1 {\n        ext = 2;'),

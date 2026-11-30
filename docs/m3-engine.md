@@ -4488,7 +4488,8 @@ Three things keep that true:
 - a statement that takes a lock is not one that only reads (`drive.reads_only`), so it is not let through beside another connection's transaction (6bs):
   it waits, as PostgreSQL's waits for the holder of the same key;
 - a transaction beside the others (6bv) does not have the database to itself, so it is refused a lock, `lock-beside`, and has failed (a lock no
-  other transaction respects is not given);
+  other transaction respects is not given) *(corrected by 6cw: every transaction's keys are held in a table, and one beside the others takes them
+  as a plain one does)*;
 - only `pg_advisory_xact_lock` is answered. A session's lock (`pg_advisory_lock`), which outlives its transaction, and the ones that try
   (`pg_try_advisory_xact_lock`) are refused as before.
 
@@ -4710,6 +4711,55 @@ choice of 6bv to turn over, with its measure.
 *Recommendation, for the owner to overturn:* (b) first. It builds on what 6bw has (trees, merges, `40001`), it changes nothing for a client that
 does not ask, and it can be measured at once by the sibling's 60 writers with the level in their BEGIN and a retry. (c) only if a client that
 cannot be changed is to be served concurrently.
+
+## 6cw. Advisory locks for every transaction, and their waits
+
+*Design, written before the code: 6cv's way (b), the owner's choice (30 Nov 2026: "b").*
+
+**What changes.** `pg_advisory_xact_lock` stops being answered from the database's being one writer's (6cp) and becomes a lock by key that a
+transaction holds until it ends: a plain one, and one beside the others (6bv, 6bw), which until now was refused one (`lock-beside`). So a client
+that names `repeatable read` and runs a transaction again on `40001` can order its own writers by a key while writers of other keys run beside
+each other, as 6cv measured would let them overlap.
+
+**The key** (*a choice*): `pg_advisory_xact_lock(k)` locks the bigint `k`; `(k1, k2)` locks the pair, a key of another kind (PostgreSQL keeps the two
+apart too); `(hashtext(t))` locks the text `t`, by a hash of its bytes the engine computes (64 bits), not PostgreSQL's `hashtext`: so a text and
+the integer PostgreSQL's `hashtext` gives for it are two locks here and one there, and two texts whose hashes meet are one lock here (more
+exclusion, never less). A null key locks nothing (6cp).
+
+**Holding and waiting.** The server keeps a table of the keys held, each with the connection that holds it. A statement that takes a key:
+
+- held by no one, or by its own transaction: it runs; in a transaction (plain, beside the others, or the implicit one of a Query of several,
+  6cm) the key is recorded as its transaction's, and outside one it is held only while the statement runs, and not recorded;
+- held by another connection's open transaction: **it does not run, and waits**: its message stays where it is, as a write waits for a plain
+  transaction (6aq), and it is run again when the holder ends. Nothing of it was done, so nothing is undone;
+- held by a transaction that waits, through others' waits, for a key this one holds: **deadlock**, PostgreSQL's `40P01`, refused `deadlock`,
+  and the transaction fails (PostgreSQL refuses one of the two; here it is the one that would close the circle).
+
+A transaction's keys are released when it ends: commit, rollback, the end of its connection, or its being ended for idling. A transaction that
+idles while someone waits for one of its keys is ended after the limit, `25P03`, as 6aq ends a plain one that idles while another waits.
+
+**What waits cannot do.** A key taken by a statement of a Query of several (6cm) that would wait is refused instead (PostgreSQL's `55P03`,
+`lock-busy`): the statements before it in the message have run, and running the message again would run them twice.
+
+**Not in it.** The session's locks (`pg_advisory_lock`) and those that try (`pg_try_advisory_xact_lock`), as before; and PostgreSQL's `hashtext`
+value (above).
+
+**Built.** In `src/serve.cho`: the table of keys and the waits in the server's globals (`g_locks`, 256 keys; `g_waits`, one a connection),
+`lock_holder`, `lock_take`, `locks_free`, `deadlock`; in `answer`, before the page file is begun for the statement, the key asked for and what comes of
+it (`st[26]`: the statement waits; `st[27]`: inside a Query of several), and after its end the keys given up; `step` keeps a waiting message, and
+`execute_message` puts the portal back as it was; `finish` gives a connection's keys up; the loop ends a holder that idles while someone waits. In
+`src/drive.cho`, `lock_key` (the statement parsed and lowered in the subqueries' buffers); in `src/execd.cho`, `advisory_key` (6cp's computing of the
+arguments, now giving the key) and `text_hash`. 6cp's refusal beside the others is gone.
+
+**Measured.** `tests/engine_sidebyside.py`: beside the others, a key one transaction holds is waited for by another until the holder commits, and a key
+nobody holds is not; two that each wait for the other's key (text keys): the one that closes the circle is refused `40P01`, its transaction fails, and its
+rollback lets the other on; a plain transaction's key is waited for by one beside it, by the extended protocol, and given at the plain one's commit; in a Query of
+several a key another holds is `55P03` and the message's implicit transaction is rolled back; a key whose holder's connection closes is given to the waiter;
+a holder that idles 1.5 s (the limit given) while another waits is ended `25P03` and the key given. `tests/engine_check.py`, 6cp's statements, unchanged; seeds
+1 to 3; `tests/engine_beside.py` (a lock waits beside a plain transaction), `tests/engine_wire.py`, `tests/engine_multi.py`, all as before. 10 mutants (a held key not
+waited for, a deadlock waited for, a lock in a Query of several waiting, a key not recorded, keys not given up at the end, keys given up after every statement,
+a waiting message read past, a waiting Execute's portal lost, a closed connection's keys kept, a holder that idles left alone); 6cp's of the refusal dropped
+with the refusal, and 6aq's of a portal run again rewritten to its new place. *The sibling's 60 writers* are measured when it names a level (6cv); not here.
 
 ## 7. Taking over, safely
 
