@@ -265,7 +265,12 @@ pub fn seal[&q, &z, &s, &y, &m, &o](p: &!z pager.Pager, w: &!q exec.Work, root: 
         }
         build.put_be(head, 0, seq, 8);
         build.id(enc[0..en], head[8..40]);
-        build.sign(seed, head[8..40], sig);
+        if len(seed) == 64 {
+            // the public key given beside the seed, derived once when the server started (6db): not derived again for each commit
+            build.sign_with_public(seed[0..32], seed[32..64], head[8..40], sig);
+        } else {
+            build.sign(seed, head[8..40], sig);
+        }
         build.log_record(out, 0, enc[0..en], sig);
         exec.copy(st, 0, 32, head, 40);
         let hk2 = tables.head_key(contents(w.key));
@@ -285,7 +290,11 @@ pub fn seal[&q, &z, &s, &y, &m, &o](p: &!z pager.Pager, w: &!q exec.Work, root: 
             return exec.tree_err(nw);
         }
         // the log is in the tree (6as). One key signs it: the first commit's, kept, and a commit signed with another is not made
-        build.public_key(seed, sig[0..32]);
+        if len(seed) == 64 {
+            exec.copy(seed, 32, 32, sig, 0);
+        } else {
+            build.public_key(seed, sig[0..32]);
+        }
         let lk = tables.log_key(contents(w.key));
         let lr = btree.get(p, contents(w.sc), nw, contents(w.key)[0..lk], contents(w.cur));
         if lr == btree.not_found() {

@@ -153,8 +153,13 @@ pub fn g_waits() -> [] int {
     return g_locks() + 5 * max_locks();
 }
 
-pub fn globals() -> [] int {
+// The public key of the signing key's seed, 32 bytes, one an int (6db): derived once, when the server starts.
+pub fn g_pub() -> [] int {
     return g_waits() + max_places();
+}
+
+pub fn globals() -> [] int {
+    return g_pub() + 32;
 }
 
 // The connection (its place and one) that holds the key `key`, or 0 (6cw).
@@ -863,11 +868,13 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
             if gs[g_logs()] == 1 {
                 kn = 32;
             }
-            let key = alloc_slice[kr](kn, byte_of(0));
+            // the seed, and its public key beside it (6db)
+            let key = alloc_slice[kr](2 * kn, byte_of(0));
             let rec = alloc_slice[kr](1 + kn * facts.max_record() / 32, byte_of(0));
             var kk = 0;
             while kk < kn {
                 key[kk] = byte_of(gs[g_key() + kk]);
+                key[kn + kk] = byte_of(gs[g_pub() + kk]);
                 kk = kk + 1;
             }
             // who and when (6at): the token's id, its principal, the server's clock, and the token for the log to keep

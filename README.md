@@ -76,7 +76,7 @@ Running its own test suite against the engine is the next measure.
 - merge;
 - taking over a database PostgreSQL holds (the shadow run, M3j).
 
-It is not a speed project: a commit's file writes cost about 0.6 ms on the test disk, its signature 3.8 ms.
+It is not a speed project: a commit's file writes cost about 0.6 ms on the test disk, its signature 1.6 ms, about 2.7 ms in all with the log *(corrected: the signature was given as 3.8 ms, which was `sign` deriving the public key each time; the engine now derives it once, 6db)*.
 
 ### The proxy
 

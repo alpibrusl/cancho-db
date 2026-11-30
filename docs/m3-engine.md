@@ -5002,6 +5002,27 @@ parametrised insert, a transaction rolled back, a select by parameter, its rows 
 stops where this section said it would: it reads the parameters' types, and `text` is not an integer's. 10 mutants, all killed; 10 of the older ones moved
 with their code to `src/messages.cho`, 3 re-anchored.
 
+## 6db. A commit's signing key, derived once
+
+*Asked for by the owner (30 Nov 2026: "do the speed step 1 first"), the first of the steps that would bring a commit's cost nearer PostgreSQL's. A change
+of no behaviour: every byte of the log is the same; written beside the code, which is three places, and held by the verifiers and a measure.*
+
+**What was measured.** `scripts/measure_commit.py build/engine` (new: 300 inserts, each its own transaction, one client, a server with a signing key and one
+without): 0.65 ms a commit without the log, **5.55 to 5.83 ms** with it (three runs). `std.ed25519` (the compiler's `tests/programs/ed25519_bench.cho`, 200
+rounds): `sign` 3.27 ms a call, `sign_with_public` 1.64 ms. A commit derived the public key from the seed **twice**: once inside `sign`, and again in
+`facts.seal` to compare it with the log's key; together about 3.2 ms of the 5.5.
+
+**The change.** The server derives the public key once, when it starts (`proxy/engine.cho`), and keeps it beside the seed (`serve.g_pub`); `facts.seal` is
+given both (64 bytes) and signs with `sign_with_public`, and takes the log's key from them. Given 32 bytes (the test program, the soak) it derives as before.
+
+**Measured after.** The same script: 0.64 to 0.76 ms without the log, **2.60 to 2.77 ms** with it: a commit about twice as fast. What is left of the log's
+cost: one signature (1.6 ms) and about 0.4 ms of encoding, hashing and the log's entries in the tree. The next steps (a faster `std.ed25519`, fewer
+syncs, commits that share one) are each a section of their own when they are taken.
+
+**Held by.** The three verifiers over every log the server tests make (`tests/engine_wire.py`), which refuse a commit signed under any key but the
+log's; 2 mutants (the public key taken from the wrong bytes of the 64; the seed given as the public key), both killed. That `sign_with_public` is used
+at all is not a behaviour: a mutant back to `sign` is equivalent, and only the measure tells them apart (a smoke run of it is in the gate).
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

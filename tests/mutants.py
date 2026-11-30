@@ -3501,6 +3501,9 @@ WIRE = [
     ('drivers: DEALLOCATE ALL forgets nothing', 'src/serve.cho', '                            xi[1] = 0;\n                            xi[2] = messages.named_at();', '                            xi[2] = xi[2];'),
     ('drivers: DEALLOCATE ALL runs in a failed transaction', 'src/serve.cho', '                        if session.state(st[8..16]) == session.failed() {\n                            op = wire.error(out, op, false, "25P02"', '                        if false {\n                            op = wire.error(out, op, false, "25P02"'),
     ('drivers: a time is described as of no fixed size', 'src/wire.cho', '    if oid == 1114 || oid == 1184 {\n        // (a time is eight bytes', '    if false {\n        // (a time is eight bytes'),
+    # the signing key's public half, derived once (docs/m3-engine.md 6db): held to the verifiers over tests/engine_wire.py's logs
+    ("keypub: the log's key is taken from the seed's bytes", 'src/facts.cho', '            exec.copy(seed, 32, 32, sig, 0);', '            exec.copy(seed, 0, 32, sig, 0);'),
+    ("keypub: the seed is given as the public key", 'src/facts.cho', 'build.sign_with_public(seed[0..32], seed[32..64], head[8..40], sig);', 'build.sign_with_public(seed[0..32], seed[0..32], head[8..40], sig);'),
     # the description of a statement (docs/m3-engine.md 6da): held to tests/engine_drivers.py, against PostgreSQL
     ('drivers: a description sends the rows', 'src/serve.cho', '                    if ext == 4 {\n                        k = exec.count_of(w);', '                    if false {\n                        k = exec.count_of(w);'),
     ('drivers: a description sends a tag', 'src/serve.cho', '                if ext == 4 {\n                    // (described', '                if false {\n                    // (described'),

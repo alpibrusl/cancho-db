@@ -152,6 +152,8 @@ echo "== a Query message of several statements (docs/m3-engine.md 6cm): the engi
 quiet 2 python3 tests/engine_multi.py build/engine
 echo "== drivers on the engine's server alone (docs/m3-engine.md 6cz): declared parameter types and binary values against PostgreSQL, psycopg 3 and psycopg2"
 quiet 2 python3 tests/engine_drivers.py build/engine build/enginecheck
+echo "== a commit's cost, with the log and without (docs/m3-engine.md 6db): a smoke run of the measure (the numbers are in claims C253)"
+quiet 2 python3 scripts/measure_commit.py build/engine 40
 echo "== the engine's server under load for a minute (docs/m3-engine.md 6az): money never made or lost, the journal, a copy of the log kept up beside it, kills;"
 echo "   and beside those (6bg) definitions, erases and reads as of a commit, with the log archived and the history trimmed"
 quiet 12 python3 tests/engine_soak.py build/engine build/enginecheck 60 1 archive,mixed
