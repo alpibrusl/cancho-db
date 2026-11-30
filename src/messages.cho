@@ -187,10 +187,7 @@ pub fn describe_message[&b, &x, &o, &t](body: &b [byte], xi: &!x [int], out: &!o
     if len(body) < 2 || wire.string_end(body, 1) != len(body) - 1 || int_of(body[0]) != 'S' && int_of(body[0]) != 'P' {
         return broken(out, at, st);
     }
-    if int_of(body[0]) == 'S' {
-        // the types of a statement's parameters are not known before values are bound (6w)
-        return fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "describe-statement");
-    }
+    // (a statement's Describe is answered by the server, which runs it to describe it, 6da: what comes here is a portal's)
     if len(body) != 2 || xi[3] == 0 - 2 {
         return fails(out, at, st, "34000", "cancho-db: no portal of that name", "");
     }
