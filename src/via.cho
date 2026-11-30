@@ -382,7 +382,7 @@ pub fn next[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_re
     return nv;
 }
 
-// The part of the table a scan has to read, from the WHERE's conditions (listed by `where_static`): if the key is one column of integers or text and a condition compares it with a constant, the rows
+// The part of the table a scan has to read, from the WHERE's conditions (listed by `where_static`): if the key's first column is of integers or text and a condition compares it with a constant, the rows
 // before (`lo`) or after (`hi`) what that condition allows are not read. That may only be done when no condition can raise an error, because a row that is not read is a row whose error is not found (6g):
 // so every condition must be made of columns, constants, comparisons, AND, OR, NOT, IS NULL and IN and nothing else. The bounds leave out no row the WHERE is true for, and every row read is still judged
 // by the whole WHERE. 0, or a refusal.
@@ -413,7 +413,9 @@ pub fn bounds[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int]) -> []
         j = j + 1;
     }
     w.quiet = true;
-    if row.key_columns(contents(w.ctx)[64..64 + dl]) != 1 {
+    // the key's first column (6cu: of a key of several too, whose stored key is its columns' one after the other, so that the rows of one value of the first are
+    // the keys that begin with it)
+    if row.key_columns(contents(w.ctx)[64..64 + dl]) < 1 {
         return 0;
     }
     var kc = 0;

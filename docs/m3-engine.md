@@ -4613,6 +4613,46 @@ each (an ORDER BY and a LIMIT over the whole, a different number of columns, int
 looked for, UNION ALL one of each, UNION every row, integers not widened, any two types taken, an ORDER BY the last SELECT's, a different number of columns
 taken; a SELECT not held to the token, not recorded), all killed.
 
+## 6cu. A key of several columns read by its first
+
+*Found by timing the sibling's own server checks against the engine's server (6bx, step 4: every statement's time from its message to its ReadyForQuery,
+through a local proxy): one read, run some 57,000 times in a run, took 181 of the 255 seconds its statements took, about 3 ms each, on a table whose key is
+two columns, and the time grew with the table.* The engine read a table by its key only when the key is one column (6h's `bounds`); with a key of two, even
+given whole, every row was read.
+
+**What the stored key is** (*a read*, `src/row.cho` `stored_key`): the key's columns one after the other, each as a key column of one is stored (an integer in 8
+bytes with its sign bit flipped, a text with each zero byte doubled and two zero bytes after it). Each part ends where it can be told to: so the rows whose
+first key column has one value are the keys that begin with that value's bytes, one run of the tree, and a range of the first column is one run too.
+
+**The design.** `bounds` takes the key's first column whatever the number of columns, and sets the first key to read (`lo`) and the last (`hi`) from it as it
+did for a key of one. The scan stops after `hi` (`exec.after_key`): a key that begins with all of `hi` is now within it, not after it (what follows is the key's
+later columns). For a key of one column nothing changes: a key that begins with all of `hi` is `hi`. Every row read is still judged by the whole WHERE, so the
+bounds may only read too many, never too few; a condition on a later key column narrows nothing (it is judged on the rows of the first's run). As for a key of
+one (6bo), the key's run is read in preference to an index. An UPDATE or a DELETE reads by the same bounds.
+
+**Built.** Two lines: the test of the number of key columns in `via.bounds`, the end of `exec.after_key`.
+
+**Measured.** `python3 scripts/measure_key.py build/engine`, a table of 20,000 rows keyed by a text of 200 values and an integer, means of 20 runs:
+
+| statement | before | after |
+|---|---|---|
+| `where g = 'g5' order by n` | 8.09 ms | 0.17 ms |
+| `where g = 'g5' and n = 205` (the whole key) | 13.65 ms | 0.15 ms |
+| `where g > 'g98'` | 8.10 ms | 0.20 ms |
+| a key of one column, `where k = 77` | 0.08 ms | 0.07 ms |
+| `count(*)`, the whole table | 6.12 ms | 6.12 ms |
+
+`tests/engine_check.py`: 20 fixed statements against PostgreSQL 16.15 over two tables keyed by two columns (a text first and an integer first; values that are
+prefixes of each other, an empty text; `=`, `<`, `<=`, `>`, `>=`, a range, the whole key, no row, a parameter; an UPDATE and a DELETE by the first column, then
+both tables read whole), the rows the same; seeds 1 to 3 of 3,000. One statement of 6bo's index reads is now read by the key (its WHERE fixes the key's first
+column too), and the count of index reads says so. 2 mutants (a key of several read whole, a key that begins with the bound after it), killed; 6bo's of the last
+key rewritten to the new end, killed.
+
+*The sibling:* the read that took most of its statements' time now reads by its key (its mean, which includes the rows it returns and the proxy's own time,
+from 3.2 to 2.5 ms); its checks are unchanged at 155 of 161. What fails is its concurrent writers, each waiting for the transaction before it (a BEGIN waits 14
+ms on the mean): the engine runs one transaction at a time (C184), and that, not a statement's time, is now what such a load meets. *Not built:* a parameter cast
+(`$1::text`) is not a constant to `bounds` (a cast is not among what cannot raise there), so such a condition does not bound the read.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
