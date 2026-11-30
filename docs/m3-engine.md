@@ -4654,6 +4654,63 @@ from 3.2 to 2.5 ms); its checks are unchanged at 155 of 161. What fails is its c
 ms on the mean): the engine runs one transaction at a time (C184), and that, not a statement's time, is now what such a load meets. *Not built:* a parameter cast
 (`$1::text`) is not a constant to `bounds` (a cast is not among what cannot raise there), so such a condition does not bound the read.
 
+## 6cv. Writers that wait for each other: what more concurrency would buy, and three ways to it (design, not built)
+
+*Design only: nothing here is built, and the choice among the ways is the owner's. Asked for by the owner (30 Nov 2026: "go with the concurrency
+design"), after 6cu left the sibling's own server checks failing only where many writers come at once.*
+
+**What there is.** A plain `begin` has the database to itself (6aq): while its transaction is open every other connection's write waits,
+and only a read may go beside it (6bs). Transactions that name `serializable` or `repeatable read` run beside the others on their own trees
+and are merged at their commits, the first committer of a row winning (6bv, 6bw); a plain `begin` was kept as it is by the owner's choice
+there, so that a client written for one writer at a time sees nothing change and is never refused `40001`. Neither sibling names a level.
+
+**What was measured** (the sibling's server checks against the engine's server, every message timed through a local proxy, 6bx step 4;
+the proxy's own time is in the statements' times, so the share of the engine is if anything smaller):
+
+| over the 2,033 transactions of one run | |
+|---|---|
+| open in all (from its BEGIN's answer to its end) | 139.8 s |
+| of it in its own statements, answer to answer | 25.7 s (18 %) |
+| of it waiting on its client, between its statements | 114.0 s (82 %) |
+| the median transaction | open 45.4 ms, 4.4 ms of it in statements |
+| the 90th percentile | open 101.8 ms, 55.4 ms in statements |
+
+And 60 writers at once: 13 of them were not answered within their client's 20 seconds, each BEGIN waiting for the transactions before it
+(14 ms on the mean over the run). So **for four fifths of the time a transaction holds the database, the engine is idle**, waiting for a client
+to send its next statement, and every other writer waits with it. The engine runs one statement at a time (one thread, one page file), and
+nothing here changes that: what more concurrency buys is the overlap of one transaction's client time with another's statements. On this load
+the bound is about five times the writers' throughput; the measure that would hold a built way to it is the sibling's 60 writers answered
+within 20 seconds, all 60.
+
+**(a) Keep it.** One writer at a time, with its waiting. Nothing to build; a client that wants more names a level (6bv).
+
+**(b) Locks for the transactions beside the others, and a client that asks for them.** A client that writes concurrently names
+`repeatable read` (6bw) and runs again on `40001`. What is missing for that today is the lock such a client takes to order its own writers:
+`pg_advisory_xact_lock` is refused beside the others (6cp), because the engine's whole exclusion is what makes it held. So: a table of advisory
+locks held by transactions beside the others, by key; a statement that asks for a key another open transaction holds **waits** (parked, as a
+statement waits for a plain transaction now, 6aq) and is run when the holder ends; a plain transaction still excludes everyone. Writers that
+take a lock on the thing they write then never conflict on it, and the merge of 6bw has nothing to refuse them for; writers of different keys
+run beside each other. *What it asks of the client:* the level in its BEGIN, and running a transaction again on `40001` (from a unique value
+taken meanwhile, or a row written without the lock). *Size:* the lock table, the waiting, deadlock between two waiters (refused, PostgreSQL's
+`40P01`), tests of interleavings (`tests/engine_sidebyside.py`'s way). Smaller of the two that build.
+
+**(c) A plain `begin` beside the others, at `read committed`.** What PostgreSQL's default is: each statement sees what is committed when it
+starts and the transaction's own writes; a write to a row another open transaction wrote **waits** for that transaction to end, and is then
+made against the row as it is; no `40001` ever. In the engine: a plain transaction keeps its writes as a set of keys and rows (as 6bw notes
+them) over the branch, and each statement runs on the branch as it is now with that set put on it; a statement that would write a key, or
+take a unique value, another open transaction holds is not finished: what it did is dropped, and it is run again from the start when the
+holder ends (PostgreSQL re-reads the one row; running the statement again is the engine's equal of it for a statement of one table, and is
+not the same for every statement: where it differs it is to be measured and refused). A definition still takes the database to itself.
+Advisory locks are then real locks by key, as in (b). *What it asks of the client:* nothing. *Size:* large, and it changes what every
+existing client sees (a plain transaction would no longer have the database to itself, which 6aq promises and 6bv kept): the owner's
+choice of 6bv to turn over, with its measure.
+
+**Not in any of them.** More than one statement at a time (one thread), and anything of PostgreSQL's `serializable` for a plain `begin`.
+
+*Recommendation, for the owner to overturn:* (b) first. It builds on what 6bw has (trees, merges, `40001`), it changes nothing for a client that
+does not ask, and it can be measured at once by the sibling's 60 writers with the level in their BEGIN and a retry. (c) only if a client that
+cannot be changed is to be served concurrently.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
