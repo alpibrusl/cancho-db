@@ -35,17 +35,20 @@ pub struct Sub {
     ir: Box[[byte]],
     text: Box[[byte]],
     vtx: Box[[byte]],
+    // an `in`'s values put together from the SELECTs of a UNION, and the text of a SELECT the driver writes for one (6cy)
+    lst: Box[[byte]],
+    q2: Box[[byte]],
     // the IR of every SELECT run for the statement's subqueries (6co), each a u32 length and the bytes, and how much of `rd` they fill
     rd: Box[[byte]],
     rf: Box[[int]],
 }
 
 pub fn new[&h](heap: &!h Heap) -> [heap] Sub {
-    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)), rd: box_slice(heap, 32768, byte_of(0)), rf: box_slice(heap, 2, 0) };
+    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 16384, byte_of(0)), q2: box_slice(heap, 16384, byte_of(0)), rd: box_slice(heap, 32768, byte_of(0)), rf: box_slice(heap, 2, 0) };
 }
 
 pub fn free[&h](heap: &!h Heap, b: Sub) -> [heap] int {
-    let Sub { tb, t2, nb, kb, vb, ob, rb, st, gb, cb, sc, schema, ir, text, vtx, rd, rf } = b;
+    let Sub { tb, t2, nb, kb, vb, ob, rb, st, gb, cb, sc, schema, ir, text, vtx, lst, q2, rd, rf } = b;
     unbox_slice(heap, tb);
     unbox_slice(heap, t2);
     unbox_slice(heap, nb);
@@ -61,6 +64,8 @@ pub fn free[&h](heap: &!h Heap, b: Sub) -> [heap] int {
     unbox_slice(heap, ir);
     unbox_slice(heap, text);
     unbox_slice(heap, vtx);
+    unbox_slice(heap, lst);
+    unbox_slice(heap, q2);
     unbox_slice(heap, rd);
     unbox_slice(heap, rf);
     return 0;
@@ -972,4 +977,390 @@ pub fn keyed_write[&q, &b, &s, &t, &k, &o](w: &!q exec.Work, b: &!b Sub, sql: &s
         q = put_text(out, q, ")");
     }
     return put_text(out, q, ", false)");
+}
+
+// ---- an `in` of SELECTs joined by UNION, and a join of two tables among them (docs/m3-engine.md 6cy)
+
+// The list `in_list` put together.
+pub fn list[&b](b: &b Sub) -> [] &b [byte] {
+    return contents(b.lst);
+}
+
+// The values of an `in`'s subquery, the text `sql` from its `select` to its closing parenthesis (6ck, 6cy): each SELECT of a UNION (or UNION ALL) computed
+// (a join of two tables in two steps, `joined`), and the values that are not null written into `list(b)` as `'v'::type, ...`. (how much of it they fill,
+// how many there are, whether a null is among them, their type); a fill of -1 if they are not computed so (the statement is then refused as it was).
+pub fn in_list[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], root: int) -> [file_read] (int, int, bool, int) {
+    let n = lex.tokenize(sql, contents(b.tb));
+    if n < 0 || len(sql) + 4 > 4096 {
+        return (0 - 1, 0, false, 0);
+    }
+    var fill = 0;
+    var values = 0;
+    var nulls = false;
+    var ty = 0 - 1;
+    region u {
+        // the parts, two byte offsets each, found before any is run (running one tokenizes it over these tokens)
+        let cut = alloc_slice[u](34, 0);
+        var np = 0;
+        var depth = 0;
+        var s0 = 0;
+        var i = 0;
+        while i < n && np < 16 {
+            if tok_is(sql, contents(b.tb), i, n, '(') {
+                depth = depth + 1;
+            } else if tok_is(sql, contents(b.tb), i, n, ')') {
+                depth = depth - 1;
+            } else if depth == 0 && parse.kw(sql, contents(b.tb), i, n, "union") {
+                cut[2 * np] = s0;
+                cut[2 * np + 1] = raw_at(contents(b.tb), i, n, len(sql));
+                np = np + 1;
+                if parse.kw(sql, contents(b.tb), i + 1, n, "all") {
+                    i = i + 1;
+                }
+                s0 = raw_at(contents(b.tb), i + 1, n, len(sql));
+            }
+            i = i + 1;
+        }
+        if np >= 16 {
+            return (0 - 1, 0, false, 0);
+        }
+        cut[2 * np] = s0;
+        cut[2 * np + 1] = len(sql);
+        np = np + 1;
+        var p = 0;
+        while p < np && fill >= 0 {
+            let r = part_run(pg, w, b, sql[cut[2 * p]..cut[2 * p + 1]], root);
+            if r != 0 || exec.columns_of(w) != 1 || len(type_name(exec.type_of(w, 0))) == 0 || ty >= 0 && exec.type_of(w, 0) != ty {
+                fill = 0 - 1;
+            } else {
+                ty = exec.type_of(w, 0);
+                var k = 0;
+                while k < exec.count_of(w) && fill >= 0 {
+                    let at = exec.row_at(w, k);
+                    if int_of(exec.rows_of(w)[at]) == 0 {
+                        nulls = true;
+                    } else {
+                        if values > 0 {
+                            fill = put_text(contents(b.lst), fill, ", ");
+                        }
+                        fill = put_const(w, b, ty, at, contents(b.lst), fill);
+                        values = values + 1;
+                    }
+                    k = k + 1;
+                }
+            }
+            p = p + 1;
+        }
+    }
+    return (fill, values, nulls, ty);
+}
+
+// One SELECT of an `in`'s UNION (6cy): a join of two tables in two steps (`joined`), anything else as 6ck runs it. 0 with its rows in `w`, or anything else.
+fn part_run[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], root: int) -> [file_read] int {
+    let n = lex.tokenize(sql, contents(b.tb));
+    if n < 0 {
+        return exec.unsupported();
+    }
+    var depth = 0;
+    var i = 0;
+    while i < n {
+        if tok_is(sql, contents(b.tb), i, n, '(') {
+            depth = depth + 1;
+        } else if tok_is(sql, contents(b.tb), i, n, ')') {
+            depth = depth - 1;
+        } else if depth == 0 && parse.kw(sql, contents(b.tb), i, n, "join") {
+            return joined(pg, w, b, sql, n, root);
+        }
+        i = i + 1;
+    }
+    return scalar(pg, w, b, sql, root);
+}
+
+// Whether tokens `i` and `j` are one name (an unquoted one folded to lower case).
+fn same_tok[&s, &t](sql: &s [byte], toks: &t [int], i: int, j: int) -> [] bool {
+    let n = parse.tlen(toks, i);
+    if n != parse.tlen(toks, j) || parse.tkind(toks, i) != parse.tkind(toks, j) {
+        return false;
+    }
+    var k = 0;
+    while k < n {
+        var x = int_of(sql[parse.tstart(toks, i) + k]);
+        var y = int_of(sql[parse.tstart(toks, j) + k]);
+        if parse.tkind(toks, i) == lex.t_ident() {
+            if x >= 'A' && x <= 'Z' {
+                x = x + 32;
+            }
+            if y >= 'A' && y <= 'Z' {
+                y = y + 32;
+            }
+        }
+        if x != y {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// Whether token `i` is the operator `=`.
+fn is_eq[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+    return i < n && parse.tkind(toks, i) == lex.t_operator() && parse.tlen(toks, i) == 1 && int_of(sql[parse.tstart(toks, i)]) == '=';
+}
+
+// Whether token `i` is a name (unquoted or quoted).
+fn named[&t](toks: &t [int], i: int, n: int) -> [] bool {
+    return i < n && (parse.tkind(toks, i) == lex.t_ident() || parse.tkind(toks, i) == lex.t_quoted());
+}
+
+// Which of the two tables the tokens `a` to `z` name (6cy): 1 the first (its name or alias `t1`), 2 the second (`t2`), 0 both, none, or a column of neither said.
+fn side_of[&s, &t](sql: &s [byte], toks: &t [int], n: int, a: int, z: int, t1: int, t2: int) -> [] int {
+    var one = false;
+    var two = false;
+    var i = a;
+    while i < z {
+        if parse.tkind(toks, i) == lex.t_ident() || parse.tkind(toks, i) == lex.t_quoted() {
+            let qualifier = tok_is(sql, toks, i + 1, n, '.');
+            let column = i > 0 && tok_is(sql, toks, i - 1, n, '.');
+            let call = tok_is(sql, toks, i + 1, n, '(');
+            let cast = i > 0 && parse.tkind(toks, i - 1) == lex.t_cast();
+            if qualifier && same_tok(sql, toks, i, t1) {
+                one = true;
+            } else if qualifier && same_tok(sql, toks, i, t2) {
+                two = true;
+            } else if qualifier || !column && !call && !cast && !(parse.tkind(toks, i) == lex.t_ident() && parse.is_reserved(sql, parse.tstart(toks, i), parse.tlen(toks, i))) {
+                // a column with no table said, or a table of neither
+                return 0;
+            }
+        }
+        i = i + 1;
+    }
+    if one && !two {
+        return 1;
+    }
+    if two && !one {
+        return 2;
+    }
+    return 0;
+}
+
+// `select a.c from t a [inner] join v b on a.x = b.z [where ...]`, the `n` tokens of `sql` in `toks` (6cy): its item a column of one table, its ON one
+// equality of a column of each, each conjunct of its WHERE naming one of them. Into `plan`: [0] the item's table (1 the first, 2 the second), [1] how many
+// conjuncts, then byte ranges of `sql`, two ints each: the item's table, its alias, the other table, its alias, the item, the item's side of the ON, the
+// other's; into `cj` each conjunct's byte range and into `side` its table. 0, or -1 if it is not such a join.
+fn join_plan[&s, &t, &p, &c, &d](sql: &s [byte], toks: &t [int], n: int, plan: &!p [int], cj: &!c [int], side: &!d [int]) -> [] int {
+    // select <q>.<c> from <t1> [as] [<a1>] [inner] join <t2> [as] [<a2>] on <q>.<c> = <q>.<c>
+    if n < 18 || !parse.kw(sql, toks, 0, n, "select") || !named(toks, 1, n) || !tok_is(sql, toks, 2, n, '.') || !named(toks, 3, n) || !parse.kw(sql, toks, 4, n, "from") || !named(toks, 5, n) {
+        return 0 - 1;
+    }
+    var i = 6;
+    if parse.kw(sql, toks, i, n, "as") {
+        i = i + 1;
+    }
+    var a1 = 5;
+    if named(toks, i, n) && !parse.kw(sql, toks, i, n, "inner") && !parse.kw(sql, toks, i, n, "join") {
+        a1 = i;
+        i = i + 1;
+    }
+    if parse.kw(sql, toks, i, n, "inner") {
+        i = i + 1;
+    }
+    if !parse.kw(sql, toks, i, n, "join") || !named(toks, i + 1, n) {
+        return 0 - 1;
+    }
+    let t2 = i + 1;
+    i = i + 2;
+    if parse.kw(sql, toks, i, n, "as") {
+        i = i + 1;
+    }
+    var a2 = t2;
+    if named(toks, i, n) && !parse.kw(sql, toks, i, n, "on") {
+        a2 = i;
+        i = i + 1;
+    }
+    let on = i;
+    if !parse.kw(sql, toks, on, n, "on") || on + 8 > n || !tok_is(sql, toks, on + 2, n, '.') || !is_eq(sql, toks, on + 4, n) || !tok_is(sql, toks, on + 6, n, '.') {
+        return 0 - 1;
+    }
+    if same_tok(sql, toks, a1, a2) || !named(toks, on + 3, n) || !named(toks, on + 7, n) {
+        return 0 - 1;
+    }
+    let item = side_of(sql, toks, n, 1, 4, a1, a2);
+    let l = side_of(sql, toks, n, on + 1, on + 4, a1, a2);
+    let r = side_of(sql, toks, n, on + 5, on + 8, a1, a2);
+    let wh = on + 8;
+    if item == 0 || l == 0 || r == 0 || l == r || wh < n && !parse.kw(sql, toks, wh, n, "where") {
+        return 0 - 1;
+    }
+    var nj = 0;
+    if wh < n {
+        nj = conjuncts(sql, toks, n, wh + 1, n, cj, 0);
+        if nj < 0 || nj > 16 {
+            return 0 - 1;
+        }
+        var c = 0;
+        while c < nj {
+            side[c] = side_of(sql, toks, n, cj[2 * c], cj[2 * c + 1], a1, a2);
+            if side[c] == 0 {
+                return 0 - 1;
+            }
+            // its bytes, not its tokens
+            let c0 = raw_at(toks, cj[2 * c], n, len(sql));
+            cj[2 * c + 1] = raw_at(toks, cj[2 * c + 1], n, len(sql));
+            cj[2 * c] = c0;
+            c = c + 1;
+        }
+    }
+    // the item's table, its alias, the other table, its alias; the item; the item's column of the ON, the other's
+    var ta = 5;
+    var aa = a1;
+    var to = t2;
+    var ao = a2;
+    if item == 2 {
+        ta = t2;
+        aa = a2;
+        to = 5;
+        ao = a1;
+    }
+    var xa = on + 1;
+    var zo = on + 5;
+    if l != item {
+        xa = on + 5;
+        zo = on + 1;
+    }
+    plan[0] = item;
+    plan[1] = nj;
+    put_tokens(toks, n, len(sql), ta, ta + 1, plan, 2);
+    put_tokens(toks, n, len(sql), aa, aa + 1, plan, 4);
+    put_tokens(toks, n, len(sql), to, to + 1, plan, 6);
+    put_tokens(toks, n, len(sql), ao, ao + 1, plan, 8);
+    put_tokens(toks, n, len(sql), 1, 4, plan, 10);
+    put_tokens(toks, n, len(sql), xa, xa + 3, plan, 12);
+    put_tokens(toks, n, len(sql), zo, zo + 3, plan, 14);
+    return 0;
+}
+
+// The bytes of tokens `i` to `j` (exclusive) into `plan[at]` and `plan[at + 1]`.
+fn put_tokens[&t, &p](toks: &t [int], n: int, size: int, i: int, j: int, plan: &!p [int], at: int) -> [] int {
+    plan[at] = raw_at(toks, i, n, size);
+    plan[at + 1] = raw_at(toks, j, n, size);
+    if j < n && (parse.tkind(toks, j - 1) == lex.t_string() || parse.tkind(toks, j - 1) == lex.t_quoted()) {
+        // (a quoted name's closing quote is before the next token)
+        plan[at + 1] = parse.tstart(toks, j - 1) + parse.tlen(toks, j - 1) + 1;
+    }
+    return 0;
+}
+
+// The join of `join_plan` computed in two steps, each a SELECT of one table: the other table's values of its side of the ON under its conjuncts, then the
+// item's table under its own and its side of the ON among those values. 0 with the rows in `w`, or anything else.
+fn joined[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], n: int, root: int) -> [file_read] int {
+    var done = 0;
+    region j {
+        let plan = alloc_slice[j](16, 0);
+        let cj = alloc_slice[j](64, 0);
+        let side = alloc_slice[j](32, 0);
+        if join_plan(sql, contents(b.tb), n, plan, cj, side) < 0 {
+            return exec.unsupported();
+        }
+        let item = plan[0];
+        let nj = plan[1];
+        // step one
+        var q = put_text(contents(b.q2), 0, "select distinct ");
+        q = put_range(sql, plan[14], plan[15], contents(b.q2), q);
+        q = put_more(contents(b.q2), q, " from ");
+        q = put_range(sql, plan[6], plan[7], contents(b.q2), q);
+        q = put_more(contents(b.q2), q, " ");
+        q = put_range(sql, plan[8], plan[9], contents(b.q2), q);
+        q = put_where(sql, cj, side, nj, 3 - item, contents(b.q2), q);
+        if q < 0 {
+            return exec.too_big();
+        }
+        let r1 = scalar(pg, w, b, contents(b.q2)[0..q], root);
+        if r1 != 0 || exec.columns_of(w) != 1 || len(type_name(exec.type_of(w, 0))) == 0 {
+            return exec.unsupported();
+        }
+        let ty = exec.type_of(w, 0);
+        // step two (no value: no row, and the item's type still said)
+        q = put_text(contents(b.q2), 0, "select ");
+        q = put_range(sql, plan[10], plan[11], contents(b.q2), q);
+        q = put_more(contents(b.q2), q, " from ");
+        q = put_range(sql, plan[2], plan[3], contents(b.q2), q);
+        q = put_more(contents(b.q2), q, " ");
+        q = put_range(sql, plan[4], plan[5], contents(b.q2), q);
+        q = put_where(sql, cj, side, nj, item, contents(b.q2), q);
+        if has_side(side, nj, item) {
+            q = put_more(contents(b.q2), q, " and ");
+        } else {
+            q = put_more(contents(b.q2), q, " where ");
+        }
+        var any = false;
+        var k = 0;
+        while k < exec.count_of(w) && q >= 0 {
+            let at = exec.row_at(w, k);
+            // (a null among the other side's values meets nothing, and a WHERE drops a null as it drops false)
+            if int_of(exec.rows_of(w)[at]) != 0 {
+                if any {
+                    q = put_more(contents(b.q2), q, ", ");
+                } else {
+                    q = put_range(sql, plan[12], plan[13], contents(b.q2), q);
+                    q = put_more(contents(b.q2), q, " in (");
+                }
+                if q >= 0 {
+                    q = put_const(w, b, ty, at, contents(b.q2), q);
+                }
+                any = true;
+            }
+            k = k + 1;
+        }
+        if any {
+            q = put_more(contents(b.q2), q, ")");
+        } else {
+            q = put_more(contents(b.q2), q, "false");
+        }
+        if q < 0 {
+            return exec.too_big();
+        }
+        done = scalar(pg, w, b, contents(b.q2)[0..q], root);
+    }
+    return done;
+}
+
+// `text` at `at` if it fits (and -1 stays -1).
+fn put_more[&o](out: &!o [byte], at: int, text: &static [byte]) -> [] int {
+    if at < 0 || at + len(text) > len(out) {
+        return 0 - 1;
+    }
+    return put_text(out, at, text);
+}
+
+// Whether a conjunct of the side `want` is among the `nj` of `side`.
+fn has_side[&d](side: &d [int], nj: int, want: int) -> [] bool {
+    var c = 0;
+    while c < nj {
+        if side[c] == want {
+            return true;
+        }
+        c = c + 1;
+    }
+    return false;
+}
+
+// ` where (c1) and (c2) ...`, the conjuncts of the side `want` (byte ranges of `sql` in `cj`), into `out` from `at`: where it ends, or -1.
+fn put_where[&s, &c, &d, &o](sql: &s [byte], cj: &c [int], side: &d [int], nj: int, want: int, out: &!o [byte], at: int) -> [] int {
+    var q = at;
+    var first = true;
+    var c = 0;
+    while c < nj {
+        if side[c] == want {
+            if first {
+                q = put_more(out, q, " where (");
+            } else {
+                q = put_more(out, q, " and (");
+            }
+            q = put_range(sql, cj[2 * c], cj[2 * c + 1], out, q);
+            q = put_more(out, q, ")");
+            first = false;
+        }
+        c = c + 1;
+    }
+    return q;
 }

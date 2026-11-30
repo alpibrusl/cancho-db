@@ -299,15 +299,44 @@ fn quiet[&x](e: &x [byte], from: int, to: int) -> [] bool {
     var at = from;
     while at < to {
         let tag = int_of(e[at]);
-        let to_text = tag == 10 && at + 7 <= len(e) && commit.be(e, at + 1, 2) == 4 && int_of(e[at + 3]) == 't' && int_of(e[at + 4]) == 'e' && int_of(e[at + 5]) == 'x' && int_of(e[at + 6]) == 't';
-        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 && int_of(e[at + 1]) <= 7 || tag == 7 && int_of(e[at + 1]) != 1 || to_text;
-        let n = eval.node_size(e, at);
-        if !ok || n < 1 {
-            return false;
+        // a cast of constants (6cy): the same for every row, and its error, computed from constants alone, is refused already
+        var end = 0 - 1;
+        if tag == 10 {
+            end = constant_end(e, at);
         }
-        at = at + n;
+        let to_text = tag == 10 && at + 7 <= len(e) && commit.be(e, at + 1, 2) == 4 && int_of(e[at + 3]) == 't' && int_of(e[at + 4]) == 'e' && int_of(e[at + 5]) == 'x' && int_of(e[at + 6]) == 't';
+        // `coalesce` raises nothing of its own (6cy): it is as quiet as what it is given
+        let co = tag == 4 && at + 11 <= len(e) && commit.be(e, at + 1, 2) == 8 && exec.same(e, at + 3, 8, "coalesce", 0, 8);
+        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 && int_of(e[at + 1]) <= 7 || tag == 7 && int_of(e[at + 1]) != 1 || to_text || co;
+        let n = eval.node_size(e, at);
+        if end > at {
+            at = end;
+        } else if !ok || n < 1 {
+            return false;
+        } else {
+            at = at + n;
+        }
     }
     return true;
+}
+
+// Where the expression at `at` ends if it is made of constants, parameters and what computes over them without a call (6cy): no column, nothing the server
+// chooses, no function (an aggregate is one), or -1.
+fn constant_end[&x](e: &x [byte], at: int) -> [] int {
+    var owed = 1;
+    var p = at;
+    while owed > 0 {
+        if p >= len(e) || int_of(e[p]) == 0 || int_of(e[p]) == 3 || int_of(e[p]) == 4 {
+            return 0 - 1;
+        }
+        let (size, ops) = eval.node(e, p);
+        if size < 1 {
+            return 0 - 1;
+        }
+        owed = owed - 1 + ops;
+        p = p + size;
+    }
+    return p;
 }
 
 // Before the rows of a join are read: every condition must be quiet (6k), each ON a boolean; then the rows of every table after the first are read into `jbuf`. 0 or a refusal.
