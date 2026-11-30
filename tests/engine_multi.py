@@ -195,8 +195,8 @@ def main():
             started = ours.query("insert into mq values (56, 'a'); start transaction; insert into mq values (57, 'b')")
             check("a START TRANSACTION makes an implicit transaction the client's", [x[0] for x in started] == ["C", "C", "C", "Z"] and started[-1] == ("Z", "T"), started)
             check("and its ROLLBACK takes back what was before it", ours.query("rollback")[-1] == ("Z", "I"))
-            # between an error of the extended protocol (a Parse with a type, which the engine refuses) and its Sync: the Query is answered (as one statement alone always was), and what follows it is still skipped
-            ours.s.sendall(message(b"P", b"\0select k from mq\0" + struct.pack(">HI", 1, 23)))
+            # between an error of the extended protocol (a Parse with a type the engine has not, 6cz) and its Sync: the Query is answered (as one statement alone always was), and what follows it is still skipped
+            ours.s.sendall(message(b"P", b"\0select k from mq\0" + struct.pack(">HI", 1, 1700)))
             ours.s.sendall(message(b"Q", b"insert into mq values (58, 'a'); insert into mq values (59, 'b')\0"))
             ours.s.sendall(message(b"B", b"\0\0" + struct.pack(">HHH", 0, 0, 0)) + message(b"E", b"\0" + struct.pack(">I", 0)) + message(b"S", b""))
             got = ours.ready() + ours.ready()

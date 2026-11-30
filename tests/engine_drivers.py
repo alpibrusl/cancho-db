@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Drivers on the engine's server alone (docs/m3-engine.md 6cz): declared parameter types and binary parameters.
+
+    PG_E2E_PORT=5532 python3 tests/engine_drivers.py ENGINE_SERVER ENGINECHECK
+
+  * Beside PostgreSQL, message by message: Parse declaring each of the seven types the engine has, Bind by text and by binary values (the least and greatest
+    of each integer, a negative, a null, a quote and an empty text, times before and after 2000 and at the ends of the engine's range); a `$1` inside a string, a comment and a
+    quoted name; the answers the same. Refused, with their tags: a type the engine has not, a binary value of an undeclared parameter, an `int4` of three bytes.
+  * The drivers of build/venv (scripts/drivers_setup.sh) against the server: psycopg2 and psycopg 3 through a parametrised insert, executemany, a select by
+    parameter, a transaction that commits and one that rolls back, their rows the same; pg8000 and asyncpg refused, with their tags, until the engine
+    describes a statement (6cz's next piece).
+"""
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+
+ENGINE, HARNESS = sys.argv[1], sys.argv[2]
+sys.argv = ["engine_wire.py", ENGINE, HARNESS, "1", "1"]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import engine_wire as ew  # noqa: E402  (the server, the client, the checks)
+
+check, Server, Client, message = ew.check, ew.Server, ew.Client, ew.message
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PG = int(os.environ.get("PG_E2E_PORT", "5532"))
+
+# PostgreSQL's identifiers of the seven types, in the table's column order after the key
+TYPES = [("b", "boolean", 16), ("i8", "bigint", 20), ("i2", "smallint", 21), ("i4", "integer", 23), ("t", "text", 25), ("ts", "timestamp", 1114),
+         ("tz", "timestamptz", 1184)]
+
+
+def binary(oid, v):
+    """PostgreSQL's binary form of the Python value `v` of the type `oid`."""
+    if v is None:
+        return None
+    if oid == 16:
+        return b"\x01" if v else b"\x00"
+    if oid == 25:
+        return v.encode()
+    size = {20: 8, 21: 2, 23: 4, 1114: 8, 1184: 8}[oid]
+    return v.to_bytes(size, "big", signed=True)
+
+
+def text(oid, v):
+    if v is None:
+        return None
+    if oid == 16:
+        return "t" if v else "f"
+    if oid in (1114, 1184):
+        return None  # given in binary only
+    return str(v)
+
+
+def parse(name, sql, oids):
+    return message(b"P", name + b"\0" + sql.encode() + b"\0" + struct.pack(">H", len(oids)) + b"".join(struct.pack(">I", o) for o in oids))
+
+
+def bind(name, values, formats):
+    """Bind to the unnamed portal: `values` already bytes (or None), `formats` the codes as sent."""
+    body = b"\0" + name + b"\0" + struct.pack(">H", len(formats)) + b"".join(struct.pack(">H", f) for f in formats) + struct.pack(">H", len(values))
+    for v in values:
+        body += struct.pack(">i", -1) if v is None else struct.pack(">i", len(v)) + v
+    return message(b"B", body + struct.pack(">H", 0))
+
+
+def run(c, msgs):
+    c.s.sendall(b"".join(msgs) + message(b"S", b""))
+    return c.answer(c.until_ready())
+
+
+EXEC = message(b"E", b"\0" + struct.pack(">I", 0))
+DESC = message(b"D", b"P\0")
+ROWS = [
+    (1, True, 9223372036854775807, 32767, 2147483647, "it's", 0, 1),
+    (2, False, -9223372036854775808, -32768, -2147483648, "", -1, -86400000000),
+    (3, None, None, None, None, None, None, None),
+    (4, True, -1, -1, -1, "ñ", 852076800000000, 1000000),
+    (5, False, 0, 0, 0, "x y", -63082281600000000, 252423993599999999),
+]
+
+
+def wire_beside(d):
+    srv = Server(os.path.join(d, "typed.db"))
+    db = "cdb_typed" + os.environ.get("E2E_DB", "")
+    subprocess.run(["psql", "-h", "127.0.0.1", "-p", str(PG), "-U", "postgres", "-d", "postgres", "-q", "-c", "drop database if exists %s" % db, "-c", "create database %s" % db],
+                   capture_output=True)
+    eng, pg = Client(srv.port), Client(PG, user="postgres", database=db)
+    pg.strict = False
+    pg.query("set time zone 'UTC'")
+    cols = ", ".join("%s %s" % (c, t) for c, t, _ in TYPES)
+    for c in (eng, pg):
+        c.query("create table tp (k integer primary key, %s)" % cols)
+    places = ", ".join("$%d" % (i + 1) for i in range(len(TYPES) + 1))
+    oids = [23] + [o for _, _, o in TYPES]
+    insert = "insert into tp values (%s)" % places
+    got = {}
+    for name, c in (("engine", eng), ("postgres", pg)):
+        out = []
+        for r in ROWS:
+            # binary, every value
+            vals = [binary(o, v) for o, v in zip(oids, r)]
+            out.append(run(c, [parse(b"", insert, oids), bind(b"", vals, [1]), EXEC])[5])
+        # text, with the types declared, the times left out (a null)
+        r = (10, True, 5, -6, 7, "a'b", None, None)
+        out.append(run(c, [parse(b"", insert, oids), bind(b"", [None if text(o, v) is None else text(o, v).encode() for o, v in zip(oids, r)], [0]), EXEC])[5])
+        # unknown (705) declares nothing, as 0 does
+        out.append(run(c, [parse(b"", "insert into tp (k, t) values ($1, $2)", [23, 705]), bind(b"", [binary(23, 20), b"unknown"], [1, 0]), EXEC])[5])
+        # by name, binary for some and text for others, a declared type of 0 among them
+        out.append(run(c, [parse(b"ins", "insert into tp (k, i2, t) values ($1, $2, $3)", [23, 21, 0]), bind(b"ins", [binary(23, 11), binary(21, -2), b"plain"], [1, 1, 0]), EXEC])[5])
+        out.append(c.query("select * from tp order by k")[4])
+        # `$1` inside a string, a comment and a quoted name is no parameter
+        out.append(run(c, [parse(b"", "select '$1' as a, /* $1 */ k as \"$1\" from tp where k = $1", [23]), bind(b"", [binary(23, 4)], [1]), DESC, EXEC])[2:5])
+        # the declared type is the parameter's type: a smallint plus a parameter declared bigint is a bigint
+        out.append(run(c, [parse(b"", "select i2 + $1 as s from tp where k = 4", [20]), bind(b"", [binary(20, 70000)], [1]), DESC, EXEC])[2:5])
+        # DEALLOCATE ALL, as psycopg 3 sends it after a rollback: the named statements are gone, the rest is as it was
+        out.append(c.query("deallocate all")[5:6] + (c.status,))
+        out.append(run(c, [bind(b"ins", [b"12", b"1", b"x"], [0]), EXEC])[:1])
+        out.append(c.query("DEALLOCATE PREPARE ALL ;")[5:6])
+        # in a failed transaction it is refused as every statement is
+        c.query("begin")
+        c.query("select k from nope")
+        out.append(c.query("deallocate all")[:1])
+        c.query("rollback")
+        got[name] = out
+    for i, (a, b) in enumerate(zip(got["engine"], got["postgres"])):
+        check("declared types and binary values, step %d, as PostgreSQL's" % i, a == b, (a, b))
+    # refused, with their tags
+    numeric = run(eng, [parse(b"", "select $1", [1700]), bind(b"", [b"1"], [0]), EXEC])
+    varchar = run(eng, [parse(b"", "select $1", [1043]), bind(b"", [b"1"], [0]), EXEC])
+    undeclared = run(eng, [parse(b"", "select k from tp where k = $1", []), bind(b"", [binary(23, 1)], [1]), EXEC])
+    short = run(eng, [parse(b"", "select k from tp where k = $1", [23]), bind(b"", [b"\x00\x00\x01"], [1]), EXEC])
+    two = run(eng, [parse(b"", "select k from tp where b = $1", [16]), bind(b"", [b"\x02"], [1]), EXEC])
+    codes = run(eng, [parse(b"", "select k from tp where k = $1 or k = $2 or k = $3", [23, 23, 23]), bind(b"", [binary(23, 1)] * 3, [1, 1]), EXEC])
+    code2 = run(eng, [parse(b"", "select k from tp where k = $1", [23]), bind(b"", [binary(23, 1)], [2]), EXEC])
+    three = run(eng, [parse(b"", "select k from tp where k = $1", [23]), bind(b"", [binary(23, 1)], [1, 1, 1]), EXEC])
+    five = run(eng, [parse(b"", "select k from tp where k = $1", [23]), bind(b"", [b"\x00\x00\x00\x00\x01"], [1]), EXEC])
+    check("a type the engine has not is refused parameter-types (numeric, varchar)", numeric[:2] == varchar[:2] == ("0A000", "cancho-db: refused parameter-types"), (numeric[:2], varchar[:2]))
+    check("a binary value of a parameter with no declared type is refused binary-format", undeclared[:2] == ("0A000", "cancho-db: refused binary-format"), undeclared[:2])
+    check("an int4 of three bytes is refused binary-format", short[:2] == ("0A000", "cancho-db: refused binary-format"), short[:2])
+    check("a boolean byte of 2 is refused binary-format", two[:2] == ("0A000", "cancho-db: refused binary-format"), two[:2])
+    check("two format codes for three values, three for one, and a code of 2, are refused binary-format",
+          codes[:2] == three[:2] == code2[:2] == ("0A000", "cancho-db: refused binary-format"), (codes[:2], three[:2], code2[:2]))
+    check("an int4 of five bytes is refused binary-format", five[:2] == ("0A000", "cancho-db: refused binary-format"), five[:2])
+    check("the server is alive after them", eng.query("select count(*) from tp")[4] == pg.query("select count(*) from tp")[4])
+    for c in (eng, pg):
+        c.close()
+    srv.stop()
+
+
+DRIVERS = r'''
+import sys, asyncio
+port = int(sys.argv[1])
+def say(name, f):
+    try:
+        print(name + "|ok " + repr(f()))
+    except Exception as e:
+        print(name + "|error " + str(e).splitlines()[0])
+def psycopg3():
+    import psycopg
+    c = psycopg.connect(host="127.0.0.1", port=port, user="u", dbname="main", password="x", sslmode="disable")
+    cur = c.cursor()
+    cur.execute("create table p3 (k bigint primary key, v text, n integer)"); c.commit()
+    cur.execute("insert into p3 values (%s, %s, %s)", (1, "a", -5)); c.commit()
+    cur.executemany("insert into p3 values (%s, %s, %s)", [(2, "b", 7), (3, "it's", None), (4000000000, "", 2147483647)]); c.commit()
+    cur.execute("insert into p3 values (%s, %s, %s)", (5, "gone", 0)); c.rollback()
+    cur.execute("select k, v, n from p3 where k >= %s order by k", (2,)); r = cur.fetchall()
+    cur.execute("select count(*) from p3"); r.append(cur.fetchone()); c.close(); return r
+def psycopg2_():
+    import psycopg2
+    c = psycopg2.connect(host="127.0.0.1", port=port, user="u", dbname="main", password="x", sslmode="disable")
+    cur = c.cursor()
+    cur.execute("create table p2 (k bigint primary key, v text, n integer)"); c.commit()
+    cur.execute("insert into p2 values (%s, %s, %s)", (1, "a", -5)); c.commit()
+    cur.executemany("insert into p2 values (%s, %s, %s)", [(2, "b", 7), (3, "it's", None), (4000000000, "", 2147483647)]); c.commit()
+    cur.execute("insert into p2 values (%s, %s, %s)", (5, "gone", 0)); c.rollback()
+    cur.execute("select k, v, n from p2 where k >= %s order by k", (2,)); r = cur.fetchall()
+    cur.execute("select count(*) from p2"); r.append(cur.fetchone()); c.close(); return r
+def pg8000_():
+    import pg8000.native
+    c = pg8000.native.Connection("u", host="127.0.0.1", port=port, database="main", password="x")
+    return c.run("select k from p2 where k = :k", k=1)
+def asyncpg_():
+    import asyncpg
+    async def go():
+        c = await asyncpg.connect(host="127.0.0.1", port=port, user="u", database="main", password="x", ssl=False)
+        return await c.fetch("select k from p2 where k = $1", 1)
+    return asyncio.run(go())
+say("psycopg 3", psycopg3); say("psycopg2", psycopg2_); say("pg8000", pg8000_); say("asyncpg", asyncpg_)
+'''
+
+
+def drivers(d):
+    py = os.path.join(ROOT, "build", "venv", "bin", "python")
+    if not os.path.exists(py):
+        check("the drivers are installed (scripts/drivers_setup.sh)", False, py)
+        return
+    srv = Server(os.path.join(d, "drivers.db"))
+    script = os.path.join(d, "drivers_run.py")
+    with open(script, "w") as f:
+        f.write(DRIVERS)
+    out = subprocess.run([py, script, str(srv.port)], capture_output=True, text=True, timeout=120)
+    lines = dict(line.split("|", 1) for line in out.stdout.splitlines() if "|" in line)
+    want = "ok [(2, 'b', 7), (3, \"it's\", None), (4000000000, '', 2147483647), (4,)]"
+    check("psycopg 3 against the engine alone: parameters, executemany, a commit and a rollback", lines.get("psycopg 3") == want, (lines.get("psycopg 3"), out.stderr[-300:]))
+    check("psycopg2 against the engine alone, the same rows", lines.get("psycopg2") == want, lines.get("psycopg2"))
+    check("pg8000 is refused describe-statement (6cz's next piece)", lines.get("pg8000", "").startswith("error") and "describe-statement" in lines.get("pg8000", ""), lines.get("pg8000"))
+    check("asyncpg is refused describe-statement", lines.get("asyncpg", "").startswith("error") and "describe-statement" in lines.get("asyncpg", ""), lines.get("asyncpg"))
+    check("the server is alive after the drivers", srv.alive())
+    srv.stop()
+
+
+def main():
+    with tempfile.TemporaryDirectory() as d:
+        wire_beside(d)
+        drivers(d)
+    if ew.FAILED:
+        print("FAIL engine drivers: %d failed" % len(ew.FAILED))
+        return 1
+    print("PASS engine drivers")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

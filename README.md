@@ -55,6 +55,9 @@ How it is held to that: a differential against PostgreSQL (random histories of 3
 thousand fixed statements, and a list of what is refused on purpose with PostgreSQL's answer beside it), the crash and
 fault tests, and about 2,000 mutants. Each mutant is a deliberate fault that some test must catch.
 
+**Drivers on the engine alone:** psql, psycopg2 and psycopg 3; pg8000 and asyncpg not yet (they ask the server to describe a statement before it
+runs). Through the proxy, all five.
+
 **Its clients.** [`cancho-hooks`](https://github.com/alpibrusl/cancho-hooks) runs on it: its own history test passes 43
 checks across its 11 scenarios. Seven statements that make PostgreSQL roles were cut from a copy of the test; nothing else
 was changed. `cancho-ota` is being measured ([`docs/m3-engine.md`](docs/m3-engine.md) 6bx):

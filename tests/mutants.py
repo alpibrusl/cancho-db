@@ -3487,6 +3487,20 @@ WIRE = [
     # a SELECT with no FROM (docs/m3-engine.md 6cn): the engine's own calls, which engine_wire.py makes, are no constants
     ('nofrom: it is recorded', 'src/drive.cho', 'mode != 4 && !constant {', 'mode != 4 {'),
     ('nofrom: a call is a constant', 'src/drive.cho', 'if j != top && nodes[6 * j] == parse.n_call() {', 'if false {'),
+    # declared parameter types and binary values (docs/m3-engine.md 6cz): held to tests/engine_drivers.py, against PostgreSQL
+    ('drivers: a declared type is not written as a cast', 'src/wire.cho', '                if len(name) > 1 {', '                if false {'),
+    ('drivers: a string, a quoted name or a comment is read for parameters', 'src/wire.cho', '        var j = skip(src, i, len(src));', '        var j = i;'),
+    ('drivers: a type the engine has not is taken', 'src/wire.cho', '        if len(declared(commit.be(body, at + 4 * i, 4))) == 0 {', '        if false {'),
+    ('drivers: unknown is a type', 'src/wire.cho', '    if oid == 0 || oid == 705 {\n        return "-";', '    if oid == 0 {\n        return "-";'),
+    ('drivers: a negative integer is read as positive', 'src/wire.cho', '        v = 0 - v - 1;', '        v = v;'),
+    ('drivers: a binary value of the wrong length is read', 'src/wire.cho', '    if size == 0 || l != size {', '    if size == 0 || l < size {'),
+    ('drivers: a boolean byte over 1 is true', 'src/wire.cho', '        if l != 1 || int_of(body[at]) > 1 {', '        if l != 1 {'),
+    ('drivers: format codes of any count are taken', 'src/wire.cho', '    if nf != 0 && nf != 1 && nf != nv {', '    if false {'),
+    ('drivers: a format code over 1 is text', 'src/wire.cho', '        if fm[i] > 1 {\n            return 0 - 1;', '        if fm[i] > 1 {\n            fm[i] = 0;'),
+    ("drivers: a binary value's type is another parameter's", 'src/wire.cho', '            if e > i + 1 && k == num {', '            if e > i + 1 {'),
+    ('drivers: DEALLOCATE ALL forgets nothing', 'src/serve.cho', '                            xi[1] = 0;\n                            xi[2] = named_at();', '                            xi[2] = xi[2];'),
+    ('drivers: DEALLOCATE ALL runs in a failed transaction', 'src/serve.cho', '                        if session.state(st[8..16]) == session.failed() {\n                            op = wire.error(out, op, false, "25P02"', '                        if false {\n                            op = wire.error(out, op, false, "25P02"'),
+    ('drivers: a time is described as of no fixed size', 'src/wire.cho', '    if oid == 1114 || oid == 1184 {\n        // (a time is eight bytes', '    if false {\n        // (a time is eight bytes'),
     # a Query message of several statements (docs/m3-engine.md 6cm): held to tests/engine_multi.py, against PostgreSQL
     ('multi: several statements are run as the first alone', 'src/serve.cho', '    if count == 1 {\n        return answer(', '    if count >= 1 {\n        return answer('),
     ('multi: what follows a failure is run', 'src/serve.cho', '    while a <= e && p >= 0 && st[2] == 0 {', '    while a <= e && p >= 0 {'),
@@ -3915,8 +3929,8 @@ WIRE = [
      '        if len(body) == 2 {\n            xi[3] = 0 - 2;\n            xi[4] = 0;\n        }',
      '        if len(body) == 2 {\n            xi[4] = 0;\n        }'),
     ('serve: a portal outlives the unnamed statement it was bound to', 'src/serve.cho',
-     '        xi[0] = copy(body, ne + 1, sl, ar, 0);\n        if xi[3] == 0 - 1 {\n            xi[3] = 0 - 2;\n        }',
-     '        xi[0] = copy(body, ne + 1, sl, ar, 0);'),
+     '"statement-size");\n        }\n        if xi[3] == 0 - 1 {\n            xi[3] = 0 - 2;\n        }',
+     '"statement-size");\n        }'),
     ('serve: a statement run by name is described', 'src/serve.cho',
      '                    if ext != 2 {',
      '                    if true {'),
@@ -3948,7 +3962,7 @@ WIRE = [
      '                            if !push(tab, eng, slot, gs, out[0..p]) {\n                                next = 0 - 1;',
      '                            if false {\n                                next = 0 - 1;'),
     ('serve: types given for parameters are ignored', 'src/serve.cho',
-     '    if te == 0 - 2 {',
+     '    if !wire.types_known(body, se + 3, nt) {',
      '    if false {'),
     ('serve: a connection in a transaction does not have the database to itself', 'src/serve.cho',
      '                                            // (one beside the others has only its own tree, 6bv)\n                                            gs[g_owner()] = slot + 1;',
@@ -4303,7 +4317,7 @@ def run_wire(cancho):
             if b.returncode != 0:
                 return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
             try:
-                test = "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_wire.py"
+                test = "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_wire.py"
                 r = subprocess.run([sys.executable, str(ROOT / test), str(exe), str(ROOT / "build/enginecheck"), "300", "1"], capture_output=True, text=True, timeout=600, env=dict(os.environ, E2E_DB=db))
                 rc, out = r.returncode, r.stdout + r.stderr
             except subprocess.TimeoutExpired:
