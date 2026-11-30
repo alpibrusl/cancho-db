@@ -5184,8 +5184,13 @@ is still a commit, as the proxy's is: `exec.stmts_define` counts the call as it 
   row it then changed was its change alone, not a conflict; and `cancho_last_commit()` counts a branch's commits, one more than the last `seq`.
 - *Found while building:* a byte count one too long for a constant message read past it and stopped the server (the language's bounds check, not a
   wrong answer); the test's second merge found it.
-- *Measured:* see below.
-- *Mutants:* see below.
+- *Measured* (`python3 scripts/measure_merge.py build/engine ROWS CHANGED`, three servers each, the commit signed and synced): 100 changed rows of
+  2,000: 30 to 45 ms; 100 of 20,000: 228 to 241 ms; 1,000 of 20,000: 301 to 388 ms. Linear in the table, as said: about 11 ms for each thousand rows
+  walked, and a small part for the rows taken. The structural walk that would skip the pages both trees share is what would make it linear in what changed.
+- *Mutants:* 24 on the rules (`MUTANT_ONLY="merge: " python3 tests/mutants.py wire`) and 2 on the export's order (`"export: merge"`), all killed; the
+  export's damaged-record mutant re-anchored on the graph's walk. Five survived the first run and each was answered by a case of the test: the facts of
+  the rows taken counted (two), the later of two notes, the later of two fork points, and a fork point the target has not (that mutant, as first written,
+  changed nothing and was rewritten).
 
 ## 7. Taking over, safely
 
