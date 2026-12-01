@@ -107,6 +107,10 @@ def through_sidecar(d):
     m.query("update t set v = 'B' where k = 2")
     m.query("delete from t where k = 3")
     m.query("commit")
+    # as a driver writes: the extended protocol, an unnamed statement and a named one (the sidecar counts each Execute)
+    m.extended("insert into t values ($1, $2)", ["4", "d"])
+    m.prepare(b"del", "delete from t where k = $1")
+    m.run_named(b"del", ["4"])
     fork = m.query("select cancho_fork('feat')")
     f = Client(sc.port, database="feat")
     f.query("insert into t values (10, 'f')")
@@ -223,6 +227,15 @@ class Shim:
             threading.Thread(target=self.pump, args=(c, s), daemon=True).start()
             threading.Thread(target=self.down, args=(s, c), daemon=True).start()
 
+    @staticmethod
+    def end(a, b):
+        """One side ended: so do both, as a relay must (else the sidecar waits on a server that has gone)."""
+        for x in (a, b):
+            try:
+                x.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
     def pump(self, a, b):
         try:
             while True:
@@ -232,6 +245,8 @@ class Shim:
                 b.sendall(x)
         except OSError:
             return
+        finally:
+            self.end(a, b)
 
     def down(self, s, c):
         buf = b""
@@ -260,6 +275,8 @@ class Shim:
                 c.sendall(out)
         except OSError:
             return
+        finally:
+            self.end(s, c)
 
 
 def shimmed(d):
@@ -271,11 +288,14 @@ def shimmed(d):
         srv = Server(path, login=True)
         shim = Shim(srv.port, how, 2)
         sc = Sidecar(d, shim.port, mint("password", "--effects", token))
-        m = Client(sc.port, database="main")
-        m.query("create table t (k integer primary key)")
-        m.query("insert into t values (1)")
-        m.query("insert into t values (2)")
-        m.close()
+        try:
+            m = Client(sc.port, database="main")
+            m.query("create table t (k integer primary key)")
+            m.query("insert into t values (1)")
+            m.query("insert into t values (2)")
+            m.close()
+        except (EOFError, OSError) as e:
+            print("note: the connection through the sidecar ended (%s): %r" % (how, e))
         said = sc.stop()
         srv.stop()
         v = verdict(exported(path))

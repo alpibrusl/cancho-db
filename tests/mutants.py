@@ -4341,7 +4341,7 @@ SIDECAR = [
     ('sidecar: the statements are not counted again after an attestation', 'proxy/sidecar.cho', '                ps[6] = seq;\n                ps[5] = 0;', '                ps[6] = seq;'),
     ('sidecar: a Query counts no statement', 'proxy/sidecar.cho', '            ps[5] = ps[5] + statements(bb[db + 5..db + n]);', '            ps[5] = ps[5] + 0;'),
     ('sidecar: an Execute counts no statement', 'proxy/sidecar.cho', '        } else if t == \'E\' {\n            ps[5] = ps[5] + 1;', '        } else if t == \'E\' {\n            ps[5] = ps[5] + 0;'),
-    ('sidecar: the attestation is not sent', 'proxy/sidecar.cho', '            ok = send(tab, ps[2], a);', '            ok = true;'),
+    ('sidecar: the attestation is sent to the driver, not the server', 'proxy/sidecar.cho', '            ok = send(tab, ps[2], a);', '            ok = send(tab, ps[1], a);'),
     ('sidecar: the login signs another database', 'proxy/sidecar.cho', '                e = copy(bb, mb, ps[7], msg, e);', '                e = e + 0;'),
 ]
 
