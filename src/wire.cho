@@ -618,7 +618,7 @@ fn binary_text[&b, &o](body: &b [byte], at: int, l: int, oid: int, out: &!o [byt
 }
 
 // The digits of `v` (a sign if negative; the least value of 64 bits too) into `out` from `at`: where they end.
-fn put_digits[&o](v: int, out: &!o [byte], at: int) -> [] int {
+pub fn put_digits[&o](v: int, out: &!o [byte], at: int) -> [] int {
     var o = at;
     if v < 0 {
         out[o] = byte_of('-');
@@ -770,4 +770,29 @@ pub fn rows_kind[&s](text: &s [byte]) -> [] int {
         return 1;
     }
     return 0;
+}
+
+// One row of one text column named `col` whose value is `value` (a fork's answer, 6dc): its description first if `described`, then the row and `SELECT 1`.
+pub fn one_text[&o, &v](out: &!o [byte], at: int, col: &static [byte], value: &v [byte], described: bool) -> [] int {
+    var p = at;
+    if described {
+        var q = be(out, open(out, p, 'T'), 1, 2);
+        q = zero(out, text(out, q, col));
+        q = be(out, q, 0, 4);
+        q = be(out, q, 0, 2);
+        q = be(out, q, 25, 4);
+        q = be(out, q, 65535, 2);
+        q = be(out, q, 4294967295, 4);
+        q = be(out, q, 0, 2);
+        p = shut(out, p, q);
+    }
+    var r = be(out, open(out, p, 'D'), 1, 2);
+    r = be(out, r, len(value), 4);
+    if r >= 0 && r + len(value) <= len(out) {
+        r = build.put_bytes(out, r, value);
+    } else {
+        r = 0 - 1;
+    }
+    p = shut(out, p, r);
+    return complete_as(out, p, "SELECT 1");
 }

@@ -204,6 +204,26 @@ pub fn seal[&q, &z, &s, &y, &m, &o](p: &!z pager.Pager, w: &!q exec.Work, root: 
             }
             return exec.damaged();
         }
+        // the branch the tree is (6dc): its name (none: `main`); its first commit is number 0, its parent the commit it was forked at (the head the fork left);
+        // its records are under their place in the tree, after those it was forked with
+        let bname = alloc_slice[g](64, byte_of(0));
+        var bl = exec.copy("main", 0, 4, bname, 0);
+        var place = seq;
+        let bk = tables.branch_key(contents(w.key));
+        let br = btree.get(p, contents(w.sc), root, contents(w.key)[0..bk], contents(w.cur));
+        if br >= 1 {
+            bl = int_of(contents(w.cur)[0]);
+            if bl < 1 || bl > 63 || br != 1 + bl + 48 || hr != 72 {
+                return exec.damaged();
+            }
+            exec.copy(contents(w.cur), 1, bl, bname, 0);
+            if commit.be(head, 0, 8) == commit.be(contents(w.cur), 1 + bl, 8) && exec.same(head, 8, 32, contents(w.cur), 1 + bl + 8, 32) {
+                seq = 0;
+            }
+            place = commit.be(contents(w.cur), 1 + bl + 40, 8) + 1 + seq;
+        } else if br != btree.not_found() {
+            return exec.tree_err(br);
+        }
         // its effects are those of its statements, as `say` inferred them (6au): the keys under 0x02, a kind and a target each
         var el = 0;
         var kl = 1;
@@ -252,24 +272,51 @@ pub fn seal[&q, &z, &s, &y, &m, &o](p: &!z pager.Pager, w: &!q exec.Work, root: 
                 kl = exec.copy(contents(w.key2), 0, nk, contents(w.key), 0);
             }
         }
-        state.state(np, head[40..40 + 32 * np], chg, st);
+        // a merge's commit has a second parent, the source's tip (6dd): put in the tree by the merge, read here and taken out
+        let pids = alloc_slice[g](64, byte_of(0));
+        let psts = alloc_slice[g](64, byte_of(0));
+        exec.copy(head, 8, 32, pids, 0);
+        exec.copy(head, 40, 32, psts, 0);
+        var mroot = root;
+        let pk = tables.parent_key(contents(w.key));
+        let pr = btree.get(p, contents(w.sc), root, contents(w.key)[0..pk], contents(w.cur));
+        if pr == 64 && np == 1 {
+            np = 2;
+            exec.copy(contents(w.cur), 0, 32, pids, 32);
+            exec.copy(contents(w.cur), 32, 32, psts, 32);
+            mroot = btree.del(p, contents(w.sc), root, contents(w.key)[0..pk]);
+            if mroot < 0 {
+                return exec.tree_err(mroot);
+            }
+        } else if pr != btree.not_found() {
+            if pr < 0 {
+                return exec.tree_err(pr);
+            }
+            return exec.damaged();
+        }
+        state.state(np, psts[0..32 * np], chg, st);
         // who and when (6at): the id of the token the commit was made under, its principal and the time, if the caller has them; zeros and 0 if not
         var en = 0;
         if len(who) >= who_fixed() {
-            en = build.encode(enc, head[8..8 + 32 * np], "main", seq, sch, ids[0..il], effs[0..el], who[0..32], who[32..64], zero[0..0], 0, zero[0..0], chg, st, 0, zero[0..0], commit.be(who, 64, 8));
+            en = build.encode(enc, pids[0..32 * np], bname[0..bl], seq, sch, ids[0..il], effs[0..el], who[0..32], who[32..64], zero[0..0], 0, zero[0..0], chg, st, 0, zero[0..0], commit.be(who, 64, 8));
         } else {
-            en = build.encode(enc, head[8..8 + 32 * np], "main", seq, sch, ids[0..il], effs[0..el], zero, zero, zero[0..0], 0, zero[0..0], chg, st, 0, zero[0..0], 0);
+            en = build.encode(enc, pids[0..32 * np], bname[0..bl], seq, sch, ids[0..il], effs[0..el], zero, zero, zero[0..0], 0, zero[0..0], chg, st, 0, zero[0..0], 0);
         }
         if en < 0 || 4 + en + 64 > len(out) {
             return exec.too_big();
         }
         build.put_be(head, 0, seq, 8);
         build.id(enc[0..en], head[8..40]);
-        build.sign(seed, head[8..40], sig);
+        if len(seed) == 64 {
+            // the public key given beside the seed, derived once when the server started (6db): not derived again for each commit
+            build.sign_with_public(seed[0..32], seed[32..64], head[8..40], sig);
+        } else {
+            build.sign(seed, head[8..40], sig);
+        }
         build.log_record(out, 0, enc[0..en], sig);
         exec.copy(st, 0, 32, head, 40);
         let hk2 = tables.head_key(contents(w.key));
-        nw = btree.put(p, contents(w.sc), root, contents(w.key)[0..hk2], head);
+        nw = btree.put(p, contents(w.sc), mroot, contents(w.key)[0..hk2], head);
         if nw < 0 {
             return exec.tree_err(nw);
         }
@@ -285,7 +332,11 @@ pub fn seal[&q, &z, &s, &y, &m, &o](p: &!z pager.Pager, w: &!q exec.Work, root: 
             return exec.tree_err(nw);
         }
         // the log is in the tree (6as). One key signs it: the first commit's, kept, and a commit signed with another is not made
-        build.public_key(seed, sig[0..32]);
+        if len(seed) == 64 {
+            exec.copy(seed, 32, 32, sig, 0);
+        } else {
+            build.public_key(seed, sig[0..32]);
+        }
         let lk = tables.log_key(contents(w.key));
         let lr = btree.get(p, contents(w.sc), nw, contents(w.key)[0..lk], contents(w.cur));
         if lr == btree.not_found() {
@@ -333,7 +384,7 @@ pub fn seal[&q, &z, &s, &y, &m, &o](p: &!z pager.Pager, w: &!q exec.Work, root: 
             if pl > 700 {
                 pl = 700;
             }
-            let rk = tables.record_key(seq, part, contents(w.key));
+            let rk = tables.record_key(place, part, contents(w.key));
             nw = btree.put(p, contents(w.sc), nw, contents(w.key)[0..rk], out[ra..ra + pl]);
             if nw < 0 {
                 return exec.tree_err(nw);

@@ -6,6 +6,9 @@ import cdb.pager;
 import cdb.exec;
 import cdb.uniq;
 import cdb.build;
+import cdb.commit;
+import cdb.row;
+import cdb.refs;
 
 // A transaction beside the others, put on a branch that has moved since it began (docs/m3-engine.md 6bw): whether a row it wrote, or a counter it drew from, was
 // written by someone else meanwhile, and its rows copied to the branch's tree as it is now.
@@ -138,6 +141,324 @@ pub fn onto[&q, &z, &d](p: &!z pager.Pager, w: &!q exec.Work, base: int, mine: i
                 }
             }
             pass = pass + 1;
+        }
+    }
+    return out;
+}
+
+// ---- a branch merged into another (docs/m3-engine.md 6dd)
+
+// What `branch` answers when a row it puts has its values in a unique index of the target (`merge-constraint`, 23505), and when a reference finds no key
+// after it (23503). (A conflict of D34 is `conflict()`.)
+pub fn unique_taken() -> [] int {
+    return 0 - 2;
+}
+
+pub fn reference_broken() -> [] int {
+    return 0 - 3;
+}
+
+// Whether two stored values hold the same image (6dd: the row after its two salts, 6ag; `n` below 0: no row), so a row changed to what it was is unchanged.
+fn same_image[&a, &b](a: &a [byte], na: int, b: &b [byte], nb: int) -> [] bool {
+    if na < 0 || nb < 0 {
+        return na < 0 && nb < 0;
+    }
+    return na == nb && na >= 32 && exec.same(a, 32, na - 32, b, 32, nb - 32);
+}
+
+// The value at `k` of the tree `root` into `out`: its length, -1 if there is none, or a refusal.
+fn value_of[&q, &z, &k, &o](p: &!z pager.Pager, w: &!q exec.Work, root: int, k: &k [byte], out: &!o [byte]) -> [file_read] int {
+    if root == 0 {
+        return 0 - 1;
+    }
+    let n = btree.get(p, exec.scratch(w), root, k, out);
+    if n == btree.not_found() {
+        return 0 - 1;
+    }
+    if n < 0 {
+        return exec.tree_err(n);
+    }
+    if n < 32 {
+        return exec.damaged();
+    }
+    return n;
+}
+
+// The table after the one named `name[0..nl]` (from the first, if `nl` is 0) in the catalog of the tree `root`: its name into `name` and its length, 0 when
+// there is none, or a refusal; its number into `id[0]`.
+pub fn next_table[&q, &z, &n, &i](p: &!z pager.Pager, w: &!q exec.Work, root: int, name: &!n [byte], nl: int, id: &!i [int]) -> [file_read] int {
+    var out = 0;
+    region g {
+        let key = alloc_slice[g](4 + 64, byte_of(0));
+        let next = alloc_slice[g](256, byte_of(0));
+        let v = alloc_slice[g](1024, byte_of(0));
+        // (a name is after every key of the catalog's own: those are one byte under 0x0c, then numbers)
+        var kl = 5;
+        key[4] = byte_of(12);
+        if nl > 0 {
+            kl = exec.copy(name, 0, nl, key, 4);
+        }
+        let r = btree.next_after(p, exec.scratch(w), root, key[0..kl], nl == 0, next, v);
+        if r == btree.not_found() || root == 0 {
+            out = 0;
+        } else if r < 0 {
+            out = exec.tree_err(r);
+        } else if r / 1024 < 5 || commit.be(next, 0, 4) != 0 {
+            out = 0;
+        } else if r / 1024 - 4 > 63 || r % 1024 < 4 {
+            out = exec.damaged();
+        } else {
+            out = exec.copy(next, 4, r / 1024 - 4, name, 0);
+            id[0] = commit.be(v, 0, 4);
+        }
+    }
+    return out;
+}
+
+// The key `k` of the table `name` noted in the tree of keys `keys` (as `exec.track`'s): the tree, or a refusal.
+fn note_key[&q, &z, &n, &k](p: &!z pager.Pager, w: &!q exec.Work, keys: int, name: &n [byte], k: &k [byte]) -> [file_read, file_write] int {
+    var nw = 0;
+    region g {
+        let tk = alloc_slice[g](1 + len(name) + len(k), byte_of(0));
+        tk[0] = byte_of(len(name));
+        exec.copy(name, 0, len(name), tk, 1);
+        exec.copy(k, 0, len(k), tk, 1 + len(name));
+        nw = btree.put(p, exec.scratch(w), keys, tk, tk[0..1]);
+    }
+    if nw < 0 {
+        return exec.tree_err(nw);
+    }
+    return nw;
+}
+
+// The keys of the table numbered `id` (named `name`) whose image in the tree `b` differs from the tree `a`'s, or that `a` has and `b` has not (`both`: and
+// those `b` has and `a` has not), noted in `keys`: the tree of keys, or a refusal.
+fn differ[&q, &z, &n](p: &!z pager.Pager, w: &!q exec.Work, a: int, b: int, id: int, name: &n [byte], keys: int, both: bool) -> [file_read, file_write] int {
+    var out = keys;
+    region g {
+        let key = alloc_slice[g](256, byte_of(0));
+        let next = alloc_slice[g](256, byte_of(0));
+        let va = alloc_slice[g](1024, byte_of(0));
+        let vb = alloc_slice[g](1024, byte_of(0));
+        build.put_be(key, 0, id, 4);
+        var kl = 4;
+        var more = a != 0;
+        while more && out >= 0 {
+            let r = btree.next_after(p, exec.scratch(w), a, key[0..kl], false, next, va);
+            if r == btree.not_found() {
+                more = false;
+            } else if r < 0 {
+                out = exec.tree_err(r);
+            } else if r / 1024 < 5 || commit.be(next, 0, 4) != id {
+                more = false;
+            } else {
+                kl = exec.copy(next, 0, r / 1024, key, 0);
+                let nb = value_of(p, w, b, key[0..kl], vb);
+                if nb < 0 - 1 {
+                    out = nb;
+                } else if both && nb >= 0 {
+                    // (both have it: the walk of `a` judges it)
+                } else if !same_image(va, r % 1024, vb, nb) {
+                    out = note_key(p, w, out, name, key[0..kl]);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// The keys of every table whose rows in the tree `src` differ from those in the tree `base` (6dd): a tree of keys as `onto` reads them (0: none), or a
+// refusal. Both trees hold the same schema.
+pub fn changed[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, base: int, src: int) -> [file_read, file_write] int {
+    var keys = 0;
+    region g {
+        let name = alloc_slice[g](64, byte_of(0));
+        let id = alloc_slice[g](1, 0);
+        var nl = next_table(p, w, src, name, 0, id);
+        while nl > 0 && keys >= 0 {
+            // what the source changed or added, then what it took out
+            keys = differ(p, w, src, base, id[0], name[0..nl], keys, false);
+            if keys >= 0 {
+                keys = differ(p, w, base, src, id[0], name[0..nl], keys, true);
+            }
+            if keys >= 0 {
+                nl = next_table(p, w, src, name, nl, id);
+            }
+        }
+        if nl < 0 {
+            keys = nl;
+        }
+    }
+    return keys;
+}
+
+// The source's rows put on the target (D34 over the keys `keys` noted by `changed`): `base` the tree of the merge base, `src` the source's, `cur` the
+// target's. The tree to commit, or `conflict()` (how many in `told[0]`, and the first ten as `<table> <key>`, comma-separated, in `named`, its length in
+// `told[1]`), `unique_taken()`, or a refusal; how many keys were applied in `told[2]`. Every key is judged before any is put.
+pub fn branch[&q, &z, &t, &m](p: &!z pager.Pager, w: &!q exec.Work, base: int, src: int, cur: int, keys: int, told: &!t [int], named: &!m [byte]) -> [file_read, file_write] int {
+    told[0] = 0;
+    told[1] = 0;
+    told[2] = 0;
+    var out = cur;
+    region g {
+        let tk = alloc_slice[g](512, byte_of(0));
+        let next = alloc_slice[g](512, byte_of(0));
+        let one = alloc_slice[g](8, byte_of(0));
+        let vb = alloc_slice[g](1024, byte_of(0));
+        let vs = alloc_slice[g](1024, byte_of(0));
+        let vt = alloc_slice[g](1024, byte_of(0));
+        let bind = alloc_slice[g](80, byte_of(0));
+        var pass = 0;
+        while pass < 2 && out >= 0 {
+            var tl = 0;
+            var first = true;
+            var going = keys > 0;
+            while going && out >= 0 {
+                let r = btree.next_after(p, exec.scratch(w), keys, tk[0..tl], first, next, one);
+                first = false;
+                if r == btree.not_found() {
+                    going = false;
+                } else if r < 0 {
+                    out = exec.tree_err(r);
+                } else {
+                    tl = exec.copy(next, 0, r / 1024, tk, 0);
+                    let nl = name_len(tk);
+                    let k = tk[1 + nl..tl];
+                    let nb = value_of(p, w, base, k, vb);
+                    let ns = value_of(p, w, src, k, vs);
+                    let nt = value_of(p, w, out, k, vt);
+                    build.put_be(bind, 0, nl, 2);
+                    exec.copy(tk, 1, nl, bind, 2);
+                    if nb < 0 - 1 || ns < 0 - 1 || nt < 0 - 1 {
+                        out = exec.damaged();
+                        if nb < 0 - 1 {
+                            out = nb;
+                        } else if ns < 0 - 1 {
+                            out = ns;
+                        } else if nt < 0 - 1 {
+                            out = nt;
+                        }
+                    } else if same_image(vt, nt, vb, nb) {
+                        // the target did not change it: the source's row is taken
+                        if pass == 1 {
+                            if exec.bind_table(p, w, out, bind[0..2 + nl], 0) != 0 {
+                                out = exec.damaged();
+                            } else {
+                                out = take(p, w, out, k, vt, nt, vs, ns);
+                                told[2] = told[2] + 1;
+                            }
+                        }
+                    } else if !same_image(vt, nt, vs, ns) && pass == 0 {
+                        // both changed it, to different images: a conflict, named with its table
+                        told[0] = told[0] + 1;
+                        if told[0] <= 10 && exec.bind_table(p, w, out, bind[0..2 + nl], 0) == 0 {
+                            var at = told[1];
+                            if at > 0 && at + 2 < len(named) {
+                                at = exec.copy(", ", 0, 2, named, at);
+                            }
+                            if at + nl + 1 < len(named) {
+                                at = exec.copy(tk, 1, nl, named, at);
+                                named[at] = byte_of(' ');
+                                // the key as the proxy names it, `[1]`, from whichever side still has the row
+                                var pk = 0;
+                                if nt >= 0 {
+                                    pk = row.plain_key(contents(w.ctx)[64..64 + w.dlen], vt[32..nt], named[at + 1..len(named)]);
+                                } else {
+                                    pk = row.plain_key(contents(w.ctx)[64..64 + w.dlen], vs[32..ns], named[at + 1..len(named)]);
+                                }
+                                if pk > 0 {
+                                    at = at + 1 + pk;
+                                }
+                            }
+                            told[1] = at;
+                        }
+                    }
+                }
+            }
+            if pass == 0 && told[0] > 0 && out >= 0 {
+                out = conflict();
+            }
+            pass = pass + 1;
+        }
+    }
+    return out;
+}
+
+// One key of the bound table made what the source holds (`vs[0..ns]`; below 0: nothing) where the target holds `vt[0..nt]`, as a statement writes it: the
+// record of what it held, its indexes, its fact; the key's salt kept, a new salt for the row (6ag). The tree, `unique_taken()`, or a refusal.
+fn take[&q, &z, &k, &t, &s](p: &!z pager.Pager, w: &!q exec.Work, root: int, k: &k [byte], vt: &t [byte], nt: int, vs: &s [byte], ns: int) -> [file_read, file_write] int {
+    if nt >= 0 {
+        exec.copy(vt, 0, 32, contents(w.salts), 0);
+    }
+    if ns >= 0 {
+        let taken = uniq.taken(p, w, root, vs[32..ns], k, len(k));
+        if taken < 0 {
+            return taken;
+        }
+        if taken == 1 {
+            return unique_taken();
+        }
+        var how = 0;
+        if nt >= 0 {
+            how = 1;
+        }
+        let nw = exec.row_put(p, w, root, k, len(k), vs[32..ns], vt[32..max(nt, 32)], how);
+        if nw < 0 {
+            return nw;
+        }
+        let cr = exec.change(w, vt[32..max(nt, 32)], nt >= 0, vs[32..ns], true);
+        if cr < 0 {
+            return cr;
+        }
+        return nw;
+    }
+    let nw = exec.row_del(p, w, root, k, len(k), vt[32..nt]);
+    if nw < 0 {
+        return nw;
+    }
+    let cr = exec.change(w, vt[32..nt], true, vs[0..0], false);
+    if cr < 0 {
+        return cr;
+    }
+    return nw;
+}
+
+fn max(a: int, b: int) -> [] int {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+// Every reference of every table of the tree `root` finds its key (6dd, after a merge): 0, `reference_broken()`, or a refusal.
+pub fn references_hold[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_read] int {
+    var out = 0;
+    region g {
+        let name = alloc_slice[g](64, byte_of(0));
+        let id = alloc_slice[g](1, 0);
+        let bind = alloc_slice[g](80, byte_of(0));
+        var nl = next_table(p, w, root, name, 0, id);
+        while nl > 0 && out == 0 {
+            build.put_be(bind, 0, nl, 2);
+            exec.copy(name, 0, nl, bind, 2);
+            out = exec.bind_table(p, w, root, bind[0..2 + nl], 0);
+            if out == 0 {
+                out = refs.load(p, w, root);
+            }
+            if out == 0 {
+                let h = refs.holds(p, w, root);
+                if h < 0 {
+                    out = h;
+                } else if h == 0 {
+                    out = reference_broken();
+                }
+            }
+            if out == 0 {
+                nl = next_table(p, w, root, name, nl, id);
+            }
+        }
+        if nl < 0 && out == 0 {
+            out = nl;
         }
     }
     return out;

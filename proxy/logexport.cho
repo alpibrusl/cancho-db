@@ -302,6 +302,141 @@ fn put_kept[&i, &q, &z](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, root:
     } else {
         put_str(io, "CHODBST3");
     }
+    return put_kept_items(io, pg, w, root, kind);
+}
+
+// The tokens (7) or statements (8) every branch keeps (6dc): one header, then each tree's. A tree forked from another holds what that one held then, so an item
+// may come twice: a reader keeps it by its id, once.
+fn put_kept_all[&i, &q, &z, &r](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, roots: &r [int], kind: int) -> [io_write, file_read] int {
+    var status = put_kept(io, pg, w, roots[0], kind);
+    var s = 1;
+    while s < pstore.slots() && status == 0 {
+        if roots[s] != 0 {
+            status = put_kept_items(io, pg, w, roots[s], kind);
+        }
+        s = s + 1;
+    }
+    return status;
+}
+
+// Whether the 32 bytes at `at` of `x` are one of the first `n` ids of `ids`, or the last id written of the slot (`last`, if `has`).
+fn known[&x, &d, &l](x: &x [byte], at: int, ids: &d [byte], n: int, last: &l [byte], has: bool) -> [] bool {
+    if has && exec.same(x, at, 32, last, 0, 32) {
+        return true;
+    }
+    var i = n - 1;
+    while i >= 0 {
+        if exec.same(x, at, 32, ids, 32 * i, 32) {
+            return true;
+        }
+        i = i - 1;
+    }
+    return false;
+}
+
+// The log of every branch (docs/m3-engine.md 6dd): the header, then the records in rounds, each branch's in order as far as each record's parents are written:
+// `main`'s `n` first, then each branch's own after its base (`own_records`). A round that writes nothing while records are left: the log is damaged.
+fn put_graph[&i, &q, &z, &r, &c](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, roots: &r [int], n: int, rec: &!c [byte]) -> [io_write, file_read] int {
+    let hn = facts.header(pg, w, roots[0], rec);
+    if hn <= 0 {
+        return damaged();
+    }
+    put_raw(io, rec, 0, hn);
+    var status = 0;
+    region h {
+        let lo = alloc_slice[h](pstore.slots(), 0);
+        let hi = alloc_slice[h](pstore.slots(), 0);
+        let dec = alloc_slice[h](commit.out_len(), 0);
+        let one = alloc_slice[h](32, byte_of(0));
+        hi[0] = n;
+        var total = n;
+        var s = 1;
+        while s < pstore.slots() && status == 0 {
+            if roots[s] != 0 {
+                status = own_records(pg, w, roots[s], lo, hi, s, rec);
+                total = total + hi[s] - lo[s];
+            }
+            s = s + 1;
+        }
+        let ids = alloc_slice[h](32 * total + 32, byte_of(0));
+        let last = alloc_slice[h](32 * pstore.slots(), byte_of(0));
+        var done = 0;
+        var going = status == 0;
+        while going {
+            var wrote = false;
+            s = 0;
+            while s < pstore.slots() && status == 0 {
+                var ready = roots[s] != 0;
+                while ready && lo[s] < hi[s] && status == 0 {
+                    let rn = facts.record(pg, w, roots[s], lo[s], rec);
+                    if rn < 68 || commit.decode(rec[4..rn - 64], dec) != commit.ok() {
+                        status = damaged();
+                    } else {
+                        var k = 0;
+                        while k < dec[commit.f_parents()] && ready {
+                            ready = known(rec, 4 + dec[commit.f_parents_at()] + 32 * k, ids, done, last[32 * s..32 * s + 32], done > 0);
+                            k = k + 1;
+                        }
+                        if ready {
+                            put_raw(io, rec, 0, rn);
+                            build.id(rec[4..rn - 64], one);
+                            exec.copy(one, 0, 32, ids, 32 * done);
+                            exec.copy(one, 0, 32, last, 32 * s);
+                            done = done + 1;
+                            lo[s] = lo[s] + 1;
+                            wrote = true;
+                        }
+                    }
+                }
+                s = s + 1;
+            }
+            if status != 0 || done == total {
+                going = false;
+            } else if !wrote {
+                status = damaged();
+                going = false;
+            }
+        }
+    }
+    return status;
+}
+
+// Where a branch's own records are in its tree (`slot`'s): from its base, after which they are numbered, to its head, into `lo` and `hi` (none if its head is
+// still its fork point). The fork point's record must be at its base. 0, or a refusal.
+fn own_records[&q, &z, &l, &u, &c](pg: &!z pager.Pager, w: &!q exec.Work, root: int, lo: &!l [int], hi: &!u [int], slot: int, rec: &!c [byte]) -> [file_read] int {
+    let bk = tables.branch_key(contents(w.key));
+    let br = btree.get(pg, contents(w.sc), root, contents(w.key)[0..bk], contents(w.cur));
+    if br < 1 {
+        return damaged();
+    }
+    let bl = int_of(contents(w.cur)[0]);
+    if bl < 1 || br != 1 + bl + 48 {
+        return damaged();
+    }
+    let fseq = commit.be(contents(w.cur), 1 + bl, 8);
+    let base = commit.be(contents(w.cur), 1 + bl + 40, 8);
+    var mine = 0;
+    region f {
+        let fid = alloc_slice[f](32, byte_of(0));
+        exec.copy(contents(w.cur), 1 + bl + 8, 32, fid, 0);
+        let hk = tables.head_key(contents(w.key));
+        let hr = btree.get(pg, contents(w.sc), root, contents(w.key)[0..hk], contents(w.cur));
+        if hr != 72 {
+            return damaged();
+        }
+        if !(commit.be(contents(w.cur), 0, 8) == fseq && exec.same(contents(w.cur), 8, 32, fid, 0, 32)) {
+            mine = commit.be(contents(w.cur), 0, 8) + 1;
+        }
+    }
+    if facts.record(pg, w, root, base, rec) <= 0 {
+        return damaged();
+    }
+    lo[slot] = base + 1;
+    hi[slot] = base + 1 + mine;
+    return 0;
+}
+
+fn put_kept_items[&i, &q, &z](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, root: int, kind: int) -> [io_write, file_read] int {
     var status = 0;
     region g {
         let ident = alloc_slice[g](32, byte_of(0));
@@ -545,7 +680,8 @@ fn put_usage[&i, &z, &q](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, root
 }
 
 // The thing asked for, from the tree `root`: 0, or a refusal's code.
-fn export[&i, &z, &q, &a](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, root: int, what: &a [byte], upto: int, from: int, swept: int) -> [io_write, file_read] int {
+fn export[&i, &z, &q, &a, &r](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, roots: &r [int], what: &a [byte], upto: int, from: int, swept: int) -> [io_write, file_read] int {
+    let root = roots[0];
     var status = 0;
     region g {
         let rec = alloc_slice[g](facts.max_record(), byte_of(0));
@@ -608,16 +744,20 @@ fn export[&i, &z, &q, &a](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, roo
                 put_hex(io, ident, 0, 32);
             }
             putchar(io, '\n');
+        } else if same(what, "log") && upto < 0 && from == 0 {
+            // every branch's own commits (docs/m3-engine.md 6dc), each after its parents: a merge's second is on another branch (6dd)
+            status = put_graph(io, pg, w, roots, n, rec);
         } else if same(what, "log") {
+            // (a part of `main`'s log: the commits up to `upto`, from `from`)
             status = put_log(io, pg, w, root, from, stop, rec);
         } else if same(what, "facts") {
             status = put_facts(io, pg, w, root, from, stop, rec);
         } else if same(what, "tokens") {
-            status = put_kept(io, pg, w, root, 7);
+            status = put_kept_all(io, pg, w, roots, 7);
         } else if same(what, "stmts") && upto >= 0 {
             status = put_stmts(io, pg, w, root, from, stop, rec);
         } else if same(what, "stmts") {
-            status = put_kept(io, pg, w, root, 8);
+            status = put_kept_all(io, pg, w, roots, 8);
         } else if same(what, "floor") {
             put_str(io, "floor ");
             put_int(io, kept);
@@ -808,7 +948,7 @@ fn main(world: World) -> [] int {
                                                 }
                                             } else {
                                                 borrow mut io as &!oo in {
-                                                    status = export(oo, pp, ww, contents(rw)[0], arg(g, 2), upto, from, swept);
+                                                    status = export(oo, pp, ww, contents(rw), arg(g, 2), upto, from, swept);
                                                 }
                                             }
                                         }

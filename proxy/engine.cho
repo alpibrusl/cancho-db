@@ -8,6 +8,7 @@ import cdb.drive;
 import cdb.subq;
 import cdb.wire;
 import cdb.serve;
+import cdb.build;
 import cdb.tlsio;
 import cdb.tlsid;
 import tls;
@@ -117,6 +118,10 @@ fn listen_on[&h, &n, &o, &k, &z, &q, &b, &y, &j, &f, &e, &d, &s](heap: &!h Heap,
             if seq >= 0 && serve.reclaim(heap, gs, pg, w, rs, true) < 0 {
                 seq = 0 - 1;
             }
+            // the branches the file has, by name (docs/m3-engine.md 6dc): a login reads no file
+            if seq >= 0 && serve.branches_load(pg, w, rs, gs) < 0 {
+                seq = 0 - 1;
+            }
             if seq < 0 {
                 status = 5;
             } else {
@@ -138,10 +143,16 @@ fn listen_on[&h, &n, &o, &k, &z, &q, &b, &y, &j, &f, &e, &d, &s](heap: &!h Heap,
                 }
                 if len(key) == 32 {
                     gs[serve.g_logs()] = 1;
-                    var kk = 0;
-                    while kk < 32 {
-                        gs[serve.g_key() + kk] = int_of(key[kk]);
-                        kk = kk + 1;
+                    // and its public key, once (docs/m3-engine.md 6db)
+                    region pk {
+                        let pk_bytes = alloc_slice[pk](32, byte_of(0));
+                        build.public_key(key, pk_bytes);
+                        var kk = 0;
+                        while kk < 32 {
+                            gs[serve.g_key() + kk] = int_of(key[kk]);
+                            gs[serve.g_pub() + kk] = int_of(pk_bytes[kk]);
+                            kk = kk + 1;
+                        }
                     }
                 }
                 match tcp_listen(net, port, 64, 0) {
