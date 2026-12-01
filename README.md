@@ -26,16 +26,17 @@ It comes in two forms that write the same log:
 
 A page file holding a copy-on-write B+tree and two superblocks, crash-tested at every durable step, with a provoked failing
 `fsync` (the server refuses and ends; what it acknowledged is there after a restart). Its server speaks PostgreSQL's
-protocol, simple and extended, to psql and to `cancho-pg`'s client (a simple query of several statements too, as one
-implicit transaction):
+protocol, simple and extended, to psql and to ordinary drivers (a simple query of several statements too, as one implicit
+transaction):
 
 - **The log is in the page file.** Every commit that changed rows is signed and chained with what it wrote, and the
   three verifiers read it through `logexport`, the export tool. A client logs in with a capability token, and the log
   records who wrote and which statements ran.
 - **SQL**, each statement answered as PostgreSQL answers it (16 here, 18 in CI) or refused with a rule tag:
   - `create table`, `insert`, `update`, `delete`, `select` with joins, aggregates, `group by`, `having`, `order by`,
-    `limit`, `distinct`, `case`, `cast`, `like`, `in`, a scalar subquery, `union`, and a `select` of constants with no `from`;
-  - `returning`, `on conflict do nothing`, `truncate`, `alter table add column` and `rename`;
+    `limit`, `distinct`, `case`, `cast`, `like`, `union` and `union all`, and a `select` of constants with no `from`;
+  - subqueries in `in`, `exists` and as a scalar, correlated by equality or not;
+  - `returning`, `on conflict do nothing` and `do update` by the key, `truncate`, `alter table add column` and `rename`;
   - indexes, unique ones too, used by `select`, `update` and `delete`;
   - identity columns, `serial` and sequences;
   - `timestamp`, `timestamptz` and `now()`;
@@ -49,15 +50,17 @@ implicit transaction):
   one branch's changes into another: a three-way merge by key, refused whole on a conflict (naming the keys), a unique
   value taken or a reference broken, one commit with two parents. Up to 16 branches.
 - **Connections**: up to 128 at once. Clients from other machines are served through TLS (the server ends it itself)
-  with a login, which can be a challenge the client signs, so that its key never reaches the server; then every commit
-  made in its name can be signed by the agent too (`tools/sidecar.py`), so that one it did not make is visible. Reads go on beside a transaction. Transactions can run side by side at `serializable` or `repeatable
+  with a login. Reads go on beside a transaction. Transactions can run side by side at `serializable` or `repeatable
   read`, a loser is refused `40001`.
+- **The agent keeps its key**: a client can log in by signing a challenge, so that its key never reaches the server,
+  and every commit made in its name can then be attested by it, so that a commit it did not make is visible to the
+  verifier. Drivers do this, unchanged, through the sidecar (`build/sidecar`), which runs on the agent's machine.
 - **Operations**: a copy of the page file taken while the server runs, the log's oldest part archived out of the file, a
   soak of ten minutes under kills (52,292 commits through 18 kills, its invariants held throughout).
 
 How it is held to that: a differential against PostgreSQL (random histories of 3,000 statements on several seeds, over a
 thousand fixed statements, and a list of what is refused on purpose with PostgreSQL's answer beside it), the crash and
-fault tests, and about 2,000 mutants. Each mutant is a deliberate fault that some test must catch.
+fault tests, and over 2,000 mutants. Each mutant is a deliberate fault that some test must catch.
 
 **Drivers on the engine alone:** psql, psycopg2, psycopg 3 and pg8000; asyncpg not yet (it reads the types of a statement's parameters, which the
 engine does not infer). Through the proxy, all five.
@@ -74,13 +77,16 @@ was changed. `cancho-ota` is being measured ([`docs/m3-engine.md`](docs/m3-engin
 Running its own test suite against the engine is the next measure.
 
 **What the engine does not do yet:**
-- subqueries in `from` or `exists`, CTEs, set operations, window functions;
-- `on conflict do update`, a statement with `with` that writes;
+- subqueries in `from`, CTEs, `intersect` and `except`, window functions;
+- `on conflict do update` by a unique index other than the key, a statement with `with` that writes;
 - a reference of several columns, `on update` actions;
 - a merge that carries a schema change, or merges counters;
+- a record of what was read (reads make no commit);
 - taking over a database PostgreSQL holds (the shadow run, M3j).
 
-It is not a speed project: a commit's file writes cost about 0.6 ms on the test disk, its signature 1.6 ms, about 2.7 ms in all with the log *(corrected: the signature was given as 3.8 ms, which was `sign` deriving the public key each time; the engine now derives it once, 6db)*.
+It is not a speed project: a commit's file writes cost about 0.6 ms on the test disk, its signature 1.6 ms, about 2.7 ms in all
+with the log (`scripts/measure_commit.py`). A merge reads every row of both branches: about 0.23 s for 100 changed rows of
+20,000 (`scripts/measure_merge.py`).
 
 ### The proxy
 
@@ -116,8 +122,18 @@ listening
 $ PGPASSWORD=$(python3 tools/mint.py password --effects 'r:*,w:*,d:*,c:*,n:*') psql -h 127.0.0.1 -p 5450 -U agent -d main
 ```
 
-Trailing options: `tls=DIRECTORY` (a `chain.pem` and `key.pem`), `places=N` (connections at once). Without a root file
-there is no login; without a signing key nothing is recorded. The rest are in [`proxy/engine.cho`](proxy/engine.cho).
+Trailing options: `tls=DIRECTORY` (a `chain.pem` and `key.pem`), `places=N` (connections at once), `logins=challenge`
+(only a login by challenge: no password that carries the key). Without a root file there is no login; without a signing
+key nothing is recorded. The rest are in [`proxy/engine.cho`](proxy/engine.cho).
+
+A driver that should keep its key goes through the sidecar, on the agent's machine:
+
+```console
+$ python3 tools/mint.py password --effects 'r:*,w:*' --branch main > agent.pw
+$ build/sidecar 6432 127.0.0.1 5450 agent.pw        # listens on 127.0.0.1:6432, logs in by challenge, attests every commit
+sidecar: listening
+$ psql -h 127.0.0.1 -p 6432 -U agent -d main
+```
 
 The log, read out of the page file and verified:
 
@@ -125,7 +141,13 @@ The log, read out of the page file and verified:
 $ build/logexport pages log > log; build/logexport pages tokens > tokens; build/logexport pages stmts > stmts
 $ python3 tools/verify.py log --root $(cat root.pub) --tokens tokens --stmts stmts
 ok commits=5 branches=1 level=2+ir
+$ build/logexport pages attest > attest
+$ python3 tools/verify.py log --root $(cat root.pub) --tokens tokens --stmts stmts --attest attest --require-attest
+ok commits=5 branches=1 level=2+ir attested=5
 ```
+
+With `--require-attest` a commit that its agent did not attest is refused (`commit-unattested`). Only `tools/verify.py`
+reads the attestations yet; the cancho and Go verifiers follow.
 
 `tools/mint.py` makes tokens for the test keys only: their keys are derived from fixed strings.
 

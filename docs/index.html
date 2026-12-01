@@ -166,7 +166,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; justify-conten
     <div class="card"><div class="ic">&#128279;</div><h3>Signed, chained commits</h3><p>Every transaction is one commit in an append-only log, signed with Ed25519 and chained by SHA-256. A verifier needs only those two functions to say whether the log is intact, in order and not cut short (L1).</p></div>
     <div class="card"><div class="ic">&#128273;</div><h3>Authority, checked twice</h3><p>A capability token can only narrow. Each statement is checked against it before it runs, and a verifier re-derives what the recorded statements do and compares it with what the commit says (L2).</p></div>
     <div class="card"><div class="ic">&#9202;</div><h3>Replayable data</h3><p>Each commit carries the row changes it made. A verifier replays them and checks that the tables hold exactly what the log says they should (L3a).</p></div>
-    <div class="card"><div class="ic">&#127807;</div><h3>History you can read</h3><p><code>AS OF</code> reads a table as a commit left it, a fork gives an agent its own branch, and transactions can run side by side, the loser refused rather than merged wrongly.</p></div>
+    <div class="card"><div class="ic">&#127807;</div><h3>History you can read</h3><p><code>AS OF</code> reads a table as a commit left it, a fork gives an agent its own branch and a merge brings it back by key, and transactions can run side by side, the loser refused rather than merged wrongly.</p></div>
     <div class="card"><div class="ic">&#128683;</div><h3>Erasure that still verifies</h3><p>An erase removes a row and every past version of it from the file. Salted hashes and commitments stay, so the log still verifies.</p></div>
     <div class="card"><div class="ic">&#128209;</div><h3>Honest about its limits</h3><p>Every claim has a row saying what it rests on and what it does <em>not</em> show. A statement outside what it does is refused with a rule tag, never run some other way.</p></div>
   </div>
@@ -206,8 +206,8 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; justify-conten
   <ul class="small">
     <li><strong>The specs and three verifiers: built.</strong> The commit and log format, capability tokens, the statement IR and the row facts, with golden vectors.</li>
     <li><strong>The proxy in front of PostgreSQL: built.</strong> psql and five drivers; branches, <code>AS OF</code>, merge, replay, erasure.</li>
-    <li><strong>The engine: built and served.</strong> A crash-tested copy-on-write B+tree with the log inside it, and PostgreSQL's protocol, simple and extended. It serves TLS, clients from other machines with a login, up to 128 connections, and transactions side by side. SQL with joins, aggregates, indexes, times, <code>returning</code>, <code>check</code> constraints and references with <code>cascade</code>. Each statement is answered as PostgreSQL answers it or refused with a rule tag.</li>
-    <li><strong>Real clients on it: started.</strong> <code>cancho-hooks</code> runs on the engine and passes 43 checks across the 11 scenarios of its own history test. <code>cancho-ota</code> applies 45 of its 49 migration statements as written; 55 of its 134 queries run so far.</li>
+    <li><strong>The engine: built and served.</strong> A crash-tested copy-on-write B+tree with the log inside it, and PostgreSQL's protocol, simple and extended. It serves TLS, clients from other machines with a login, up to 128 connections, transactions side by side, and branches with fork and merge. A client can log in by signing a challenge, so its key never reaches the server, and attest every commit made in its name; drivers do this unchanged through a sidecar on the agent's machine. SQL with joins, aggregates, subqueries, <code>union</code>, indexes, times, <code>returning</code>, <code>check</code> constraints and references with <code>cascade</code>. Each statement is answered as PostgreSQL answers it or refused with a rule tag.</li>
+    <li><strong>Real clients on it: started.</strong> <code>cancho-hooks</code> runs on the engine and passes 43 checks across the 11 scenarios of its own history test. <code>cancho-ota</code> applies all 49 of its migration statements as written; 78 of its 134 queries run so far.</li>
   </ul>
 </div></section>
 
@@ -216,7 +216,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; justify-conten
   <div class="nums">
     <div class="num"><b><span data-n="vectors">467</span></b><span>golden vectors, one tampered or refused case for each rule</span></div>
     <div class="num"><b>3</b><span>verifiers that agree on every one</span></div>
-    <div class="num"><b><span data-n="mutants">2,220</span></b><span>deliberate faults, each of which must make a test fail</span></div>
+    <div class="num"><b><span data-n="mutants">2,232</span></b><span>deliberate faults, each of which must make a test fail</span></div>
     <div class="num"><b><span data-n="claims">257</span></b><span>claims, each with what it rests on and what it does not show</span></div>
   </div>
   <p class="fine">These counts are written into this page by <code>scripts/site.py</code> from the repository, and <code>scripts/check.sh</code> fails if they are stale. The engine is held to PostgreSQL by random histories and fixed statements on every change, to crash and failing-<code>fsync</code> tests, and to a soak under kills. A count says how much is checked, not that nothing is missing; the next section says what is.</p>
@@ -225,10 +225,10 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; justify-conten
 <section class="alt" id="print"><div class="wrap">
   <h2>What it is not, yet</h2>
   <ul class="small">
-    <li><strong>A SQL subset.</strong> No subqueries in <code>from</code>, CTEs, set operations or window functions; no <code>on conflict do update</code>. A statement outside the subset is refused with a rule tag, never run some other way.</li>
-    <li><strong>Not a way to move a database off PostgreSQL yet.</strong> The engine serves a database it was given from the start; the shadow run that would take one over from PostgreSQL is designed and not built, and neither is merge on the engine.</li>
-    <li><strong>Not fast.</strong> Every commit is signed: on the test disk a commit's file writes cost about 0.6 ms and its signature 3.8 ms.</li>
-    <li><strong>Values bound by a client are not recorded</strong> (L3b is not built), and snapshots are not built.</li>
+    <li><strong>A SQL subset.</strong> No subqueries in <code>from</code>, CTEs, <code>intersect</code>, <code>except</code> or window functions; <code>on conflict do update</code> only by the key. A statement outside the subset is refused with a rule tag, never run some other way.</li>
+    <li><strong>Not a way to move a database off PostgreSQL yet.</strong> The engine serves a database it was given from the start; the shadow run that would take one over from PostgreSQL is designed and not built. A merge does not carry a schema change.</li>
+    <li><strong>Not fast.</strong> Every commit is signed: on the test disk a commit's file writes cost about 0.6 ms and its signature 1.6 ms, about 2.7 ms in all.</li>
+    <li><strong>Values bound by a client are not recorded</strong> (L3b is not built), snapshots are not built, and reads are not recorded.</li>
     <li><strong>Erasure has edges.</strong> It is by table and key; a copy made outside the system, or a backup, is not wiped.</li>
     <li><strong>A working name.</strong> The claims page lists every claim and what each one leaves out.</li>
   </ul>
@@ -247,7 +247,7 @@ reject rule=seq-gap record=1</code></pre>
 <pre class="code" tabindex="0"><code>sh scripts/check.sh checks                      # builds build/engine and build/logexport, and runs the tests
 build/engine pages 5450 signing.key root.pub    # page file, port, the log's signing seed, the token root
 PGPASSWORD=$(python3 tools/mint.py password --effects 'r:*,w:*,d:*,c:*,n:*') psql -h 127.0.0.1 -p 5450 -U agent -d main</code></pre>
-  <p class="fine">The README has the options (<code>tls=</code>, <code>places=</code>), how to read the log out and verify it, and the proxy for a stock PostgreSQL. <code>tools/mint.py</code> makes tokens for test keys only.</p>
+  <p class="fine">The README has the options (<code>tls=</code>, <code>places=</code>, <code>logins=challenge</code>), the sidecar that keeps an agent's key, how to read the log out and verify it, and the proxy for a stock PostgreSQL. <code>tools/mint.py</code> makes tokens for test keys only.</p>
 </div></section>
 
 <section class="alt" id="docs"><div class="wrap">
