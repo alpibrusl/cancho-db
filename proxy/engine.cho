@@ -94,7 +94,7 @@ fn number_of[&t](text: &t [byte]) -> [] int {
     return v;
 }
 
-fn listen_on[&h, &n, &o, &k, &z, &q, &b, &y, &j, &f, &e, &d, &s](heap: &!h Heap, io: &!o Io, net: &n Net(""), clk: &k Clock, port: int, idle_ms: int, write_ms: int, checks: int, key: &y [byte], rootkey: &j [byte], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, revoked: &!f File, eng: &!e tls.Engine, secure: bool, nplaces: int, dir: &d Dir, seen: &!s [byte]) -> [heap, err_write, dir_read, net_in(""), conn_accept, conn_read, conn_write, poll, clock, file_read, file_write] int {
+fn listen_on[&h, &n, &o, &k, &z, &q, &b, &y, &j, &f, &e, &d, &s](heap: &!h Heap, io: &!o Io, net: &n Net(""), clk: &k Clock, port: int, idle_ms: int, write_ms: int, checks: int, key: &y [byte], rootkey: &j [byte], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, revoked: &!f File, eng: &!e tls.Engine, secure: bool, challenge: bool, nplaces: int, dir: &d Dir, seen: &!s [byte]) -> [heap, err_write, dir_read, net_in(""), conn_accept, conn_read, conn_write, poll, clock, file_read, file_write] int {
     var roots = box_slice(heap, 16, 0);
     var globals = box_slice(heap, serve.globals(), 0);
     var states = box_slice(heap, serve.stride() * nplaces, 0);
@@ -132,6 +132,10 @@ fn listen_on[&h, &n, &o, &k, &z, &q, &b, &y, &j, &f, &e, &d, &s](heap: &!h Heap,
                 gs[serve.g_places()] = nplaces;
                 if secure {
                     gs[serve.g_tls()] = 1;
+                }
+                if challenge {
+                    // a client must log in by challenge (docs/m3-engine.md 6de): no password that carries the key is taken
+                    gs[serve.g_challenge()] = 1;
                 }
                 if len(rootkey) == 32 {
                     gs[serve.g_login()] = 1;
@@ -241,7 +245,11 @@ fn begins[&w](word: &w [byte], lit: &static [byte]) -> [] bool {
 
 // Whether a word is one of the options that come after the words that have a place: `tls=DIRECTORY` (6bq), `places=N` (6bt).
 fn is_option[&w](word: &w [byte]) -> [] bool {
-    return begins(word, "tls=") || begins(word, "places=");
+    return begins(word, "tls=") || begins(word, "places=") || bytes_equal(word, "logins=challenge");
+}
+
+fn bytes_equal[&w](word: &w [byte], lit: &static [byte]) -> [] bool {
+    return len(word) == len(lit) && begins(word, lit);
 }
 
 // Where the option that begins `lit` is on the command line: among its last words, before `check-purge`, in any order. -1 if there is none.
@@ -476,7 +484,7 @@ fn main(world: World) -> [] int {
                                                                                             if refused {
                                                                                                 status = 2;
                                                                                             } else {
-                                                                                                status = listen_on(hh, oo, nn, kk, number_of(arg(g, 2)), idle_ms, write_ms, checks, keyseed[0..32 * keyed], rootkey[0..32 * rooted], pp, ww, sb, rw, ee, secure, places(g), dd, seen);
+                                                                                                status = listen_on(hh, oo, nn, kk, number_of(arg(g, 2)), idle_ms, write_ms, checks, keyseed[0..32 * keyed], rootkey[0..32 * rooted], pp, ww, sb, rw, ee, secure, option_at(g, "logins=challenge") >= 0, places(g), dd, seen);
                                                                                             }
                                                                                         }
                                                                                     }

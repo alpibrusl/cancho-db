@@ -387,7 +387,7 @@ LOGIN = [
     ("login: base64 leftover bits ignored", "src/login.cho", "if acc != 0 {\n        return 0 - 1;", "if false {\n        return 0 - 1;"),
     ("login: base64 padding accepted", "src/login.cho", "if c == '_' {\n        return 63;\n    }\n    return 0 - 1;", "if c == '_' {\n        return 63;\n    }\n    if c == '=' {\n        return 0;\n    }\n    return 0 - 1;"),
     ("login: base64 plus and slash accepted", "src/login.cho", "if c == '-' {\n        return 62;", "if c == '+' {\n        return 62;\n    }\n    if c == '-' {\n        return 62;"),
-    ("login: signature unchecked", "src/login.cho", "if !token.chain_ok(tk, root) {", "if false {"),
+    ("login: signature unchecked", "src/login.cho", "    if !token.decode(tk) {\n        return login_bad_token();\n    }\n    if !token.chain_ok(tk, root) {", "    if !token.decode(tk) {\n        return login_bad_token();\n    }\n    if false {"),
     ("login: possession unchecked", "src/login.cho", "if !proved {", "if false {"),
     ("login: possession of the first key will do", "src/token.cho", "let n = blocks(tk);\n    var at = 4;\n    var i = 0;\n    while i < n - 1 {", "let n = blocks(tk);\n    var at = 4;\n    var i = 0;\n    while i < 0 {"),
     ("login: expiry unchecked", "src/login.cho", "if token.expired(tk, now_hi, now_lo) {", "if false {"),
@@ -3501,6 +3501,18 @@ WIRE = [
     ('drivers: DEALLOCATE ALL forgets nothing', 'src/serve.cho', '                            xi[1] = 0;\n                            xi[2] = messages.named_at();', '                            xi[2] = xi[2];'),
     ('drivers: DEALLOCATE ALL runs in a failed transaction', 'src/serve.cho', '                        if session.state(st[8..16]) == session.failed() {\n                            op = wire.error(out, op, false, "25P02"', '                        if false {\n                            op = wire.error(out, op, false, "25P02"'),
     ('drivers: a time is described as of no fixed size', 'src/wire.cho', '    if oid == 1114 || oid == 1184 {\n        // (a time is eight bytes', '    if false {\n        // (a time is eight bytes'),
+    # a login by challenge (docs/m3-engine.md 6de): held to tests/engine_challenge.py
+    ('challenge: the startup parameter is not looked for', 'src/challenge.cho', '            return true;\n        }\n        p = v + 1;', '            return false;\n        }\n        p = v + 1;'),
+    ('challenge: any value of the parameter asks for it', 'src/challenge.cho', 'bytes.equal(body[p..k], "cancho.attest") && bytes.equal(body[k + 1..v], "1")', 'bytes.equal(body[p..k], "cancho.attest")'),
+    ('challenge: a mechanism of another name is taken', 'src/challenge.cho', "int_of(msg[0]) != 'p' || !bytes.equal(msg[5..5 + n], mechanism()) ||", "int_of(msg[0]) != 'p' ||"),
+    ('challenge: the database is not signed', 'src/challenge.cho', '    return exec.copy(database, 0, len(database), out, e);', '    return e;'),
+    ('challenge: the token is not moved to its place', 'src/challenge.cho', '        ar[at + k] = ar[at + 64 + k];', '        ar[at + k] = ar[at + k];'),
+    ('challenge: the signature is not checked', 'src/login.cho', '    if ed25519.verify(tk[at..at + 32], msg, sig) != 1 {', '    if false {'),
+    ('challenge: the rules after the proof are skipped', 'src/login.cho', '        return login_bad_proof();\n    }\n    return after_proof(tk, database, branch, now_hi, now_lo);\n}\n\n// What a login', '        return login_bad_proof();\n    }\n    return login_ok();\n}\n\n// What a login'),
+    ('challenge: the nonce is not fresh', 'src/serve.cho', ' || !exec.fresh(w, ar[ask..ask + 16]) || !exec.fresh(w, ar[ask + 16..ask + 32]) {', ' {'),
+    ('challenge: the log key is not named', 'src/serve.cho', '                    ar[ask + 32 + k] = byte_of(gs[g_pub() + k]);', '                    ar[ask + 32 + k] = byte_of(0);'),
+    ('challenge: a server told challenge only takes the password', 'src/serve.cho', '&& gs[g_challenge()] == 1 {', '&& false {'),
+    ('challenge: a client that asks is given the password login', 'src/serve.cho', '} else if kind == login.kind_startup() && gs[g_login()] == 1 && asks {', '} else if kind == login.kind_startup() && gs[g_login()] == 1 && false {'),
     # a merge on the engine's server (docs/m3-engine.md 6dd): held to tests/engine_merge.py and its reference
     ('merge: a row the source did not change is taken', 'src/merge.cho', '                } else if !same_image(va, r % 1024, vb, nb) {', '                } else if true {'),
     ('merge: what the source took out is not seen', 'src/merge.cho', '            if keys >= 0 {\n                keys = differ(p, w, base, src', '            if false {\n                keys = differ(p, w, base, src'),
@@ -3532,11 +3544,11 @@ WIRE = [
     ('branches: the commits of a branch are named main', 'src/facts.cho', '            exec.copy(contents(w.cur), 1, bl, bname, 0);\n', '            bl = exec.copy("main", 0, 4, bname, 0);\n'),
     ('branches: a branch with no commit of its own is forked after its fork point', 'src/branches.cho', '                place = base;\n', ''),
     ('branches: an empty or too long name is taken', 'src/branches.cho', '    if i < 0 || n < 1 || n > max_name() {', '    if i < 0 {'),
-    ('branches: a fork in a transaction is made', 'src/serve.cho', '        } else if session.state(st[8..16]) != session.idle() {\n            code = 2;', '        } else if false {\n            code = 2;'),
-    ('branches: a fork needs no call in the token', 'src/serve.cho', '        } else if !drive.may_fork(tk) {', '        } else if false {'),
-    ('branches: a name taken is taken again', 'src/serve.cho', '        } else if branches.find(gs, g_names(), sql[start..start + ln[0]]) >= 0 {', '        } else if false {'),
-    ('branches: a fork with no slot left is made', 'src/serve.cho', '        } else if s < 0 {\n            code = 5;', '        } else if false {\n            code = 5;'),
-    ('branches: a fork is not made durable before its answer', 'src/serve.cho', '                let seq = pstore.commit(pg, exec.scratch(w), roots, gs[g_seq()]);\n                if seq < 0 {\n                    roots[s] = 0;', '                let seq = gs[g_seq()];\n                if seq < 0 {\n                    roots[s] = 0;'),
+    ('branches: a fork in a transaction is made', 'src/branches.cho', '        } else if session.state(st[8..16]) != session.idle() {\n            code = 2;', '        } else if false {\n            code = 2;'),
+    ('branches: a fork needs no call in the token', 'src/branches.cho', '        } else if !drive.may_fork(tk) {', '        } else if false {'),
+    ('branches: a name taken is taken again', 'src/branches.cho', '        } else if find(gs, names, sql[start..start + ln[0]]) >= 0 {', '        } else if false {'),
+    ('branches: a fork with no slot left is made', 'src/branches.cho', '        } else if s < 0 {\n            code = 5;', '        } else if false {\n            code = 5;'),
+    ('branches: a fork is not made durable before its answer', 'src/branches.cho', '                let seq = pstore.commit(pg, exec.scratch(w), roots, gs[seq_at]);\n                if seq < 0 {\n                    roots[s] = 0;', '                let seq = gs[seq_at];\n                if seq < 0 {\n                    roots[s] = 0;'),
     ('branches: a name no branch has is main, with a login', 'src/serve.cho', '            if st[28] < 0 && gs[g_login()] == 0 {', '            if st[28] < 0 {'),
     ('branches: a login to no branch is let in', 'src/serve.cho', '    if rule == login.login_ok() && st[28] < 0 {', '    if false {'),
     ('branches: an erase with branches is made', 'src/serve.cho', '        } else if el >= 0 && branches.count(gs, g_names()) > 1 {', '        } else if false {'),
@@ -4068,8 +4080,12 @@ WIRE = [
      '    if rule != login.login_ok() {\n        xi[token_len()] = 0;',
      '    if false {\n        xi[token_len()] = 0;'),
     ('login: a message that is no password is taken for one', 'src/serve.cho',
-     "    if int_of(buf[0]) != 'p' || n < 6 || n > len(buf) {",
-     '    if n < 6 || n > len(buf) {'),
+     "    if int_of(buf[0]) != 'p' || n < 6 || n > len(buf) {\n        push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, wire.violation_state(), \"cancho-db: a password was asked for\"",
+     '    if n < 6 || n > len(buf) {\n        push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, wire.violation_state(), "cancho-db: a password was asked for"'),
+    ('challenge: a message that is no SASL response is taken for one', 'src/serve.cho',
+     "    if int_of(buf[0]) != 'p' || n < 6 || n > len(buf) {\n        push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, wire.violation_state(), \"cancho-db: a SASL response was asked for\"",
+     '    if n < 6 || n > len(buf) {\n        push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, wire.violation_state(), "cancho-db: a SASL response was asked for"'),
+    ('challenge: a broken chain is let in', 'src/login.cho', '    if len(tk) < 4 || len(sig) != 64 || !token.decode(tk) {\n        return login_bad_token();\n    }\n    if !token.chain_ok(tk, root) {', '    if len(tk) < 4 || len(sig) != 64 || !token.decode(tk) {\n        return login_bad_token();\n    }\n    if false {'),
     ('branches: any database is the branch a token is held to', 'src/serve.cho',
      '                xi[token_len()] = copy(buf, 4 + at[2], at[3], ar, token_at()) - token_at();',
      '                xi[token_len()] = copy("main", 0, 4, ar, token_at()) - token_at();'),
@@ -4360,7 +4376,7 @@ def run_wire(cancho):
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "exec.cho", "via.cho", "uniq.cho", "execs.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
-    served = ("messages.cho", "branches.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
+    served = ("messages.cho", "branches.cho", "challenge.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -4378,7 +4394,7 @@ def run_wire(cancho):
             if b.returncode != 0:
                 return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
             try:
-                test = "tests/engine_merge.py" if label.startswith("merge") else "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_wire.py"
+                test = "tests/engine_challenge.py" if label.startswith("challenge") else "tests/engine_merge.py" if label.startswith("merge") else "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_wire.py"
                 r = subprocess.run([sys.executable, str(ROOT / test), str(exe), str(ROOT / "build/enginecheck"), "300", "1"], capture_output=True, text=True, timeout=600, env=dict(os.environ, E2E_DB=db))
                 rc, out = r.returncode, r.stdout + r.stderr
             except subprocess.TimeoutExpired:

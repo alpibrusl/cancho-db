@@ -86,7 +86,7 @@ def die_with_parent():
 
 
 class Server:
-    def __init__(self, path, *limits, key=True, login=False, fsize=None, revoked=None, tls=None, places=None):
+    def __init__(self, path, *limits, key=True, login=False, fsize=None, revoked=None, tls=None, places=None, logins=None):
         self.path, self.port = path, free_port()
         args = [SERVER, path, str(self.port)]
         if key:
@@ -113,6 +113,9 @@ class Server:
         if places is not None:
             # how many connections at once (6bt)
             args += ["places=%d" % places]
+        if logins is not None:
+            # `challenge`: a client must log in by challenge (6de)
+            args += ["logins=" + logins]
         if key and os.environ.get("PURGE_CHECK", "1") != "0":
             # every erase's garbage is held to the sweep's walk before it is zeroed, and the server stops if they differ (6bh). (PURGE_CHECK=0: as a server is run, to measure it)
             args += ["check-purge"]

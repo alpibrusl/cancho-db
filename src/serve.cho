@@ -12,6 +12,7 @@ import cdb.drive;
 import cdb.execd;
 import cdb.messages;
 import cdb.branches;
+import cdb.challenge;
 import cdb.subq;
 import cdb.session;
 import cdb.facts;
@@ -164,8 +165,13 @@ pub fn g_names() -> [] int {
     return g_pub() + 32;
 }
 
-pub fn globals() -> [] int {
+// 1: a client must log in by challenge (6de); the password that carries the key is refused.
+pub fn g_challenge() -> [] int {
     return g_names() + branches.table_size();
+}
+
+pub fn globals() -> [] int {
+    return g_challenge() + 1;
 }
 
 // The names the trees give their branches, read into the globals when the server starts (6dc): 0, or an error.
@@ -537,9 +543,12 @@ fn shift[&b](buf: &!b [byte], n: int, fill: int) -> [] int {
 
 // The first packets of a connection, one at a time, until a startup is answered: 1 if one was read, 0 if it is not whole yet. A request for TLS is answered `S` by a
 // server that has a certificate (6bq), and `N` by one that has none (the client goes on in clear, or goes away); anything else that is no startup of protocol 3.0 ends the connection.
-fn startup_step[&t, &g, &b, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], buf: &!b [byte], out: &!o [byte], st: &!s [int], ar: &!a [byte], xi: &!x [int]) -> [conn_write, poll] int {
+fn startup_step[&t, &g, &b, &o, &s, &a, &x, &n, &q](tab: &!t conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], buf: &!b [byte], out: &!o [byte], st: &!s [int], ar: &!a [byte], xi: &!x [int], w: &!q exec.Work) -> [conn_write, poll] int {
     if st[0] == 3 {
         return password_step(tab, eng, slot, gs, buf, out, st, ar, xi);
+    }
+    if st[0] == 4 || st[0] == 5 {
+        return challenge_step(tab, eng, slot, gs, buf, out, st, ar, xi, w);
     }
     if st[1] < 4 {
         return 0;
@@ -553,6 +562,8 @@ fn startup_step[&t, &g, &b, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n t
         return 0;
     }
     var kind = 0;
+    // a login by challenge, if the client asks for one (6de)
+    let asks = challenge.asked(buf[4..4 + n]);
     region r {
         let at = alloc_slice[r](6, 0);
         kind = login.parse_startup(buf[4..4 + n], at);
@@ -590,6 +601,15 @@ fn startup_step[&t, &g, &b, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n t
     } else if kind == login.kind_startup() && st[18] == 1 && gs[g_tls_on() + slot] == 0 {
         // from another machine and in clear (6br): told so, before a password is asked for
         push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, "28000", "cancho-db: refused ", "tls-required")]);
+        st[3] = 1;
+    } else if kind == login.kind_startup() && gs[g_login()] == 1 && asks {
+        // a login by challenge (6de): the token is asked for, then a signature; the key never comes
+        if !push(tab, eng, slot, gs, out[0..challenge.offer(out)]) {
+            st[3] = 1;
+        }
+        st[0] = 4;
+    } else if kind == login.kind_startup() && gs[g_login()] == 1 && gs[g_challenge()] == 1 {
+        push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, "28000", "cancho-db: refused ", "login-challenge-required")]);
         st[3] = 1;
     } else if kind == login.kind_startup() && gs[g_login()] == 1 {
         // a login: the password is asked for, and nothing is served before it is right
@@ -665,6 +685,12 @@ fn password_step[&t, &g, &b, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n 
         }
     }
     st[1] = shift(buf, n, st[1]);
+    return admit(tab, eng, slot, gs, out, st, ar, xi, rule, tl, 0);
+}
+
+// The end of a login, either kind: `rule` its verdict and `tl` the length of the token now at `token_at()`; `p` bytes already in `out` (a challenge's final message).
+// Right: the token stays with the connection, and it is served. Wrong: it is told why (the proxy's SQLSTATE and rule) and closed.
+fn admit[&t, &g, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n tls.Engine, slot: int, gs: &g [int], out: &!o [byte], st: &!s [int], ar: &!a [byte], xi: &!x [int], rule: int, tl: int, p: int) -> [conn_write, poll] int {
     if rule == login.login_ok() && !standing(gs, ar[token_at()..token_at() + tl]) {
         // the root has revoked the token, or one it was made from (6bd)
         xi[token_len()] = 0;
@@ -689,12 +715,78 @@ fn password_step[&t, &g, &b, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n 
         return 1;
     }
     xi[token_len()] = tl;
-    let p = welcome(out, wire.auth_ok(out, 0));
-    if p < 0 || !push(tab, eng, slot, gs, out[0..p]) {
+    let q = welcome(out, wire.auth_ok(out, p));
+    if q < 0 || !push(tab, eng, slot, gs, out[0..q]) {
         st[3] = 1;
     }
     st[0] = 2;
     return 1;
+}
+
+// A login by challenge (6de), its two messages. Until the signature has been judged, the arena's token place holds: the database asked for (`xi[token_len()]` bytes,
+// at most a branch's name), the token's length (two bytes at 62) and the token (from 64), and at its end the nonce and the log's key the client is to sign.
+fn challenge_step[&t, &g, &b, &o, &s, &a, &x, &n, &q](tab: &!t conns.Table, eng: &!n tls.Engine, slot: int, gs: &g [int], buf: &!b [byte], out: &!o [byte], st: &!s [int], ar: &!a [byte], xi: &!x [int], w: &!q exec.Work) -> [conn_write, poll] int {
+    if st[1] < 5 {
+        return 0;
+    }
+    let n = 1 + commit.be(buf, 1, 4);
+    if int_of(buf[0]) != 'p' || n < 6 || n > len(buf) {
+        push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, wire.violation_state(), "cancho-db: a SASL response was asked for", "")]);
+        st[3] = 1;
+        return 1;
+    }
+    if st[1] < n {
+        return 0;
+    }
+    let dl = xi[token_len()];
+    let tk = token_at() + 64;
+    let ask = token_at() + max_token() - 64;
+    var rule = login.login_ok();
+    var tl = 0 - 1;
+    if st[0] == 4 {
+        region r {
+            let at = alloc_slice[r](1, 0);
+            let d0 = challenge.initial(buf[0..n], at);
+            if d0 < 0 || dl > branches.max_name() || at[0] > max_token() - 160 || !exec.fresh(w, ar[ask..ask + 16]) || !exec.fresh(w, ar[ask + 16..ask + 32]) {
+                rule = login.login_bad_token();
+            } else {
+                copy(buf, d0, at[0], ar, tk);
+                build.put_be(ar, token_at() + 62, at[0], 2);
+                var k = 0;
+                while k < 32 {
+                    ar[ask + 32 + k] = byte_of(gs[g_pub() + k]);
+                    k = k + 1;
+                }
+                if !push(tab, eng, slot, gs, out[0..challenge.ask(out, ar[ask..ask + 64])]) {
+                    st[3] = 1;
+                }
+                st[0] = 5;
+            }
+        }
+    } else {
+        tl = commit.be(ar, token_at() + 62, 2);
+        rule = login.login_bad_proof();
+        if n == 5 + 64 {
+            region r {
+                let root = alloc_slice[r](32, byte_of(0));
+                var k = 0;
+                while k < 32 {
+                    root[k] = byte_of(gs[g_root() + k]);
+                    k = k + 1;
+                }
+                rule = challenge.judge(ar, token_at(), max_token(), dl, tl, buf[5..n], root, gs[g_now()]);
+            }
+        }
+        challenge.settle(ar, token_at(), tl);
+    }
+    st[1] = shift(buf, n, st[1]);
+    if rule == login.login_ok() && tl < 0 {
+        return 1;
+    }
+    if tl < 0 {
+        tl = 0;
+    }
+    return admit(tab, eng, slot, gs, out, st, ar, xi, rule, tl, challenge.finish(out));
 }
 
 // The connection's token (6at), and before its login the name of the database it asked for: `xi[token_len()]` bytes from here.
@@ -739,7 +831,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
     region fk {
         let ln = alloc_slice[fk](1, 0);
         if branches.fork_name(sql, ln) != 0 - 1 && ext != 3 {
-            return fork_step(gs, pg, w, sql, tk, ext, out, at, roots, st);
+            return branches.fork_step(gs, g_names(), g_seq(), g_stop(), pg, w, sql, tk, ext, out, at, roots, st);
         }
     }
     exec.params_clear(w);
@@ -1313,72 +1405,6 @@ fn describe_statement[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](he
     return q;
 }
 
-// `select cancho_fork('<name>')` (docs/m3-engine.md 6dc), which `answer` gives here: the connection's branch forked as `<name>`, into the first slot that has
-// no branch, and the page file's commit made before the answer; or refused, and why. Answered as `answer` answers (`ext`).
-fn fork_step[&g, &z, &q, &s, &y, &o, &r, &t](gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sql: &s [byte], tk: &y [byte], ext: int, out: &!o [byte], at: int, roots: &!r [int], st: &!t [int]) -> [file_read, file_write] int {
-    var code = 0;
-    var p = at;
-    region fb {
-        let ln = alloc_slice[fb](1, 0);
-        let start = branches.fork_name(sql, ln);
-        let s = branches.free_slot(gs, g_names());
-        if start < 0 {
-            code = 1;
-        } else if session.state(st[8..16]) != session.idle() {
-            code = 2;
-        } else if !drive.may_fork(tk) {
-            code = 3;
-        } else if branches.find(gs, g_names(), sql[start..start + ln[0]]) >= 0 {
-            code = 4;
-        } else if s < 0 {
-            code = 5;
-        } else {
-            pager.begin(pg);
-            let nt = branches.fork_tree(pg, w, roots[st[28]], sql[start..start + ln[0]]);
-            if nt == branches.no_commit() {
-                code = 6;
-            } else if nt < 0 {
-                code = 7;
-            } else {
-                roots[s] = nt;
-                let seq = pstore.commit(pg, exec.scratch(w), roots, gs[g_seq()]);
-                if seq < 0 {
-                    roots[s] = 0;
-                    code = 7;
-                } else {
-                    gs[g_seq()] = seq;
-                    branches.set_name(gs, g_names(), s, sql[start..start + ln[0]]);
-                    p = wire.one_text(out, at, "cancho_fork", sql[start..start + ln[0]], ext != 2);
-                }
-            }
-        }
-    }
-    if code == 1 {
-        p = wire.error(out, at, false, wire.refused_state(), "cancho-db: refused ", "fork-malformed");
-    } else if code == 2 {
-        p = wire.error(out, at, false, "25001", "cancho-db: refused ", "fork-in-transaction");
-    } else if code == 3 {
-        p = wire.error(out, at, false, "42501", "cancho-db: refused ", "effect-denied");
-    } else if code == 4 {
-        p = wire.error(out, at, false, "42P04", "cancho-db: refused ", "branch-exists");
-    } else if code == 5 {
-        p = wire.error(out, at, false, "53400", "cancho-db: refused ", "branch-limit");
-    } else if code == 6 {
-        p = wire.error(out, at, false, "55000", "cancho-db: refused ", "fork-no-commit");
-    } else if code == 7 {
-        // the page file cannot be written: the server stops, as for a commit
-        gs[g_stop()] = 7;
-        p = wire.error(out, at, true, "58030", "cancho-db: the page file cannot be written", "");
-    }
-    if code != 0 && ext != 0 {
-        st[2] = 1;
-    }
-    if ext == 0 {
-        p = wire.ready(out, p, session.state(st[8..16]));
-    }
-    return p;
-}
-
 // Whether a simple query's body is one statement that only reads (6bs).
 fn reads[&b, &i](sub: &!b subq.Sub, body: &i [byte]) -> [] bool {
     let e = wire.query_end(body);
@@ -1849,8 +1875,8 @@ pub fn run[&h, &l, &k, &z, &q, &b, &i, &o, &r, &g, &s, &a, &x, &f, &n, &w, &u, &
                                             // what the package or the connection's room still holds, now that the buffer may have room for it
                                             did = receive_tls(tw, eng, slot, gs, raws[tlsio.raw_size() * slot..tlsio.raw_size() * slot + tlsio.raw_size()], buf, st, false);
                                         }
-                                        if st[3] == 0 && (st[0] == 1 || st[0] == 3) {
-                                            did = startup_step(tw, eng, slot, gs, buf, out, st, ars[arena_size() * slot..arena_size() * slot + arena_size()], xis[index_size() * slot..index_size() * slot + index_size()]);
+                                        if st[3] == 0 && (st[0] == 1 || st[0] == 3 || st[0] == 4 || st[0] == 5) {
+                                            did = startup_step(tw, eng, slot, gs, buf, out, st, ars[arena_size() * slot..arena_size() * slot + arena_size()], xis[index_size() * slot..index_size() * slot + index_size()], w);
                                         } else if st[3] == 0 {
                                             did = step(heap, tw, eng, slot, gs, pg, w, sub, buf, out, roots, st, ars[arena_size() * slot..arena_size() * slot + arena_size()], xis[index_size() * slot..index_size() * slot + index_size()], gs[g_owner()] == 0 || gs[g_owner()] == slot + 1, sqs[exec.seq_room() * slot..exec.seq_room() * slot + exec.seq_room()]);
                                         }

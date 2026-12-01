@@ -49,7 +49,7 @@ implicit transaction):
   one branch's changes into another: a three-way merge by key, refused whole on a conflict (naming the keys), a unique
   value taken or a reference broken, one commit with two parents. Up to 16 branches.
 - **Connections**: up to 128 at once. Clients from other machines are served through TLS (the server ends it itself)
-  with a login. Reads go on beside a transaction. Transactions can run side by side at `serializable` or `repeatable
+  with a login, which can be a challenge the client signs, so that its key never reaches the server. Reads go on beside a transaction. Transactions can run side by side at `serializable` or `repeatable
   read`, a loser is refused `40001`.
 - **Operations**: a copy of the page file taken while the server runs, the log's oldest part archived out of the file, a
   soak of ten minutes under kills (52,292 commits through 18 kills, its invariants held throughout).
