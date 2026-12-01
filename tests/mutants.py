@@ -4070,7 +4070,7 @@ WIRE = [
     ('login: a message that is no password is taken for one', 'src/serve.cho',
      "    if int_of(buf[0]) != 'p' || n < 6 || n > len(buf) {",
      '    if n < 6 || n > len(buf) {'),
-    ('login: any database is the branch', 'src/serve.cho',
+    ('branches: any database is the branch a token is held to', 'src/serve.cho',
      '                xi[token_len()] = copy(buf, 4 + at[2], at[3], ar, token_at()) - token_at();',
      '                xi[token_len()] = copy("main", 0, 4, ar, token_at()) - token_at();'),
     ("login: the clock is at 0 when a token's expiry is checked", 'src/serve.cho',
