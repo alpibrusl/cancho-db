@@ -42,11 +42,25 @@ not), `--model`, `--effort`, `--pace` (seconds between rehearsal
 statements), `--postgres DSN` (act 7, below), `--workdir` (keeps the page file, keys and exported log there; default a new directory under
 `build/`).
 
-Record a video (about 70 seconds live; about a minute rehearsed at the default pace, longer with a larger `--pace`):
+Record a video without a voice (about 70 seconds live; about a minute rehearsed at the default pace, longer with a larger `--pace`):
 
 ```sh
 build/venv/bin/python demo/record.py --out build/swarm.webm -- --cancho-db . --fooled-catalog --api-key-file KEY
 ```
+
+With a voice-over (`demo/narration.py`): each line is made by a text-to-speech command and heard back by a speech recogniser before it is
+used (made again with another seed until the words match). With cancho-gpu's Qwen3-TTS and Qwen3-ASR on a Mac's GPU (its
+`scripts/media speak` and `transcribe`, built as its `docs/cli.md` says):
+
+```sh
+G=../cancho-gpu/scripts/media
+build/venv/bin/python demo/record.py --out build/swarm.mp4 --voice-cmd "$G speak" --check-cmd "$G transcribe" \
+    -- --cancho-db . --fooled-catalog --api-key-file KEY
+```
+
+The act lines are made before the run; an event line ("the catalog agent ... was refused at login") is said only if its event happened in
+the run, at the time it happened, and each act waits for the lines before it, so the voice never runs ahead of or behind the screen.
+Lines are kept in `build/voice/` by the hash of their text. A narrated run is about three minutes.
 
 Act 7 needs a throwaway PostgreSQL 16 or later that the DSN may create roles and a schema on (it creates schema `swarm` and roles
 `swarm_<agent>`, and drops them at the end), for example `scripts/pg_throwaway.sh start 5532` on Linux and

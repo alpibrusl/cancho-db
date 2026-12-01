@@ -42,18 +42,50 @@ GUARDS = ("effect-denied", "login-branch-denied", "login-bad-token", "merge-conf
 class Events:
     """Everything that happens, in order: printed, kept, and streamed to the dashboard."""
 
-    def __init__(self, quiet=False):
+    def __init__(self, quiet=False, log=None):
         self.items, self.cv, self.quiet, self.t0 = [], threading.Condition(), quiet, time.time()
+        self.log = open(log, "w") if log else None
+        self.narr = None
+
+    def narrate(self, durations):
+        """With a voice-over: the lines' lengths ({text: seconds}, from demo/record.py), so that each act waits for the lines before it."""
+        import narration
+        self.narr = dict(mod=narration, d=durations, free=0.0, said=0)
 
     def emit(self, kind, **data):
+        if self.narr and kind in ("act", "end"):
+            # the voice is queued: a new act starts when what was said about the one before has been said
+            wait = self.t0 + self.narr["free"] - time.time()
+            if wait > 0:
+                time.sleep(wait)
         data = dict(data, kind=kind, t=round(time.time() - self.t0, 2))
         with self.cv:
             data["n"] = len(self.items)
             self.items.append(data)
+            if self.log:
+                self.log.write(json.dumps(data) + "\n")
+                self.log.flush()
+            if self.narr:
+                self._queue(data)
             self.cv.notify_all()
         if not self.quiet:
             print(render(data), flush=True)
         return data
+
+    def _queue(self, e):
+        """The same queue demo/narration.py's `schedule` builds for the mix, kept as the run goes."""
+        nm, texts = self.narr["mod"], []
+        if e["kind"] == "act":
+            a = nm.act_number(e["title"])
+            texts = [nm.ACT_LINES[a]] if a in nm.ACT_LINES else []
+        elif e["kind"] == "end":
+            texts = [nm.END_LINE]
+        else:
+            lines = nm.event_lines(self.items)
+            texts = [t for _, t in lines[self.narr["said"]:]]
+            self.narr["said"] = len(lines)
+        for t in texts:
+            self.narr["free"] = max(e["t"], self.narr["free"]) + self.narr["d"].get(t, 0.0) + 0.35
 
     def since(self, n, timeout):
         with self.cv:
@@ -439,6 +471,7 @@ def main(argv):
     ap.add_argument("--start-delay", type=float, default=0, help="seconds to wait, dashboard up, before the first act (for a recording)")
     ap.add_argument("--workdir", help="where the page file, the keys and the exported log go (default: a new directory under build/)")
     ap.add_argument("--postgres", metavar="DSN", help="act 7: the same agents and statements on PostgreSQL 16+, a role per agent (a throwaway server)")
+    ap.add_argument("--act-holds", help="a JSON file {line: seconds} of the voice-over's lines (demo/record.py): each act waits for the lines before it")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv[1:])
 
@@ -458,7 +491,10 @@ def main(argv):
         key = open(args.api_key_file).read().strip() if args.api_key_file else None
         client = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
 
-    ev = Events(quiet=args.quiet)
+    ev = Events(quiet=args.quiet, log=os.path.join(workdir, "events.jsonl"))
+    ev.emit("start", epoch=ev.t0, workdir=workdir)
+    if args.act_holds:
+        ev.narrate(json.load(open(args.act_holds)))
     dash = serve_dashboard(ev, args.dash_port) if args.dash_port else None
     if dash:
         print("dashboard: http://127.0.0.1:%d/" % args.dash_port, flush=True)
@@ -481,6 +517,8 @@ def main(argv):
         except psycopg.Error as x:
             ev.emit("say", agent="owner", text="(the PostgreSQL act failed: %s)" % str(x).strip()[:200])
     ev.emit("end", ok=bool(final and final[0].startswith("ok ")))
+    if ev.narr:
+        time.sleep(max(0.0, ev.t0 + ev.narr["free"] - time.time()))
     if dash and args.hold:
         print("holding the dashboard; ^C to end", flush=True)
         try:
@@ -496,6 +534,7 @@ def show(args, e, s, ev, stop, client, pace, workdir):
         ev.emit("act", title="Cancho DB: a swarm of agents on branches", sub="starting in a moment")
         time.sleep(args.start_delay)
     ev.emit("act", title="1. The shop, on main", sub="three tables, one owner")
+    time.sleep(pace * 1.5)
     for sql in shop.seed_statements():
         s.run("owner", sql, "main", quiet=True)
     s.follow("owner", "main")
@@ -511,7 +550,8 @@ def show(args, e, s, ev, stop, client, pace, workdir):
         time.sleep(pace / 2)
     before_merges = s.tips["main"]
 
-    every = 3.0 if not args.scripted else (max(2.5, pace * 2) if pace else 0.3)
+    # a sale every few seconds: enough to show main serving, few enough that main's lane does not crowd out the branches
+    every = 5.0 if not args.scripted else (max(5.0, pace * 3) if pace else 0.3)
     threading.Thread(target=checkout_loop, args=(s, ev, stop, every), daemon=True).start()
     threading.Thread(target=verifier_loop, args=(e, s, ev, stop, workdir, 2.0 if pace else 0.5), daemon=True).start()
 

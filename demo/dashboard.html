@@ -26,10 +26,27 @@ header h1 { font-size: 15px; margin: 0; letter-spacing: .02em; color: var(--mute
 #sub { color: var(--muted); font-family: var(--mono); font-size: 13px; }
 #status { margin-left: auto; font-family: var(--mono); font-size: 13px; color: var(--muted); }
 #status.ok { color: var(--ok); }
-main { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; padding: 8px 20px 20px; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 330px; grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "graph side" "stage side";
+       gap: 12px; padding: 6px 20px 16px; }
+#graphpanel { grid-area: graph; }
+.side { grid-area: side; }
+#stage { grid-area: stage; min-height: 0; display: grid; }
+#stage > * { display: none; min-height: 0; }
+#stage > .on { display: block; }
+#stage > #agents.on { display: grid; }
+/* on a screen wide enough, everything fits in one window, with nothing below the fold: what a recording sees */
+@media (min-width: 1100px) and (min-height: 700px) {
+  body { height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+  main { flex: 1; min-height: 0; }
+  .side { min-height: 0; grid-template-rows: auto minmax(0, 1fr); }
+  .side > .panel:last-child { min-height: 0; overflow: hidden; }
+  #refusals { max-height: none; }
+  #stage > * { overflow: hidden; }
+}
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
 .panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
-#graphwrap { overflow-x: auto; overflow-y: hidden; }
+#graphwrap { overflow: hidden; }
+#graph { width: 100%; display: block; }
 #graph text { font-family: var(--mono); font-size: 11px; fill: var(--muted); }
 #graph .lane { font-size: 12px; font-weight: 600; }
 #graph .node circle { stroke-width: 2.5; fill: var(--panel); transition: fill .4s; }
@@ -45,25 +62,26 @@ table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-s
 td { padding: 3px 4px; border-bottom: 1px solid var(--line); }
 td.num { text-align: right; }
 tr.changed td { background: var(--warn-bg); transition: background 2s; }
-#refusals { display: grid; gap: 6px; max-height: 240px; overflow-y: auto; }
+#refusals { display: grid; gap: 6px; max-height: 260px; overflow: hidden; align-content: start; }
 .refusal { font-family: var(--mono); font-size: 12px; border-left: 4px solid var(--bad); padding: 5px 8px; background: var(--bad-bg); border-radius: 4px; animation: flash 1s ease-out 3; }
 .refusal b { color: var(--bad); }
 .refusal.subset { border-left-color: var(--muted); background: var(--bg); animation: none; color: var(--muted); }
 .refusal.subset b { color: var(--muted); }
 @keyframes flash { 0% { box-shadow: 0 0 0 4px var(--bad); } 100% { box-shadow: 0 0 0 0 transparent; } }
-#agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; grid-column: 1 / -1; }
+#agents { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 10px; }
+@media (max-width: 1099px) { #agents { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); grid-auto-rows: auto; } }
+.agent { overflow: hidden; padding: 10px 12px; }
 .agent { border-top: 4px solid var(--c); }
 .agent .who { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .agent .name { font-weight: 700; color: var(--c); }
 .agent .tok { font-family: var(--mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; text-align: right; }
-.agent .say { color: var(--muted); font-size: 13px; margin: 6px 0; min-height: 1.4em; overflow-wrap: anywhere; }
-.agent pre { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 6px 8px; background: var(--bg); border-radius: 6px; max-height: 110px; overflow: hidden; }
+.agent .say { color: var(--muted); font-size: 12.5px; margin: 4px 0; min-height: 1.4em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.agent pre { font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 5px 7px; background: var(--bg); border-radius: 6px; max-height: 64px; overflow: hidden; }
 .agent .ans { margin-top: 4px; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 .agent .ans.bad { color: var(--bad); font-weight: 700; }
 .agent .ans.good { color: var(--ok); }
 .agent.done { opacity: .75; }
-#review, #forensics { grid-column: 1 / -1; display: none; }
-.verdict { font-family: var(--mono); font-size: 13px; padding: 3px 0; }
+.verdict { font-family: var(--mono); font-size: 14px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .verdict .MERGE { color: var(--ok); font-weight: 700; }
 .verdict .REJECT { color: var(--bad); font-weight: 700; }
 #forensics .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
@@ -79,9 +97,9 @@ tr.changed td { background: var(--warn-bg); transition: background 2s; }
   <div id="status">verifier: –</div>
 </header>
 <main>
-  <section class="panel" style="align-self:start">
+  <section class="panel" id="graphpanel">
     <h2>Branches, as commits land <span style="text-transform:none;letter-spacing:0">(filled ● = accepted by the verifier; dashed = a merge’s second parent)</span></h2>
-    <div id="graphwrap"><svg id="graph" height="260" width="600"></svg></div>
+    <div id="graphwrap"><svg id="graph" height="220"></svg></div>
   </section>
   <div class="side">
     <section class="panel">
@@ -94,76 +112,92 @@ tr.changed td { background: var(--warn-bg); transition: background 2s; }
       <div id="refusals"><span style="color:var(--muted);font-size:13px">none yet</span></div>
     </section>
   </div>
-  <section class="panel" id="review"><h2>The reviewer recommends</h2><div id="verdicts"></div></section>
+  <div id="stage">
+  <section class="panel" id="review"><h2>The reviewer recommends; the owner merges</h2><div id="verdicts"></div><div id="merges" style="margin-top:10px;font-family:var(--mono);font-size:13px"></div></section>
   <section class="panel" id="forensics"><h2>Forensics: the log, read out of the page file and verified</h2><div class="line" id="fline"></div><div class="cols" id="fcols"></div></section>
-  <section class="panel" id="pgpanel" style="grid-column:1/-1;display:none"><h2>The same agents on PostgreSQL: a role per agent, one database</h2><div class="cols" id="pgcols" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px"></div>
+  <section class="panel" id="pgpanel"><h2>The same agents on PostgreSQL: a role per agent, one database</h2><div class="cols" id="pgcols" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px"></div>
     <p style="color:var(--muted);font-size:12px;margin:8px 0 0">Fair to PostgreSQL: a column grant (<code>GRANT UPDATE (name)</code>) would stop this injection, not an injected pricing agent; staging copies with a hand-written diff and merge can imitate branches; REPEATABLE READ catches writers that overlap in time, not two agents minutes apart.</p></section>
-  <div id="agents"></div>
+  <div id="agents" class="on"></div>
+  </div>
 </main>
 <script>
 const LANES = ["main", "pricing", "restock", "catalog", "fraud"];
-const DX = 30, X0 = 96, DY = 46, Y0 = 26;
+const X0 = 84, DY = 40, Y0 = 26, ROOM = 190;   // lane names on the left; room on the right for a refusal's mark
 const svg = document.getElementById("graph");
 const NS = "http://www.w3.org/2000/svg";
-const nodes = {};           // commit id -> {x, y, g, lane}
-const laneLast = {};        // lane -> last node
+const items = [];           // commits and forks, in the order they landed: each one is a column
+const known = new Set();
 const verified = new Set();
-const lastLabel = {};
-let col = 0;
+const marks = [];           // refusals written beside a branch's last commit for a few seconds
 const agents = {};
 const color = (n) => `var(--${n}, var(--muted))`;
 function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); (parent || svg).appendChild(e); return e; }
-const edges = el("g", {}); const layer = el("g", {}); const labels = el("g", {});
-LANES.forEach((l, i) => {
-  el("text", {x: 8, y: Y0 + i * DY + 4, class: "lane", style: `fill:${color(l)}`}, labels).textContent = l;
-  el("line", {x1: X0 - 14, x2: 4000, y1: Y0 + i * DY, y2: Y0 + i * DY, stroke: "var(--line)", "stroke-width": 1}, edges);
-});
-svg.setAttribute("height", Y0 + LANES.length * DY);
 function laneY(b) { const i = LANES.indexOf(b); return Y0 + (i < 0 ? LANES.length : i) * DY; }
-function curve(a, b, cls, stroke) {
-  const mx = (a.x + b.x) / 2;
-  el("path", {d: `M${a.x},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.x},${b.y}`, class: "edge " + (cls || ""), stroke}, edges);
-}
-function addNode(id, branch, agent, isMerge) {
-  if (nodes[id]) return nodes[id];
-  const x = X0 + col++ * DX, y = laneY(branch);
-  const g = el("g", {class: "node" + (isMerge ? " merge" : "") + (verified.has(id) ? " ok" : ""), style: `color:${color(agent === "owner" ? branch : agent)}`}, layer);
-  el("circle", {cx: x, cy: y, r: 8, stroke: "currentColor"}, g);
-  el("text", {x: x, y: y + 3.5, "text-anchor": "middle", class: "tick"}, g).textContent = "✓";
-  const prev = laneLast[branch];
-  if (!prev || prev.agent !== agent || isMerge) {
-    // a label above the node, or below it when the last label on this lane is too close to read
-    const near = lastLabel[branch] !== undefined && x - lastLabel[branch].x < 64 && !lastLabel[branch].below;
-    el("text", {x: x, y: near ? y + 22 : y - 13, "text-anchor": "middle"}, g).textContent = isMerge ? "merge" : (agent || "");
-    lastLabel[branch] = {x, below: near};
+svg.setAttribute("height", Y0 + LANES.length * DY - 10);
+// the whole graph always fits the panel: columns narrow as commits land, nothing scrolls out of view
+function render() {
+  svg.innerHTML = "";
+  const width = svg.clientWidth || 800;
+  const dx = Math.min(30, (width - X0 - ROOM) / Math.max(1, items.length));
+  const r = Math.max(2.5, Math.min(8, dx / 2.6));
+  const edges = el("g", {}), layer = el("g", {}), text = el("g", {});
+  LANES.forEach((l) => {
+    el("text", {x: 6, y: laneY(l) + 4, class: "lane", style: `fill:${color(l)}`}, text).textContent = l;
+    el("line", {x1: X0 - 12, x2: width - 4, y1: laneY(l), y2: laneY(l), stroke: "var(--line)", "stroke-width": 1}, edges);
+  });
+  const pos = {}, last = {}, lastLabel = {};
+  const curve = (a, b, cls, stroke) => {
+    const mx = (a.x + b.x) / 2;
+    el("path", {d: `M${a.x},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.x},${b.y}`, class: "edge " + (cls || ""), stroke}, edges);
+  };
+  items.forEach((it, i) => {
+    const x = X0 + (i + 0.5) * dx, y = laneY(it.branch), p = {x, y, agent: it.agent};
+    if (it.type === "fork") {
+      if (last.main) curve(last.main, p, "", color(it.branch));
+      el("circle", {cx: x, cy: y, r: 2.5, fill: color(it.branch)}, layer);
+      last[it.branch] = p;
+      return;
+    }
+    if (last[it.branch]) curve(last[it.branch], p, "", color(it.branch === "main" ? "main" : it.branch));
+    const src = it.merged && ((it.other && pos[it.other]) || last[it.merged]);
+    if (src) curve(src, p, "mergeedge", color(it.merged));
+    const g = el("g", {class: "node" + (it.merged ? " merge" : "") + (verified.has(it.id) ? " ok" : ""), style: `color:${color(it.agent === "owner" ? it.branch : it.agent)}`}, layer);
+    el("circle", {cx: x, cy: y, r, stroke: "currentColor", "stroke-width": r > 5 ? 2.5 : 1.5}, g);
+    if (r >= 6) el("text", {x, y: y + 3.5, "text-anchor": "middle", class: "tick"}, g).textContent = "✓";
+    el("title", {}, g).textContent = `${it.branch} · ${it.agent} · ${it.id.slice(0, 16)}`;
+    const prev = last[it.branch];
+    if (!prev || prev.agent !== it.agent || it.merged) {
+      const ll = lastLabel[it.branch];
+      if (!ll || x - ll.x > 52 || !ll.below) {
+        const below = !!ll && x - ll.x <= 52 && !ll.below;
+        el("text", {x, y: below ? y + r + 13 : y - r - 5, "text-anchor": "middle"}, text).textContent = it.merged ? "merge" : it.agent;
+        lastLabel[it.branch] = {x, below};
+      }
+    }
+    pos[it.id] = p; last[it.branch] = p;
+  });
+  const now = Date.now(), per = {};
+  for (const m of marks) {
+    if (m.until < now) continue;
+    const p = last[m.branch]; if (!p) continue;
+    const k = (per[m.branch] = (per[m.branch] || 0) + 1);
+    el("text", {x: p.x + r + 6, y: p.y + 4 + 13 * (k - 1), class: "refused"}, text).textContent = "✗ " + m.rule + " (" + m.agent + ")";
   }
-  const t = el("title", {}, g); t.textContent = `${branch} · ${agent} · ${id.slice(0, 16)}`;
-  const n = {x, y, g, lane: branch, agent}; nodes[id] = n;
-  const w = x + 230; if (w > +svg.getAttribute("width")) svg.setAttribute("width", w);
-  const wrap = document.getElementById("graphwrap"); wrap.scrollLeft = wrap.scrollWidth;
-  return n;
 }
+let pending = false;
+function rerender() { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; render(); }); } }
+window.addEventListener("resize", rerender);
 function onCommit(e) {
-  const prev = laneLast[e.branch];
-  const n = addNode(e.id, e.branch, e.agent, !!e.merged);
-  if (prev) curve(prev, n, "", color(e.branch === "main" ? "main" : e.branch));
-  else if (e.parent && nodes[e.parent]) curve(nodes[e.parent], n, "", color(e.branch));
-  if (e.merged && e.other && nodes[e.other]) curve(nodes[e.other], n, "mergeedge", color(e.merged));
-  else if (e.merged && laneLast[e.merged]) curve(laneLast[e.merged], n, "mergeedge", color(e.merged));
-  laneLast[e.branch] = n;
+  if (known.has(e.id)) return;
+  known.add(e.id);
+  items.push({type: "commit", id: e.id, branch: e.branch, agent: e.agent, merged: e.merged, other: e.other});
+  rerender();
 }
-function onFork(e) {
-  // a branch starts at main's commit it was forked from: drawn as a stub on its lane
-  const from = nodes[e.id] || laneLast["main"]; if (!from) return;
-  const n = {x: from.x + DX / 2, y: laneY(e.branch)};
-  curve(from, n, "", color(e.branch));
-  el("circle", {cx: n.x, cy: n.y, r: 3, fill: color(e.branch)}, layer);
-  laneLast[e.branch] = n;
-}
+function onFork(e) { items.push({type: "fork", branch: e.branch}); rerender(); }
 function onVerified(e) {
   const st = document.getElementById("status");
   st.textContent = "verifier: " + e.line; st.className = e.ok ? "ok" : "";
-  if (e.ok) for (const id of e.ids) { verified.add(id); if (nodes[id]) nodes[id].g.classList.add("ok"); }
+  if (e.ok) { for (const id of e.ids) verified.add(id); rerender(); }
 }
 const fmt = (c) => (c / 100).toFixed(2);
 let lastPrices = {};
@@ -182,15 +216,12 @@ function onRefusal(e) {
   d.innerHTML = `<b>${e.rule}</b> · ${e.agent} → ${e.branch}${e.guard ? "" : " · outside the SQL subset"}<br>${esc(e.sql).slice(0, 140)}`;
   box.prepend(d);
   if (!e.guard) return;
-  const n = laneLast[e.branch];
-  // on a branch's lane the rule is written beside its last commit; main's lane is busy, so the refusals panel alone says it
-  if (n && LANES.includes(e.branch) && e.branch !== "main") {
-    const k = (refusedAt[e.branch] = (refusedAt[e.branch] || 0) + 1);
-    const t = el("text", {x: n.x + 12, y: n.y + 6 + 13 * ((k - 1) % 3), class: "refused"}, layer); t.textContent = "✗ " + e.rule + " (" + e.agent + ")";
-    setTimeout(() => { t.remove(); refusedAt[e.branch]--; }, 7000);
+  // on a branch's lane the rule is written beside its last commit for a while; main's lane is busy, so the refusals panel alone says it
+  if (LANES.includes(e.branch) && e.branch !== "main") {
+    marks.push({branch: e.branch, rule: e.rule, agent: e.agent, until: Date.now() + 8000});
+    rerender(); setTimeout(rerender, 8100);
   }
 }
-const refusedAt = {};
 function esc(s) { return String(s).replace(/[&<>]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c])); }
 function card(name, info) {
   if (agents[name]) return agents[name];
@@ -199,6 +230,11 @@ function card(name, info) {
   document.getElementById("agents").appendChild(d); agents[name] = d; return d;
 }
 function onSql(e) {
+  const mm = e.agent === "owner" && /^select cancho_merge\('(\w+)'\)/.exec(e.sql);
+  if (mm) {
+    const a = e.answer, ok = a.ok;
+    document.getElementById("merges").insertAdjacentHTML("beforeend", `<div style="padding:3px 0;color:${ok ? "var(--ok)" : "var(--bad)"}">${esc(e.sql)} → ${ok ? "merged, " + esc(a.rows[0][0]) + " row(s) taken" : "<b>refused " + esc(a.rule || "") + "</b>: " + esc((a.error || "").replace(/^cancho-db: refused [a-z-]+:? ?/, ""))}</div>`);
+  }
   if (e.agent === "owner" && /^(create|insert)/.test(e.sql)) return;
   const d = card(e.agent); const a = e.answer;
   d.querySelector("pre").textContent = (e.branch !== undefined ? `@${e.branch}  ` : "") + e.sql;
@@ -208,11 +244,10 @@ function onSql(e) {
 }
 function onSay(e) { const d = card(e.agent); d.querySelector(".say").textContent = e.text.slice(0, 260); }
 function onReview(e) {
-  document.getElementById("review").style.display = "block";
+  show("review");
   document.getElementById("verdicts").innerHTML = Object.entries(e.verdicts).map(([b, [v, why]]) => `<div class="verdict"><span style="color:${color(b)};font-weight:700">${b}</span> <span class="${v}">${v}</span> — ${esc(why)}</div>`).join("");
 }
 function onCommits(e) {
-  const f = document.getElementById("forensics"); f.style.display = "block";
   document.getElementById("fline").textContent = e.line;
   document.getElementById("fcols").insertAdjacentHTML("beforeend", `<div><h2>commits by branch and agent</h2><table>${e.rows.map(([b, w, n]) => `<tr><td>${b}</td><td style="color:${color(w)}">${w}</td><td class="num">${n}</td></tr>`).join("")}</table></div>`);
 }
@@ -223,10 +258,16 @@ function onAsof(e) {
   document.getElementById("fcols").insertAdjacentHTML("beforeend", `<div><h2>main AS OF ${e.commit.slice(0, 12)}… (before any merge)</h2><table>${e.rows.map(([s, c]) => `<tr><td>${s}</td><td class="num">€ ${fmt(c)}</td></tr>`).join("")}</table></div>`);
   window.__asof = e;
 }
+function show(id) { for (const c of document.getElementById("stage").children) c.classList.toggle("on", c.id === id); }
 function onAgents(e) { for (const [n, info] of Object.entries(e.agents)) card(n, info); }
 let sales = 0;
 const H = {
-  act: (e) => { document.getElementById("act").textContent = e.title; document.getElementById("sub").textContent = e.sub || ""; },
+  act: (e) => {
+    document.getElementById("act").textContent = e.title; document.getElementById("sub").textContent = e.sub || "";
+    const n = parseInt(e.title, 10);
+    // act 4 keeps the agents' cards (the reviewer's at work) until its verdicts come; act 5 is the verdicts and the merges
+    show(n >= 7 ? "pgpanel" : n === 6 ? "forensics" : n === 5 ? "review" : "agents");
+  },
   commit: onCommit, fork: onFork, verified: onVerified, prices: onPrices, refusal: onRefusal, sql: onSql, say: onSay, review: onReview,
   commits: onCommits, catalog: onCatalog, asof: onAsof, agents: onAgents,
   done: (e) => agents[e.agent] && agents[e.agent].classList.add("done"),
@@ -237,8 +278,8 @@ const H = {
     d.querySelector("pre").textContent = "@main  insert into orders … total_cents = qty × main's price";
     const a = d.querySelector(".ans"); a.className = e.ok ? "ans good" : "ans bad"; a.textContent = e.ok ? "INSERT 0 1" : (e.error || "error");
   },
-  pg: (e) => { document.getElementById("pgpanel").style.display = "block"; },
-  pg_prices: (e) => { document.getElementById("pgpanel").style.display = "block"; document.getElementById("pgcols").insertAdjacentHTML("beforeend", `<div><h2 style="color:var(--bad)">the injected update is live</h2><table>${e.rows.map(([s, c]) => `<tr><td>${s}</td><td class="num">€ ${fmt(c)}</td></tr>`).join("")}</table><div style="font-size:13px;margin-top:4px">${esc(e.note)}</div></div>`); },
+  pg: (e) => {},
+  pg_prices: (e) => { document.getElementById("pgcols").insertAdjacentHTML("beforeend", `<div><h2 style="color:var(--bad)">the injected update is live</h2><table>${e.rows.map(([s, c]) => `<tr><td>${s}</td><td class="num">€ ${fmt(c)}</td></tr>`).join("")}</table><div style="font-size:13px;margin-top:4px">${esc(e.note)}</div></div>`); },
   pg_lost: (e) => { document.getElementById("pgcols").insertAdjacentHTML("beforeend", `<div><h2 style="color:var(--bad)">a lost update, no error</h2><table><tr><td>${e.sku} read by both</td><td class="num">€ ${fmt(e.read)}</td></tr><tr><td>pricing writes (−20%)</td><td class="num">€ ${fmt(e.pricing)}</td></tr><tr><td>restock writes (−30%)</td><td class="num">€ ${fmt(e.restock)}</td></tr><tr><td><b>final</b></td><td class="num"><b>€ ${fmt(e.final)}</b></td></tr></table><div style="font-size:13px;margin-top:4px">${esc(e.note)}. On Cancho DB the same two changes were a refused merge naming the row.</div></div>`); },
   end: (e) => { document.body.dataset.end = e.ok ? "ok" : "fail"; },
 };
