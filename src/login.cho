@@ -301,6 +301,27 @@ pub fn check[&b, &d, &n, &r](blob: &b [byte], database: &d [byte], branch: &n [b
     if !proved {
         return login_bad_proof();
     }
+    return after_proof(tk, database, branch, now_hi, now_lo);
+}
+
+// The same rules for a login by challenge (docs/m3-engine.md 6de): the token, and in place of the seed a signature `sig` by the token's last key over `msg` (what the
+// server asked to be signed). The key never reaches the server.
+pub fn check_signed[&t, &s, &m, &d, &n, &r](tk: &t [byte], sig: &s [byte], msg: &m [byte], database: &d [byte], branch: &n [byte], root: &r [byte], now_hi: int, now_lo: int) -> [] int {
+    if len(tk) < 4 || len(sig) != 64 || !token.decode(tk) {
+        return login_bad_token();
+    }
+    if !token.chain_ok(tk, root) {
+        return login_bad_signature();
+    }
+    let at = token.last_next_key(tk);
+    if ed25519.verify(tk[at..at + 32], msg, sig) != 1 {
+        return login_bad_proof();
+    }
+    return after_proof(tk, database, branch, now_hi, now_lo);
+}
+
+// What a login holds a token to once its holder has proved it has the last key: rules 4 to 6 of `check`.
+fn after_proof[&t, &d, &n](tk: &t [byte], database: &d [byte], branch: &n [byte], now_hi: int, now_lo: int) -> [] int {
     if token.expired(tk, now_hi, now_lo) {
         return login_expired();
     }

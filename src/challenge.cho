@@ -1,0 +1,123 @@
+edition 9;
+module cdb.challenge;
+
+import std.bytes;
+import cdb.commit;
+import cdb.build;
+import cdb.exec;
+import cdb.login;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// A login by challenge (docs/m3-engine.md 6de): PostgreSQL's SASL exchange with a mechanism of Cancho DB's own. The client sends its token; the server answers a
+// fresh nonce and the log's public key; the client signs them, with the database it asked for, by the token's last key. The key never crosses the wire.
+//
+//     S: AuthenticationSASL          'R' int32(10) "CANCHO-ED25519" 0 0
+//     C: SASLInitialResponse         'p' "CANCHO-ED25519" 0 int32(n) token
+//     S: AuthenticationSASLContinue  'R' int32(11) nonce(32) log-key(32)
+//     C: SASLResponse                'p' signature(64)
+//     S: AuthenticationSASLFinal     'R' int32(12), then AuthenticationOk and what follows, or the login's error
+
+pub fn mechanism() -> [] &static [byte] {
+    return "CANCHO-ED25519";
+}
+
+// Whether the startup body `body` (after its length) has the parameter `cancho.attest` set to `1`: the client asks for this login.
+pub fn asked[&b](body: &b [byte]) -> [] bool {
+    var p = 4;
+    while p < len(body) && int_of(body[p]) != 0 {
+        var k = p;
+        while k < len(body) && int_of(body[k]) != 0 {
+            k = k + 1;
+        }
+        var v = k + 1;
+        while v < len(body) && int_of(body[v]) != 0 {
+            v = v + 1;
+        }
+        if v >= len(body) {
+            return false;
+        }
+        if bytes.equal(body[p..k], "cancho.attest") && bytes.equal(body[k + 1..v], "1") {
+            return true;
+        }
+        p = v + 1;
+    }
+    return false;
+}
+
+fn put32[&o](out: &!o [byte], at: int, v: int) -> [] int {
+    return build.put_be(out, at, v, 4);
+}
+
+// AuthenticationSASL, offering the one mechanism: its length.
+pub fn offer[&o](out: &!o [byte]) -> [] int {
+    out[0] = byte_of('R');
+    put32(out, 5, 10);
+    let e = exec.copy(mechanism(), 0, len(mechanism()), out, 9);
+    out[e] = byte_of(0);
+    out[e + 1] = byte_of(0);
+    put32(out, 1, e + 2 - 1);
+    return e + 2;
+}
+
+// AuthenticationSASLContinue with the nonce and the log's key (64 bytes, `data`): its length.
+pub fn ask[&o, &d](out: &!o [byte], data: &d [byte]) -> [] int {
+    out[0] = byte_of('R');
+    put32(out, 1, 8 + len(data));
+    put32(out, 5, 11);
+    return exec.copy(data, 0, len(data), out, 9);
+}
+
+// AuthenticationSASLFinal, with nothing more to say: its length.
+pub fn finish[&o](out: &!o [byte]) -> [] int {
+    out[0] = byte_of('R');
+    put32(out, 1, 8);
+    put32(out, 5, 12);
+    return 9;
+}
+
+// A SASLInitialResponse in `msg` (the whole message, its type and length included): where its data begins, its length in `at[0]`; -1 if it is not one for this
+// mechanism, or is malformed.
+pub fn initial[&m, &a](msg: &m [byte], at: &!a [int]) -> [] int {
+    let n = len(mechanism());
+    if len(msg) < 5 + n + 1 + 4 || int_of(msg[0]) != 'p' || !bytes.equal(msg[5..5 + n], mechanism()) || int_of(msg[5 + n]) != 0 {
+        return 0 - 1;
+    }
+    let dl = commit.be(msg, 6 + n, 4);
+    if dl < 1 || 10 + n + dl != len(msg) {
+        return 0 - 1;
+    }
+    at[0] = dl;
+    return 10 + n;
+}
+
+// What the client signs: `"cancho-db/login/v1" || 0x00 || nonce || log key || database`, into `out`: its length.
+pub fn signed[&d, &b, &o](data: &d [byte], database: &b [byte], out: &!o [byte]) -> [] int {
+    var e = exec.copy("cancho-db/login/v1", 0, 18, out, 0);
+    out[e] = byte_of(0);
+    e = exec.copy(data, 0, 64, out, e + 1);
+    return exec.copy(database, 0, len(database), out, e);
+}
+
+// The signature `sig` judged (6de), the arena `ar` laid out as the server keeps a login by challenge from `at`: the database (`dl` bytes), the token's length at
+// 62, the token (`tl` bytes) from 64, and the nonce and the log's key in the last 64 bytes of the token's place, which ends `room` bytes after `at`. The login's rule.
+pub fn judge[&a, &s, &r](ar: &a [byte], at: int, room: int, dl: int, tl: int, sig: &s [byte], root: &r [byte], now: int) -> [] int {
+    var rule = login.login_bad_proof();
+    region g {
+        let msg = alloc_slice[g](19 + 64 + dl, byte_of(0));
+        let ml = signed(ar[at + room - 64..at + room], ar[at..at + dl], msg);
+        rule = login.check_signed(ar[at + 64..at + 64 + tl], sig, msg[0..ml], ar[at..at + dl], ar[at..at + dl], root, now / 4294967296, now % 4294967296);
+    }
+    return rule;
+}
+
+// After the judgement, either way: the token moved to `at`, where a connection's token is kept (the nonce is the next login's to replace: a fresh one each time).
+pub fn settle[&a](ar: &!a [byte], at: int, tl: int) -> [] int {
+    // forward: each byte is read before it is written over
+    var k = 0;
+    while k < tl {
+        ar[at + k] = ar[at + 64 + k];
+        k = k + 1;
+    }
+    return 0;
+}

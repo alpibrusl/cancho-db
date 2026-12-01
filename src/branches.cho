@@ -4,6 +4,7 @@ module cdb.branches;
 import cdb.commit;
 import cdb.build;
 import cdb.pager;
+import cdb.pstore;
 import cdb.btree;
 import cdb.tables;
 import cdb.exec;
@@ -630,4 +631,70 @@ pub fn merge_refusal[&o, &t, &m](out: &!o [byte], p: int, code: int, told: &t [i
         m = wire.error(out, p, false, "40001", "cancho-db: refused ", msg[0..m]);
     }
     return m;
+}
+
+// `select cancho_fork('<name>')` (docs/m3-engine.md 6dc), which `answer` gives here: the connection's branch forked as `<name>`, into the first slot that has
+// no branch, and the page file's commit made before the answer; or refused, and why. Answered as `answer` answers (`ext`).
+pub fn fork_step[&g, &z, &q, &s, &y, &o, &r, &t](gs: &!g [int], names: int, seq_at: int, stop_at: int, pg: &!z pager.Pager, w: &!q exec.Work, sql: &s [byte], tk: &y [byte], ext: int, out: &!o [byte], at: int, roots: &!r [int], st: &!t [int]) -> [file_read, file_write] int {
+    var code = 0;
+    var p = at;
+    region fb {
+        let ln = alloc_slice[fb](1, 0);
+        let start = fork_name(sql, ln);
+        let s = free_slot(gs, names);
+        if start < 0 {
+            code = 1;
+        } else if session.state(st[8..16]) != session.idle() {
+            code = 2;
+        } else if !drive.may_fork(tk) {
+            code = 3;
+        } else if find(gs, names, sql[start..start + ln[0]]) >= 0 {
+            code = 4;
+        } else if s < 0 {
+            code = 5;
+        } else {
+            pager.begin(pg);
+            let nt = fork_tree(pg, w, roots[st[28]], sql[start..start + ln[0]]);
+            if nt == no_commit() {
+                code = 6;
+            } else if nt < 0 {
+                code = 7;
+            } else {
+                roots[s] = nt;
+                let seq = pstore.commit(pg, exec.scratch(w), roots, gs[seq_at]);
+                if seq < 0 {
+                    roots[s] = 0;
+                    code = 7;
+                } else {
+                    gs[seq_at] = seq;
+                    set_name(gs, names, s, sql[start..start + ln[0]]);
+                    p = wire.one_text(out, at, "cancho_fork", sql[start..start + ln[0]], ext != 2);
+                }
+            }
+        }
+    }
+    if code == 1 {
+        p = wire.error(out, at, false, wire.refused_state(), "cancho-db: refused ", "fork-malformed");
+    } else if code == 2 {
+        p = wire.error(out, at, false, "25001", "cancho-db: refused ", "fork-in-transaction");
+    } else if code == 3 {
+        p = wire.error(out, at, false, "42501", "cancho-db: refused ", "effect-denied");
+    } else if code == 4 {
+        p = wire.error(out, at, false, "42P04", "cancho-db: refused ", "branch-exists");
+    } else if code == 5 {
+        p = wire.error(out, at, false, "53400", "cancho-db: refused ", "branch-limit");
+    } else if code == 6 {
+        p = wire.error(out, at, false, "55000", "cancho-db: refused ", "fork-no-commit");
+    } else if code == 7 {
+        // the page file cannot be written: the server stops, as for a commit
+        gs[stop_at] = 7;
+        p = wire.error(out, at, true, "58030", "cancho-db: the page file cannot be written", "");
+    }
+    if code != 0 && ext != 0 {
+        st[2] = 1;
+    }
+    if ext == 0 {
+        p = wire.ready(out, p, session.state(st[8..16]));
+    }
+    return p;
 }

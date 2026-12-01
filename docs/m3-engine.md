@@ -5290,6 +5290,24 @@ attests it. An owner who merges with a seed login makes commits that are unattes
 - *measured:* a commit with and without the attestation (`scripts/measure_commit.py`, a sidecar variant), one client;
 - vectors for the new store and rules, run by the three verifiers; mutants on each rule, the server's and the verifiers'.
 
+**As built (the login by challenge).** `src/challenge.cho` (the startup parameter, the SASL messages, what is signed, the signature
+judged), `login.check_signed` beside `login.check` (the two share every rule after the proof: `after_proof`), and in `src/serve.cho`
+two states of a login's own (4: the token is awaited; 5: the signature is) and the end both kinds of login share (`admit`). The
+nonce is 32 bytes of the salts' generator (`exec.fresh`, 6ag: SHA-256 of a seed read from the system, never kept, and a counter),
+asked for afresh at each login. The engine takes `logins=challenge` to refuse the password that carries the key. To keep
+`src/serve.cho` under 2,000 lines, the fork's step (6dc) moved to `src/branches.cho`, unchanged.
+
+- *Measured:* `python3 tests/engine_challenge.py build/engine build/enginecheck` passes all its checks: a login by challenge
+  (after `AuthenticationSASLFinal`), no seed in the bytes the client sent, the mechanism, nonce and log key the server names,
+  writes committed under the token and verified at L2 by the three verifiers, two logins asked two nonces; eleven refusals, each
+  with its tag (another key, another nonce, a replayed signature, another database, a response not 64 bytes, two other
+  mechanisms, one of the same length, a broken chain, an expired token, a branch the token does not allow, a database that is no branch); a message
+  that is no SASL response (`08P01`); a parameter other than `1` (the password login); the password login as it was; and a
+  server told `logins=challenge` refusing it (`28000 login-challenge-required`) and taking the challenge.
+- *Mutants:* 13 on the rules (`MUTANT_ONLY="challenge: " python3 tests/mutants.py wire`), all killed, with those of the fork
+  re-anchored where its step moved.
+- *Not yet:* the attestations (the second piece of this section) and the sidecar.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

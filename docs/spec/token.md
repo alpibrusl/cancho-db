@@ -54,6 +54,11 @@ the last block (otherwise anyone could strip trailing blocks from a token they s
 of the connection protocol (M1) and is not part of the token as stored and logged, which is what the commit's `token`
 hashes. L2 over a log therefore checks the chain of signatures and the grants, not who presented it.
 
+Two presentations exist. The first sends the token and the 32-byte seed of its last key as the password, so the server learns
+the key. The second, a login by challenge (`docs/m3-engine.md` 6de), sends the token and an Ed25519 signature by its last key
+over `"cancho-db/login/v1" || 0x00 || nonce || log key || database`, where the server chose the nonce and named the log's key:
+the key never reaches the server.
+
 ## 2. Patterns
 
 A pattern is bytes. If its last byte is `*` (0x2A), it matches every value that starts with the pattern **without** that
