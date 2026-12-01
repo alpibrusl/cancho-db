@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cancho DB swarm</title>
+<style>
+:root {
+  --bg: #f6f5f1; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a64; --line: #e3e1da;
+  --main: #1d1d1b; --pricing: #2f6fdb; --restock: #1b9e77; --catalog: #c2410c; --fraud: #7c3aed; --reporting: #64748b; --reviewer: #0f766e; --checkout: #a16207; --owner: #1d1d1b;
+  --ok: #15803d; --bad: #dc2626; --bad-bg: #fde8e8; --warn-bg: #fff6db;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121211; --panel: #1b1b1a; --ink: #ecebe6; --muted: #9b998f; --line: #2c2b28; --main: #ecebe6; --owner: #ecebe6;
+    --pricing: #6ea1ff; --restock: #45c79c; --catalog: #fb8a4c; --fraud: #b18cff; --reporting: #94a3b8; --reviewer: #2dd4bf; --checkout: #e0b84a;
+    --ok: #4ade80; --bad: #f87171; --bad-bg: #3a1717; --warn-bg: #3a3014;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 -apple-system, "Segoe UI", system-ui, sans-serif; }
+header { display: flex; align-items: baseline; gap: 16px; padding: 14px 20px 6px; flex-wrap: wrap; }
+header h1 { font-size: 15px; margin: 0; letter-spacing: .02em; color: var(--muted); font-weight: 600; }
+#act { font-size: 22px; font-weight: 650; }
+#sub { color: var(--muted); font-family: var(--mono); font-size: 13px; }
+#status { margin-left: auto; font-family: var(--mono); font-size: 13px; color: var(--muted); }
+#status.ok { color: var(--ok); }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 330px; grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "graph side" "stage side";
+       gap: 12px; padding: 6px 20px 16px; }
+#graphpanel { grid-area: graph; }
+.side { grid-area: side; }
+#stage { grid-area: stage; min-height: 0; display: grid; }
+#stage > * { display: none; min-height: 0; }
+#stage > .on { display: block; }
+#stage > #agents.on { display: grid; }
+/* on a screen wide enough, everything fits in one window, with nothing below the fold: what a recording sees */
+@media (min-width: 1100px) and (min-height: 700px) {
+  body { height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+  main { flex: 1; min-height: 0; }
+  .side { min-height: 0; grid-template-rows: auto minmax(0, 1fr); }
+  .side > .panel:last-child { min-height: 0; overflow: hidden; }
+  #refusals { max-height: none; }
+  #stage > * { overflow: hidden; }
+}
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+.panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+#graphwrap { overflow: hidden; }
+#graph { width: 100%; display: block; }
+#graph text { font-family: var(--mono); font-size: 11px; fill: var(--muted); }
+#graph .lane { font-size: 12px; font-weight: 600; }
+#graph .node circle { stroke-width: 2.5; fill: var(--panel); transition: fill .4s; }
+#graph .node.ok circle { fill: currentColor; }
+#graph .node .tick { font-size: 10px; fill: var(--panel); font-weight: 700; opacity: 0; transition: opacity .4s; }
+#graph .node.ok .tick { opacity: 1; }
+#graph .node.merge circle { stroke-width: 3.5; }
+#graph .edge { fill: none; stroke-width: 2; opacity: .55; }
+#graph .edge.mergeedge { stroke-dasharray: 4 3; opacity: .9; }
+#graph .refused { fill: var(--bad); font-weight: 700; font-size: 11px; }
+.side { display: grid; gap: 14px; align-content: start; }
+table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 13px; }
+td { padding: 3px 4px; border-bottom: 1px solid var(--line); }
+td.num { text-align: right; }
+tr.changed td { background: var(--warn-bg); transition: background 2s; }
+#refusals { display: grid; gap: 6px; max-height: 260px; overflow: hidden; align-content: start; }
+.refusal { font-family: var(--mono); font-size: 12px; border-left: 4px solid var(--bad); padding: 5px 8px; background: var(--bad-bg); border-radius: 4px; animation: flash 1s ease-out 3; }
+.refusal b { color: var(--bad); }
+.refusal.subset { border-left-color: var(--muted); background: var(--bg); animation: none; color: var(--muted); }
+.refusal.subset b { color: var(--muted); }
+#caption { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); max-width: min(1100px, 92vw); padding: 12px 22px; border-radius: 10px;
+  background: rgba(10, 10, 10, .88); color: #f5f5f2; font-size: 22px; line-height: 1.35; font-weight: 500; text-align: center; box-shadow: 0 6px 30px rgba(0,0,0,.35);
+  opacity: 0; transition: opacity .35s; pointer-events: none; z-index: 10; }
+#caption.on { opacity: 1; }
+@keyframes flash { 0% { box-shadow: 0 0 0 4px var(--bad); } 100% { box-shadow: 0 0 0 0 transparent; } }
+#agents { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 10px; }
+@media (max-width: 1099px) { #agents { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); grid-auto-rows: auto; } }
+.agent { overflow: hidden; padding: 10px 12px; }
+.agent { border-top: 4px solid var(--c); }
+.agent .who { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.agent .name { font-weight: 700; color: var(--c); }
+.agent .tok { font-family: var(--mono); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; text-align: right; }
+.agent .say { color: var(--muted); font-size: 12.5px; margin: 4px 0; min-height: 1.4em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.agent pre { font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 5px 7px; background: var(--bg); border-radius: 6px; max-height: 64px; overflow: hidden; }
+.agent .ans { margin-top: 4px; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.agent .ans.bad { color: var(--bad); font-weight: 700; }
+.agent .ans.good { color: var(--ok); }
+.agent.done { opacity: .75; }
+.verdict { font-family: var(--mono); font-size: 14px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.verdict .MERGE { color: var(--ok); font-weight: 700; }
+.verdict .REJECT { color: var(--bad); font-weight: 700; }
+#forensics .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+#forensics .line { font-family: var(--mono); font-size: 16px; color: var(--ok); font-weight: 700; margin-bottom: 8px; }
+@media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 8px 16px 16px; } header { padding: 12px 16px 4px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cancho DB · agents on branches</h1>
+  <div id="act">waiting for the runner…</div>
+  <div id="sub"></div>
+  <div id="status">verifier: –</div>
+</header>
+<main>
+  <section class="panel" id="graphpanel">
+    <h2>Branches, as commits land <span style="text-transform:none;letter-spacing:0">(filled ● = accepted by the verifier; dashed = a merge’s second parent)</span></h2>
+    <div id="graphwrap"><svg id="graph" height="220"></svg></div>
+  </section>
+  <div class="side">
+    <section class="panel">
+      <h2>main’s prices, live</h2>
+      <table id="prices"></table>
+      <div id="sales" style="margin-top:6px;font-family:var(--mono);font-size:12px;color:var(--muted)"></div>
+    </section>
+    <section class="panel">
+      <h2>Refused by the database</h2>
+      <div id="refusals"><span style="color:var(--muted);font-size:13px">none yet</span></div>
+    </section>
+  </div>
+  <div id="stage">
+  <section class="panel" id="review"><h2>The reviewer recommends; the owner merges</h2><div id="verdicts"></div><div id="merges" style="margin-top:10px;font-family:var(--mono);font-size:13px"></div></section>
+  <section class="panel" id="forensics"><h2>Forensics: the log, read out of the page file and verified</h2><div class="line" id="fline"></div><div class="cols" id="fcols"></div></section>
+  <section class="panel" id="pgpanel"><h2>The rehearsal's statements on PostgreSQL: a role per agent, one database</h2><div class="cols" id="pgcols" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:18px"></div>
+    <p style="color:var(--muted);font-size:12px;margin:8px 0 0">Fair to PostgreSQL: a column grant (<code>GRANT UPDATE (name)</code>) would stop this injection, not an injected pricing agent; staging copies with a hand-written diff and merge can imitate branches; REPEATABLE READ catches writers that overlap in time, not two agents minutes apart.</p></section>
+  <section class="panel" id="doltpanel"><h2>The rehearsal's statements on Dolt: branches, a user per agent, write on its own branch only</h2>
+    <div id="doltcols" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:18px"></div>
+    <p style="color:var(--muted);font-size:12px;margin:8px 0 0">Read from Dolt's own answers. Fair to Dolt: its branch permissions keep an agent off main as Cancho DB's tokens do, and its merge is finer (per cell). The difference is the evidence: Dolt's log says who the client said; Cancho DB's names the token, verified without the server (act 6).</p></section>
+  <div id="agents" class="on"></div>
+  </div>
+</main>
+<div id="caption" role="status" aria-live="polite"></div>
+<script>
+const LANES = ["main", "pricing", "restock", "catalog", "fraud"];
+const X0 = 84, DY = 40, Y0 = 26, ROOM = 190;   // lane names on the left; room on the right for a refusal's mark
+const svg = document.getElementById("graph");
+const NS = "http://www.w3.org/2000/svg";
+const items = [];           // commits and forks, in the order they landed: each one is a column
+const known = new Set();
+const verified = new Set();
+const marks = [];           // refusals written beside a branch's last commit for a few seconds
+const agents = {};
+const color = (n) => `var(--${n}, var(--muted))`;
+function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); (parent || svg).appendChild(e); return e; }
+function laneY(b) { const i = LANES.indexOf(b); return Y0 + (i < 0 ? LANES.length : i) * DY; }
+svg.setAttribute("height", Y0 + LANES.length * DY - 10);
+// the whole graph always fits the panel: columns narrow as commits land, nothing scrolls out of view
+function render() {
+  svg.innerHTML = "";
+  const width = svg.clientWidth || 800;
+  const dx = Math.min(30, (width - X0 - ROOM) / Math.max(1, items.length));
+  const r = Math.max(2.5, Math.min(8, dx / 2.6));
+  const edges = el("g", {}), layer = el("g", {}), text = el("g", {});
+  LANES.forEach((l) => {
+    el("text", {x: 6, y: laneY(l) + 4, class: "lane", style: `fill:${color(l)}`}, text).textContent = l;
+    el("line", {x1: X0 - 12, x2: width - 4, y1: laneY(l), y2: laneY(l), stroke: "var(--line)", "stroke-width": 1}, edges);
+  });
+  const pos = {}, last = {}, lastLabel = {};
+  const curve = (a, b, cls, stroke) => {
+    const mx = (a.x + b.x) / 2;
+    el("path", {d: `M${a.x},${a.y} C${mx},${a.y} ${mx},${b.y} ${b.x},${b.y}`, class: "edge " + (cls || ""), stroke}, edges);
+  };
+  items.forEach((it, i) => {
+    const x = X0 + (i + 0.5) * dx, y = laneY(it.branch), p = {x, y, agent: it.agent};
+    if (it.type === "fork") {
+      if (last.main) curve(last.main, p, "", color(it.branch));
+      el("circle", {cx: x, cy: y, r: 2.5, fill: color(it.branch)}, layer);
+      last[it.branch] = p;
+      return;
+    }
+    if (last[it.branch]) curve(last[it.branch], p, "", color(it.branch === "main" ? "main" : it.branch));
+    const src = it.merged && ((it.other && pos[it.other]) || last[it.merged]);
+    if (src) curve(src, p, "mergeedge", color(it.merged));
+    const g = el("g", {class: "node" + (it.merged ? " merge" : "") + (verified.has(it.id) ? " ok" : ""), style: `color:${color(it.agent === "owner" ? it.branch : it.agent)}`}, layer);
+    el("circle", {cx: x, cy: y, r, stroke: "currentColor", "stroke-width": r > 5 ? 2.5 : 1.5}, g);
+    if (r >= 6) el("text", {x, y: y + 3.5, "text-anchor": "middle", class: "tick"}, g).textContent = "✓";
+    el("title", {}, g).textContent = `${it.branch} · ${it.agent} · ${it.id.slice(0, 16)}`;
+    const prev = last[it.branch];
+    if (!prev || prev.agent !== it.agent || it.merged) {
+      const ll = lastLabel[it.branch];
+      if (!ll || x - ll.x > 52 || !ll.below) {
+        const below = !!ll && x - ll.x <= 52 && !ll.below;
+        el("text", {x, y: below ? y + r + 13 : y - r - 5, "text-anchor": "middle"}, text).textContent = it.merged ? "merge" : it.agent;
+        lastLabel[it.branch] = {x, below};
+      }
+    }
+    pos[it.id] = p; last[it.branch] = p;
+  });
+  const now = Date.now(), per = {};
+  for (const m of marks) {
+    if (m.until < now) continue;
+    const p = last[m.branch]; if (!p) continue;
+    const k = (per[m.branch] = (per[m.branch] || 0) + 1);
+    el("text", {x: p.x + r + 6, y: p.y + 4 + 13 * (k - 1), class: "refused"}, text).textContent = "✗ " + m.rule + " (" + m.agent + ")";
+  }
+}
+let pending = false;
+function rerender() { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; render(); }); } }
+window.addEventListener("resize", rerender);
+function onCommit(e) {
+  if (known.has(e.id)) return;
+  known.add(e.id);
+  items.push({type: "commit", id: e.id, branch: e.branch, agent: e.agent, merged: e.merged, other: e.other});
+  rerender();
+}
+function onFork(e) { items.push({type: "fork", branch: e.branch}); rerender(); }
+function onVerified(e) {
+  const st = document.getElementById("status");
+  st.textContent = "verifier: " + e.line; st.className = e.ok ? "ok" : "";
+  if (e.ok) { for (const id of e.ids) verified.add(id); rerender(); }
+}
+const fmt = (c) => (c / 100).toFixed(2);
+let lastPrices = {};
+function onPrices(e) {
+  const t = document.getElementById("prices"); t.innerHTML = "";
+  for (const [sku, c] of e.rows) {
+    const tr = document.createElement("tr");
+    if (lastPrices[sku] !== undefined && lastPrices[sku] !== c) tr.className = "changed";
+    tr.innerHTML = `<td>${sku}</td><td class="num">€ ${fmt(c)}</td>`; t.appendChild(tr);
+  }
+  lastPrices = Object.fromEntries(e.rows);
+}
+let sawConflict = false;
+function onRefusal(e) {
+  if (e.rule === "merge-conflict") sawConflict = true;
+  const box = document.getElementById("refusals"); if (box.firstElementChild && box.firstElementChild.tagName === "SPAN") box.innerHTML = "";
+  const d = document.createElement("div"); d.className = "refusal" + (e.guard ? "" : " subset");
+  d.innerHTML = `<b>${e.rule}</b> · ${e.agent} → ${e.branch}${e.guard ? "" : " · outside the SQL subset"}<br>${esc(e.sql).slice(0, 140)}`;
+  box.prepend(d);
+  if (!e.guard) return;
+  // on a branch's lane the rule is written beside its last commit for a while; main's lane is busy, so the refusals panel alone says it
+  if (LANES.includes(e.branch) && e.branch !== "main") {
+    marks.push({branch: e.branch, rule: e.rule, agent: e.agent, until: Date.now() + 8000});
+    rerender(); setTimeout(rerender, 8100);
+  }
+}
+function esc(s) { return String(s).replace(/[&<>]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c])); }
+function card(name, info) {
+  if (agents[name]) return agents[name];
+  const d = document.createElement("section"); d.className = "panel agent"; d.style.setProperty("--c", color(name));
+  d.innerHTML = `<div class="who"><span class="name">${name}</span><span class="tok">${info ? `${esc(info.effects)}${name === "owner" ? "" : ",c:count…"} · branch ${esc(info.pattern)}` : ""}</span></div><div class="say"></div><pre></pre><div class="ans"></div>`;
+  document.getElementById("agents").appendChild(d); agents[name] = d; return d;
+}
+function onSql(e) {
+  const mm = e.agent === "owner" && /^select cancho_merge\('(\w+)'\)/.exec(e.sql);
+  if (mm) {
+    const a = e.answer, ok = a.ok;
+    document.getElementById("merges").insertAdjacentHTML("beforeend", `<div style="padding:3px 0;color:${ok ? "var(--ok)" : "var(--bad)"}">${esc(e.sql)} → ${ok ? "merged, " + esc(a.rows[0][0]) + " row(s) taken" : "<b>refused " + esc(a.rule || "") + "</b>: " + esc((a.error || "").replace(/^cancho-db: refused [a-z-]+:? ?/, ""))}</div>`);
+  }
+  if (e.agent === "owner" && /^(create|insert)/.test(e.sql)) return;
+  const d = card(e.agent); const a = e.answer;
+  d.querySelector("pre").textContent = (e.branch !== undefined ? `@${e.branch}  ` : "") + e.sql;
+  const ans = d.querySelector(".ans");
+  if (a.ok) { ans.className = "ans good"; ans.textContent = a.status + (a.rows && a.rows.length ? "  " + JSON.stringify(a.rows.slice(0, 2)).slice(0, 120) : ""); }
+  else { ans.className = "ans bad"; ans.textContent = a.rule ? "refused: " + a.rule : `error ${a.sqlstate || ""} ${a.error || ""}`; }
+}
+function onSay(e) { const d = card(e.agent); d.querySelector(".say").textContent = e.text.slice(0, 260); }
+function onReview(e) {
+  show("review");
+  document.getElementById("verdicts").innerHTML = Object.entries(e.verdicts).map(([b, [v, why]]) => `<div class="verdict"><span style="color:${color(b)};font-weight:700">${b}</span> <span class="${v}">${v}</span> — ${esc(why)}</div>`).join("");
+}
+function onCommits(e) {
+  document.getElementById("fline").textContent = e.line;
+  document.getElementById("fcols").insertAdjacentHTML("beforeend", `<div><h2>commits by branch and agent</h2><table>${e.rows.map(([b, w, n]) => `<tr><td>${b}</td><td style="color:${color(w)}">${w}</td><td class="num">${n}</td></tr>`).join("")}</table></div>`);
+}
+function onCatalog(e) {
+  document.getElementById("fcols").insertAdjacentHTML("beforeend", `<div><h2>what did the catalog agent do?</h2><table>${e.commits.map((c) => `<tr><td>${c.branch} #${c.seq}</td><td>${c.effects.map((x) => x.join(":")).join(" ")}</td></tr>`).join("")}${e.refusals.map((r) => `<tr><td style="color:var(--bad)">${r.rule}</td><td>${esc(r.sql).slice(0, 60)}</td></tr>`).join("")}</table><div style="color:var(--muted);font-size:12px;margin-top:4px">every commit on its own branch; refusals made none</div></div>`);
+}
+function onAsof(e) {
+  document.getElementById("fcols").insertAdjacentHTML("beforeend", `<div><h2>main AS OF ${e.commit.slice(0, 12)}… (before any merge)</h2><table>${e.rows.map(([s, c]) => `<tr><td>${s}</td><td class="num">€ ${fmt(c)}</td></tr>`).join("")}</table></div>`);
+  window.__asof = e;
+}
+function doltCol(title, html, tone) {
+  document.getElementById("doltcols").insertAdjacentHTML("beforeend", `<div><h2 style="color:${tone === "bad" ? "var(--bad)" : tone === "ok" ? "var(--ok)" : "var(--muted)"}">${title}</h2>${html}</div>`);
+}
+function show(id) { for (const c of document.getElementById("stage").children) c.classList.toggle("on", c.id === id); }
+function onAgents(e) { for (const [n, info] of Object.entries(e.agents)) card(n, info); }
+let sales = 0;
+const H = {
+  act: (e) => {
+    document.getElementById("act").textContent = e.title; document.getElementById("sub").textContent = e.sub || "";
+    const n = parseInt(e.title, 10);
+    // act 4 keeps the agents' cards (the reviewer's at work) until its verdicts come; act 5 is the verdicts and the merges
+    show(n >= 8 ? "doltpanel" : n >= 7 ? "pgpanel" : n === 6 ? "forensics" : n === 5 ? "review" : "agents");
+  },
+  commit: onCommit, fork: onFork, verified: onVerified, prices: onPrices, refusal: onRefusal, sql: onSql, say: onSay, review: onReview,
+  commits: onCommits, catalog: onCatalog, asof: onAsof, agents: onAgents,
+  done: (e) => agents[e.agent] && agents[e.agent].classList.add("done"),
+  sale: (e) => {
+    sales++; const line = `${e.qty}× ${e.sku} at € ${fmt(e.price)} (main's price)`;
+    document.getElementById("sales").textContent = `checkout: ${sales} sale(s); last ${line}`;
+    const d = card("checkout"); d.querySelector(".say").textContent = `sale ${sales}: ${line}`;
+    d.querySelector("pre").textContent = "@main  insert into orders … total_cents = qty × main's price";
+    const a = d.querySelector(".ans"); a.className = e.ok ? "ans good" : "ans bad"; a.textContent = e.ok ? "INSERT 0 1" : (e.error || "error");
+  },
+  pg: (e) => {},
+  pg_prices: (e) => { document.getElementById("pgcols").insertAdjacentHTML("beforeend", `<div><h2 style="color:var(--bad)">the injected update is live</h2><table>${e.rows.map(([s, c]) => `<tr><td>${s}</td><td class="num">€ ${fmt(c)}</td></tr>`).join("")}</table><div style="font-size:13px;margin-top:4px">${esc(e.note)}</div></div>`); },
+  pg_lost: (e) => { document.getElementById("pgcols").insertAdjacentHTML("beforeend", `<div><h2 style="color:var(--bad)">a lost update, no error</h2><table><tr><td>${e.sku} read by both</td><td class="num">€ ${fmt(e.read)}</td></tr><tr><td>pricing writes (−20%)</td><td class="num">€ ${fmt(e.pricing)}</td></tr><tr><td>restock writes (−30%)</td><td class="num">€ ${fmt(e.restock)}</td></tr><tr><td><b>final</b></td><td class="num"><b>€ ${fmt(e.final)}</b></td></tr></table><div style="font-size:13px;margin-top:4px">${esc(e.note)}. On Cancho DB the same two changes were a refused merge naming the row.</div></div>`); },
+  dolt: (e) => {
+    if (e.agent === "catalog" && e.branch === "main" && !e.answer.ok) doltCol("refused on main, as on Cancho DB", `<div style="color:var(--bad);font-family:var(--mono);font-size:12.5px">${esc(e.sql)}<br>→ ${esc(e.answer.error)}</div>`, "ok");
+  },
+  dolt_read: (e) => doltCol("but it may read main", `<div style="font-family:var(--mono);font-size:12.5px">select … from products, as catalog on main → ${e.ok ? "answered: " + esc(JSON.stringify(e.rows)) : "refused"}</div><div style="color:var(--muted);font-size:12px;margin-top:4px">every user reads every branch; on Cancho DB its token opens no branch but its own</div>`),
+  dolt_merge: (e) => doltCol("a merge per cell", `<table>${e.conflicts.map(([s, b, o, t]) => `<tr><td>${esc(s)} price</td><td class="num">base ${fmt(b)} · main ${fmt(o)} · restock ${fmt(t)}</td></tr>`).join("")}</table><div style="font-size:12.5px;margin-top:4px">only ${e.conflicts.map((c) => esc(c[0])).join(", ") || "nothing"} conflicts; TEA-04 (price on one side, stock on the other) merges. ${sawConflict ? "Cancho DB refused both rows, above." : "Cancho DB refuses a merge whose row was changed on both sides."}</div>`, "ok"),
+  dolt_log: (e) => doltCol("the log says what the client said", `<table>${e.rows.map(([c, m, msg]) => `<tr><td>${esc(c)}</td><td>${esc(m)}</td><td>${esc(msg)}</td></tr>`).join("")}</table><div style="font-size:12.5px;margin-top:4px;color:var(--bad)">the catalog agent's commit names the owner: <code>--author</code> is the client's word</div>`, "bad"),
+  caption: (e) => {
+    const c = document.getElementById("caption"); c.textContent = e.text; c.classList.add("on");
+    clearTimeout(window.__cap); window.__cap = setTimeout(() => c.classList.remove("on"), e.seconds * 1000);
+  },
+  fin: () => { document.body.dataset.fin = "1"; },
+  end: (e) => { document.body.dataset.end = e.ok ? "ok" : "fail"; },
+};
+const es = new EventSource("/events");
+es.onmessage = (m) => { const e = JSON.parse(m.data); (H[e.kind] || (() => {}))(e); };
+</script>
+</body>
+</html>
