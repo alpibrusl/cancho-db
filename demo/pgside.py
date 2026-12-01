@@ -25,7 +25,7 @@ GRANTS = {
 
 
 def run(dsn, ev):
-    ev.emit("act", title="7. The same agents on PostgreSQL", sub="a role per agent, one database: no branch to work on")
+    ev.emit("act", title="7. The same statements on PostgreSQL", sub="a role per agent, one database: no branch to work on")
     admin = psycopg.connect(dsn, autocommit=True)
     ver = admin.execute("show server_version").fetchone()[0]
     admin.execute("drop schema if exists swarm cascade")

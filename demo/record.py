@@ -37,6 +37,7 @@ def main(argv):
     ap.add_argument("--voice-args", default="--voice ryan --language english", help="passed to the voice command after the text")
     ap.add_argument("--check-cmd", help="a speech-to-text command, `<cmd> WAV -o DIR`, writing DIR/transcript.txt: each line is heard before use")
     ap.add_argument("--voice-cache", default=None, help="where made lines are kept (default build/voice beside --out)")
+    ap.add_argument("--captions", action="store_true", help="the narration as captions on the page (and an .srt beside the video), no voice")
     ap.add_argument("--remix", metavar="WORKDIR", help="voice an earlier recording again (its record-* directory), without running anything")
     args = ap.parse_args(argv[1:cut])
     if args.remix:
@@ -58,7 +59,9 @@ def main(argv):
     extra = ["--workdir", os.path.join(workdir, "run")]
     voice_args = args.voice_args.split()
     cache = args.voice_cache or os.path.join(os.path.dirname(out), "voice")
-    if args.voice_cmd:
+    if args.captions:
+        extra += ["--captions"]
+    elif args.voice_cmd:
         narration.CHECK["cmd"] = args.check_cmd
         print("making the act lines ...", flush=True)
         holds = narration.act_holds(args.voice_cmd, cache, voice_args)
@@ -86,7 +89,8 @@ def main(argv):
             page = ctx.new_page()
             video_t0 = time.time()
             page.goto(url)
-            page.wait_for_function("document.body.dataset.end !== undefined", timeout=30 * 60 * 1000)
+            # `fin` comes when the last line of the narration has been shown or said, after the run's own end
+            page.wait_for_function("document.body.dataset.fin !== undefined", timeout=40 * 60 * 1000)
             time.sleep(args.tail)
             ok = page.evaluate("document.body.dataset.end")
             video = page.video.path()
@@ -96,6 +100,18 @@ def main(argv):
         runner.terminate()
         runner.wait()
 
+    if args.captions:
+        events = [json.loads(line) for line in open(os.path.join(workdir, "run", "events.jsonl"))]
+        start = [e for e in events if e["kind"] == "start"][0]
+        caps = [e for e in events if e["kind"] == "caption"]
+        if out.endswith(".mp4"):
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(video), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-movflags",
+                            "+faststart", out], check=True)
+        else:
+            shutil.move(video, out)
+        narration.srt(caps, start["epoch"] - video_t0, os.path.splitext(out)[0] + ".srt")
+        print("recorded %s with %d captions, and %s (the run ended %s)" % (out, len(caps), os.path.splitext(out)[0] + ".srt", ok))
+        return 0 if ok == "ok" else 1
     if not args.voice_cmd:
         shutil.move(video, out)
         print("recorded %s (the run ended %s)" % (out, ok))

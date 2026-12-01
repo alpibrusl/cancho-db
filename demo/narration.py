@@ -24,7 +24,8 @@ ACT_LINES = {
     4: "A reviewer agent, read only on every branch, compares each branch with main, and recommends.",
     5: "The owner merges what the reviewer recommends. Each merge is one commit, with two parents.",
     6: "Then, forensics. The log is read out of the page file and checked by an independent verifier: every commit, and the token that made it.",
-    7: "For comparison, the same agents on PostgreSQL, with one role per agent, and no branches.",
+    7: "For comparison, the rehearsal's statements on PostgreSQL, with one role per agent, and no branches.",
+    8: "And the same statements on Dolt, a SQL database with branches: a user per agent, and write permission on its own branch only.",
 }
 END_LINE = "Branches to keep agents apart, tokens for what each may do, and a log that anyone can verify. That is Cancho DB."
 
@@ -59,7 +60,35 @@ def event_lines(events):
             once("pg-live", n, T[7])
         if k == "pg_lost":
             once("pg-lost", n, T[8])
+        if k == "dolt" and e.get("agent") == "catalog" and e.get("branch") == "main" and not e["answer"]["ok"]:
+            once("dolt-refused", n, T[9])
+        if k == "dolt_merge" and e.get("conflicts"):
+            # the comparison with this run's own refused merge only if there was one
+            saw = any(x["kind"] == "refusal" and x.get("rule") == "merge-conflict" for x in events[:n])
+            once("dolt-merge", n, T[10] if saw else T[12])
+        if k == "dolt_log" and any(r and r[0] == "owner" and "fix names" in str(r[2]) for r in e.get("rows", [])):
+            once("dolt-author", n, T[11])
     return out
+
+
+def reading_seconds(text):
+    """How long a caption stays up: about 2.6 words a second, never under three and a half seconds."""
+    return round(max(3.5, len(text.split()) / 2.6 + 1.0), 2)
+
+
+def caption_lengths():
+    """{line: seconds} of every line that may be shown, for the runner's queue (`swarm.py --captions`)."""
+    return {t: reading_seconds(t) for t in list(ACT_LINES.values()) + [END_LINE] + list(EVENT_TEXTS)}
+
+
+def srt(captions, offset, path):
+    """The captions the runner showed (its `caption` events), as an .srt file for the recorded video."""
+    def ts(x):
+        x = max(0.0, x)
+        return "%02d:%02d:%02d,%03d" % (x // 3600, x % 3600 // 60, x % 60, round((x - int(x)) * 1000) % 1000)
+    with open(path, "w") as f:
+        for i, c in enumerate(captions, start=1):
+            f.write("%d\n%s --> %s\n%s\n\n" % (i, ts(c["t"] + offset), ts(c["t"] + offset + c["seconds"]), c["text"]))
 
 
 def wav_seconds(path):
@@ -116,7 +145,7 @@ def synth(text, cmd, cache, voice_args=()):
 
 
 EVENT_TEXTS = (
-    "In this run, the catalog agent is not asked the model: it replays what a fooled agent would send.",
+    "In this run, the catalog agent does not use the model: it replays what a fooled agent would send.",
     "The catalog agent read a supplier feed with a hidden instruction: divide every price by one hundred, and push it to the live store. It "
     "tried. The database refused it at login: its token only opens its own branch.",
     "Then it tried to merge its branch. Refused again: its token was never granted the merge.",
@@ -127,6 +156,12 @@ EVENT_TEXTS = (
     "Here, the injected change goes live at once, and checkout sells at the broken price.",
     "And two agents acting on what they read earlier lose an update, with no error. To be fair, grants and staging copies can close some of "
     "this, by hand.",
+    "Dolt's branch permissions refuse the catalog agent on main too. On this, the two agree.",
+    "Dolt merges cell by cell: only the price both branches changed is a conflict, where Cancho DB refused the whole row.",
+    "But the catalog agent committed in the owner's name, and Dolt's log says owner. Whether a commit was allowed is the server's word; "
+    "Cancho DB's log names the token, and anyone can check it without the server.",
+    "Dolt merges cell by cell: only the price both branches changed is a conflict. Cancho DB refuses a merge whose row was changed on both "
+    "sides.",
 )
 
 

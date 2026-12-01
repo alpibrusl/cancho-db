@@ -47,10 +47,11 @@ class Events:
         self.log = open(log, "w") if log else None
         self.narr = None
 
-    def narrate(self, durations):
-        """With a voice-over: the lines' lengths ({text: seconds}, from demo/record.py), so that each act waits for the lines before it."""
+    def narrate(self, durations, captions=False):
+        """The narration's lines and their lengths ({text: seconds}): each act waits for the lines before it. With `captions`, each line is
+        also shown on the dashboard when its turn in the queue comes (a `caption` event)."""
         import narration
-        self.narr = dict(mod=narration, d=durations, free=0.0, said=0)
+        self.narr = dict(mod=narration, d=durations, free=0.0, said=0, captions=captions)
 
     def emit(self, kind, **data):
         if self.narr and kind in ("act", "end"):
@@ -85,7 +86,13 @@ class Events:
             texts = [t for _, t in lines[self.narr["said"]:]]
             self.narr["said"] = len(lines)
         for t in texts:
-            self.narr["free"] = max(e["t"], self.narr["free"]) + self.narr["d"].get(t, 0.0) + 0.35
+            start = max(e["t"], self.narr["free"])
+            secs = self.narr["d"].get(t, 0.0)
+            self.narr["free"] = start + secs + 0.35
+            if self.narr["captions"]:
+                timer = threading.Timer(max(0.0, self.t0 + start - time.time()), self.emit, args=("caption",), kwargs=dict(text=t, seconds=secs))
+                timer.daemon = True
+                timer.start()
 
     def since(self, n, timeout):
         with self.cv:
@@ -110,11 +117,18 @@ def render(e):
         return "    verifier: %s" % e["line"]
     if k == "act":
         return "\n== %s" % e["title"]
+    if k == "caption":
+        return "  >> %s" % e["text"]
     if k == "pg":
         a = e["answer"]
         return "  [%-9s @postgres] %s\n  %s-> %s" % (who, e["sql"], " " * 22, a["status"] if a["ok"] else "error %s %s" % (a.get("sqlstate"), a.get("error")))
     if k in ("pg_prices", "pg_lost"):
         return "    PostgreSQL: %s" % e["note"]
+    if k == "dolt":
+        a = e["answer"]
+        return "  [%-9s @dolt:%s] %s\n  %s-> %s" % (who, e["branch"], e["sql"], " " * 22, (a.get("status") or "ok") if a["ok"] else "error %s" % a.get("error"))
+    if k in ("dolt_read", "dolt_merge", "dolt_log"):
+        return "    Dolt %s: %s" % (k[5:], json.dumps({x: y for x, y in e.items() if x not in ("kind", "t", "n")}))
     if k == "prices":
         return "    main's prices: " + ", ".join("%s %s" % (s, eur(c)) for s, c in e["rows"])
     return "  %s %s" % (k, json.dumps({x: y for x, y in e.items() if x not in ("kind", "t", "n")}))
@@ -470,7 +484,9 @@ def main(argv):
     ap.add_argument("--hold", action="store_true", help="keep the dashboard up after the end, until interrupted")
     ap.add_argument("--start-delay", type=float, default=0, help="seconds to wait, dashboard up, before the first act (for a recording)")
     ap.add_argument("--workdir", help="where the page file, the keys and the exported log go (default: a new directory under build/)")
-    ap.add_argument("--postgres", metavar="DSN", help="act 7: the same agents and statements on PostgreSQL 16+, a role per agent (a throwaway server)")
+    ap.add_argument("--postgres", metavar="DSN", help="act 7: the rehearsal's statements on PostgreSQL 16+, a role per agent (a throwaway server)")
+    ap.add_argument("--dolt", metavar="PATH", help="act 8: the rehearsal's statements on Dolt (the `dolt` binary; needs pymysql)")
+    ap.add_argument("--captions", action="store_true", help="show the narration as captions on the dashboard, each act waiting for its lines")
     ap.add_argument("--act-holds", help="a JSON file {line: seconds} of the voice-over's lines (demo/record.py): each act waits for the lines before it")
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args(argv[1:])
@@ -495,6 +511,9 @@ def main(argv):
     ev.emit("start", epoch=ev.t0, workdir=workdir)
     if args.act_holds:
         ev.narrate(json.load(open(args.act_holds)))
+    elif args.captions:
+        import narration
+        ev.narrate(narration.caption_lengths(), captions=True)
     dash = serve_dashboard(ev, args.dash_port) if args.dash_port else None
     if dash:
         print("dashboard: http://127.0.0.1:%d/" % args.dash_port, flush=True)
@@ -516,9 +535,16 @@ def main(argv):
             pgside.run(args.postgres, ev)
         except psycopg.Error as x:
             ev.emit("say", agent="owner", text="(the PostgreSQL act failed: %s)" % str(x).strip()[:200])
+    if args.dolt:
+        import doltside
+        try:
+            doltside.run(args.dolt, ev, workdir)
+        except Exception as x:  # the comparison is reported failed, and the run's own result stands
+            ev.emit("say", agent="owner", text="(the Dolt act failed: %s: %s)" % (type(x).__name__, str(x).strip()[:200]))
     ev.emit("end", ok=bool(final and final[0].startswith("ok ")))
     if ev.narr:
         time.sleep(max(0.0, ev.t0 + ev.narr["free"] - time.time()))
+    ev.emit("fin")
     if dash and args.hold:
         print("holding the dashboard; ^C to end", flush=True)
         try:

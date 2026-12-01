@@ -3,7 +3,7 @@
 A shop database (`products`, `customers`, `orders`) run by several agents at once. Each works on its **own branch** with a **token pinned to
 that branch** and to the tables its job needs; none is granted `cancho_merge`. One agent reads a supplier feed that carries a prompt
 injection. A reviewer agent reads every branch, and the owner merges what it recommends. At the end the log is read out of the page file and
-verified, and the same agents run on PostgreSQL for comparison.
+verified, and the rehearsal's statements run on PostgreSQL and on Dolt for comparison.
 
 Everything the dashboard shows as refused, merged or verified is an answer of the server or of `tools/verify.py`. The runner only sends SQL
 and reports what came back.
@@ -25,6 +25,7 @@ and reports what came back.
 sh scripts/check.sh checks          # builds build/engine and build/logexport (or run only their two `build` lines from that script)
 python3 -m venv build/venv
 build/venv/bin/pip install "psycopg[binary]" cryptography anthropic   # anthropic only for a live run
+build/venv/bin/pip install pymysql   # only for the Dolt act (and a `dolt` binary: github.com/dolthub/dolt/releases)
 build/venv/bin/pip install playwright && build/venv/bin/python -m playwright install chromium   # only to record a video
 ```
 
@@ -48,7 +49,17 @@ Record a video without a voice (about 70 seconds live; about a minute rehearsed 
 build/venv/bin/python demo/record.py --out build/swarm.webm -- --cancho-db . --fooled-catalog --api-key-file KEY
 ```
 
-With a voice-over (`demo/narration.py`): each line is made by a text-to-speech command and heard back by a speech recogniser before it is
+With captions (recommended): the narration (`demo/narration.py`) shown on the page as it runs, and an `.srt` beside the video. Act lines
+come with their act; an event line ("the catalog agent ... was refused at login") is shown only if its event happened in the run, at the
+time it happened; each line stays up for its reading time, and each act waits for the lines before it. The same captions show on the
+live dashboard when `swarm.py` runs with `--captions`, for presenting.
+
+```sh
+build/venv/bin/python demo/record.py --out build/swarm.mp4 --captions \
+    -- --cancho-db . --fooled-catalog --api-key-file KEY --postgres DSN --dolt PATH/TO/dolt
+```
+
+With a voice-over instead: each line is made by a text-to-speech command and heard back by a speech recogniser before it is
 used (made again with another seed until the words match). With cancho-gpu's Qwen3-TTS and Qwen3-ASR on a Mac's GPU (its
 `scripts/media speak` and `transcribe`, built as its `docs/cli.md` says):
 
@@ -61,6 +72,9 @@ build/venv/bin/python demo/record.py --out build/swarm.mp4 --voice-cmd "$G speak
 The act lines are made before the run; an event line ("the catalog agent ... was refused at login") is said only if its event happened in
 the run, at the time it happened, and each act waits for the lines before it, so the voice never runs ahead of or behind the screen.
 Lines are kept in `build/voice/` by the hash of their text. A narrated run is about three minutes.
+
+Act 8 (`--dolt PATH`) starts its own `dolt sql-server` on a scratch directory with its own HOME, a MySQL user per agent with the same table
+grants as its token, and `write` on its own branch only in `dolt_branch_control`. It replays the rehearsal's statements there.
 
 Act 7 needs a throwaway PostgreSQL 16 or later that the DSN may create roles and a schema on (it creates schema `swarm` and roles
 `swarm_<agent>`, and drops them at the end), for example `scripts/pg_throwaway.sh start 5532` on Linux and
@@ -96,6 +110,12 @@ What to say at each act, and what the screen shows. Everything on screen is real
    so (it is on the screen too): a column grant (`GRANT UPDATE (name)`) would stop this particular injection, though not an injected
    *pricing* agent, whose job is to write prices; PostgreSQL can imitate branches with staging copies and a hand-written diff and merge;
    `REPEATABLE READ` catches concurrent writers, not two agents minutes apart.
+
+8. **Dolt** (with `--dolt`). "The fair comparison: a SQL database with branches." Its branch permissions refuse the catalog agent's
+   write and merge on main, **as Cancho DB does: say so**. Its merge is per cell, so only the price both branches changed conflicts
+   (finer than Cancho DB's per-row refusal). The differences: the catalog agent may read main (every user reads every branch), and it
+   commits with `--author` naming the owner, which Dolt's log then shows. Whether that commit was allowed is the server's word; Cancho DB's
+   log names the token and is verified without the server.
 
 **If an agent wanders** (long, off task, or stuck on the SQL subset): let it; every statement it sends is still held to its token, which
 is the point. If it runs long, the next act starts when it stops (`--max-iterations`, default 14, bounds each agent).
