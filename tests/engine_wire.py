@@ -178,7 +178,9 @@ class Client:
         if password is not None:
             # a server with a login asks for a password (AuthenticationCleartextPassword) before anything else
             self.asked = self.msg()
-            self.s.sendall(message(b"p", password.encode() + b"\0"))
+            if self.asked[0] != b"E":
+                # (after a refusal the server has closed: a password sent into it is answered by a reset, which can overtake what it said)
+                self.s.sendall(message(b"p", password.encode() + b"\0"))
         self.first = self.until_ready()
 
     def msg(self):
