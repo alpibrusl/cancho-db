@@ -1,0 +1,192 @@
+edition 9;
+module cdb.layout;
+
+import cdb.branches;
+import cdb.revoke;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// Where the engine's server keeps what it keeps (src/serve.cho): the indices of its globals, a connection's state and buffers. Moved out of serve.cho, unchanged.
+
+// What the server keeps for all connections (`gs`): the number of the page file's last commit; the status it must stop with (0: none); the connection that is in a
+// transaction (its place and one; 0: none); how long a transaction may idle while another connection waits, and how long a client may take none of its answer (ms); the
+// time (ms); where the next pass over the connections begins; whether commits are logged, and the key.
+pub fn g_seq() -> [] int {
+    return 0;
+}
+
+pub fn g_stop() -> [] int {
+    return 1;
+}
+
+pub fn g_owner() -> [] int {
+    return 2;
+}
+
+pub fn g_idle_ms() -> [] int {
+    return 3;
+}
+
+pub fn g_write_ms() -> [] int {
+    return 4;
+}
+
+pub fn g_now() -> [] int {
+    return 5;
+}
+
+pub fn g_turn() -> [] int {
+    return 6;
+}
+
+// Whether commits are recorded in the log (6as), and the 32 bytes of the signing key's seed, one an int, from `g_key()`.
+pub fn g_logs() -> [] int {
+    return 7;
+}
+
+pub fn g_key() -> [] int {
+    return 8;
+}
+
+// Whether a client must log in (6at), and the 32 bytes of the root's public key, one an int, from `g_root()`.
+pub fn g_login() -> [] int {
+    return 40;
+}
+
+pub fn g_root() -> [] int {
+    return 41;
+}
+
+// The size of the page file, in pages, at which the pages nothing names are next looked for (6aw). 0 when the server starts: what was free is not kept in the file, so the
+// server looks before it serves (6ay).
+pub fn g_sweep_at() -> [] int {
+    return 73;
+}
+
+// Whether a commit of this run has raised the tree's count of sweeps (6az): the first does, for the sweep made at the start.
+pub fn g_raised() -> [] int {
+    return 74;
+}
+
+// The tokens the root has revoked (docs/m3-engine.md 6bd): how many (-1: there is a list and it cannot be taken, so nobody is let in), the size the file had when it
+// was last read, and the entries (`revoke.stride()` ints each) from `g_revoked_at()`.
+pub fn g_revoked() -> [] int {
+    return 75;
+}
+
+pub fn g_revoked_size() -> [] int {
+    return 76;
+}
+
+// Whether an erase's garbage is held to the sweep's walk before it is zeroed (6bh; the tests ask for it).
+pub fn g_check() -> [] int {
+    return 77;
+}
+
+pub fn g_revoked_at() -> [] int {
+    return 80;
+}
+
+// Whether the server has a certificate (docs/m3-engine.md 6bq), and from `g_tls_on()` whether each connection is inside TLS.
+pub fn g_tls() -> [] int {
+    return 78;
+}
+
+pub fn g_tls_on() -> [] int {
+    return 80 + revoke.stride() * revoke.max();
+}
+
+// How many places there are (6bt): what the command line asked for, at most `max_places()`.
+pub fn g_places() -> [] int {
+    return 79;
+}
+
+pub fn max_places() -> [] int {
+    return 128;
+}
+
+// When the certificate's files were last looked at (6bu), and what came of it when they were not taken.
+pub fn g_reload_at() -> [] int {
+    return g_tls_on() + max_places();
+}
+
+pub fn g_reload_code() -> [] int {
+    return g_tls_on() + max_places() + 1;
+}
+
+// How many transactions beside the others are open (6bv): while there is one, the file is not swept.
+pub fn g_sides() -> [] int {
+    return g_tls_on() + max_places() + 2;
+}
+
+// The keys of advisory locks held (6cw): from `g_locks()`, five ints each: the connection that holds it (its place and one; 0, a free entry), the key's kind and
+// its two values (`execd.advisory_key`), and its level (6cx): 0 its transaction's, `n` > 0 the session's, locked `n` times.
+pub fn g_locks() -> [] int {
+    return g_tls_on() + max_places() + 3;
+}
+
+pub fn max_locks() -> [] int {
+    return 256;
+}
+
+// For each connection, from `g_waits()`: the connection (its place and one) whose key its statement waits for, or 0 (6cw).
+pub fn g_waits() -> [] int {
+    return g_locks() + 5 * max_locks();
+}
+
+// The public key of the signing key's seed, 32 bytes, one an int (6db): derived once, when the server starts.
+pub fn g_pub() -> [] int {
+    return g_waits() + max_places();
+}
+
+// The names of the branches, one for each slot of the page file (6dc; `branches.table_size()` ints).
+pub fn g_names() -> [] int {
+    return g_pub() + 32;
+}
+
+// 1: a client must log in by challenge (6de); the password that carries the key is refused.
+pub fn g_challenge() -> [] int {
+    return g_names() + branches.table_size();
+}
+
+pub fn globals() -> [] int {
+    return g_challenge() + 1;
+}
+
+// What it keeps for one connection (`st`, `stride()` ints): 0 whether the place is taken (1: before its startup is answered, 3: its password is awaited, 2: it is served); 1 how many bytes of its buffer are
+// held; 2 whether its messages are skipped up to the next Sync (an error of the extended protocol); 3 whether it is to be closed; 4 how many bytes of a message too long to
+// hold are still to be read past; 5 when it last did something; 6 how many requests for TLS it has made; 7 whether it has a statement that waits for another connection's
+// transaction; 8 to 15 its session (src/session.cho); 16 whether the client has closed its side; 17 whether the server is reading it;
+// 18 whether it is from another machine (6br); 19 how many bytes of its room for ciphertext are held (6bq); 20 its clock, the time of its transaction's beginning (6bs);
+// 21 and 22 the address of a client from another machine (6bt); 23 in a transaction beside the others (6bv), the tree it began on and one;
+// 24 the tree of the keys it has written, and 25 its level: 1 serializable, 2 repeatable read (6bw); 26 its statement waits for a key (6cw); 27 in a Query of
+// several (6cm); 28 its branch: the slot of the page file (6dc), or -1 for a name no branch has.
+pub fn stride() -> [] int {
+    return 29;
+}
+
+// A connection's buffer: a message is at most this long.
+pub fn in_size() -> [] int {
+    return 1048576;
+}
+
+// The connection's token (6at), and before its login the name of the database it asked for: `xi[token_len()]` bytes from here.
+pub fn token_at() -> [] int {
+    return 2097152 + 65536;
+}
+
+pub fn max_token() -> [] int {
+    return 8192;
+}
+
+pub fn arena_size() -> [] int {
+    return 2097152 + 65536 + 8192;
+}
+
+pub fn index_size() -> [] int {
+    return 8 + 4 * 64 + 1;
+}
+
+pub fn token_len() -> [] int {
+    return 8 + 4 * 64;
+}

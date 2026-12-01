@@ -4376,7 +4376,7 @@ def run_wire(cancho):
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "exec.cho", "via.cho", "uniq.cho", "execs.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
-    served = ("messages.cho", "branches.cho", "challenge.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
+    served = ("messages.cho", "branches.cho", "challenge.cho", "layout.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
