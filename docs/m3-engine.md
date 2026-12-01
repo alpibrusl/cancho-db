@@ -5192,6 +5192,104 @@ is still a commit, as the proxy's is: `exec.stmts_define` counts the call as it 
   the rows taken counted (two), the later of two notes, the later of two fork points, and a fork point the target has not (that mutant, as first written,
   changed nothing and was rewritten).
 
+## 6de. The agent keeps its key: a login by challenge, and commits the agent attests (design)
+
+*Design, written before the code. Asked for by the owner (1 Dec 2026, "go-ahead", on the step `docs/comparison.md` section 5
+names first). Nothing here is built.*
+
+**What is missing.** A client logs in with its token and the 32-byte seed of the token's last key (`src/login.cho`), so the
+server learns the key: it could append blocks to the token and make commits in the agent's name, and L2 would accept them,
+because L2 checks the token's chain and grants, "not who presented it" (`docs/spec/token.md` section 1). Every guarantee of
+`docs/comparison.md` section 3 therefore holds against the agent and not against the server's operator.
+
+**The aim.** The agent's key never leaves the agent, and every commit made in its name carries its own signature, which a
+verifier checks without the server. A commit that has no such signature is visible as one: the server can still make
+commits, but no longer *as* the agent.
+
+**Two pieces, in stages.**
+
+1. *A login by challenge (stage 1).* The server proves nothing new; the client proves it holds the last key without sending
+   it, through PostgreSQL's SASL exchange, with a mechanism of Cancho DB's own, `CANCHO-ED25519`:
+   - the client asks for it with a startup parameter, `cancho.attest` = `1`; the server answers `AuthenticationSASL`
+     naming the mechanism (without the parameter, the password login of today is unchanged);
+   - `SASLInitialResponse`: the token, its bytes as stored (`docs/spec/token.md` section 1);
+   - `AuthenticationSASLContinue`: a fresh 32-byte nonce and the log's public key;
+   - `SASLResponse`: the Ed25519 signature, by the token's last key, over
+     `"cancho-db/login/v1" || 0x00 || nonce || log key || database`;
+   - the checks are those of a login today (chain, revocation, expiry, principal, branch pattern), and the signature in
+     place of the seed: `login-bad-proof` if it does not verify. A nonce is used once.
+   *A choice:* the operator may refuse the seed login altogether (a server option), so that no client can hand its key over
+   by mistake.
+2. *Commits the agent attests (stage 1).* After each commit made in a session that logged in by challenge, the server sends
+   the commit's record, before the statement's answer, as a `ParameterStatus` message named `cancho_commit` whose value is
+   the record in hexadecimal. `ParameterStatus` is a message a server may send at any time and a driver keeps or ignores.
+   The client checks what it can, and if all of it holds it sends back a message of Cancho DB's own (`'a'`, an
+   *attestation*): the Ed25519 signature, by the token's last key, over
+   `"cancho-db/attest/v1" || 0x00 || commit id`. What the client checks before it signs:
+   - the record decodes, and its `token` is the id of its own token, its `principal` its own, its `branch` the one it
+     logged in to;
+   - its `time` within 30 seconds of the client's clock (`docs/comparison.md` section 4.2: an attested commit's time is
+     bounded by the client too);
+   - its `seq` greater than that of the last commit the client attested on that branch (an attestation is never asked twice
+     for one place in the chain; commits of other sessions between the agent's own are expected, and each carries its own
+     author's attestation, or none);
+   - its `statements` number as many as the statements the client sent since its last commit;
+   - its effects are allowed by the client's own token (the server checked them already; the client does not trust that).
+
+   The server keeps the attestation in the tree (a kept item of a new kind, under the commit's id) and `logexport ...
+   attest` writes the store. A client that finds anything wrong attests nothing and says why on its side; the commit stays,
+   unattested, and the verifier shows it.
+
+**Detection, not prevention (a choice).** The commit is durable before it is attested, so an attestation never holds a commit
+back, and the engine needs no new waiting state. The alternative, the server waiting for the attestation before the commit is
+made, prevents an unattested commit from being visible at all; it costs a round trip in every commit and a statement parked
+as 6cw parks a lock's waiter. It is left for later, if detection proves too weak.
+
+**What L2 checks, in addition** (`docs/spec/token.md`, a new section, and the three verifiers):
+
+- `--attest FILE`: a store, magic `CHODBAT1`, of entries (commit id, signature). An entry whose signature does not verify
+  under the last key of the token of the commit it names: `attest-bad-signature`; an entry for no commit of the log:
+  `attest-unknown-commit`.
+- `--require-attest`: every commit must have a valid entry: the first that has none is `commit-unattested`. Without it the
+  verdict counts them: `ok ... attested=N`.
+
+**What it proves, and what it does not.** With `--require-attest`, every commit in the log was seen and accepted by the
+holder of its token's last key: the server cannot make a commit in the agent's name, nor shift an attested commit's time by
+more than 30 seconds, without a commit the verifier refuses. It does not prove that the
+server ran the agent's statements faithfully, or that the commit's `changes` are what they did: the client checks the number
+of statements, not which, because a statement's id hashes its lowered IR and a salted hash of its constants
+(`docs/spec/ir.md` section 8), which the client cannot recompute without the schema and the salt. *Stage 2* closes that:
+the client asks for the schema text whose hash the record names (`schema`, 6bc), lowers its own statements with the same
+code as the server, and compares the ids. That needs the lowering as a library the client can run, so it is a section of
+its own.
+
+**Where the client side lives.** Drivers know neither the mechanism nor the attestation, so they talk, unchanged, to a small
+**sidecar** on the agent's own machine: it holds the token and its key, logs in by challenge, relays the driver's messages,
+and attests. Stage 1's sidecar is `tools/sidecar.py` (the verifiers' language, with `cryptography`); one in cancho, built
+from the same modules as the server, comes with stage 2. The sidecar listens only on the agent's machine, so the key's
+boundary is that machine.
+
+**Merges and the owner.** A merge is a commit like any other: its record goes to the session that merged, whose sidecar
+attests it. An owner who merges with a seed login makes commits that are unattested, and the verifier says so.
+
+**Gate, written before the code** (`tests/engine_attest.py`, new, through the sidecar and around it):
+
+- a login by challenge: the password carries no seed (the test reads what crossed the wire); a wrong signature, a signature
+  over another nonce, a nonce used twice, a token whose chain does not verify: each refused with its tag; without the
+  startup parameter the seed login is unchanged, and refused when the server is told to refuse it;
+- every commit of a session through the sidecar attested; the log, its tokens, statements and attestations verified by the
+  three verifiers with `--require-attest`;
+- an attestation dropped: `commit-unattested`; one altered: `attest-bad-signature`; one copied onto another commit:
+  `attest-bad-signature`; one for no commit: `attest-unknown-commit`;
+- a commit the server makes in the agent's name (the test logs in with the seed, as a server that kept it could):
+  `commit-unattested`;
+- a record changed in flight (a shim between the server and the sidecar): another token, branch, time out of the window, a
+  `seq` not after the last attested, one statement too many: the sidecar attests none of them, and each commit is
+  `commit-unattested`;
+- a merge through the sidecar, attested;
+- *measured:* a commit with and without the attestation (`scripts/measure_commit.py`, a sidecar variant), one client;
+- vectors for the new store and rules, run by the three verifiers; mutants on each rule, the server's and the verifiers'.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
