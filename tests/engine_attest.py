@@ -47,7 +47,8 @@ class Sidecar:
             f.write(password)
         self.port = ew.free_port()
         self.p = subprocess.Popen([os.environ.get("SIDECAR", os.path.join(ROOT, "build/sidecar")), str(self.port), "127.0.0.1", str(server_port), pwf],
-                                  stderr=subprocess.PIPE, text=True)
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        ew.STARTED.append(self.p)  # ended however the test ends, or it holds the runner's pipe open (a mutant waited out its 900 s so)
         assert self.p.stderr.readline().strip() == "sidecar: listening"
 
     def stop(self):

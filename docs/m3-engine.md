@@ -5333,9 +5333,14 @@ the sidecar, `proxy/sidecar.cho` (`build/sidecar LISTEN_PORT SERVER_HOST SERVER_
   `commit-unattested`; a record changed between the server and the sidecar seven ways (re-signed with the log key, but for one), none attested
   and each reason the sidecar's; the server's four refusals; an attestation sent in the client's own transaction, and one while another
   connection's transaction holds the database, each written after and kept; no record sent to a session that logged in with the password.
-- *Measured, the cost* (`python3 scripts/measure_attest.py build/engine`, 300 single-row commits, three runs): 4.12 to 4.52 ms each with the
-  password, 8.72 to 10.04 ms through the sidecar. The difference is the sidecar's relay (Python, a thread a direction) and a second sync of the
-  page file for each attestation; writing the attestations with the next commit would save the second.
+- *Measured, the cost* (`python3 scripts/measure_commit.py build/engine 300`, 300 single-row commits, three runs, nothing else running):
+  3.13 to 3.30 ms each with the password, 13.26 to 14.06 ms through the sidecar. *(Corrected: this line gave 8.72 to 10.04 ms, measured
+  through `tools/sidecar.py` by `scripts/measure_attest.py`, both removed; the sidecar in cancho first measured 15.97 to 16.75 ms, signing
+  with `ed25519.sign`, which derives the public key at each signature, and now derives it once, as the engine does since 6db.)* The difference
+  is three signature operations of `std.ed25519` for each commit: the sidecar verifies the record (4.1 ms) and signs it (2.0 ms), and the server
+  verifies the attestation (4.1 ms) (200 of each, timed by a small cancho program over `std.ed25519` alone: 392 ms to sign, 816 ms to
+  verify); then a second sync of the page file. A faster `std.ed25519` is the compiler's work, not this repository's; writing the attestations
+  with the next commit would save the sync.
 - *Mutants:* 11 on the server's rules (`MUTANT_ONLY="attest: " python3 tests/mutants.py wire`), 1 on the export, and 12 on the
   sidecar's checks (`python3 tests/mutants.py sidecar`), all killed.
 - *Not yet:* the cancho and Go verifiers' `--attest` and its vectors (the next part: until then only `tools/verify.py` reads the store);

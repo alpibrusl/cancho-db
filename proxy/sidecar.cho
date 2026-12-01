@@ -247,7 +247,7 @@ fn attest[&o, &t, &b, &m, &s, &k, &e](io: &!o Io, tab: &!t conns.Table, body: &b
             a[0] = byte_of('a');
             put32(a, 1, 100);
             copy(id, 0, 32, a, 5);
-            ed25519.sign(seed, msg[0..e], a[37..101]);
+            ed25519.sign_with_public(seed[0..32], seed[32..64], msg[0..e], a[37..101]);
             ok = send(tab, ps[2], a);
             io.error_all(io, "sidecar: attested ");
             say_id(io, id);
@@ -290,7 +290,7 @@ fn from_server[&o, &t, &b, &s, &k, &e, &c](io: &!o Io, tab: &!t conns.Table, bb:
                 let m = alloc_slice[r](5 + 64, byte_of(0));
                 m[0] = byte_of('p');
                 put32(m, 1, 68);
-                ed25519.sign(seed, msg[0..e], m[5..69]);
+                ed25519.sign_with_public(seed[0..32], seed[32..64], msg[0..e], m[5..69]);
                 go = send(tab, ps[2], m);
             }
         } else if ps[0] == 2 && t == 'R' && commit.be(bb, sb + 5, 4) == 12 {
@@ -607,6 +607,10 @@ fn main(world: World) -> [] int {
                     if rn < 36 || !token.decode(raw[0..rn - 32]) {
                         io.error_all(o, "sidecar: the password file holds no token and seed\n");
                     } else {
+                        // the seed and its public key, derived once (deriving it at each signature doubled what one cost, 6db)
+                        let key = alloc_slice[r](64, byte_of(0));
+                        copy(raw, rn - 32, 32, key, 0);
+                        ed25519.public_key_from_seed(raw[rn - 32..rn], key[32..64]);
                         borrow net as &nn in {
                             borrow clock as &ck in {
                                 borrow mut heap as &!h in {
@@ -615,7 +619,7 @@ fn main(world: World) -> [] int {
                                             var listener = l;
                                             borrow mut listener as &!lh in {
                                                 listener_nonblocking(lh);
-                                                status = run(h, o, lh, nn, ck, arg(g, 2), number_of(arg(g, 3)), raw[0..rn - 32], raw[rn - 32..rn]);
+                                                status = run(h, o, lh, nn, ck, arg(g, 2), number_of(arg(g, 3)), raw[0..rn - 32], key);
                                             }
                                             listener_close(listener);
                                         }
