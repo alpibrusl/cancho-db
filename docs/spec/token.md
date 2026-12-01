@@ -168,3 +168,18 @@ of L2, and the recorded effect set is taken at the server's word.
 L2 vectors are `NAME.log` with `NAME.tokens`, optionally `NAME.revoked`, and an `NAME.args` that points at them (`{dir}` is
 the vectors directory). `tools/gen_l2.py` writes them next to the L1 ones, and the same rules hold: the expected line of each
 is written by hand.
+
+## 9. Attestations (docs/m3-engine.md 6de)
+
+An **attestation** is a commit's agent saying it accepted that commit: the commit's id and an Ed25519 signature, by the last key of the commit's
+token, over `"cancho-db/attest/v1" || 0x00 || id`. The store is `CHODBAT1`, then entries, each a `u32` length and that many bytes; an entry is
+96 bytes, the id and the signature. The same attestation may appear more than once (a branch carries those of the commits before its fork).
+
+With `--attest FILE`, after L2 has passed, the store is read entry by entry, the first failure being the verdict: fewer than 8 bytes, or an entry
+cut short: `attest-truncated`; another magic: `attest-bad-magic`; an entry not of 96 bytes: `attest-bad-encoding` (`record` is the entry's
+index); an id that is no commit of the log: `attest-unknown-commit` (the entry's index); a signature that does not verify under the last key of
+that commit's token: `attest-bad-signature` (the commit's index). With `--require-attest`, then, the first commit that no entry attests is
+`commit-unattested`. The verdict adds `attested=N`, the number of commits attested.
+
+*Read by `tools/verify.py`; the cancho and Go verifiers and the vectors follow.*
+

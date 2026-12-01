@@ -160,9 +160,10 @@ pub fn globals() -> [] int {
 // 18 whether it is from another machine (6br); 19 how many bytes of its room for ciphertext are held (6bq); 20 its clock, the time of its transaction's beginning (6bs);
 // 21 and 22 the address of a client from another machine (6bt); 23 in a transaction beside the others (6bv), the tree it began on and one;
 // 24 the tree of the keys it has written, and 25 its level: 1 serializable, 2 repeatable read (6bw); 26 its statement waits for a key (6cw); 27 in a Query of
-// several (6cm); 28 its branch: the slot of the page file (6dc), or -1 for a name no branch has.
+// several (6cm); 28 its branch: the slot of the page file (6dc), or -1 for a name no branch has; 29 whether it logged in by challenge (6de): the record of each
+// commit it makes is sent to it, for it to attest.
 pub fn stride() -> [] int {
-    return 29;
+    return 30;
 }
 
 // A connection's buffer: a message is at most this long.
@@ -180,7 +181,16 @@ pub fn max_token() -> [] int {
 }
 
 pub fn arena_size() -> [] int {
+    return pending_at() + 4 + 96 * max_pending();
+}
+
+// The attestations a connection sent (6de) and the server has not written yet: a count (4 bytes), then each the commit's id and the signature (96 bytes).
+pub fn pending_at() -> [] int {
     return 2097152 + 65536 + 8192;
+}
+
+pub fn max_pending() -> [] int {
+    return 16;
 }
 
 pub fn index_size() -> [] int {

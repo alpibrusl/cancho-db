@@ -564,10 +564,61 @@ def verify_l2(infos, root, tokens_data, revoked_data, stmts_data=None):
             raise Reject(why, index)
 
 
+ATTEST_MAGIC = b"CHODBAT1"
+ATTEST_DOMAIN = b"cancho-db/attest/v1\x00"
+
+
+def commit_ids(data):
+    """The id of each commit of a log L1 has accepted, in order."""
+    ids, at = [], 40
+    while at < len(data):
+        (length,) = struct.unpack(">I", data[at:at + 4])
+        ids.append(hashlib.sha256(DOMAIN + data[at + 4:at + 4 + length]).digest())
+        at += 4 + length + 64
+    return ids
+
+
+def verify_attest(data, infos, tokens_data, attest_data, require):
+    """The attestations (docs/m3-engine.md 6de): each a commit's id and a signature by the last key of that commit's token. -> how many commits are attested."""
+    if len(attest_data) < 8:
+        raise Reject("attest-truncated", -1)
+    if attest_data[:8] != ATTEST_MAGIC:
+        raise Reject("attest-bad-magic", -1)
+    ids = commit_ids(data)
+    where = {ident: i for i, ident in enumerate(ids)}
+    store = load_tokens(tokens_data)
+    attested, at, index = set(), 8, 0
+    while at < len(attest_data):
+        if len(attest_data) - at < 4:
+            raise Reject("attest-truncated", index)
+        (length,) = struct.unpack(">I", attest_data[at:at + 4])
+        if len(attest_data) - at - 4 < length:
+            raise Reject("attest-truncated", index)
+        entry = attest_data[at + 4:at + 4 + length]
+        at += 4 + length
+        if length != 96:
+            raise Reject("attest-bad-encoding", index)
+        ident, sig = entry[:32], entry[32:]
+        if ident not in where:
+            raise Reject("attest-unknown-commit", index)
+        i = where[ident]
+        blocks = store.get(infos[i][2])
+        if blocks is None or not sig_ok(blocks[-1][4], sig, ATTEST_DOMAIN + ident):
+            raise Reject("attest-bad-signature", i)
+        attested.add(i)
+        index += 1
+    if require:
+        for i in range(len(ids)):
+            if i not in attested:
+                raise Reject("commit-unattested", i)
+    return len(attested)
+
+
 def main(argv):
     usage = ("usage: verify.py LOG [--expect <64 hex digits>] "
-             "[--root <64 hex digits> --tokens FILE [--revoked FILE] [--stmts FILE]]")
+             "[--root <64 hex digits> --tokens FILE [--revoked FILE] [--stmts FILE] [--attest FILE [--require-attest]]]")
     path, expect, root, tokens, revoked, stmts, i = None, None, None, None, None, None, 1
+    attest, require = None, False
 
     def hex32(text):
         ok = len(text) == 64 and all(c in "0123456789abcdefABCDEF" for c in text)
@@ -594,6 +645,12 @@ def main(argv):
             else:
                 stmts = argv[i + 1]
             i += 2
+        elif a == "--attest" and i + 1 < len(argv) and attest is None:
+            attest = argv[i + 1]
+            i += 2
+        elif a == "--require-attest" and not require:
+            require = True
+            i += 1
         elif not a.startswith("-") and path is None:
             path = a
             i += 1
@@ -601,7 +658,7 @@ def main(argv):
             print(usage, file=sys.stderr)
             return 2
     if path is None or (root is None and (tokens is not None or revoked is not None or stmts is not None)) or (
-            root is not None and tokens is None):
+            root is not None and tokens is None) or (attest is not None and root is None) or (require and attest is None):
         print(usage, file=sys.stderr)
         return 2
     try:
@@ -610,6 +667,7 @@ def main(argv):
         tokens_data = open(tokens, "rb").read() if tokens else None
         revoked_data = open(revoked, "rb").read() if revoked else None
         stmts_data = open(stmts, "rb").read() if stmts else None
+        attest_data = open(attest, "rb").read() if attest else None
     except OSError as e:
         print("verify.py: cannot read %s: %s" % (e.filename, e.strerror), file=sys.stderr)
         return 2
@@ -618,6 +676,8 @@ def main(argv):
         if root is not None:
             verify_l2(infos, root, tokens_data, revoked_data, stmts_data)
         level = "" if root is None else (" level=2+ir" if stmts_data is not None else " level=2")
+        if attest_data is not None:
+            level += " attested=%d" % verify_attest(data, infos, tokens_data, attest_data, require)
         print("ok commits=%d branches=%d%s" % (commits, branches, level))
         return 0
     except Reject as e:

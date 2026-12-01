@@ -13,6 +13,7 @@ import cdb.execd;
 import cdb.messages;
 import cdb.branches;
 import cdb.challenge;
+import cdb.attest;
 import cdb.layout;
 import cdb.subq;
 import cdb.session;
@@ -617,6 +618,9 @@ fn challenge_step[&t, &g, &b, &o, &s, &a, &x, &n, &q](tab: &!t conns.Table, eng:
             }
         }
         challenge.settle(ar, layout.token_at(), tl);
+        // its commits' records are sent to it, and it may attest them (6de)
+        st[29] = 1;
+        build.put_be(ar, layout.pending_at(), 0, 4);
     }
     st[1] = shift(buf, n, st[1]);
     if rule == login.login_ok() && tl < 0 {
@@ -773,6 +777,8 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
     var mat = box_slice(heap, 6, 0);
     var mtext = box_slice(heap, 1024, byte_of(0));
     var p = at;
+    // where the answer began before the record of its commit was written for the client to attest (6de): taken back if the commit is not made
+    var pc = 0 - 1;
     borrow mut mat as &!ma in {
         borrow mut mtext as &!mx in {
             // an erase (6bf): `select cancho_erase('<table>', '<key>')`, a statement of its own, outside a transaction, for a token that may call it. `pre`: why it does
@@ -882,6 +888,10 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                         build.put_bytes(who, facts.who_fixed(), tk);
                     }
                     nr = session.close(heap, pg, w, st[8..16], roots[st[28]], after, !bound || pre != 0 || o != drive.o_ok() && o != drive.o_control(), key, who, rec);
+                    if st[29] == 1 && kn > 0 && nr >= 0 && nr != roots[st[28]] {
+                        pc = p;
+                        p = attest.status_message(out, p, rec);
+                    }
                 }
                 if session.state(st[8..16]) == session.idle() {
                     // its transaction has ended, or it had none: what it held is given up (6cw); the session's keys are kept (6cx)
@@ -896,6 +906,9 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                     // (and nothing its ending wrote either)
                     nr = roots[st[28]];
                     pre = 4;
+                    if pc >= 0 {
+                        p = pc;
+                    }
                 }
                 // a transaction beside the others begins on the branch's tree as it is, and is counted; when it ends, however it ends, it is one no more
                 if starts && session.state(st[8..16]) == session.open_txn() {
@@ -946,6 +959,9 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                             }
                         }
                     }
+                }
+                if nr < 0 && pc >= 0 {
+                    p = pc;
                 }
                 if nr < 0 {
                     gs[layout.g_stop()] = 7;
@@ -1054,6 +1070,10 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
 // nothing, unless it fails: then with its error, and `st[2]` is set.
 fn quiet[&h, &c, &g, &z, &q, &b, &y, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, sql: &static [byte], tk: &y [byte], out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
     let p = answer(heap, tab, eng, slot, gs, pg, w, sub, sql, sql[0..0], 0, tk, 3, out, at, roots, st, sq);
+    if p > at && st[2] == 0 && st[29] == 1 && int_of(out[at]) == 'S' {
+        // the record of the commit it made, for the client to attest (6de): the answer's first message, and the only one kept
+        return at + 1 + commit.be(out, at + 1, 4);
+    }
     if p >= 0 && st[2] == 0 {
         return at;
     }
@@ -1274,6 +1294,9 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
     var more = true;
     st[7] = 0;
     while more && st[3] == 0 && gs[layout.g_stop()] == 0 && op >= 0 {
+        if attest.pending(ar, layout.pending_at()) > 0 && st[29] == 1 && session.state(st[8..16]) == session.idle() && free && !written(gs, pg, w, roots, st, ar) {
+            op = wire.error(out, op, true, "58030", "cancho-db: the page file cannot be written", "");
+        }
         if st[4] > 0 {
             // the rest of a message too long to hold
             var k = st[1];
@@ -1347,6 +1370,21 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
                         op = queries(heap, tab, eng, slot, gs, pg, w, sub, buf[5..5 + e], ar[layout.token_at()..layout.token_at() + xi[layout.token_len()]], out, op, roots, st, sq);
                     }
                     more = false;
+                } else if t == 'a' {
+                    // an attestation (6de), from a connection that logged in by challenge: checked, kept, and written when its session is idle and no other
+                    // connection's transaction holds the database. It has no answer
+                    var code = attest.malformed();
+                    if st[29] == 1 {
+                        region ag {
+                            let tc = alloc_slice[ag](xi[layout.token_len()], byte_of(0));
+                            copy(ar, layout.token_at(), len(tc), tc, 0);
+                            code = attest.take(pg, w, roots[st[28]], buf[5..n], tc, ar, layout.pending_at(), layout.max_pending());
+                        }
+                    }
+                    if code != 0 {
+                        op = wire.error(out, op, true, wire.violation_state(), "cancho-db: refused ", attest.reason(code));
+                        st[3] = 1;
+                    }
                 } else if t == 'S' {
                     // Sync: what an error started skipping ends here
                     st[2] = 0;
@@ -1413,6 +1451,23 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
         st[5] = gs[layout.g_now()];
     }
     return did;
+}
+
+// The attestations a connection holds (6de), written to its branch's tree and made durable: whether they were (if not, the server stops).
+fn written[&g, &z, &q, &r, &t, &a](gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, roots: &!r [int], st: &t [int], ar: &!a [byte]) -> [file_read, file_write] bool {
+    pager.begin(pg);
+    let nr = attest.write(pg, w, roots[st[28]], ar, layout.pending_at());
+    var seq = nr;
+    if nr >= 0 {
+        roots[st[28]] = nr;
+        seq = pstore.commit(pg, exec.scratch(w), roots, gs[layout.g_seq()]);
+    }
+    if seq < 0 {
+        gs[layout.g_stop()] = 7;
+        return false;
+    }
+    gs[layout.g_seq()] = seq;
+    return true;
 }
 
 // A connection ends: its transaction is rolled back (what it drew from counters stays drawn, 6y), the wait it caused ends, its place is free. If the rollback cannot be
