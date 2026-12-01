@@ -5274,7 +5274,8 @@ its own.
 **Where the client side lives.** Drivers know neither the mechanism nor the attestation, so they talk, unchanged, to a small
 **sidecar** on the agent's own machine: it holds the token and its key, logs in by challenge, relays the driver's messages,
 and attests. Stage 1's sidecar is `tools/sidecar.py` (the verifiers' language, with `cryptography`); one in cancho, built
-from the same modules as the server, comes with stage 2. The sidecar listens only on the agent's machine, so the key's
+from the same modules as the server, comes with stage 2 *(corrected: the sidecar was written in cancho from the start,
+`proxy/sidecar.cho`, and `tools/sidecar.py` was removed before this part merged; see As built)*. The sidecar listens only on the agent's machine, so the key's
 boundary is that machine.
 
 **Merges and the owner.** A merge is a commit like any other: its record goes to the session that merged, whose sidecar
@@ -5320,7 +5321,10 @@ asked for afresh at each login. The engine takes `logins=challenge` to refuse th
 connection's flag (`st[29]`) and its queue in the arena (`layout.pending_at()`), in `src/serve.cho` the record written before the answer
 (and taken back if the commit is not made) and the message `'a'`; an implicit transaction's record kept by `quiet`, whose answer is
 otherwise dropped; `logexport ... attest` and a `usage` line for them; `tools/verify.py --attest FILE [--require-attest]`; and
-`tools/sidecar.py`. To make room, the server's layout (the indices of its globals, a connection's state and buffers) moved, unchanged, to
+the sidecar, `proxy/sidecar.cho` (`build/sidecar LISTEN_PORT SERVER_HOST SERVER_PORT PASSWORD_FILE`: it listens on
+127.0.0.1 only, keeps eight driver connections at once with one poller, and splits statements with the server's own
+`src/cut.cho`, which the move gave a file of its own so the sidecar does not take in the engine). Its reach is pinned in
+`tests/authority.sh`. To make room, the server's layout (the indices of its globals, a connection's state and buffers) moved, unchanged, to
 `src/layout.cho`, and the mutants that named it were re-anchored.
 
 - *Measured:* `python3 tests/engine_attest.py build/engine build/enginecheck` passes: through the sidecar, statements one at a time and two in
@@ -5332,9 +5336,10 @@ otherwise dropped; `logexport ... attest` and a `usage` line for them; `tools/ve
 - *Measured, the cost* (`python3 scripts/measure_attest.py build/engine`, 300 single-row commits, three runs): 4.12 to 4.52 ms each with the
   password, 8.72 to 10.04 ms through the sidecar. The difference is the sidecar's relay (Python, a thread a direction) and a second sync of the
   page file for each attestation; writing the attestations with the next commit would save the second.
-- *Mutants:* 11 on the server's rules (`MUTANT_ONLY="attest: " python3 tests/mutants.py wire`) and 1 on the export, all killed.
-- *Not yet:* the cancho and Go verifiers' `--attest` and its vectors (the next part: until then only `tools/verify.py` reads the store); mutants
-  on the sidecar's checks (each check is shown by a case of the test); attestations a connection holds when it closes are lost if another
+- *Mutants:* 11 on the server's rules (`MUTANT_ONLY="attest: " python3 tests/mutants.py wire`), 1 on the export, and 12 on the
+  sidecar's checks (`python3 tests/mutants.py sidecar`), all killed.
+- *Not yet:* the cancho and Go verifiers' `--attest` and its vectors (the next part: until then only `tools/verify.py` reads the store);
+  attestations a connection holds when it closes are lost if another
   transaction held the database until then (the commit is then `commit-unattested`, never wrongly attested).
 
 ## 7. Taking over, safely
