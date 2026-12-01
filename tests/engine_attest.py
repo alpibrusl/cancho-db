@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Commits the agent attests (docs/m3-engine.md 6de): the server sends each commit's record to a session that logged in by challenge, the sidecar
-(tools/sidecar.py) checks it and attests it, and the verifier holds the log to the attestations.
+(proxy/sidecar.cho, built as build/sidecar) checks it and attests it, and the verifier holds the log to the attestations.
 
     python3 tests/engine_attest.py ENGINE_SERVER ENGINECHECK
 
@@ -46,8 +46,8 @@ class Sidecar:
         with open(pwf, "w") as f:
             f.write(password)
         self.port = ew.free_port()
-        self.p = subprocess.Popen([sys.executable, os.path.join(ROOT, "tools/sidecar.py"), "--listen", str(self.port), "--server", "127.0.0.1:%d" % server_port,
-                                   "--password", pwf], stderr=subprocess.PIPE, text=True)
+        self.p = subprocess.Popen([os.environ.get("SIDECAR", os.path.join(ROOT, "build/sidecar")), str(self.port), "127.0.0.1", str(server_port), pwf],
+                                  stderr=subprocess.PIPE, text=True)
         assert self.p.stderr.readline().strip() == "sidecar: listening"
 
     def stop(self):

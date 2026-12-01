@@ -51,10 +51,21 @@ printf '%s\n' "$out" | sed -n '/^unbounded by/,/^provably/p' | grep -q 'net_out(
     { echo "proxy: the network is no longer reported unbounded: update docs/m1-proxy.md and this test" >&2; exit 1; }
 echo "proxy authority ok: $got (network unbounded)"
 
+# the sidecar (docs/m3-engine.md 6de): it listens (on 127.0.0.1) and dials the server, reads its one password file, has the clock and the console, and no
+# signal, program or foreign code. The network is unbounded for the proxy's reason: one Net per program, and it both listens and dials.
+out=$("$CANCHO" authority proxy/sidecar.cho src/commit.cho src/build.cho src/token.cho src/login.cho src/cut.cho --std)
+got=$(performs_of "$out")
+want='args clock conn_accept conn_read conn_write err_write file_read fs_read("") heap net_in("") net_out("") poll '
+[ "$got" = "$want" ] || { echo "sidecar authority changed: performs [$got], expected [$want]" >&2; exit 1; }
+for never in "signals" "other programs" "foreign code"; do
+    never_in "$out" "$never" || { echo "sidecar: no longer says it never touches $never" >&2; exit 1; }
+done
+echo "sidecar authority ok: $got (network unbounded)"
+
 # the engine's server (docs/m3-engine.md 6al, 6bq): it listens and never dials, reads and writes the files it is named, and has the clock; with the TLS package in it
 # (TLS_PKG: its files, from scripts/check.sh) it still runs no foreign code and no other program. Skipped when the package's files are not named.
 if [ -n "${TLS_PKG:-}" ]; then
-    out=$("$CANCHO" authority --std proxy/engine.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/exec.cho src/via.cho src/uniq.cho src/execs.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/ptype.cho src/subq.cho src/drive.cho src/facts.cho src/session.cho src/wire.cho src/messages.cho src/branches.cho src/challenge.cho src/attest.cho src/layout.cho src/serve.cho src/login.cho src/token.cho src/revoke.cho src/ir.cho src/merge.cho src/tlsio.cho src/tlsid.cho $TLS_PKG)
+    out=$("$CANCHO" authority --std proxy/engine.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/exec.cho src/via.cho src/uniq.cho src/execs.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/ptype.cho src/subq.cho src/drive.cho src/facts.cho src/session.cho src/wire.cho src/cut.cho src/messages.cho src/branches.cho src/challenge.cho src/attest.cho src/layout.cho src/serve.cho src/login.cho src/token.cho src/revoke.cho src/ir.cho src/merge.cho src/tlsio.cho src/tlsid.cho $TLS_PKG)
     got=$(performs_of "$out")
     want='args clock conn_accept conn_read conn_write dir_read err_write file_read file_write fs_read("") fs_write("") heap net_in("") poll '
     [ "$got" = "$want" ] || { echo "server authority changed: performs [$got], expected [$want]" >&2; exit 1; }

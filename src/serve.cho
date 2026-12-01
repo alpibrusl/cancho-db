@@ -21,6 +21,7 @@ import cdb.facts;
 import cdb.token;
 import cdb.build;
 import cdb.wire;
+import cdb.cut;
 import cdb.tables;
 import cdb.revoke;
 import cdb.tlsio;
@@ -1092,8 +1093,8 @@ fn queries[&h, &c, &g, &z, &q, &b, &s, &y, &o, &r, &t, &n, &j](heap: &!h Heap, t
     var last = 0;
     var a = 0;
     while a <= e {
-        let b = wire.statement_end(sql, a, e);
-        if !wire.no_statement(sql, a, b) {
+        let b = cut.statement_end(sql, a, e);
+        if !cut.no_statement(sql, a, b) {
             if count == 0 {
                 first = a;
                 last = b;
@@ -1116,8 +1117,8 @@ fn queries[&h, &c, &g, &z, &q, &b, &s, &y, &o, &r, &t, &n, &j](heap: &!h Heap, t
     var implicit = false;
     a = 0;
     while a <= e && p >= 0 && st[2] == 0 {
-        let b = wire.statement_end(sql, a, e);
-        if !wire.no_statement(sql, a, b) {
+        let b = cut.statement_end(sql, a, e);
+        if !cut.no_statement(sql, a, b) {
             let one = sql[a..b];
             let begins = drive.begins(sub, one);
             if !begins && session.state(st[8..16]) == session.idle() {
@@ -1245,7 +1246,7 @@ fn describe_statement[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](he
 
 // Whether a simple query's body is one statement that only reads (6bs).
 fn reads[&b, &i](sub: &!b subq.Sub, body: &i [byte]) -> [] bool {
-    let e = wire.query_end(body);
+    let e = cut.query_end(body);
     return e > 0 && drive.reads_only(sub, body[0..e]);
 }
 
@@ -1259,7 +1260,7 @@ fn aside_text[&b, &t, &s](sub: &!b subq.Sub, st: &t [int], sql: &s [byte]) -> []
 }
 
 fn aside[&b, &t, &i](sub: &!b subq.Sub, st: &t [int], body: &i [byte]) -> [] bool {
-    let e = wire.query_end(body);
+    let e = cut.query_end(body);
     return e > 0 && aside_text(sub, st, body[0..e]);
 }
 
@@ -1351,7 +1352,7 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
                     xi[0] = 0 - 1;
                     xi[3] = 0 - 2;
                     xi[4] = 0;
-                    let e = wire.query_end(buf[5..n]);
+                    let e = cut.query_end(buf[5..n]);
                     if e < 0 {
                         op = wire.error(out, op, true, wire.violation_state(), "cancho-db: a query that is no string", "");
                         st[3] = 1;

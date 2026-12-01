@@ -3489,7 +3489,7 @@ WIRE = [
     ('nofrom: a call is a constant', 'src/drive.cho', 'if j != top && nodes[6 * j] == parse.n_call() {', 'if false {'),
     # declared parameter types and binary values (docs/m3-engine.md 6cz): held to tests/engine_drivers.py, against PostgreSQL
     ('drivers: a declared type is not written as a cast', 'src/wire.cho', '                if len(name) > 1 {', '                if false {'),
-    ('drivers: a string, a quoted name or a comment is read for parameters', 'src/wire.cho', '        var j = skip(src, i, len(src));', '        var j = i;'),
+    ('drivers: a string, a quoted name or a comment is read for parameters', 'src/wire.cho', "        var j = cut.skip(src, i, len(src));", "        var j = i;"),
     ('drivers: a type the engine has not is taken', 'src/wire.cho', '        if len(declared(commit.be(body, at + 4 * i, 4))) == 0 {', '        if false {'),
     ('drivers: unknown is a type', 'src/wire.cho', '    if oid == 0 || oid == 705 {\n        return "-";', '    if oid == 0 {\n        return "-";'),
     ('drivers: a negative integer is read as positive', 'src/wire.cho', '        v = 0 - v - 1;', '        v = v;'),
@@ -3591,14 +3591,14 @@ WIRE = [
     ('multi: a level after a COMMIT is refused', 'src/serve.cho', 'implicit && session.state(st[8..16]) != session.idle() && drive', 'implicit && drive'),
     ('multi: what an error was skipping is no longer', 'src/serve.cho', '    st[2] = skipping;\n', ''),
     ('multi: the implicit BEGIN is answered', 'src/serve.cho', '    if p >= 0 && st[2] == 0 {\n        return at;\n    }', '    if p >= 0 && st[2] == 0 {\n        return p;\n    }'),
-    ('multi: empty statements are counted', 'src/serve.cho', '        if !wire.no_statement(sql, a, b) {\n            if count == 0 {', '        if true {\n            if count == 0 {'),
-    ('multi: a semicolon in a string cuts', 'src/wire.cho', "    if c == '\\'' || c == '\"' {", "    if c == '\"' {"),
-    ('multi: a semicolon in a quoted name cuts', 'src/wire.cho', "    if c == '\\'' || c == '\"' {", "    if c == '\\'' {"),
-    ('multi: a semicolon in a line comment cuts', 'src/wire.cho', "    if c == '-' && i < end", "    if false && i < end"),
-    ('multi: a line comment runs to the end', 'src/wire.cho', '        while i < end && int_of(body[i]) != 10 {', '        while i < end {'),
-    ('multi: a semicolon in a block comment cuts', 'src/wire.cho', "    if c == '/' && i < end", "    if false && i < end"),
-    ('multi: comments are not nested', 'src/wire.cho', '                depth = depth + 1;', '                depth = depth + 0;'),
-    ('multi: a comment alone is a statement', 'src/wire.cho', "        } else if (c == '-' || c == '/') && skip(body, i, b) != i {", '        } else if false {'),
+    ('multi: empty statements are counted', 'src/serve.cho', "        if !cut.no_statement(sql, a, b) {\n            if count == 0 {", "        if true {\n            if count == 0 {"),
+    ('multi: a semicolon in a string cuts', 'src/cut.cho', "    if c == '\\'' || c == '\"' {", "    if c == '\"' {"),
+    ('multi: a semicolon in a quoted name cuts', 'src/cut.cho', "    if c == '\\'' || c == '\"' {", "    if c == '\\'' {"),
+    ('multi: a semicolon in a line comment cuts', 'src/cut.cho', "    if c == '-' && i < end", "    if false && i < end"),
+    ('multi: a line comment runs to the end', 'src/cut.cho', '        while i < end && int_of(body[i]) != 10 {', '        while i < end {'),
+    ('multi: a semicolon in a block comment cuts', 'src/cut.cho', "    if c == '/' && i < end", "    if false && i < end"),
+    ('multi: comments are not nested', 'src/cut.cho', '                depth = depth + 1;', '                depth = depth + 0;'),
+    ('multi: a comment alone is a statement', 'src/cut.cho', "        } else if (c == '-' || c == '/') && skip(body, i, b) != i {", '        } else if false {'),
     ('multi: START TRANSACTION is no BEGIN', 'src/drive.cho', ' || parse.kw(sql, toks, 0, n, "start") && parse.kw(sql, toks, 1, n, "transaction");', ';'),
     ('multi: BEGIN is no BEGIN', 'src/drive.cho', '    return parse.kw(sql, toks, 0, n, "begin") || parse.kw(sql, toks, 0, n, "start")', '    return false || parse.kw(sql, toks, 0, n, "start")'),
     ('side: a reference stored is put on a branch that moved', 'src/merge.cho', '                        if cur != base {\n                            out = conflict();\n                        }\n', ''),
@@ -3905,10 +3905,10 @@ WIRE = [
     ('wire: an error that ends the connection is not said to', 'src/wire.cho',
      '        if fatal {\n            p = text(out, p, "FATAL");',
      '        if false {\n            p = text(out, p, "FATAL");'),
-    ('wire: a semicolon is part of the statement', 'src/wire.cho',
+    ('wire: a semicolon is part of the statement', 'src/cut.cho',
      "    if e > 0 && int_of(body[e - 1]) == ';' {",
      '    if false {'),
-    ('wire: a query need not be a string', 'src/wire.cho',
+    ('wire: a query need not be a string', 'src/cut.cho',
      '    if e == 0 || int_of(body[e - 1]) != 0 {',
      '    if e == 0 {'),
     ('wire: a refusal has another SQLSTATE', 'src/wire.cho',
@@ -4017,8 +4017,8 @@ WIRE = [
      '                    } else if failed {\n                        st[2] = 1;',
      '                    } else if failed {\n                        st[2] = 0;'),
     ('serve: a simple query keeps the unnamed statement', 'src/serve.cho',
-     '                    xi[0] = 0 - 1;\n                    xi[3] = 0 - 2;\n                    xi[4] = 0;\n                    let e = wire.query_end(',
-     '                    let e = wire.query_end('),
+     "                    xi[0] = 0 - 1;\n                    xi[3] = 0 - 2;\n                    xi[4] = 0;\n                    let e = cut.query_end(",
+     "                    let e = cut.query_end("),
     ('serve: answers wait for more than the client', 'src/serve.cho',
      "    } else if op > 0 {\n        // the connection gets what was answered before anyone else's statement runs\n        if !push(tab, eng, slot, gs, out[0..op]) {",
      "    } else if false {\n        // the connection gets what was answered before anyone else's statement runs\n        if !push(tab, eng, slot, gs, out[0..op]) {"),
@@ -4329,6 +4329,60 @@ EXPORT = [
 ]
 
 
+# The sidecar (proxy/sidecar.cho, docs/m3-engine.md 6de): each mutant is a sidecar of its own, held to tests/engine_attest.py.
+SIDECAR = [
+    ('sidecar: the log key signature is not checked', 'proxy/sidecar.cho', '    if ed25519.verify(meta[64..96], id, rec[4 + n..4 + n + 64]) != 1 {', '    if false {'),
+    ('sidecar: another token is attested', 'proxy/sidecar.cho', '            if !same(enc, out[commit.f_token_at()], mine, 0, 32) {', '            if false {'),
+    ('sidecar: another branch is attested', 'proxy/sidecar.cho', '            } else if bl != ps[7] || !same(enc, bat + 2, meta, 0, bl) {', '            } else if false {'),
+    ('sidecar: any time is attested', 'proxy/sidecar.cho', '            } else if when - now > 30000 || now - when > 30000 {', '            } else if false {'),
+    ('sidecar: a seq not after the last is attested', 'proxy/sidecar.cho', '            } else if seq <= ps[6] {', '            } else if false {'),
+    ('sidecar: more statements than were sent are attested', 'proxy/sidecar.cho', '            } else if out[commit.f_stmts_n()] > ps[5] {', '            } else if false {'),
+    ('sidecar: an effect the token does not allow is attested', 'proxy/sidecar.cho', '            } else if token.effect_denied(tk, enc, out[commit.f_effects_at()], out[commit.f_effects_n()]) {', '            } else if false {'),
+    ('sidecar: the statements are not counted again after an attestation', 'proxy/sidecar.cho', '                ps[6] = seq;\n                ps[5] = 0;', '                ps[6] = seq;'),
+    ('sidecar: a Query counts no statement', 'proxy/sidecar.cho', '            ps[5] = ps[5] + statements(bb[db + 5..db + n]);', '            ps[5] = ps[5] + 0;'),
+    ('sidecar: an Execute counts no statement', 'proxy/sidecar.cho', '        } else if t == \'E\' {\n            ps[5] = ps[5] + 1;', '        } else if t == \'E\' {\n            ps[5] = ps[5] + 0;'),
+    ('sidecar: the attestation is not sent', 'proxy/sidecar.cho', '            ok = send(tab, ps[2], a);', '            ok = true;'),
+    ('sidecar: the login signs another database', 'proxy/sidecar.cho', '                e = copy(bb, mb, ps[7], msg, e);', '                e = e + 0;'),
+]
+
+
+def run_sidecar(cancho):
+    """Each mutant is a sidecar of its own, held to tests/engine_attest.py (SIDECAR names it)."""
+    only = os.environ.get("MUTANT_ONLY")
+    table = [m for m in SIDECAR if not only or only in m[0]]
+    survivors = []
+    for label, rel, old, new in table:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            text = (ROOT / rel).read_text()
+            if text.count(old) != 1:
+                print("STALE  %-48s original text occurs %d times" % (label, text.count(old)), flush=True)
+                survivors.append(label)
+                continue
+            (work / "sidecar.cho").write_text(text.replace(old, new))
+            exe = work / "sidecar"
+            b = subprocess.run([cancho, "build", "--std", str(work / "sidecar.cho")] + [str(ROOT / "src" / x) for x in ("commit.cho", "build.cho", "token.cho", "login.cho", "cut.cho")] + ["-o", str(exe)],
+                               capture_output=True, text=True)
+            if b.returncode != 0:
+                print("BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), flush=True)
+                survivors.append(label)
+                continue
+            try:
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_attest.py"), str(ROOT / "build/engine"), str(ROOT / "build/enginecheck")], capture_output=True, text=True,
+                                   timeout=900, env=dict(os.environ, SIDECAR=str(exe)))
+                rc, out = r.returncode, r.stdout + r.stderr
+            except subprocess.TimeoutExpired:
+                rc, out = 1, "FAIL timed out"
+            if rc != 0:
+                first = [l for l in out.splitlines() if l.startswith("FAIL")] or [l for l in out.splitlines() if l.strip()][-1:]
+                print("killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), flush=True)
+            else:
+                print("SURVIVED %-46s the test accepts what it attested" % label, flush=True)
+                survivors.append(label)
+    print("%d mutants, %d not killed" % (len(table), len(survivors)))
+    return 1 if survivors else 0
+
+
 def run_export(cancho):
     """Each mutant is an export tool of its own, held against what the test assembles from the test program's output (build/enginecheck, not mutated here)."""
     only = os.environ.get("MUTANT_ONLY")
@@ -4389,7 +4443,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "exec.cho", "via.cho", "uniq.cho", "execs.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -4540,6 +4594,8 @@ def run(kind, cancho):
         return run_wire(cancho)
     if kind == "export":
         return run_export(cancho)
+    if kind == "sidecar":
+        return run_sidecar(cancho)
     if kind == "guard":
         return run_guard(cancho)
     if kind == "build":
