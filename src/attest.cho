@@ -1,0 +1,140 @@
+edition 9;
+module cdb.attest;
+
+import std.ed25519;
+import cdb.commit;
+import cdb.build;
+import cdb.btree;
+import cdb.pager;
+import cdb.tables;
+import cdb.token;
+import cdb.exec;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// Commits the agent attests (docs/m3-engine.md 6de). After each commit made in a session that logged in by challenge, the server sends the commit's record as a
+// ParameterStatus named `cancho_commit` (the record as the log holds it, in hexadecimal); the client checks it and answers a message of its own, `'a'`: the commit's
+// id and the Ed25519 signature, by its token's last key, over `"cancho-db/attest/v1" || 0x00 || id`. The server checks the attestation, keeps it until the session
+// is idle and no other connection's transaction holds the database, and writes it with a commit of the page file, as a kept item of kind 9 under the commit's id.
+
+// Why an attestation is refused (the connection ends).
+pub fn malformed() -> [] int {
+    return 1;
+}
+
+pub fn unknown_commit() -> [] int {
+    return 2;
+}
+
+pub fn bad_signature() -> [] int {
+    return 3;
+}
+
+pub fn too_many() -> [] int {
+    return 4;
+}
+
+pub fn reason(code: int) -> [] &static [byte] {
+    if code == unknown_commit() {
+        return "attest-unknown-commit";
+    }
+    if code == bad_signature() {
+        return "attest-bad-signature";
+    }
+    if code == too_many() {
+        return "attest-too-many";
+    }
+    return "attest-malformed";
+}
+
+fn hex(v: int) -> [] int {
+    if v < 10 {
+        return '0' + v;
+    }
+    return 'a' + v - 10;
+}
+
+// The ParameterStatus that tells the client the commit's record `rec` (as `build.log_record` wrote it), written at `at` of `out`: where it ends.
+pub fn status_message[&o, &r](out: &!o [byte], at: int, rec: &r [byte]) -> [] int {
+    let n = 4 + commit.be(rec, 0, 4) + 64;
+    let name = "cancho_commit";
+    if n > len(rec) || at + 5 + len(name) + 1 + 2 * n + 1 > len(out) {
+        return at;
+    }
+    out[at] = byte_of('S');
+    build.put_be(out, at + 1, 4 + len(name) + 1 + 2 * n + 1, 4);
+    var p = exec.copy(name, 0, len(name), out, at + 5);
+    out[p] = byte_of(0);
+    p = p + 1;
+    var i = 0;
+    while i < n {
+        out[p] = byte_of(hex(int_of(rec[i]) / 16));
+        out[p + 1] = byte_of(hex(int_of(rec[i]) % 16));
+        p = p + 2;
+        i = i + 1;
+    }
+    out[p] = byte_of(0);
+    return p + 1;
+}
+
+// How many attestations the connection's arena `ar` holds from `at` (`layout.pending_at()`).
+pub fn pending[&a](ar: &a [byte], at: int) -> [] int {
+    return commit.be(ar, at, 4);
+}
+
+// An attestation `body` (the message's body: a commit's id and a signature, 96 bytes) from a connection whose token is `tk`, on a branch whose tree is `root`:
+// checked (the commit is one of the branch's log; the signature is by the token's last key) and kept in `ar` from `at`, at most `most`. 0, or why not.
+pub fn take[&z, &q, &b, &t, &a](p: &!z pager.Pager, w: &!q exec.Work, root: int, body: &b [byte], tk: &t [byte], ar: &!a [byte], at: int, most: int) -> [file_read] int {
+    if len(body) != 96 || len(tk) < 4 || !token.decode(tk) {
+        return malformed();
+    }
+    var known = false;
+    region g {
+        let v = alloc_slice[g](16, byte_of(0));
+        let ak = tables.asof_key(body[0..32], contents(w.key));
+        known = btree.get(p, contents(w.sc), root, contents(w.key)[0..ak], v) == 8;
+    }
+    if !known {
+        return unknown_commit();
+    }
+    var good = false;
+    region s {
+        let msg = alloc_slice[s](20 + 32, byte_of(0));
+        var e = exec.copy("cancho-db/attest/v1", 0, 19, msg, 0);
+        msg[e] = byte_of(0);
+        e = exec.copy(body, 0, 32, msg, e + 1);
+        let kp = token.last_next_key(tk);
+        good = ed25519.verify(tk[kp..kp + 32], msg[0..e], body[32..96]) == 1;
+    }
+    if !good {
+        return bad_signature();
+    }
+    let n = pending(ar, at);
+    if n >= most {
+        return too_many();
+    }
+    exec.copy(body, 0, 96, ar, at + 4 + 96 * n);
+    build.put_be(ar, at, n + 1, 4);
+    return 0;
+}
+
+// The attestations `ar` holds from `at` written to the tree `root`, each under its commit's id (`tables.kept_key` of kind 9), and forgotten: the new root, or an
+// error of the tree. The caller makes it durable.
+pub fn write[&z, &q, &a](p: &!z pager.Pager, w: &!q exec.Work, root: int, ar: &!a [byte], at: int) -> [file_read, file_write] int {
+    var out = root;
+    var i = 0;
+    let n = pending(ar, at);
+    while i < n && out >= 0 {
+        let e = at + 4 + 96 * i;
+        let kk = tables.kept_key(9, ar[e..e + 32], 0, contents(w.key));
+        out = btree.put(p, contents(w.sc), out, contents(w.key)[0..kk], ar[e..e + 96]);
+        if out < 0 {
+            out = exec.tree_err(out);
+        }
+        i = i + 1;
+    }
+    if out >= 0 {
+        build.put_be(ar, at, 0, 4);
+    }
+    return out;
+}

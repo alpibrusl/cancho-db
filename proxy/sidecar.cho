@@ -1,0 +1,645 @@
+edition 9;
+
+import std.io;
+import std.conns;
+import std.ed25519;
+import cdb.commit;
+import cdb.build;
+import cdb.token;
+import cdb.login;
+import cdb.cut;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// The agent's side of docs/m3-engine.md 6de: it holds a token and the seed of its last key, logs in to Cancho DB's server by challenge, relays an unmodified
+// PostgreSQL driver's messages, and attests each commit made in its name after checking the commit's record.
+//
+//     sidecar LISTEN_PORT SERVER_HOST SERVER_PORT PASSWORD_FILE
+//
+// It listens on 127.0.0.1 only (the key's boundary is this machine). A driver connects with any user and no password, naming its branch as the database. The
+// password file holds what `tools/mint.py password` prints: base64url of the token and the seed; the seed never leaves this process. Before it attests a commit
+// it checks that the record is signed by the log key the server named at the login, that its token, principal and branch are this session's, that its time is
+// within 30 seconds of this machine's clock, that its `seq` comes after the last it attested, that it names no more statements than the driver sent since then,
+// and that the token allows every effect. A record that fails a check is not attested, and the reason is written to standard error.
+
+fn pairs() -> [] int {
+    return 8;
+}
+
+// A pair's buffers, one a direction, and its own bytes (the database, 64, and the log key the server named, 32).
+fn buf_size() -> [] int {
+    return 1048576;
+}
+
+fn pair_size() -> [] int {
+    return 2 * buf_size() + 96;
+}
+
+// A pair's ints: 0 its state (0 free, 1 the driver's startup awaited, 2 the login, 3 relaying), 1 the driver's slot, 2 the server's, 3 and 4 the bytes each
+// buffer holds, 5 the statements sent since the last commit attested, 6 the last `seq` attested, 7 the database's length.
+fn stride() -> [] int {
+    return 8;
+}
+
+fn put32[&o](out: &!o [byte], at: int, v: int) -> [] int {
+    return build.put_be(out, at, v, 4);
+}
+
+fn copy[&s, &d](src: &s [byte], sa: int, n: int, dst: &!d [byte], da: int) -> [] int {
+    var i = 0;
+    while i < n {
+        dst[da + i] = src[sa + i];
+        i = i + 1;
+    }
+    return da + n;
+}
+
+fn same[&a, &b](x: &a [byte], xa: int, y: &b [byte], ya: int, n: int) -> [] bool {
+    var i = 0;
+    while i < n {
+        if int_of(x[xa + i]) != int_of(y[ya + i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn shift[&b](buf: &!b [byte], at: int, n: int, fill: int) -> [] int {
+    var j = 0;
+    while n + j < fill {
+        buf[at + j] = buf[at + n + j];
+        j = j + 1;
+    }
+    return fill - n;
+}
+
+// Every byte of `data` to the connection in `slot`: false if it failed.
+fn send[&t, &d](tab: &!t conns.Table, slot: int, data: &d [byte]) -> [conn_write] bool {
+    var sent = 0;
+    while sent < len(data) {
+        match conns.write(tab, slot, data[sent..len(data)]) {
+            Sent::Wrote(x) => {
+                sent = sent + x;
+            }
+            Sent::Again => {
+            }
+            Sent::Failed(e) => {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+fn hexval(c: int) -> [] int {
+    if c >= '0' && c <= '9' {
+        return c - '0';
+    }
+    if c >= 'a' && c <= 'f' {
+        return c - 'a' + 10;
+    }
+    return 0 - 1;
+}
+
+fn hexdigit(v: int) -> [] int {
+    if v < 10 {
+        return '0' + v;
+    }
+    return 'a' + v - 10;
+}
+
+fn say_id[&o, &i](io: &!o Io, id: &i [byte]) -> [err_write] int {
+    region r {
+        let h = alloc_slice[r](16, byte_of(0));
+        var k = 0;
+        while k < 8 {
+            h[2 * k] = byte_of(hexdigit(int_of(id[k]) / 16));
+            h[2 * k + 1] = byte_of(hexdigit(int_of(id[k]) % 16));
+            k = k + 1;
+        }
+        io.error_all(io, h);
+    }
+    return 0;
+}
+
+fn say_int[&o](io: &!o Io, v: int) -> [err_write] int {
+    region r {
+        let d = alloc_slice[r](20, byte_of(0));
+        var n = v;
+        var at = 20;
+        if n == 0 {
+            at = 19;
+            d[19] = byte_of('0');
+        }
+        while n > 0 {
+            at = at - 1;
+            d[at] = byte_of('0' + n % 10);
+            n = n / 10;
+        }
+        io.error_all(io, d[at..20]);
+    }
+    return 0;
+}
+
+// How many statements the body of a Query message holds, cut as the server cuts them (`cut.statement_end`), empty ones dropped.
+fn statements[&b](body: &b [byte]) -> [] int {
+    let e = cut.query_end(body);
+    if e <= 0 {
+        return 0;
+    }
+    var n = 0;
+    var a = 0;
+    while a <= e {
+        let b = cut.statement_end(body, a, e);
+        if !cut.no_statement(body, a, b) {
+            n = n + 1;
+        }
+        a = b + 1;
+    }
+    return n;
+}
+
+// Why the record `rec` (as the log holds it) may not be attested by the session of pair `ps` (`meta` its own bytes), or nothing: the reason, empty if it may.
+// The commit's id goes to `id`.
+fn why_not[&r, &m, &s, &t, &i, &k](rec: &r [byte], meta: &m [byte], ps: &!s [int], tk: &t [byte], seed: &k [byte], id: &!i [byte], now: int) -> [] &static [byte] {
+    if len(rec) < 68 {
+        return "a record that does not decode";
+    }
+    let n = commit.be(rec, 0, 4);
+    if 4 + n + 64 != len(rec) {
+        return "a record that does not decode";
+    }
+    let enc = rec[4..4 + n];
+    build.id(enc, id);
+    if ed25519.verify(meta[64..96], id, rec[4 + n..4 + n + 64]) != 1 {
+        return "not signed by the log key the server named at the login";
+    }
+    var reason = "";
+    region r {
+        let out = alloc_slice[r](commit.out_len(), 0);
+        let mine = alloc_slice[r](32, byte_of(0));
+        if commit.decode(enc, out) != commit.ok() {
+            reason = "a record that does not decode";
+        } else {
+            token.prefix_id(tk, token.blocks(tk), mine);
+            let bat = out[commit.f_parents_at()] + 32 * out[commit.f_parents()];
+            let bl = commit.be(enc, bat, 2);
+            let seq = out[commit.f_seq_hi()] * 4294967296 + out[commit.f_seq_lo()];
+            let when = commit.be(enc, out[commit.f_time_at()], 8);
+            if !same(enc, out[commit.f_token_at()], mine, 0, 32) {
+                reason = "another token";
+            } else if token.principal_of(tk, mine) != 0 || !same(enc, out[commit.f_principal_at()], mine, 0, 32) {
+                reason = "another principal";
+            } else if bl != ps[7] || !same(enc, bat + 2, meta, 0, bl) {
+                reason = "another branch";
+            } else if when - now > 30000 || now - when > 30000 {
+                reason = "a time more than 30 s from this machine's clock";
+            } else if seq <= ps[6] {
+                reason = "a seq not after the last attested";
+            } else if out[commit.f_stmts_n()] > ps[5] {
+                reason = "more statements than were sent";
+            } else if token.effect_denied(tk, enc, out[commit.f_effects_at()], out[commit.f_effects_n()]) {
+                reason = "an effect the token does not allow";
+            } else {
+                ps[6] = seq;
+                ps[5] = 0;
+            }
+        }
+    }
+    return reason;
+}
+
+// A ParameterStatus `cancho_commit` (its body, `body`) from the server of pair `ps`: the record checked, and if it holds, attested to the server. False if the
+// server could not be written to.
+fn attest[&o, &t, &b, &m, &s, &k, &e](io: &!o Io, tab: &!t conns.Table, body: &b [byte], meta: &m [byte], ps: &!s [int], tk: &k [byte], seed: &e [byte], now: int) -> [err_write, conn_write] bool {
+    let name = 14;
+    var ok = true;
+    region r {
+        let hl = (len(body) - name) / 2;
+        let rec = alloc_slice[r](hl, byte_of(0));
+        let id = alloc_slice[r](32, byte_of(0));
+        var k = 0;
+        var good = len(body) > name + 1;
+        while k < hl && good {
+            let a = hexval(int_of(body[name + 2 * k]));
+            let b = hexval(int_of(body[name + 2 * k + 1]));
+            good = a >= 0 && b >= 0;
+            rec[k] = byte_of(16 * a + b);
+            k = k + 1;
+        }
+        var why = "a record that does not decode";
+        if good {
+            why = why_not(rec, meta, ps, tk, seed, id, now);
+        }
+        if len(why) > 0 {
+            io.error_all(io, "sidecar: not attested ");
+            say_id(io, id);
+            io.error_all(io, ": ");
+            io.error_all(io, why);
+            io.error_all(io, "\n");
+        } else {
+            let msg = alloc_slice[r](20 + 32, byte_of(0));
+            let a = alloc_slice[r](5 + 96, byte_of(0));
+            var e = copy("cancho-db/attest/v1", 0, 19, msg, 0);
+            msg[e] = byte_of(0);
+            e = copy(id, 0, 32, msg, e + 1);
+            a[0] = byte_of('a');
+            put32(a, 1, 100);
+            copy(id, 0, 32, a, 5);
+            ed25519.sign_with_public(seed[0..32], seed[32..64], msg[0..e], a[37..101]);
+            ok = send(tab, ps[2], a);
+            io.error_all(io, "sidecar: attested ");
+            say_id(io, id);
+            io.error_all(io, " seq=");
+            say_int(io, ps[6]);
+            io.error_all(io, "\n");
+        }
+    }
+    return ok;
+}
+
+// The pair's whole messages from the server (state 2: the login; 3: relayed, the commits' records attested): false when the pair ends.
+fn from_server[&o, &t, &b, &s, &k, &e, &c](io: &!o Io, tab: &!t conns.Table, bb: &!b [byte], at: int, ps: &!s [int], tk: &k [byte], seed: &e [byte], clk: &c Clock) -> [err_write, conn_write, clock] bool {
+    let sb = at + buf_size();
+    let mb = at + 2 * buf_size();
+    var go = true;
+    while go && ps[4] >= 5 && ps[4] >= 1 + commit.be(bb, sb + 1, 4) {
+        let n = 1 + commit.be(bb, sb + 1, 4);
+        let t = int_of(bb[sb]);
+        if ps[0] == 2 && t == 'R' && commit.be(bb, sb + 5, 4) == 10 && n == 9 + 16 {
+            region r {
+                let m = alloc_slice[r](9 + 15 + len(tk), byte_of(0));
+                m[0] = byte_of('p');
+                put32(m, 1, 4 + 15 + 4 + len(tk));
+                var e = copy("CANCHO-ED25519", 0, 14, m, 5);
+                m[e] = byte_of(0);
+                put32(m, e + 1, len(tk));
+                copy(tk, 0, len(tk), m, e + 5);
+                go = send(tab, ps[2], m[0..e + 5 + len(tk)]);
+            }
+        } else if ps[0] == 2 && t == 'R' && commit.be(bb, sb + 5, 4) == 11 && n == 9 + 64 {
+            // the nonce and the log's key, signed with the database: the key never leaves
+            copy(bb, sb + 9 + 32, 32, bb, mb + 64);
+            region r {
+                let msg = alloc_slice[r](19 + 64 + ps[7], byte_of(0));
+                var e = copy("cancho-db/login/v1", 0, 18, msg, 0);
+                msg[e] = byte_of(0);
+                e = copy(bb, sb + 9, 64, msg, e + 1);
+                e = copy(bb, mb, ps[7], msg, e);
+                let m = alloc_slice[r](5 + 64, byte_of(0));
+                m[0] = byte_of('p');
+                put32(m, 1, 68);
+                ed25519.sign_with_public(seed[0..32], seed[32..64], msg[0..e], m[5..69]);
+                go = send(tab, ps[2], m);
+            }
+        } else if ps[0] == 2 && t == 'R' && commit.be(bb, sb + 5, 4) == 12 {
+            ps[0] = 3;
+        } else if ps[0] == 3 && t == 'S' && n > 5 + 14 && same(bb, sb + 5, "cancho_commit", 0, 13) && int_of(bb[sb + 18]) == 0 {
+            go = attest(io, tab, bb[sb + 5..sb + n - 1], bb[mb..mb + 96], ps, tk, seed, clock_unix_ms(clk));
+        } else {
+            // everything else, the login's error among it, goes to the driver as it came
+            go = send(tab, ps[1], bb[sb..sb + n]);
+            if ps[0] == 2 && t == 'E' {
+                go = false;
+            }
+        }
+        ps[4] = shift(bb, sb, n, ps[4]);
+    }
+    return go;
+}
+
+// The driver's whole messages (state 1: its startup, and a request for TLS answered N; 3: relayed, its statements counted): false when the pair ends. A
+// startup opens the connection to the server and asks for a login by challenge.
+fn from_driver[&h, &t, &b, &s, &n](heap: &!h Heap, tab: conns.Table, bb: &!b [byte], at: int, ps: &!s [int], net: &n Net(""), host: &n [byte], port: int, pair: int) -> [heap, net_out(""), conn_write] (conns.Table, bool) {
+    var table = tab;
+    var go = true;
+    let db = at;
+    let mb = at + 2 * buf_size();
+    while go && ps[0] == 1 && ps[3] >= 8 && ps[3] >= commit.be(bb, db, 4) {
+        let n = commit.be(bb, db, 4);
+        let code = commit.be(bb, db + 4, 4);
+        if n == 8 && (code == 80877103 || code == 80877104) {
+            borrow mut table as &!tw in {
+                go = send(tw, ps[1], "N");
+            }
+            ps[3] = shift(bb, db, 8, ps[3]);
+        } else if code != 196608 {
+            go = false;
+        } else {
+            // the database it names is the branch; the same parameters go on, with the one that asks for a login by challenge
+            var p = db + 8;
+            while p < db + n - 1 && int_of(bb[p]) != 0 {
+                var k = p;
+                while k < db + n && int_of(bb[k]) != 0 {
+                    k = k + 1;
+                }
+                var v = k + 1;
+                while v < db + n && int_of(bb[v]) != 0 {
+                    v = v + 1;
+                }
+                if k - p == 8 && same(bb, p, "database", 0, 8) && v - k - 1 <= 63 {
+                    ps[7] = copy(bb, k + 1, v - k - 1, bb, mb) - mb;
+                }
+                p = v + 1;
+            }
+            match tcp_connect(net, host, port) {
+                Dialed::Ok(server) => {
+                    let (t1, s) = conns.put(heap, table, server);
+                    table = t1;
+                    ps[2] = s;
+                    borrow mut table as &!tw in {
+                        region r {
+                            let m = alloc_slice[r](n + 20, byte_of(0));
+                            var e = copy(bb, db, n - 1, m, 0);
+                            e = copy("cancho.attest", 0, 13, m, e);
+                            m[e] = byte_of(0);
+                            m[e + 1] = byte_of('1');
+                            m[e + 2] = byte_of(0);
+                            m[e + 3] = byte_of(0);
+                            put32(m, 0, e + 4);
+                            go = s >= 0 && conns.nodelay(tw, s) == 0 && send(tw, s, m[0..e + 4]) && conns.nonblocking(tw, s) == 0;
+                        }
+                    }
+                    ps[0] = 2;
+                }
+                Dialed::Failed(e) => {
+                    go = false;
+                }
+            }
+            ps[3] = shift(bb, db, n, ps[3]);
+        }
+    }
+    while go && ps[0] == 3 && ps[3] >= 5 && ps[3] >= 1 + commit.be(bb, db + 1, 4) {
+        let n = 1 + commit.be(bb, db + 1, 4);
+        let t = int_of(bb[db]);
+        if t == 'Q' {
+            ps[5] = ps[5] + statements(bb[db + 5..db + n]);
+        } else if t == 'E' {
+            ps[5] = ps[5] + 1;
+        }
+        borrow mut table as &!tw in {
+            go = send(tw, ps[2], bb[db..db + n]);
+        }
+        ps[3] = shift(bb, db, n, ps[3]);
+    }
+    return (table, go);
+}
+
+fn close_pair[&t, &s](tab: &!t conns.Table, ps: &!s [int]) -> [] int {
+    if ps[1] >= 0 {
+        conns.close(tab, ps[1]);
+    }
+    if ps[2] >= 0 {
+        conns.close(tab, ps[2]);
+    }
+    var k = 0;
+    while k < stride() {
+        ps[k] = 0;
+        k = k + 1;
+    }
+    return 0;
+}
+
+// One read from the connection in `slot` into `bb[from..to]`: how many bytes came, 0 for none yet, -1 when it has ended.
+fn take_in[&t, &b](tab: &!t conns.Table, slot: int, bb: &!b [byte], from: int, to: int) -> [conn_read] int {
+    if from >= to {
+        return 0 - 1;
+    }
+    match conns.read(tab, slot, bb[from..to]) {
+        Received::Data(got) => {
+            return got;
+        }
+        Received::End => {
+            return 0 - 1;
+        }
+        Received::Again => {
+            return 0;
+        }
+        Received::Failed(e) => {
+            return 0 - 1;
+        }
+    }
+}
+
+fn run[&h, &o, &l, &n, &c, &k, &e](heap: &!h Heap, io: &!o Io, listener: &!l Listener, net: &n Net(""), clk: &c Clock, host: &n [byte], port: int, tk: &k [byte], seed: &e [byte]) -> [heap, err_write, conn_accept, conn_read, conn_write, net_out(""), poll, clock] int {
+    match poller_new() {
+        Polling::Ok(pl) => {
+            var poller = pl;
+            var tab = conns.empty(heap, 4 * pairs());
+            var states = box_slice(heap, stride() * pairs(), 0);
+            var bytes = box_slice(heap, pair_size() * pairs(), byte_of(0));
+            var events = box_slice(heap, 2 * (2 * pairs() + 1), 0);
+            borrow mut poller as &!pw in {
+                poller_add_listener(pw, listener, 0);
+                borrow mut states as &!sb in {
+                    borrow mut bytes as &!bb in {
+                        borrow mut events as &!eb in {
+                            let st = contents(sb);
+                            let b = contents(bb);
+                            let ev = contents(eb);
+                            io.error_all(io, "sidecar: listening\n");
+                            while true {
+                                let ready = poller_wait(pw, ev, 1000);
+                                var j = 0;
+                                while j < ready {
+                                    let tok = ev[2 * j];
+                                    if tok == 0 {
+                                        var more = true;
+                                        while more {
+                                            match tcp_accept(listener) {
+                                                Accepted::Ok(client) => {
+                                                    var free = 0 - 1;
+                                                    var q = 0;
+                                                    while q < pairs() && free < 0 {
+                                                        if st[stride() * q] == 0 {
+                                                            free = q;
+                                                        }
+                                                        q = q + 1;
+                                                    }
+                                                    if free < 0 {
+                                                        conn_close(client);
+                                                    } else {
+                                                        let (t1, a) = conns.put(heap, tab, client);
+                                                        tab = t1;
+                                                        let ps = st[stride() * free..stride() * free + stride()];
+                                                        ps[0] = 1;
+                                                        ps[1] = a;
+                                                        ps[2] = 0 - 1;
+                                                        ps[3] = 0;
+                                                        ps[4] = 0;
+                                                        ps[5] = 0;
+                                                        ps[6] = 0 - 1;
+                                                        ps[7] = 0;
+                                                        borrow mut tab as &!tw in {
+                                                            if a < 0 || conns.nonblocking(tw, a) != 0 || conns.nodelay(tw, a) != 0 || conns.watch(tw, pw, a, 1 + 2 * free, 1) != 0 {
+                                                                close_pair(tw, ps);
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Accepted::Again => {
+                                                    more = false;
+                                                }
+                                                Accepted::Failed(e) => {
+                                                    more = false;
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        let pair = (tok - 1) / 2;
+                                        let ps = st[stride() * pair..stride() * pair + stride()];
+                                        let at = pair_size() * pair;
+                                        var go = ps[0] != 0;
+                                        if go && tok % 2 == 1 {
+                                            var got = 0;
+                                            borrow mut tab as &!tw in {
+                                                got = take_in(tw, ps[1], b, at + ps[3], at + buf_size());
+                                            }
+                                            if got < 0 {
+                                                go = false;
+                                            } else {
+                                                ps[3] = ps[3] + got;
+                                                let was = ps[0];
+                                                let (t1, g) = from_driver(heap, tab, b, at, ps, net, host, port, pair);
+                                                tab = t1;
+                                                go = g;
+                                                if go && was == 1 && ps[0] == 2 {
+                                                    borrow mut tab as &!tw in {
+                                                        go = conns.watch(tw, pw, ps[2], 2 + 2 * pair, 1) == 0;
+                                                    }
+                                                }
+                                            }
+                                        } else if go {
+                                            var got = 0;
+                                            borrow mut tab as &!tw in {
+                                                got = take_in(tw, ps[2], b, at + buf_size() + ps[4], at + 2 * buf_size());
+                                                if got < 0 {
+                                                    go = false;
+                                                } else {
+                                                    ps[4] = ps[4] + got;
+                                                    go = from_server(io, tw, b, at, ps, tk, seed, clk);
+                                                }
+                                            }
+                                        }
+                                        if !go && ps[0] != 0 {
+                                            borrow mut tab as &!tw in {
+                                                close_pair(tw, ps);
+                                            }
+                                        }
+                                    }
+                                    j = j + 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            unbox_slice(heap, states);
+            unbox_slice(heap, bytes);
+            unbox_slice(heap, events);
+            conns.drop(heap, tab);
+            poller_close(poller);
+            return 0;
+        }
+        Polling::Failed(e) => {
+            return 4;
+        }
+    }
+}
+
+fn number_of[&w](word: &w [byte]) -> [] int {
+    var n = 0;
+    var i = 0;
+    while i < len(word) {
+        let c = int_of(word[i]);
+        if c < '0' || c > '9' || i > 6 {
+            return 0 - 1;
+        }
+        n = 10 * n + c - '0';
+        i = i + 1;
+    }
+    return n;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(ffi);
+    release(signals);
+    release(exec);
+    release(tty);
+    var status = 2;
+    borrow args as &g in {
+        borrow mut io as &!o in {
+            if arg_count(g) != 5 || number_of(arg(g, 1)) <= 0 || number_of(arg(g, 1)) > 65535 || number_of(arg(g, 3)) <= 0 || number_of(arg(g, 3)) > 65535 {
+                io.error_all(o, "usage: sidecar LISTEN_PORT SERVER_HOST SERVER_PORT PASSWORD_FILE\n");
+            } else {
+                status = 3;
+                region r {
+                    let text = alloc_slice[r](16384, byte_of(0));
+                    let raw = alloc_slice[r](12288, byte_of(0));
+                    var tn = 0;
+                    borrow fs as &fr in {
+                        match open_read(fr, arg(g, 4)) {
+                            Opened::Ok(pf) => {
+                                var pfile = pf;
+                                borrow mut pfile as &!pw in {
+                                    match file_read(pw, text) {
+                                        Read::Got(n) => {
+                                            tn = n;
+                                        }
+                                        Read::End => {
+                                        }
+                                        Read::Failed(e) => {
+                                        }
+                                    }
+                                }
+                                file_close(pfile);
+                            }
+                            Opened::Failed(e) => {
+                            }
+                        }
+                    }
+                    while tn > 0 && (int_of(text[tn - 1]) == 10 || int_of(text[tn - 1]) == 13 || int_of(text[tn - 1]) == 32) {
+                        tn = tn - 1;
+                    }
+                    let rn = login.decode_b64url(text[0..tn], raw);
+                    if rn < 36 || !token.decode(raw[0..rn - 32]) {
+                        io.error_all(o, "sidecar: the password file holds no token and seed\n");
+                    } else {
+                        // the seed and its public key, derived once (deriving it at each signature doubled what one cost, 6db)
+                        let key = alloc_slice[r](64, byte_of(0));
+                        copy(raw, rn - 32, 32, key, 0);
+                        ed25519.public_key_from_seed(raw[rn - 32..rn], key[32..64]);
+                        borrow net as &nn in {
+                            borrow clock as &ck in {
+                                borrow mut heap as &!h in {
+                                    match tcp_listen_on(nn, "127.0.0.1", number_of(arg(g, 1)), 16, 0) {
+                                        Listening::Ok(l) => {
+                                            var listener = l;
+                                            borrow mut listener as &!lh in {
+                                                listener_nonblocking(lh);
+                                                status = run(h, o, lh, nn, ck, arg(g, 2), number_of(arg(g, 3)), raw[0..rn - 32], key);
+                                            }
+                                            listener_close(listener);
+                                        }
+                                        Listening::Failed(e) => {
+                                            io.error_all(o, "sidecar: cannot listen\n");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    release(fs);
+    release(net);
+    release(clock);
+    release(args);
+    release(io);
+    release(heap);
+    return status;
+}

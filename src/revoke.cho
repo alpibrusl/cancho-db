@@ -7,7 +7,7 @@ import cdb.token;
 
 // The list of revoked tokens as the server keeps it (docs/m3-engine.md 6bd; the file is docs/spec/token.md section 3: `CHODBRV1`, then entries of a token's id, a
 // time `since` and the root's signature over both, 104 bytes each). The server keeps each entry as ten ints, the id as eight of four bytes and `since` as two,
-// among its own (`serve.globals()`), so that every place that has those has the list.
+// among its own (`layout.globals()`), so that every place that has those has the list.
 
 pub fn max() -> [] int {
     return 256;

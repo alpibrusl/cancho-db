@@ -146,7 +146,8 @@ quiet 3 python3 tests/erase_l3a_e2e.py build/proxy "python3 tools/l3a.py" build/
 echo "== a log the engine made, read by the three L3a verifiers (docs/m3-engine.md 6ah): 3 seeds of 2,000 statements over two processes, and what must not pass"
 for seed in 1 2 3; do quiet 2 python3 tests/engine_log.py build/enginecheck 2000 $seed "python3 tools/l3a.py" build/l3averify "python3 tests/third/l3a_third.py"; done
 echo "== the engine's server (docs/m3-engine.md 6al): PostgreSQL's protocol over a socket, held against the test program; kill, dropped connections, garbage, psql"
-"$CANCHO" build --std proxy/engine.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/exec.cho src/via.cho src/uniq.cho src/execs.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/ptype.cho src/subq.cho src/drive.cho src/facts.cho src/session.cho src/wire.cho src/messages.cho src/branches.cho src/challenge.cho src/serve.cho src/login.cho src/token.cho src/revoke.cho src/ir.cho src/merge.cho src/tlsio.cho src/tlsid.cho $TLS_PKG -o build/engine
+"$CANCHO" build --std proxy/engine.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/exec.cho src/via.cho src/uniq.cho src/execs.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/ptype.cho src/subq.cho src/drive.cho src/facts.cho src/session.cho src/wire.cho src/cut.cho src/messages.cho src/branches.cho src/challenge.cho src/attest.cho src/layout.cho src/serve.cho src/login.cho src/token.cho src/revoke.cho src/ir.cho src/merge.cho src/tlsio.cho src/tlsid.cho $TLS_PKG -o build/engine
+"$CANCHO" build --std proxy/sidecar.cho src/commit.cho src/build.cho src/token.cho src/login.cho src/cut.cho -o build/sidecar
 for seed in 1 2 3; do quiet 2 python3 tests/engine_wire.py build/engine build/enginecheck 1500 $seed "python3 tools/l3a.py" build/l3averify "python3 tests/third/l3a_third.py"; done
 echo "== a Query message of several statements (docs/m3-engine.md 6cm): the engine's server against PostgreSQL, message by message, and an implicit transaction"
 quiet 2 python3 tests/engine_multi.py build/engine
@@ -156,6 +157,8 @@ echo "== branches on the engine's server (docs/m3-engine.md 6dc): a fork, a bran
 quiet 2 python3 tests/engine_branches.py build/engine build/enginecheck
 echo "== a login by challenge on the engine's server (docs/m3-engine.md 6de): the key never crosses the wire, eleven refusals, the log verified"
 quiet 2 python3 tests/engine_challenge.py build/engine build/enginecheck
+echo "== commits the agent attests (docs/m3-engine.md 6de): through the sidecar, the store altered, a commit in the agent's name, records changed in flight"
+quiet 2 python3 tests/engine_attest.py build/engine build/enginecheck
 echo "== a merge on the engine's server (docs/m3-engine.md 6dd): against a reference of the three-way rule on random histories, the fixed cases, the log of merges for the three verifiers"
 for seed in 1 2; do quiet 2 python3 tests/engine_merge.py build/engine build/enginecheck 60 $seed; done
 echo "== a merge's cost (docs/m3-engine.md 6dd): a smoke run of the measure"
@@ -244,6 +247,7 @@ echo "== mutants, the engine's server, the second third"; MUTANT_SLICE=1/3 mutan
 echo "== mutants, the engine's server, the third third"; MUTANT_SLICE=2/3 mutants j wire "$CANCHO"
 # (the export tool's mutants, about 30 minutes, are a shard of their own)
 echo "== mutants, the export tool";  mutants k export "$CANCHO"
+echo "== mutants, the sidecar";  mutants k sidecar "$CANCHO"
 echo "== mutants, capture SQL and cdb.fork";  mutants e sql "$CANCHO"
 echo "== mutants, L3a verifier";  mutants e l3a "$CANCHO"
 echo "== mutants, L3a verifier in cancho";  mutants e l3a-cho "$CANCHO"

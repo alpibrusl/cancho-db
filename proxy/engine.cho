@@ -8,6 +8,7 @@ import cdb.drive;
 import cdb.subq;
 import cdb.wire;
 import cdb.serve;
+import cdb.layout;
 import cdb.build;
 import cdb.tlsio;
 import cdb.tlsid;
@@ -96,12 +97,12 @@ fn number_of[&t](text: &t [byte]) -> [] int {
 
 fn listen_on[&h, &n, &o, &k, &z, &q, &b, &y, &j, &f, &e, &d, &s](heap: &!h Heap, io: &!o Io, net: &n Net(""), clk: &k Clock, port: int, idle_ms: int, write_ms: int, checks: int, key: &y [byte], rootkey: &j [byte], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, revoked: &!f File, eng: &!e tls.Engine, secure: bool, challenge: bool, nplaces: int, dir: &d Dir, seen: &!s [byte]) -> [heap, err_write, dir_read, net_in(""), conn_accept, conn_read, conn_write, poll, clock, file_read, file_write] int {
     var roots = box_slice(heap, 16, 0);
-    var globals = box_slice(heap, serve.globals(), 0);
-    var states = box_slice(heap, serve.stride() * nplaces, 0);
-    var inb = box_slice(heap, serve.in_size() * nplaces, byte_of(0));
+    var globals = box_slice(heap, layout.globals(), 0);
+    var states = box_slice(heap, layout.stride() * nplaces, 0);
+    var inb = box_slice(heap, layout.in_size() * nplaces, byte_of(0));
     var outb = box_slice(heap, 1048576, byte_of(0));
-    var arena = box_slice(heap, serve.arena_size() * nplaces, byte_of(0));
-    var index = box_slice(heap, serve.index_size() * nplaces, 0);
+    var arena = box_slice(heap, layout.arena_size() * nplaces, byte_of(0));
+    var index = box_slice(heap, layout.index_size() * nplaces, 0);
     var raws = box_slice(heap, tlsio.raw_size() * nplaces, byte_of(0));
     var draws = box_slice(heap, exec.seq_room() * nplaces, 0);
     var status = 0;
@@ -125,36 +126,36 @@ fn listen_on[&h, &n, &o, &k, &z, &q, &b, &y, &j, &f, &e, &d, &s](heap: &!h Heap,
             if seq < 0 {
                 status = 5;
             } else {
-                gs[serve.g_seq()] = seq;
-                gs[serve.g_idle_ms()] = idle_ms;
-                gs[serve.g_write_ms()] = write_ms;
-                gs[serve.g_check()] = checks;
-                gs[serve.g_places()] = nplaces;
+                gs[layout.g_seq()] = seq;
+                gs[layout.g_idle_ms()] = idle_ms;
+                gs[layout.g_write_ms()] = write_ms;
+                gs[layout.g_check()] = checks;
+                gs[layout.g_places()] = nplaces;
                 if secure {
-                    gs[serve.g_tls()] = 1;
+                    gs[layout.g_tls()] = 1;
                 }
                 if challenge {
                     // a client must log in by challenge (docs/m3-engine.md 6de): no password that carries the key is taken
-                    gs[serve.g_challenge()] = 1;
+                    gs[layout.g_challenge()] = 1;
                 }
                 if len(rootkey) == 32 {
-                    gs[serve.g_login()] = 1;
+                    gs[layout.g_login()] = 1;
                     var rk = 0;
                     while rk < 32 {
-                        gs[serve.g_root() + rk] = int_of(rootkey[rk]);
+                        gs[layout.g_root() + rk] = int_of(rootkey[rk]);
                         rk = rk + 1;
                     }
                 }
                 if len(key) == 32 {
-                    gs[serve.g_logs()] = 1;
+                    gs[layout.g_logs()] = 1;
                     // and its public key, once (docs/m3-engine.md 6db)
                     region pk {
                         let pk_bytes = alloc_slice[pk](32, byte_of(0));
                         build.public_key(key, pk_bytes);
                         var kk = 0;
                         while kk < 32 {
-                            gs[serve.g_key() + kk] = int_of(key[kk]);
-                            gs[serve.g_pub() + kk] = int_of(pk_bytes[kk]);
+                            gs[layout.g_key() + kk] = int_of(key[kk]);
+                            gs[layout.g_pub() + kk] = int_of(pk_bytes[kk]);
                             kk = kk + 1;
                         }
                     }
@@ -271,14 +272,14 @@ fn tls_word[&a](args: &a Args) -> [args] int {
     return option_at(args, "tls=");
 }
 
-// How many places the command line asks for (6bt): 16 with no `places=N`, N from 1 to `serve.max_places()`, or -1 for anything else.
+// How many places the command line asks for (6bt): 16 with no `places=N`, N from 1 to `layout.max_places()`, or -1 for anything else.
 fn places[&a](args: &a Args) -> [args] int {
     let at = option_at(args, "places=");
     if at < 0 {
         return 16;
     }
     let n = number_of(arg(args, at)[7..len(arg(args, at))]);
-    if n < 1 || n > serve.max_places() {
+    if n < 1 || n > layout.max_places() {
         return 0 - 1;
     }
     return n;

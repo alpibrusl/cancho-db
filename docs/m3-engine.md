@@ -5233,11 +5233,17 @@ commits, but no longer *as* the agent.
    - its `seq` greater than that of the last commit the client attested on that branch (an attestation is never asked twice
      for one place in the chain; commits of other sessions between the agent's own are expected, and each carries its own
      author's attestation, or none);
-   - its `statements` number as many as the statements the client sent since its last commit;
+   - its `statements` number as many as the statements the client sent since its last commit *(corrected: no more than the client sent since the last
+     commit it attested. How many statements a commit names depends on rules the client does not reproduce, the statements of an implicit
+     transaction among them; a server that adds one is still caught)*;
    - its effects are allowed by the client's own token (the server checked them already; the client does not trust that).
 
    The server keeps the attestation in the tree (a kept item of a new kind, under the commit's id) and `logexport ...
-   attest` writes the store. A client that finds anything wrong attests nothing and says why on its side; the commit stays,
+   attest` writes the store *(as built: the record sent is the whole record, with the server's signature, which the client checks under the log key
+   the server named at the login; the server takes an attestation only from a session that logged in by challenge, checks that its commit is one of
+   the branch's and that the signature is by the token's last key (`attest-malformed`, `attest-unknown-commit`, `attest-bad-signature`, each ending
+   the connection), keeps up to 16 (`attest-too-many`), and writes them, kind 9, when the session is idle and no other connection's transaction holds
+   the database, with a commit of the page file)*. A client that finds anything wrong attests nothing and says why on its side; the commit stays,
    unattested, and the verifier shows it.
 
 **Detection, not prevention (a choice).** The commit is durable before it is attested, so an attestation never holds a commit
@@ -5247,7 +5253,9 @@ as 6cw parks a lock's waiter. It is left for later, if detection proves too weak
 
 **What L2 checks, in addition** (`docs/spec/token.md`, a new section, and the three verifiers):
 
-- `--attest FILE`: a store, magic `CHODBAT1`, of entries (commit id, signature). An entry whose signature does not verify
+- `--attest FILE`: a store, magic `CHODBAT1`, of entries (commit id, signature) *(as built: each entry a `u32` length, 96, and the bytes; a store
+  shorter than its magic or cut in an entry is `attest-truncated`, another magic `attest-bad-magic`, an entry not of 96 bytes `attest-bad-encoding`;
+  `docs/spec/token.md` section 9)*. An entry whose signature does not verify
   under the last key of the token of the commit it names: `attest-bad-signature`; an entry for no commit of the log:
   `attest-unknown-commit`.
 - `--require-attest`: every commit must have a valid entry: the first that has none is `commit-unattested`. Without it the
@@ -5266,7 +5274,8 @@ its own.
 **Where the client side lives.** Drivers know neither the mechanism nor the attestation, so they talk, unchanged, to a small
 **sidecar** on the agent's own machine: it holds the token and its key, logs in by challenge, relays the driver's messages,
 and attests. Stage 1's sidecar is `tools/sidecar.py` (the verifiers' language, with `cryptography`); one in cancho, built
-from the same modules as the server, comes with stage 2. The sidecar listens only on the agent's machine, so the key's
+from the same modules as the server, comes with stage 2 *(corrected: the sidecar was written in cancho from the start,
+`proxy/sidecar.cho`, and `tools/sidecar.py` was removed before this part merged; see As built)*. The sidecar listens only on the agent's machine, so the key's
 boundary is that machine.
 
 **Merges and the owner.** A merge is a commit like any other: its record goes to the session that merged, whose sidecar
@@ -5307,6 +5316,36 @@ asked for afresh at each login. The engine takes `logins=challenge` to refuse th
 - *Mutants:* 13 on the rules (`MUTANT_ONLY="challenge: " python3 tests/mutants.py wire`), all killed, with those of the fork
   re-anchored where its step moved.
 - *Not yet:* the attestations (the second piece of this section) and the sidecar.
+
+**As built (commits the agent attests).** `src/attest.cho` (the record sent, an attestation checked, kept and written), the
+connection's flag (`st[29]`) and its queue in the arena (`layout.pending_at()`), in `src/serve.cho` the record written before the answer
+(and taken back if the commit is not made) and the message `'a'`; an implicit transaction's record kept by `quiet`, whose answer is
+otherwise dropped; `logexport ... attest` and a `usage` line for them; `tools/verify.py --attest FILE [--require-attest]`; and
+the sidecar, `proxy/sidecar.cho` (`build/sidecar LISTEN_PORT SERVER_HOST SERVER_PORT PASSWORD_FILE`: it listens on
+127.0.0.1 only, keeps eight driver connections at once with one poller, and splits statements with the server's own
+`src/cut.cho`, which the move gave a file of its own so the sidecar does not take in the engine). Its reach is pinned in
+`tests/authority.sh`. To make room, the server's layout (the indices of its globals, a connection's state and buffers) moved, unchanged, to
+`src/layout.cho`, and the mutants that named it were re-anchored.
+
+- *Measured:* `python3 tests/engine_attest.py build/engine build/enginecheck` passes: through the sidecar, statements one at a time and two in
+  one Query, a transaction, twenty commits more than the server's queue holds, a fork, a write on the branch and a merge, every commit attested
+  and the log verified with `--require-attest`; the store altered six ways, each with its tag; a commit made with the seed in the agent's name
+  `commit-unattested`; a record changed between the server and the sidecar seven ways (re-signed with the log key, but for one), none attested
+  and each reason the sidecar's; the server's four refusals; an attestation sent in the client's own transaction, and one while another
+  connection's transaction holds the database, each written after and kept; no record sent to a session that logged in with the password.
+- *Measured, the cost* (`python3 scripts/measure_commit.py build/engine 300`, 300 single-row commits, three runs, nothing else running):
+  3.13 to 3.30 ms each with the password, 13.26 to 14.06 ms through the sidecar. *(Corrected: this line gave 8.72 to 10.04 ms, measured
+  through `tools/sidecar.py` by `scripts/measure_attest.py`, both removed; the sidecar in cancho first measured 15.97 to 16.75 ms, signing
+  with `ed25519.sign`, which derives the public key at each signature, and now derives it once, as the engine does since 6db.)* The difference
+  is three signature operations of `std.ed25519` for each commit: the sidecar verifies the record (4.1 ms) and signs it (2.0 ms), and the server
+  verifies the attestation (4.1 ms) (200 of each, timed by a small cancho program over `std.ed25519` alone: 392 ms to sign, 816 ms to
+  verify); then a second sync of the page file. A faster `std.ed25519` is the compiler's work, not this repository's; writing the attestations
+  with the next commit would save the sync.
+- *Mutants:* 11 on the server's rules (`MUTANT_ONLY="attest: " python3 tests/mutants.py wire`), 1 on the export, and 12 on the
+  sidecar's checks (`python3 tests/mutants.py sidecar`), all killed.
+- *Not yet:* the cancho and Go verifiers' `--attest` and its vectors (the next part: until then only `tools/verify.py` reads the store);
+  attestations a connection holds when it closes are lost if another
+  transaction held the database until then (the commit is then `commit-unattested`, never wrongly attested).
 
 ## 7. Taking over, safely
 

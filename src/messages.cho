@@ -4,6 +4,7 @@ module cdb.messages;
 import cdb.commit;
 import cdb.exec;
 import cdb.wire;
+import cdb.cut;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -75,7 +76,7 @@ pub fn parse_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &!a [byte], xi: &!
     if !wire.types_known(body, se + 3, nt) {
         return fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "parameter-types");
     }
-    let sl = wire.query_end(body[ne + 1..se + 1]);
+    let sl = cut.query_end(body[ne + 1..se + 1]);
     // (a statement is shorter than its message, which is at most a connection's buffer: it fits the place of the unnamed statement)
     if ne == 0 {
         // the unnamed statement: the one before it is gone, and the portal with it

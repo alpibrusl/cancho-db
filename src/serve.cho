@@ -13,12 +13,15 @@ import cdb.execd;
 import cdb.messages;
 import cdb.branches;
 import cdb.challenge;
+import cdb.attest;
+import cdb.layout;
 import cdb.subq;
 import cdb.session;
 import cdb.facts;
 import cdb.token;
 import cdb.build;
 import cdb.wire;
+import cdb.cut;
 import cdb.tables;
 import cdb.revoke;
 import cdb.tlsio;
@@ -29,154 +32,9 @@ import tls;
 
 // One connection of the engine's server (docs/m3-engine.md 6al): the startup, then a statement at a time, each answered after what it committed is on the disk.
 
-// What the server keeps for all connections (`gs`): the number of the page file's last commit; the status it must stop with (0: none); the connection that is in a
-// transaction (its place and one; 0: none); how long a transaction may idle while another connection waits, and how long a client may take none of its answer (ms); the
-// time (ms); where the next pass over the connections begins; whether commits are logged, and the key.
-pub fn g_seq() -> [] int {
-    return 0;
-}
-
-pub fn g_stop() -> [] int {
-    return 1;
-}
-
-pub fn g_owner() -> [] int {
-    return 2;
-}
-
-pub fn g_idle_ms() -> [] int {
-    return 3;
-}
-
-pub fn g_write_ms() -> [] int {
-    return 4;
-}
-
-pub fn g_now() -> [] int {
-    return 5;
-}
-
-pub fn g_turn() -> [] int {
-    return 6;
-}
-
-// Whether commits are recorded in the log (6as), and the 32 bytes of the signing key's seed, one an int, from `g_key()`.
-pub fn g_logs() -> [] int {
-    return 7;
-}
-
-pub fn g_key() -> [] int {
-    return 8;
-}
-
-// Whether a client must log in (6at), and the 32 bytes of the root's public key, one an int, from `g_root()`.
-pub fn g_login() -> [] int {
-    return 40;
-}
-
-pub fn g_root() -> [] int {
-    return 41;
-}
-
-// The size of the page file, in pages, at which the pages nothing names are next looked for (6aw). 0 when the server starts: what was free is not kept in the file, so the
-// server looks before it serves (6ay).
-pub fn g_sweep_at() -> [] int {
-    return 73;
-}
-
-// Whether a commit of this run has raised the tree's count of sweeps (6az): the first does, for the sweep made at the start.
-pub fn g_raised() -> [] int {
-    return 74;
-}
-
-// The tokens the root has revoked (docs/m3-engine.md 6bd): how many (-1: there is a list and it cannot be taken, so nobody is let in), the size the file had when it
-// was last read, and the entries (`revoke.stride()` ints each) from `g_revoked_at()`.
-pub fn g_revoked() -> [] int {
-    return 75;
-}
-
-pub fn g_revoked_size() -> [] int {
-    return 76;
-}
-
-// Whether an erase's garbage is held to the sweep's walk before it is zeroed (6bh; the tests ask for it).
-pub fn g_check() -> [] int {
-    return 77;
-}
-
-pub fn g_revoked_at() -> [] int {
-    return 80;
-}
-
-// Whether the server has a certificate (docs/m3-engine.md 6bq), and from `g_tls_on()` whether each connection is inside TLS.
-pub fn g_tls() -> [] int {
-    return 78;
-}
-
-pub fn g_tls_on() -> [] int {
-    return 80 + revoke.stride() * revoke.max();
-}
-
-// How many places there are (6bt): what the command line asked for, at most `max_places()`.
-pub fn g_places() -> [] int {
-    return 79;
-}
-
-pub fn max_places() -> [] int {
-    return 128;
-}
-
-// When the certificate's files were last looked at (6bu), and what came of it when they were not taken.
-pub fn g_reload_at() -> [] int {
-    return g_tls_on() + max_places();
-}
-
-pub fn g_reload_code() -> [] int {
-    return g_tls_on() + max_places() + 1;
-}
-
-// How many transactions beside the others are open (6bv): while there is one, the file is not swept.
-pub fn g_sides() -> [] int {
-    return g_tls_on() + max_places() + 2;
-}
-
-// The keys of advisory locks held (6cw): from `g_locks()`, five ints each: the connection that holds it (its place and one; 0, a free entry), the key's kind and
-// its two values (`execd.advisory_key`), and its level (6cx): 0 its transaction's, `n` > 0 the session's, locked `n` times.
-pub fn g_locks() -> [] int {
-    return g_tls_on() + max_places() + 3;
-}
-
-pub fn max_locks() -> [] int {
-    return 256;
-}
-
-// For each connection, from `g_waits()`: the connection (its place and one) whose key its statement waits for, or 0 (6cw).
-pub fn g_waits() -> [] int {
-    return g_locks() + 5 * max_locks();
-}
-
-// The public key of the signing key's seed, 32 bytes, one an int (6db): derived once, when the server starts.
-pub fn g_pub() -> [] int {
-    return g_waits() + max_places();
-}
-
-// The names of the branches, one for each slot of the page file (6dc; `branches.table_size()` ints).
-pub fn g_names() -> [] int {
-    return g_pub() + 32;
-}
-
-// 1: a client must log in by challenge (6de); the password that carries the key is refused.
-pub fn g_challenge() -> [] int {
-    return g_names() + branches.table_size();
-}
-
-pub fn globals() -> [] int {
-    return g_challenge() + 1;
-}
-
 // The names the trees give their branches, read into the globals when the server starts (6dc): 0, or an error.
 pub fn branches_load[&z, &q, &r, &g](pg: &!z pager.Pager, w: &!q exec.Work, roots: &r [int], gs: &!g [int]) -> [file_read] int {
-    branches.clear(gs, g_names());
+    branches.clear(gs, layout.g_names());
     var s = 1;
     while s < branches.slots() {
         if roots[s] != 0 {
@@ -185,7 +43,7 @@ pub fn branches_load[&z, &q, &r, &g](pg: &!z pager.Pager, w: &!q exec.Work, root
                 let name = alloc_slice[b](64, byte_of(0));
                 n = branches.tree_name(pg, w, roots[s], name);
                 if n > 0 {
-                    branches.set_name(gs, g_names(), s, name[0..n]);
+                    branches.set_name(gs, layout.g_names(), s, name[0..n]);
                 }
             }
             if n <= 0 {
@@ -200,8 +58,8 @@ pub fn branches_load[&z, &q, &r, &g](pg: &!z pager.Pager, w: &!q exec.Work, root
 // The connection (its place and one) that holds the key `key`, or 0 (6cw).
 fn lock_holder[&g, &y](gs: &g [int], key: &y [int]) -> [] int {
     var i = 0;
-    while i < max_locks() {
-        let e = g_locks() + 5 * i;
+    while i < layout.max_locks() {
+        let e = layout.g_locks() + 5 * i;
         if gs[e] != 0 && gs[e + 1] == key[0] && gs[e + 2] == key[1] && gs[e + 3] == key[2] {
             return gs[e];
         }
@@ -213,8 +71,8 @@ fn lock_holder[&g, &y](gs: &g [int], key: &y [int]) -> [] int {
 // The entry of the key `key` that the connection at `slot` holds at the session's level (6cx), or -1.
 fn session_entry[&g, &y](gs: &g [int], key: &y [int], slot: int) -> [] int {
     var i = 0;
-    while i < max_locks() {
-        let e = g_locks() + 5 * i;
+    while i < layout.max_locks() {
+        let e = layout.g_locks() + 5 * i;
         if gs[e] == slot + 1 && gs[e + 4] > 0 && gs[e + 1] == key[0] && gs[e + 2] == key[1] && gs[e + 3] == key[2] {
             return e;
         }
@@ -232,8 +90,8 @@ fn lock_take[&g, &y](gs: &!g [int], key: &y [int], slot: int, session: bool) -> 
         return true;
     }
     var i = 0;
-    while i < max_locks() {
-        let e = g_locks() + 5 * i;
+    while i < layout.max_locks() {
+        let e = layout.g_locks() + 5 * i;
         if gs[e] == 0 {
             gs[e] = slot + 1;
             gs[e + 1] = key[0];
@@ -267,8 +125,8 @@ fn lock_give[&g, &y](gs: &!g [int], key: &y [int], slot: int) -> [] bool {
 // the connection has ended: 6cx).
 fn locks_free[&g](gs: &!g [int], slot: int, session: bool, all: bool) -> [] int {
     var i = 0;
-    while i < max_locks() {
-        let e = g_locks() + 5 * i;
+    while i < layout.max_locks() {
+        let e = layout.g_locks() + 5 * i;
         if gs[e] == slot + 1 && (all || session == gs[e + 4] > 0) {
             gs[e] = 0;
         }
@@ -281,11 +139,11 @@ fn locks_free[&g](gs: &!g [int], slot: int, session: bool, all: bool) -> [] int 
 fn deadlock[&g](gs: &g [int], slot: int, holder: int) -> [] bool {
     var h = holder;
     var n = 0;
-    while h != 0 && n <= max_places() {
+    while h != 0 && n <= layout.max_places() {
         if h == slot + 1 {
             return true;
         }
-        h = gs[g_waits() + h - 1];
+        h = gs[layout.g_waits() + h - 1];
         n = n + 1;
     }
     return false;
@@ -302,12 +160,12 @@ pub fn revocations[&h, &g, &f](heap: &!h Heap, gs: &!g [int], file: &!f File) ->
         Done::Failed(e) => {
         }
     }
-    if size == gs[g_revoked_size()] && size >= 0 {
+    if size == gs[layout.g_revoked_size()] && size >= 0 {
         return 0;
     }
-    gs[g_revoked_size()] = size;
+    gs[layout.g_revoked_size()] = size;
     if size < 0 || size > 8 + 104 * revoke.max() {
-        gs[g_revoked()] = 0 - 1;
+        gs[layout.g_revoked()] = 0 - 1;
         return 0;
     }
     var text = box_slice(heap, size, byte_of(0));
@@ -337,28 +195,28 @@ pub fn revocations[&h, &g, &f](heap: &!h Heap, gs: &!g [int], file: &!f File) ->
             let root = alloc_slice[r](32, byte_of(0));
             var k = 0;
             while k < 32 {
-                root[k] = byte_of(gs[g_root() + k]);
+                root[k] = byte_of(gs[layout.g_root() + k]);
                 k = k + 1;
             }
             borrow text as &t in {
-                n = revoke.load(contents(t), root, gs, g_revoked_at());
+                n = revoke.load(contents(t), root, gs, layout.g_revoked_at());
             }
         }
     }
     if n < 0 {
         n = 0 - 1;
     }
-    gs[g_revoked()] = n;
+    gs[layout.g_revoked()] = n;
     unbox_slice(heap, text);
     return 0;
 }
 
 // Whether a connection that logged in with the token `tk` may go on now: its token is not revoked, and the list is one to go by.
 fn standing[&g, &t](gs: &g [int], tk: &t [byte]) -> [] bool {
-    if gs[g_login()] != 1 || gs[g_revoked()] == 0 {
+    if gs[layout.g_login()] != 1 || gs[layout.g_revoked()] == 0 {
         return true;
     }
-    return gs[g_revoked()] > 0 && !revoke.hit(gs, g_revoked_at(), gs[g_revoked()], tk, gs[g_now()]);
+    return gs[layout.g_revoked()] > 0 && !revoke.hit(gs, layout.g_revoked_at(), gs[layout.g_revoked()], tk, gs[layout.g_now()]);
 }
 
 // How many pages the file may grow by beyond twice what is in use after a sweep (8 MiB).
@@ -369,13 +227,13 @@ pub fn sweep_slack() -> [] int {
 // Whether a sweep is due after the commit about to be made (6aw): the pages freed by the last sweep are used up and the file has reached the size set then. It is
 // asked before the commit, because the commit must say that a sweep follows it (6az).
 pub fn sweep_due[&g, &z](gs: &g [int], pg: &z pager.Pager) -> [] bool {
-    return pager.free_count(pg) == 0 && pager.next_page(pg) >= gs[g_sweep_at()];
+    return pager.free_count(pg) == 0 && pager.next_page(pg) >= gs[layout.g_sweep_at()];
 }
 
 // What a commit does before it is made durable when a sweep follows it, and the first commit of a run always (the sweep at the start had no commit to say so): it
 // raises the tree's count of sweeps. The new root, or an error.
 pub fn announce[&g, &z, &q](gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, root: int, due: bool) -> [file_read, file_write] int {
-    if !due && gs[g_raised()] == 1 {
+    if !due && gs[layout.g_raised()] == 1 {
         return root;
     }
     var nr = root;
@@ -385,7 +243,7 @@ pub fn announce[&g, &z, &q](gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work
         nr = tables.sweeps_raise(pg, exec.scratch(w), root, key, num);
     }
     if nr >= 0 {
-        gs[g_raised()] = 1;
+        gs[layout.g_raised()] = 1;
     }
     return nr;
 }
@@ -406,25 +264,8 @@ pub fn reclaim[&h, &g, &z, &q, &r](heap: &!h Heap, gs: &!g [int], pg: &!z pager.
     if next < size {
         next = size;
     }
-    gs[g_sweep_at()] = next;
+    gs[layout.g_sweep_at()] = next;
     return freed;
-}
-
-// What it keeps for one connection (`st`, `stride()` ints): 0 whether the place is taken (1: before its startup is answered, 3: its password is awaited, 2: it is served); 1 how many bytes of its buffer are
-// held; 2 whether its messages are skipped up to the next Sync (an error of the extended protocol); 3 whether it is to be closed; 4 how many bytes of a message too long to
-// hold are still to be read past; 5 when it last did something; 6 how many requests for TLS it has made; 7 whether it has a statement that waits for another connection's
-// transaction; 8 to 15 its session (src/session.cho); 16 whether the client has closed its side; 17 whether the server is reading it;
-// 18 whether it is from another machine (6br); 19 how many bytes of its room for ciphertext are held (6bq); 20 its clock, the time of its transaction's beginning (6bs);
-// 21 and 22 the address of a client from another machine (6bt); 23 in a transaction beside the others (6bv), the tree it began on and one;
-// 24 the tree of the keys it has written, and 25 its level: 1 serializable, 2 repeatable read (6bw); 26 its statement waits for a key (6cw); 27 in a Query of
-// several (6cm); 28 its branch: the slot of the page file (6dc), or -1 for a name no branch has.
-pub fn stride() -> [] int {
-    return 29;
-}
-
-// A connection's buffer: a message is at most this long.
-pub fn in_size() -> [] int {
-    return 1048576;
 }
 
 // Wait until the connection can be written to: false after `ms` of it taking nothing.
@@ -459,7 +300,7 @@ fn put[&t, &g, &d](tab: &!t conns.Table, slot: int, gs: &g [int], data: &d [byte
                 sent = sent + x;
             }
             Sent::Again => {
-                if !writable(tab, slot, gs[g_write_ms()]) {
+                if !writable(tab, slot, gs[layout.g_write_ms()]) {
                     return false;
                 }
             }
@@ -492,7 +333,7 @@ fn flush[&t, &n, &g](tab: &!t conns.Table, eng: &!n tls.Engine, slot: int, gs: &
 
 // All of `data` to the client, in clear or, for a connection inside TLS, through the package: false as `put` is, or if the package takes none of it.
 fn push[&t, &n, &g, &d](tab: &!t conns.Table, eng: &!n tls.Engine, slot: int, gs: &g [int], data: &d [byte]) -> [conn_write, poll] bool {
-    if gs[g_tls_on() + slot] == 0 {
+    if gs[layout.g_tls_on() + slot] == 0 {
         return put(tab, slot, gs, data);
     }
     var sent = 0;
@@ -569,28 +410,28 @@ fn startup_step[&t, &g, &b, &o, &s, &a, &x, &n, &q](tab: &!t conns.Table, eng: &
         kind = login.parse_startup(buf[4..4 + n], at);
         if kind == login.kind_startup() {
             // its branch, by the database it names (6dc): with no login, a name no branch has is `main`, as it always was
-            st[28] = branches.find(gs, g_names(), buf[4 + at[2]..4 + at[2] + at[3]]);
-            if st[28] < 0 && gs[g_login()] == 0 {
+            st[28] = branches.find(gs, layout.g_names(), buf[4 + at[2]..4 + at[2] + at[3]]);
+            if st[28] < 0 && gs[layout.g_login()] == 0 {
                 st[28] = 0;
             }
         }
-        if kind == login.kind_startup() && gs[g_login()] == 1 {
+        if kind == login.kind_startup() && gs[layout.g_login()] == 1 {
             // the database it names is kept until its password comes: it must be the branch the token is for (6at)
-            xi[token_len()] = 0;
-            if at[3] <= max_token() {
-                xi[token_len()] = copy(buf, 4 + at[2], at[3], ar, token_at()) - token_at();
+            xi[layout.token_len()] = 0;
+            if at[3] <= layout.max_token() {
+                xi[layout.token_len()] = copy(buf, 4 + at[2], at[3], ar, layout.token_at()) - layout.token_at();
             }
         }
     }
     // what a client sent after this packet without waiting for the answer is the start of what follows
     st[1] = shift(buf, 4 + n, st[1]);
-    if kind == login.kind_ssl() && gs[g_tls()] == 1 {
+    if kind == login.kind_ssl() && gs[layout.g_tls()] == 1 {
         // TLS from the next byte (6bq). What came with the request was sent before the handshake and is not read as if it had come inside it; nor is TLS asked for twice
         out[0] = byte_of('S');
-        if st[1] > 0 || gs[g_tls_on() + slot] == 1 || !push(tab, eng, slot, gs, out[0..1]) || tls.serve(eng, slot, gs[g_now()]) != 0 {
+        if st[1] > 0 || gs[layout.g_tls_on() + slot] == 1 || !push(tab, eng, slot, gs, out[0..1]) || tls.serve(eng, slot, gs[layout.g_now()]) != 0 {
             st[3] = 1;
         } else {
-            gs[g_tls_on() + slot] = 1;
+            gs[layout.g_tls_on() + slot] = 1;
         }
     } else if kind == login.kind_ssl() || kind == login.kind_gss() {
         st[6] = st[6] + 1;
@@ -598,20 +439,20 @@ fn startup_step[&t, &g, &b, &o, &s, &a, &x, &n, &q](tab: &!t conns.Table, eng: &
         if st[6] > 3 || !push(tab, eng, slot, gs, out[0..1]) {
             st[3] = 1;
         }
-    } else if kind == login.kind_startup() && st[18] == 1 && gs[g_tls_on() + slot] == 0 {
+    } else if kind == login.kind_startup() && st[18] == 1 && gs[layout.g_tls_on() + slot] == 0 {
         // from another machine and in clear (6br): told so, before a password is asked for
         push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, "28000", "cancho-db: refused ", "tls-required")]);
         st[3] = 1;
-    } else if kind == login.kind_startup() && gs[g_login()] == 1 && asks {
+    } else if kind == login.kind_startup() && gs[layout.g_login()] == 1 && asks {
         // a login by challenge (6de): the token is asked for, then a signature; the key never comes
         if !push(tab, eng, slot, gs, out[0..challenge.offer(out)]) {
             st[3] = 1;
         }
         st[0] = 4;
-    } else if kind == login.kind_startup() && gs[g_login()] == 1 && gs[g_challenge()] == 1 {
+    } else if kind == login.kind_startup() && gs[layout.g_login()] == 1 && gs[layout.g_challenge()] == 1 {
         push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, "28000", "cancho-db: refused ", "login-challenge-required")]);
         st[3] = 1;
-    } else if kind == login.kind_startup() && gs[g_login()] == 1 {
+    } else if kind == login.kind_startup() && gs[layout.g_login()] == 1 {
         // a login: the password is asked for, and nothing is served before it is right
         let n9 = login.auth_cleartext(out);
         if !push(tab, eng, slot, gs, out[0..n9]) {
@@ -665,7 +506,7 @@ fn password_step[&t, &g, &b, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n 
         let root = alloc_slice[r](32, byte_of(0));
         var k = 0;
         while k < 32 {
-            root[k] = byte_of(gs[g_root() + k]);
+            root[k] = byte_of(gs[layout.g_root() + k]);
             k = k + 1;
         }
         var bn = 0 - 1;
@@ -673,14 +514,14 @@ fn password_step[&t, &g, &b, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n 
             bn = login.decode_b64url(buf[5..n - 1], blob);
         }
         if bn >= 0 {
-            let now = gs[g_now()];
+            let now = gs[layout.g_now()];
             // the branch is the database it named, if there is one by that name (6dc)
-            rule = login.check(blob[0..bn], ar[token_at()..token_at() + xi[token_len()]], ar[token_at()..token_at() + xi[token_len()]], root, now / 4294967296, now % 4294967296);
-            if rule == login.login_ok() && bn - 32 > max_token() {
+            rule = login.check(blob[0..bn], ar[layout.token_at()..layout.token_at() + xi[layout.token_len()]], ar[layout.token_at()..layout.token_at() + xi[layout.token_len()]], root, now / 4294967296, now % 4294967296);
+            if rule == login.login_ok() && bn - 32 > layout.max_token() {
                 rule = login.login_bad_token();
             }
             if rule == login.login_ok() {
-                tl = copy(blob, 0, bn - 32, ar, token_at()) - token_at();
+                tl = copy(blob, 0, bn - 32, ar, layout.token_at()) - layout.token_at();
             }
         }
     }
@@ -688,13 +529,13 @@ fn password_step[&t, &g, &b, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n 
     return admit(tab, eng, slot, gs, out, st, ar, xi, rule, tl, 0);
 }
 
-// The end of a login, either kind: `rule` its verdict and `tl` the length of the token now at `token_at()`; `p` bytes already in `out` (a challenge's final message).
+// The end of a login, either kind: `rule` its verdict and `tl` the length of the token now at `layout.token_at()`; `p` bytes already in `out` (a challenge's final message).
 // Right: the token stays with the connection, and it is served. Wrong: it is told why (the proxy's SQLSTATE and rule) and closed.
 fn admit[&t, &g, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n tls.Engine, slot: int, gs: &g [int], out: &!o [byte], st: &!s [int], ar: &!a [byte], xi: &!x [int], rule: int, tl: int, p: int) -> [conn_write, poll] int {
-    if rule == login.login_ok() && !standing(gs, ar[token_at()..token_at() + tl]) {
+    if rule == login.login_ok() && !standing(gs, ar[layout.token_at()..layout.token_at() + tl]) {
         // the root has revoked the token, or one it was made from (6bd)
-        xi[token_len()] = 0;
-        if gs[g_revoked()] < 0 {
+        xi[layout.token_len()] = 0;
+        if gs[layout.g_revoked()] < 0 {
             push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, "28P01", "cancho-db: refused ", "login-revocations-unreadable")]);
         } else {
             push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, "28P01", "cancho-db: refused ", "login-revoked")]);
@@ -703,18 +544,18 @@ fn admit[&t, &g, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n tls.Engine, 
         return 1;
     }
     if rule == login.login_ok() && st[28] < 0 {
-        xi[token_len()] = 0;
+        xi[layout.token_len()] = 0;
         push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, "3D000", "cancho-db: refused ", "login-branch-unknown")]);
         st[3] = 1;
         return 1;
     }
     if rule != login.login_ok() {
-        xi[token_len()] = 0;
+        xi[layout.token_len()] = 0;
         push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, login.sqlstate(rule), "cancho-db: refused ", login.rule_name(rule))]);
         st[3] = 1;
         return 1;
     }
-    xi[token_len()] = tl;
+    xi[layout.token_len()] = tl;
     let q = welcome(out, wire.auth_ok(out, p));
     if q < 0 || !push(tab, eng, slot, gs, out[0..q]) {
         st[3] = 1;
@@ -723,7 +564,7 @@ fn admit[&t, &g, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n tls.Engine, 
     return 1;
 }
 
-// A login by challenge (6de), its two messages. Until the signature has been judged, the arena's token place holds: the database asked for (`xi[token_len()]` bytes,
+// A login by challenge (6de), its two messages. Until the signature has been judged, the arena's token place holds: the database asked for (`xi[layout.token_len()]` bytes,
 // at most a branch's name), the token's length (two bytes at 62) and the token (from 64), and at its end the nonce and the log's key the client is to sign.
 fn challenge_step[&t, &g, &b, &o, &s, &a, &x, &n, &q](tab: &!t conns.Table, eng: &!n tls.Engine, slot: int, gs: &g [int], buf: &!b [byte], out: &!o [byte], st: &!s [int], ar: &!a [byte], xi: &!x [int], w: &!q exec.Work) -> [conn_write, poll] int {
     if st[1] < 5 {
@@ -738,23 +579,23 @@ fn challenge_step[&t, &g, &b, &o, &s, &a, &x, &n, &q](tab: &!t conns.Table, eng:
     if st[1] < n {
         return 0;
     }
-    let dl = xi[token_len()];
-    let tk = token_at() + 64;
-    let ask = token_at() + max_token() - 64;
+    let dl = xi[layout.token_len()];
+    let tk = layout.token_at() + 64;
+    let ask = layout.token_at() + layout.max_token() - 64;
     var rule = login.login_ok();
     var tl = 0 - 1;
     if st[0] == 4 {
         region r {
             let at = alloc_slice[r](1, 0);
             let d0 = challenge.initial(buf[0..n], at);
-            if d0 < 0 || dl > branches.max_name() || at[0] > max_token() - 160 || !exec.fresh(w, ar[ask..ask + 16]) || !exec.fresh(w, ar[ask + 16..ask + 32]) {
+            if d0 < 0 || dl > branches.max_name() || at[0] > layout.max_token() - 160 || !exec.fresh(w, ar[ask..ask + 16]) || !exec.fresh(w, ar[ask + 16..ask + 32]) {
                 rule = login.login_bad_token();
             } else {
                 copy(buf, d0, at[0], ar, tk);
-                build.put_be(ar, token_at() + 62, at[0], 2);
+                build.put_be(ar, layout.token_at() + 62, at[0], 2);
                 var k = 0;
                 while k < 32 {
-                    ar[ask + 32 + k] = byte_of(gs[g_pub() + k]);
+                    ar[ask + 32 + k] = byte_of(gs[layout.g_pub() + k]);
                     k = k + 1;
                 }
                 if !push(tab, eng, slot, gs, out[0..challenge.ask(out, ar[ask..ask + 64])]) {
@@ -764,20 +605,23 @@ fn challenge_step[&t, &g, &b, &o, &s, &a, &x, &n, &q](tab: &!t conns.Table, eng:
             }
         }
     } else {
-        tl = commit.be(ar, token_at() + 62, 2);
+        tl = commit.be(ar, layout.token_at() + 62, 2);
         rule = login.login_bad_proof();
         if n == 5 + 64 {
             region r {
                 let root = alloc_slice[r](32, byte_of(0));
                 var k = 0;
                 while k < 32 {
-                    root[k] = byte_of(gs[g_root() + k]);
+                    root[k] = byte_of(gs[layout.g_root() + k]);
                     k = k + 1;
                 }
-                rule = challenge.judge(ar, token_at(), max_token(), dl, tl, buf[5..n], root, gs[g_now()]);
+                rule = challenge.judge(ar, layout.token_at(), layout.max_token(), dl, tl, buf[5..n], root, gs[layout.g_now()]);
             }
         }
-        challenge.settle(ar, token_at(), tl);
+        challenge.settle(ar, layout.token_at(), tl);
+        // its commits' records are sent to it, and it may attest them (6de)
+        st[29] = 1;
+        build.put_be(ar, layout.pending_at(), 0, 4);
     }
     st[1] = shift(buf, n, st[1]);
     if rule == login.login_ok() && tl < 0 {
@@ -787,27 +631,6 @@ fn challenge_step[&t, &g, &b, &o, &s, &a, &x, &n, &q](tab: &!t conns.Table, eng:
         tl = 0;
     }
     return admit(tab, eng, slot, gs, out, st, ar, xi, rule, tl, challenge.finish(out));
-}
-
-// The connection's token (6at), and before its login the name of the database it asked for: `xi[token_len()]` bytes from here.
-pub fn token_at() -> [] int {
-    return 2097152 + 65536;
-}
-
-pub fn max_token() -> [] int {
-    return 8192;
-}
-
-pub fn arena_size() -> [] int {
-    return 2097152 + 65536 + 8192;
-}
-
-pub fn index_size() -> [] int {
-    return 8 + 4 * 64 + 1;
-}
-
-pub fn token_len() -> [] int {
-    return 8 + 4 * 64;
 }
 
 fn forget[&x](xi: &!x [int]) -> [] int {
@@ -831,7 +654,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
     region fk {
         let ln = alloc_slice[fk](1, 0);
         if branches.fork_name(sql, ln) != 0 - 1 && ext != 3 {
-            return branches.fork_step(gs, g_names(), g_seq(), g_stop(), pg, w, sql, tk, ext, out, at, roots, st);
+            return branches.fork_step(gs, layout.g_names(), layout.g_seq(), layout.g_stop(), pg, w, sql, tk, ext, out, at, roots, st);
         }
     }
     exec.params_clear(w);
@@ -878,7 +701,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
     // an advisory lock (6cw): a key another connection's transaction holds is waited for (the statement does not run, and its message stays where it is); one
     // waited for in a circle is a deadlock; in a Query of several, one that would wait is busy (the statements before it have run)
     var lockpre = 0;
-    gs[g_waits() + slot] = 0;
+    gs[layout.g_waits() + slot] = 0;
     if bound && drive.locks(sub, sql) {
         region lk {
             let key = alloc_slice[lk](4, 0);
@@ -896,7 +719,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                     } else if st[27] != 0 {
                         lockpre = 3;
                     } else {
-                        gs[g_waits() + slot] = h;
+                        gs[layout.g_waits() + slot] = h;
                         lockpre = 1;
                     }
                 } else if key[3] == 2 && !lock_take(gs, key, slot, true) {
@@ -938,23 +761,25 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
         }
     }
     if wr < 0 || on < 0 {
-        gs[g_stop()] = 7;
+        gs[layout.g_stop()] = 7;
         push(tab, eng, slot, gs, out[0..wire.error(out, at, true, "58030", "cancho-db: the page file cannot be read", "")]);
         return 0 - 1;
     }
     let mode = session.mode(st[8..16]);
     if session.state(st[8..16]) == session.idle() {
         // now() is the time a transaction began (6bp): the clock is read when none is open, and a transaction keeps what its BEGIN read
-        st[20] = (gs[g_now()] - 946684800000) * 1000;
+        st[20] = (gs[layout.g_now()] - 946684800000) * 1000;
     }
     // the connection's own clock: a statement another connection ran since has not moved it (6bs)
     exec.clock(w, st[20]);
     // whether another connection is in a transaction: this statement was let through as one that only reads, and is held to it
-    let beside = gs[g_owner()] != 0 && gs[g_owner()] != slot + 1 && !side && !starts;
+    let beside = gs[layout.g_owner()] != 0 && gs[layout.g_owner()] != slot + 1 && !side && !starts;
     // a merge's (6dd): its source's slot, name and length, then its conflicts and what it applied; its texts: the conflicts', the target's name, the call's IR
     var mat = box_slice(heap, 6, 0);
     var mtext = box_slice(heap, 1024, byte_of(0));
     var p = at;
+    // where the answer began before the record of its commit was written for the client to attest (6de): taken back if the commit is not made
+    var pc = 0 - 1;
     borrow mut mat as &!ma in {
         borrow mut mtext as &!mx in {
             // an erase (6bf): `select cancho_erase('<table>', '<key>')`, a statement of its own, outside a transaction, for a token that may call it. `pre`: why it does
@@ -969,10 +794,10 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                     pre = 1;
                 } else if el >= 0 && !drive.may_erase(tk) {
                     pre = 2;
-                } else if el >= 0 && branches.count(gs, g_names()) > 1 {
+                } else if el >= 0 && branches.count(gs, layout.g_names()) > 1 {
                     // a fork shares its source's pages: what is erased on one branch is still in the file through the other (6dc)
                     pre = 11;
-                } else if el >= 0 && gs[g_sides()] > 0 {
+                } else if el >= 0 && gs[layout.g_sides()] > 0 {
                     // a transaction beside the others is open, and its tree is pages no committed tree names: nothing is purged under it (6bv)
                     pre = 6;
                 }
@@ -980,7 +805,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
             // a merge (6dd): `select cancho_merge('<source>')`, a statement of its own, outside a transaction, for a token that may call it and write every table
             var mg = 0 - 1;
             if mode == 0 && bound && nv == 0 && el == 0 - 1 && pre == 0 {
-                mg = branches.merge_check(gs, g_names(), pg, w, sql, tk, session.state(st[8..16]) == session.idle(), st[28], on, contents(ma)[0..3]);
+                mg = branches.merge_check(gs, layout.g_names(), pg, w, sql, tk, session.state(st[8..16]) == session.idle(), st[28], on, contents(ma)[0..3]);
                 if mg != 0 - 1 && mg != 0 {
                     pre = 12;
                 }
@@ -1002,9 +827,9 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                     // the merge, run as the engine's own writes; the commit is told the call, and has the source's tip as its second parent
                     let sn = sql[contents(ma)[1]..contents(ma)[1] + contents(ma)[2]];
                     let mt = contents(mx);
-                    let tl = branches.name_of(gs, g_names(), st[28], mt[800..864]);
+                    let tl = branches.name_of(gs, layout.g_names(), st[28], mt[800..864]);
                     let il = branches.merge_ir(sn, mt[864..1024]);
-                    after = branches.merge_into(heap, pg, w, on, roots[contents(ma)[0]], sn, mt[800..800 + tl], gs[g_seq()], mt[864..864 + il], contents(ma)[3..6], mt[0..800]);
+                    after = branches.merge_into(heap, pg, w, on, roots[contents(ma)[0]], sn, mt[800..800 + tl], gs[layout.g_seq()], mt[864..864 + il], contents(ma)[3..6], mt[0..800]);
                     if after < 0 {
                         mg = after;
                         pre = 12;
@@ -1039,7 +864,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                 region kr {
                     // with a key, a commit is recorded in the tree with what it wrote (6as); one that cannot be recorded is not made, and the server stops
                     var kn = 0;
-                    if gs[g_logs()] == 1 {
+                    if gs[layout.g_logs()] == 1 {
                         kn = 32;
                     }
                     // the seed, and its public key beside it (6db)
@@ -1047,8 +872,8 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                     let rec = alloc_slice[kr](1 + kn * facts.max_record() / 32, byte_of(0));
                     var kk = 0;
                     while kk < kn {
-                        key[kk] = byte_of(gs[g_key() + kk]);
-                        key[kn + kk] = byte_of(gs[g_pub() + kk]);
+                        key[kk] = byte_of(gs[layout.g_key() + kk]);
+                        key[kn + kk] = byte_of(gs[layout.g_pub() + kk]);
                         kk = kk + 1;
                     }
                     // who and when (6at): the token's id, its principal, the server's clock, and the token for the log to keep
@@ -1060,10 +885,14 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                     if wn > 0 {
                         token.prefix_id(tk, token.blocks(tk), who[0..32]);
                         token.principal_of(tk, who[32..64]);
-                        build.put_be(who, 64, gs[g_now()], 8);
+                        build.put_be(who, 64, gs[layout.g_now()], 8);
                         build.put_bytes(who, facts.who_fixed(), tk);
                     }
                     nr = session.close(heap, pg, w, st[8..16], roots[st[28]], after, !bound || pre != 0 || o != drive.o_ok() && o != drive.o_control(), key, who, rec);
+                    if st[29] == 1 && kn > 0 && nr >= 0 && nr != roots[st[28]] {
+                        pc = p;
+                        p = attest.status_message(out, p, rec);
+                    }
                 }
                 if session.state(st[8..16]) == session.idle() {
                     // its transaction has ended, or it had none: what it held is given up (6cw); the session's keys are kept (6cx)
@@ -1078,16 +907,19 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                     // (and nothing its ending wrote either)
                     nr = roots[st[28]];
                     pre = 4;
+                    if pc >= 0 {
+                        p = pc;
+                    }
                 }
                 // a transaction beside the others begins on the branch's tree as it is, and is counted; when it ends, however it ends, it is one no more
                 if starts && session.state(st[8..16]) == session.open_txn() {
                     st[23] = roots[st[28]] + 1;
                     st[24] = 0;
                     st[25] = level;
-                    gs[g_sides()] = gs[g_sides()] + 1;
+                    gs[layout.g_sides()] = gs[layout.g_sides()] + 1;
                 } else if side && session.state(st[8..16]) == session.idle() {
                     st[23] = 0;
-                    gs[g_sides()] = gs[g_sides()] - 1;
+                    gs[layout.g_sides()] = gs[layout.g_sides()] - 1;
                 }
                 if nr >= 0 && nr != roots[st[28]] {
                     // durable before it is acknowledged: the page file's commit comes before the answer
@@ -1097,28 +929,28 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                         // (and after an erase always, 6bf: what was erased is to be gone from the file when the client is answered, not when the file has next grown)
                         let erasing = el >= 0 && pre == 0 && o == drive.o_ok();
                         // (not while a transaction beside the others is open, 6bv: its tree is pages no committed tree names, and a sweep would free them)
-                        let due = (sweep_due(gs, pg) || erasing) && gs[g_sides()] == 0;
+                        let due = (sweep_due(gs, pg) || erasing) && gs[layout.g_sides()] == 0;
                         let told = announce(gs, pg, w, roots[st[28]], due);
                         var seq = told;
                         if told >= 0 {
                             roots[st[28]] = told;
-                            seq = pstore.commit(pg, exec.scratch(w), roots, gs[g_seq()]);
+                            seq = pstore.commit(pg, exec.scratch(w), roots, gs[layout.g_seq()]);
                         }
                         if seq >= 0 && erasing {
                             // the sweep keeps what either of the file's two last states names, and the one before this commit names the row: the commit is made a
                             // second time, so that both are the state without it
-                            gs[g_seq()] = seq;
-                            seq = pstore.commit(pg, exec.scratch(w), roots, gs[g_seq()]);
+                            gs[layout.g_seq()] = seq;
+                            seq = pstore.commit(pg, exec.scratch(w), roots, gs[layout.g_seq()]);
                         }
                         if seq < 0 {
                             nr = seq;
                         } else {
-                            gs[g_seq()] = seq;
+                            gs[layout.g_seq()] = seq;
                             // an erase finds what to zero from what was written since the last one (6bh); when that cannot be done, or the file has grown enough for a
                             // sweep anyway, the file is swept
                             var fr = pstore.no_base();
                             if erasing && !sweep_due(gs, pg) {
-                                fr = pstore.purge(heap, pg, exec.scratch(w), roots, gs[g_check()] == 1);
+                                fr = pstore.purge(heap, pg, exec.scratch(w), roots, gs[layout.g_check()] == 1);
                             }
                             if fr == pstore.no_base() {
                                 fr = reclaim(heap, gs, pg, w, roots, due);
@@ -1129,8 +961,11 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                         }
                     }
                 }
+                if nr < 0 && pc >= 0 {
+                    p = pc;
+                }
                 if nr < 0 {
-                    gs[g_stop()] = 7;
+                    gs[layout.g_stop()] = 7;
                     push(tab, eng, slot, gs, out[0..wire.error(out, p, true, "58030", "cancho-db: the page file cannot be written", "")]);
                     p = 0 - 1;
                 } else {
@@ -1236,6 +1071,10 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
 // nothing, unless it fails: then with its error, and `st[2]` is set.
 fn quiet[&h, &c, &g, &z, &q, &b, &y, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, sql: &static [byte], tk: &y [byte], out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
     let p = answer(heap, tab, eng, slot, gs, pg, w, sub, sql, sql[0..0], 0, tk, 3, out, at, roots, st, sq);
+    if p > at && st[2] == 0 && st[29] == 1 && int_of(out[at]) == 'S' {
+        // the record of the commit it made, for the client to attest (6de): the answer's first message, and the only one kept
+        return at + 1 + commit.be(out, at + 1, 4);
+    }
     if p >= 0 && st[2] == 0 {
         return at;
     }
@@ -1254,8 +1093,8 @@ fn queries[&h, &c, &g, &z, &q, &b, &s, &y, &o, &r, &t, &n, &j](heap: &!h Heap, t
     var last = 0;
     var a = 0;
     while a <= e {
-        let b = wire.statement_end(sql, a, e);
-        if !wire.no_statement(sql, a, b) {
+        let b = cut.statement_end(sql, a, e);
+        if !cut.no_statement(sql, a, b) {
             if count == 0 {
                 first = a;
                 last = b;
@@ -1278,8 +1117,8 @@ fn queries[&h, &c, &g, &z, &q, &b, &s, &y, &o, &r, &t, &n, &j](heap: &!h Heap, t
     var implicit = false;
     a = 0;
     while a <= e && p >= 0 && st[2] == 0 {
-        let b = wire.statement_end(sql, a, e);
-        if !wire.no_statement(sql, a, b) {
+        let b = cut.statement_end(sql, a, e);
+        if !cut.no_statement(sql, a, b) {
             let one = sql[a..b];
             let begins = drive.begins(sub, one);
             if !begins && session.state(st[8..16]) == session.idle() {
@@ -1339,7 +1178,7 @@ fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap:
         sa = xi[8 + 4 * xi[3] + 2];
         sl = xi[8 + 4 * xi[3] + 3];
     }
-    let tl = xi[token_len()];
+    let tl = xi[layout.token_len()];
     var ext = 2;
     if xi[4] == 1 {
         ext = 1;
@@ -1358,7 +1197,7 @@ fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap:
         }
         return wire.empty_query(out, p);
     }
-    let p = answer(heap, tab, eng, slot, gs, pg, w, sub, ar[sa..sa + sl], ar[messages.values_at()..messages.values_at() + xi[7]], xi[6], ar[token_at()..token_at() + tl], ext, out, at, roots, st, sq);
+    let p = answer(heap, tab, eng, slot, gs, pg, w, sub, ar[sa..sa + sl], ar[messages.values_at()..messages.values_at() + xi[7]], xi[6], ar[layout.token_at()..layout.token_at() + tl], ext, out, at, roots, st, sq);
     if st[26] != 0 {
         // its statement waits for a key (6cw): it did not run, and the portal is as it was, to be run when the Execute is read again
         xi[3] = was;
@@ -1400,14 +1239,14 @@ fn describe_statement[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](he
     region nv {
         // every value a null: a length of -1
         let vals = alloc_slice[nv](4 * np, byte_of(255));
-        q = answer(heap, tab, eng, slot, gs, pg, w, sub, ar[sa..sa + sl], vals, np, ar[token_at()..token_at() + xi[token_len()]], 4, out, p, roots, st, sq);
+        q = answer(heap, tab, eng, slot, gs, pg, w, sub, ar[sa..sa + sl], vals, np, ar[layout.token_at()..layout.token_at() + xi[layout.token_len()]], 4, out, p, roots, st, sq);
     }
     return q;
 }
 
 // Whether a simple query's body is one statement that only reads (6bs).
 fn reads[&b, &i](sub: &!b subq.Sub, body: &i [byte]) -> [] bool {
-    let e = wire.query_end(body);
+    let e = cut.query_end(body);
     return e > 0 && drive.reads_only(sub, body[0..e]);
 }
 
@@ -1421,7 +1260,7 @@ fn aside_text[&b, &t, &s](sub: &!b subq.Sub, st: &t [int], sql: &s [byte]) -> []
 }
 
 fn aside[&b, &t, &i](sub: &!b subq.Sub, st: &t [int], body: &i [byte]) -> [] bool {
-    let e = wire.query_end(body);
+    let e = cut.query_end(body);
     return e > 0 && aside_text(sub, st, body[0..e]);
 }
 
@@ -1455,7 +1294,10 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
     var op = 0;
     var more = true;
     st[7] = 0;
-    while more && st[3] == 0 && gs[g_stop()] == 0 && op >= 0 {
+    while more && st[3] == 0 && gs[layout.g_stop()] == 0 && op >= 0 {
+        if attest.pending(ar, layout.pending_at()) > 0 && st[29] == 1 && session.state(st[8..16]) == session.idle() && free && !written(gs, pg, w, roots, st, ar) {
+            op = wire.error(out, op, true, "58030", "cancho-db: the page file cannot be written", "");
+        }
         if st[4] > 0 {
             // the rest of a message too long to hold
             var k = st[1];
@@ -1489,9 +1331,9 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
                 did = 1;
             } else if st[1] < n {
                 more = false;
-            } else if t != 'X' && !standing(gs, ar[token_at()..token_at() + xi[token_len()]]) {
+            } else if t != 'X' && !standing(gs, ar[layout.token_at()..layout.token_at() + xi[layout.token_len()]]) {
                 // the token was revoked since the login (6bd): nothing more is run for it, and the connection ends (a transaction it had open is rolled back)
-                if gs[g_revoked()] < 0 {
+                if gs[layout.g_revoked()] < 0 {
                     op = wire.error(out, op, true, "28P01", "cancho-db: refused ", "revocations-unreadable");
                 } else {
                     op = wire.error(out, op, true, "28P01", "cancho-db: refused ", "token-revoked");
@@ -1510,7 +1352,7 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
                     xi[0] = 0 - 1;
                     xi[3] = 0 - 2;
                     xi[4] = 0;
-                    let e = wire.query_end(buf[5..n]);
+                    let e = cut.query_end(buf[5..n]);
                     if e < 0 {
                         op = wire.error(out, op, true, wire.violation_state(), "cancho-db: a query that is no string", "");
                         st[3] = 1;
@@ -1526,9 +1368,24 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
                         op = wire.ready(out, op, session.state(st[8..16]));
                     } else {
                         // (an empty query is EmptyQueryResponse, there, 6cm)
-                        op = queries(heap, tab, eng, slot, gs, pg, w, sub, buf[5..5 + e], ar[token_at()..token_at() + xi[token_len()]], out, op, roots, st, sq);
+                        op = queries(heap, tab, eng, slot, gs, pg, w, sub, buf[5..5 + e], ar[layout.token_at()..layout.token_at() + xi[layout.token_len()]], out, op, roots, st, sq);
                     }
                     more = false;
+                } else if t == 'a' {
+                    // an attestation (6de), from a connection that logged in by challenge: checked, kept, and written when its session is idle and no other
+                    // connection's transaction holds the database. It has no answer
+                    var code = attest.malformed();
+                    if st[29] == 1 {
+                        region ag {
+                            let tc = alloc_slice[ag](xi[layout.token_len()], byte_of(0));
+                            copy(ar, layout.token_at(), len(tc), tc, 0);
+                            code = attest.take(pg, w, roots[st[28]], buf[5..n], tc, ar, layout.pending_at(), layout.max_pending());
+                        }
+                    }
+                    if code != 0 {
+                        op = wire.error(out, op, true, wire.violation_state(), "cancho-db: refused ", attest.reason(code));
+                        st[3] = 1;
+                    }
                 } else if t == 'S' {
                     // Sync: what an error started skipping ends here
                     st[2] = 0;
@@ -1592,9 +1449,26 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
         }
     }
     if did == 1 {
-        st[5] = gs[g_now()];
+        st[5] = gs[layout.g_now()];
     }
     return did;
+}
+
+// The attestations a connection holds (6de), written to its branch's tree and made durable: whether they were (if not, the server stops).
+fn written[&g, &z, &q, &r, &t, &a](gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, roots: &!r [int], st: &t [int], ar: &!a [byte]) -> [file_read, file_write] bool {
+    pager.begin(pg);
+    let nr = attest.write(pg, w, roots[st[28]], ar, layout.pending_at());
+    var seq = nr;
+    if nr >= 0 {
+        roots[st[28]] = nr;
+        seq = pstore.commit(pg, exec.scratch(w), roots, gs[layout.g_seq()]);
+    }
+    if seq < 0 {
+        gs[layout.g_stop()] = 7;
+        return false;
+    }
+    gs[layout.g_seq()] = seq;
+    return true;
 }
 
 // A connection ends: its transaction is rolled back (what it drew from counters stays drawn, 6y), the wait it caused ends, its place is free. If the rollback cannot be
@@ -1602,12 +1476,12 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
 fn finish[&h, &c, &g, &z, &q, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, file_read, file_write] int {
     if st[23] != 0 {
         // a transaction beside the others ends with its connection (6bv)
-        gs[g_sides()] = gs[g_sides()] - 1;
+        gs[layout.g_sides()] = gs[layout.g_sides()] - 1;
     }
     // what it held is given up, the session's keys too (6cx), and it waits for nothing (6cw)
     locks_free(gs, slot, true, true);
-    gs[g_waits() + slot] = 0;
-    if st[0] == 2 && session.state(st[8..16]) != session.idle() && gs[g_stop()] == 0 && (st[23] == 0 || gs[g_owner()] == 0) {
+    gs[layout.g_waits() + slot] = 0;
+    if st[0] == 2 && session.state(st[8..16]) != session.idle() && gs[layout.g_stop()] == 0 && (st[23] == 0 || gs[layout.g_owner()] == 0) {
         // (one beside the others, ending while another connection has the database to itself, writes nothing: what it drew from counters is lost, 6bv)
         exec.seq_give(w, sq);
         pager.begin(pg);
@@ -1620,7 +1494,7 @@ fn finish[&h, &c, &g, &z, &q, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Tab
             }
         }
         if nr < 0 {
-            gs[g_stop()] = 7;
+            gs[layout.g_stop()] = 7;
         } else {
             roots[st[28]] = nr;
         }
@@ -1628,10 +1502,10 @@ fn finish[&h, &c, &g, &z, &q, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Tab
     }
     st[23] = 0;
     sq[0] = 0;
-    if gs[g_owner()] == slot + 1 {
-        gs[g_owner()] = 0;
+    if gs[layout.g_owner()] == slot + 1 {
+        gs[layout.g_owner()] = 0;
     }
-    if gs[g_tls_on() + slot] == 1 {
+    if gs[layout.g_tls_on() + slot] == 1 {
         // close_notify, if the socket takes it; then the slot's keys are overwritten (6bq)
         tls.finish(eng, slot);
         region fr {
@@ -1650,7 +1524,7 @@ fn finish[&h, &c, &g, &z, &q, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Tab
             }
         }
         tls.drop(eng, slot);
-        gs[g_tls_on() + slot] = 0;
+        gs[layout.g_tls_on() + slot] = 0;
     }
     conns.close(tab, slot);
     st[0] = 0;
@@ -1687,20 +1561,20 @@ fn accept_all[&h, &l, &p, &g, &s, &x, &o](heap: &!h Heap, table: conns.Table, li
                         }
                         var held = 0;
                         var q = 0;
-                        while q < gs[g_places()] {
-                            if q != a && sts[stride() * q] != 0 && sts[stride() * q + 18] == 1 && sts[stride() * q + 21] == w0 && sts[stride() * q + 22] == w1 {
+                        while q < gs[layout.g_places()] {
+                            if q != a && sts[layout.stride() * q] != 0 && sts[layout.stride() * q + 18] == 1 && sts[layout.stride() * q + 21] == w0 && sts[layout.stride() * q + 22] == w1 {
                                 held = held + 1;
                             }
                             q = q + 1;
                         }
-                        var quarter = gs[g_places()] / 4;
+                        var quarter = gs[layout.g_places()] / 4;
                         if quarter < 1 {
                             quarter = 1;
                         }
-                        if !here && (gs[g_tls()] == 0 || gs[g_login()] == 0) {
+                        if !here && (gs[layout.g_tls()] == 0 || gs[layout.g_login()] == 0) {
                             // from another machine (6br): only a server with a certificate and a login has a place for it
                             conns.close(tw, a);
-                        } else if a >= gs[g_places()] {
+                        } else if a >= gs[layout.g_places()] {
                             put(tw, a, gs, out[0..wire.error(out, 0, true, "53300", "cancho-db: too many connections", "")]);
                             conns.close(tw, a);
                         } else if !here && held >= quarter {
@@ -1709,17 +1583,17 @@ fn accept_all[&h, &l, &p, &g, &s, &x, &o](heap: &!h Heap, table: conns.Table, li
                             conns.close(tw, a);
                         } else {
                             conns.nonblocking(tw, a);
-                            let st = sts[stride() * a..stride() * a + stride()];
+                            let st = sts[layout.stride() * a..layout.stride() * a + layout.stride()];
                             var k = 0;
-                            while k < stride() {
+                            while k < layout.stride() {
                                 st[k] = 0;
                                 k = k + 1;
                             }
-                            forget(xis[index_size() * a..index_size() * a + index_size()]);
-                            xis[index_size() * a + token_len()] = 0;
+                            forget(xis[layout.index_size() * a..layout.index_size() * a + layout.index_size()]);
+                            xis[layout.index_size() * a + layout.token_len()] = 0;
                             if conns.watch(tw, poller, a, a + 1, 1) == 0 {
                                 st[0] = 1;
-                                st[5] = gs[g_now()];
+                                st[5] = gs[layout.g_now()];
                                 st[17] = 1;
                                 if !here {
                                     st[18] = 1;
@@ -1808,9 +1682,9 @@ fn receive[&c, &b, &t](tab: &!c conns.Table, slot: int, buf: &!b [byte], st: &!t
     return 0;
 }
 
-// Serve every connection until the server must stop (docs/m3-engine.md 6aq): the status to stop with. `gs` is the server's (`globals()` ints, the limits set); `sts`, `ins`,
-// `ars` and `xis` hold, for each of the places' connections, its `stride()` ints, its buffer (`in_size()` bytes), and what the extended protocol keeps (`arena_size()`
-// bytes and `index_size()` ints). `out` is where an answer is built before it is written. `roots` are the page file's trees (the first is the branch's).
+// Serve every connection until the server must stop (docs/m3-engine.md 6aq): the status to stop with. `gs` is the server's (`layout.globals()` ints, the limits set); `sts`, `ins`,
+// `ars` and `xis` hold, for each of the places' connections, its `layout.stride()` ints, its buffer (`layout.in_size()` bytes), and what the extended protocol keeps (`layout.arena_size()`
+// bytes and `layout.index_size()` ints). `out` is where an answer is built before it is written. `roots` are the page file's trees (the first is the branch's).
 pub fn run[&h, &l, &k, &z, &q, &b, &i, &o, &r, &g, &s, &a, &x, &f, &n, &w, &u, &d, &y, &j](heap: &!h Heap, listener: &!l Listener, clk: &k Clock, revoked: &!f File, pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, ins: &!i [byte], out: &!o [byte], roots: &!r [int], gs: &!g [int], sts: &!s [int], ars: &!a [byte], xis: &!x [int], eng: &!n tls.Engine, raws: &!w [byte], io: &!u Io, dir: &d Dir, seen: &!y [byte], sqs: &!j [int]) -> [heap, err_write, dir_read, conn_accept, conn_read, conn_write, poll, clock, file_read, file_write] int {
     match poller_new() {
         Polling::Ok(p) => {
@@ -1821,26 +1695,26 @@ pub fn run[&h, &l, &k, &z, &q, &b, &i, &o, &r, &g, &s, &a, &x, &f, &n, &w, &u, &
                 region er {
                     let ev = alloc_slice[er](128, 0);
                     var wait = 1000;
-                    while gs[g_stop()] == 0 {
+                    while gs[layout.g_stop()] == 0 {
                         let ready = poller_wait(pw, ev, wait);
                         wait = 1000;
-                        gs[g_now()] = clock_unix_ms(clk);
+                        gs[layout.g_now()] = clock_unix_ms(clk);
                         // the list of revoked tokens, if its file has grown (6bd): at every turn, which is at least once a second
                         revocations(heap, gs, revoked);
                         // the certificate, if its files have changed (6bu): looked at every two seconds; one that is not taken leaves the one there is
-                        if gs[g_tls()] == 1 && gs[g_now()] - gs[g_reload_at()] >= 2000 {
-                            gs[g_reload_at()] = gs[g_now()];
-                            let code = tlsid.load(heap, dir, eng, false, gs[g_now()], seen);
+                        if gs[layout.g_tls()] == 1 && gs[layout.g_now()] - gs[layout.g_reload_at()] >= 2000 {
+                            gs[layout.g_reload_at()] = gs[layout.g_now()];
+                            let code = tlsid.load(heap, dir, eng, false, gs[layout.g_now()], seen);
                             if code == 0 {
                                 io.error_all(io, "engine: tls: the certificate was read again\n");
-                            } else if code < 0 && code != gs[g_reload_code()] {
+                            } else if code < 0 && code != gs[layout.g_reload_code()] {
                                 // said once, not every two seconds
                                 io.error_all(io, "engine: tls: the certificate was not taken: ");
                                 io.error_all(io, tlsid.reason(code));
                                 io.error_all(io, "\n");
                             }
                             if code != tlsid.unchanged() {
-                                gs[g_reload_code()] = code;
+                                gs[layout.g_reload_code()] = code;
                             }
                         }
                         var j = 0;
@@ -1848,12 +1722,12 @@ pub fn run[&h, &l, &k, &z, &q, &b, &i, &o, &r, &g, &s, &a, &x, &f, &n, &w, &u, &
                             let token = ev[2 * j];
                             if token == 0 {
                                 tab = accept_all(heap, tab, listener, pw, gs, sts, xis, out);
-                            } else if token <= gs[g_places()] && sts[stride() * (token - 1)] != 0 {
+                            } else if token <= gs[layout.g_places()] && sts[layout.stride() * (token - 1)] != 0 {
                                 borrow mut tab as &!tw in {
-                                    if gs[g_tls_on() + token - 1] == 1 {
-                                        receive_tls(tw, eng, token - 1, gs, raws[tlsio.raw_size() * (token - 1)..tlsio.raw_size() * token], ins[in_size() * (token - 1)..in_size() * token], sts[stride() * (token - 1)..stride() * token], true);
+                                    if gs[layout.g_tls_on() + token - 1] == 1 {
+                                        receive_tls(tw, eng, token - 1, gs, raws[tlsio.raw_size() * (token - 1)..tlsio.raw_size() * token], ins[layout.in_size() * (token - 1)..layout.in_size() * token], sts[layout.stride() * (token - 1)..layout.stride() * token], true);
                                     } else {
-                                        receive(tw, token - 1, ins[in_size() * (token - 1)..in_size() * token], sts[stride() * (token - 1)..stride() * token]);
+                                        receive(tw, token - 1, ins[layout.in_size() * (token - 1)..layout.in_size() * token], sts[layout.stride() * (token - 1)..layout.stride() * token]);
                                     }
                                 }
                             }
@@ -1861,31 +1735,31 @@ pub fn run[&h, &l, &k, &z, &q, &b, &i, &o, &r, &g, &s, &a, &x, &f, &n, &w, &u, &
                         }
                         // passes over the connections, a unit of each in turn, until none has anything it can do
                         var progressed = true;
-                        while progressed && gs[g_stop()] == 0 {
+                        while progressed && gs[layout.g_stop()] == 0 {
                             progressed = false;
                             var c = 0;
-                            while c < gs[g_places()] {
-                                let slot = (gs[g_turn()] + c) % gs[g_places()];
-                                let st = sts[stride() * slot..stride() * slot + stride()];
+                            while c < gs[layout.g_places()] {
+                                let slot = (gs[layout.g_turn()] + c) % gs[layout.g_places()];
+                                let st = sts[layout.stride() * slot..layout.stride() * slot + layout.stride()];
                                 if st[0] != 0 {
-                                    let buf = ins[in_size() * slot..in_size() * slot + in_size()];
+                                    let buf = ins[layout.in_size() * slot..layout.in_size() * slot + layout.in_size()];
                                     var did = 0;
                                     borrow mut tab as &!tw in {
-                                        if gs[g_tls_on() + slot] == 1 {
+                                        if gs[layout.g_tls_on() + slot] == 1 {
                                             // what the package or the connection's room still holds, now that the buffer may have room for it
                                             did = receive_tls(tw, eng, slot, gs, raws[tlsio.raw_size() * slot..tlsio.raw_size() * slot + tlsio.raw_size()], buf, st, false);
                                         }
                                         if st[3] == 0 && (st[0] == 1 || st[0] == 3 || st[0] == 4 || st[0] == 5) {
-                                            did = startup_step(tw, eng, slot, gs, buf, out, st, ars[arena_size() * slot..arena_size() * slot + arena_size()], xis[index_size() * slot..index_size() * slot + index_size()], w);
+                                            did = startup_step(tw, eng, slot, gs, buf, out, st, ars[layout.arena_size() * slot..layout.arena_size() * slot + layout.arena_size()], xis[layout.index_size() * slot..layout.index_size() * slot + layout.index_size()], w);
                                         } else if st[3] == 0 {
-                                            did = step(heap, tw, eng, slot, gs, pg, w, sub, buf, out, roots, st, ars[arena_size() * slot..arena_size() * slot + arena_size()], xis[index_size() * slot..index_size() * slot + index_size()], gs[g_owner()] == 0 || gs[g_owner()] == slot + 1, sqs[exec.seq_room() * slot..exec.seq_room() * slot + exec.seq_room()]);
+                                            did = step(heap, tw, eng, slot, gs, pg, w, sub, buf, out, roots, st, ars[layout.arena_size() * slot..layout.arena_size() * slot + layout.arena_size()], xis[layout.index_size() * slot..layout.index_size() * slot + layout.index_size()], gs[layout.g_owner()] == 0 || gs[layout.g_owner()] == slot + 1, sqs[exec.seq_room() * slot..exec.seq_room() * slot + exec.seq_room()]);
                                         }
                                         // a transaction has the database to itself
                                         if st[0] == 2 && session.state(st[8..16]) != session.idle() && st[23] == 0 {
                                             // (one beside the others has only its own tree, 6bv)
-                                            gs[g_owner()] = slot + 1;
-                                        } else if gs[g_owner()] == slot + 1 {
-                                            gs[g_owner()] = 0;
+                                            gs[layout.g_owner()] = slot + 1;
+                                        } else if gs[layout.g_owner()] == slot + 1 {
+                                            gs[layout.g_owner()] = 0;
                                         }
                                         if did >= 1 {
                                             progressed = true;
@@ -1909,13 +1783,13 @@ pub fn run[&h, &l, &k, &z, &q, &b, &i, &o, &r, &g, &s, &a, &x, &f, &n, &w, &u, &
                                 }
                                 c = c + 1;
                             }
-                            gs[g_turn()] = (gs[g_turn()] + 1) % gs[g_places()];
+                            gs[layout.g_turn()] = (gs[layout.g_turn()] + 1) % gs[layout.g_places()];
                         }
                         // a connection that has not finished its startup within the limit is ended (6br): a place is not held by saying nothing
                         var late = 0;
-                        while late < gs[g_places()] && gs[g_stop()] == 0 {
-                            let ls = sts[stride() * late..stride() * late + stride()];
-                            if (ls[0] == 1 || ls[0] == 3) && gs[g_now()] - ls[5] > gs[g_write_ms()] {
+                        while late < gs[layout.g_places()] && gs[layout.g_stop()] == 0 {
+                            let ls = sts[layout.stride() * late..layout.stride() * late + layout.stride()];
+                            if (ls[0] == 1 || ls[0] == 3) && gs[layout.g_now()] - ls[5] > gs[layout.g_write_ms()] {
                                 borrow mut tab as &!tw in {
                                     finish(heap, tw, eng, late, gs, pg, w, roots, ls, sqs[exec.seq_room() * late..exec.seq_room() * late + exec.seq_room()]);
                                 }
@@ -1924,9 +1798,9 @@ pub fn run[&h, &l, &k, &z, &q, &b, &i, &o, &r, &g, &s, &a, &x, &f, &n, &w, &u, &
                         }
                         // a transaction beside the others that idles while a sweep is due is ended (6bv): the file is not swept while it is open
                         var idler = 0;
-                        while idler < gs[g_places()] && gs[g_stop()] == 0 {
-                            let ds = sts[stride() * idler..stride() * idler + stride()];
-                            if ds[0] == 2 && ds[23] != 0 && gs[g_now()] - ds[5] > gs[g_idle_ms()] && sweep_due(gs, pg) {
+                        while idler < gs[layout.g_places()] && gs[layout.g_stop()] == 0 {
+                            let ds = sts[layout.stride() * idler..layout.stride() * idler + layout.stride()];
+                            if ds[0] == 2 && ds[23] != 0 && gs[layout.g_now()] - ds[5] > gs[layout.g_idle_ms()] && sweep_due(gs, pg) {
                                 borrow mut tab as &!tw in {
                                     push(tw, eng, idler, gs, out[0..wire.error(out, 0, true, "25P03", "cancho-db: the transaction was idle while the file waited to be swept", "")]);
                                     finish(heap, tw, eng, idler, gs, pg, w, roots, ds, sqs[exec.seq_room() * idler..exec.seq_room() * idler + exec.seq_room()]);
@@ -1937,11 +1811,11 @@ pub fn run[&h, &l, &k, &z, &q, &b, &i, &o, &r, &g, &s, &a, &x, &f, &n, &w, &u, &
                         // a transaction that idles while another connection waits for one of its keys is ended as one that holds the database is (6cw); a connection
                         // that holds a session's key between transactions is not idling in one, and is not ended (6cx)
                         var lw = 0;
-                        while lw < gs[g_places()] && gs[g_stop()] == 0 {
-                            let h = gs[g_waits() + lw];
-                            if h != 0 && sts[stride() * lw] == 2 {
-                                let hs = sts[stride() * (h - 1)..stride() * h];
-                                if hs[0] == 2 && session.state(hs[8..16]) != session.idle() && gs[g_now()] - hs[5] > gs[g_idle_ms()] {
+                        while lw < gs[layout.g_places()] && gs[layout.g_stop()] == 0 {
+                            let h = gs[layout.g_waits() + lw];
+                            if h != 0 && sts[layout.stride() * lw] == 2 {
+                                let hs = sts[layout.stride() * (h - 1)..layout.stride() * h];
+                                if hs[0] == 2 && session.state(hs[8..16]) != session.idle() && gs[layout.g_now()] - hs[5] > gs[layout.g_idle_ms()] {
                                     borrow mut tab as &!tw in {
                                         push(tw, eng, h - 1, gs, out[0..wire.error(out, 0, true, "25P03", "cancho-db: the transaction was idle while another connection waited for its lock", "")]);
                                         finish(heap, tw, eng, h - 1, gs, pg, w, roots, hs, sqs[exec.seq_room() * (h - 1)..exec.seq_room() * h]);
@@ -1954,20 +1828,20 @@ pub fn run[&h, &l, &k, &z, &q, &b, &i, &o, &r, &g, &s, &a, &x, &f, &n, &w, &u, &
                             lw = lw + 1;
                         }
                         // a transaction that idles while another connection waits for it is ended (6aq): `25P03`, as PostgreSQL's idle_in_transaction_session_timeout
-                        if gs[g_owner()] != 0 && gs[g_stop()] == 0 {
-                            let owner = gs[g_owner()] - 1;
+                        if gs[layout.g_owner()] != 0 && gs[layout.g_stop()] == 0 {
+                            let owner = gs[layout.g_owner()] - 1;
                             var waiting = false;
                             var c = 0;
-                            while c < gs[g_places()] {
-                                if sts[stride() * c] == 2 && sts[stride() * c + 7] == 1 {
+                            while c < gs[layout.g_places()] {
+                                if sts[layout.stride() * c] == 2 && sts[layout.stride() * c + 7] == 1 {
                                     waiting = true;
                                 }
                                 c = c + 1;
                             }
-                            if waiting && gs[g_now()] - sts[stride() * owner + 5] > gs[g_idle_ms()] {
+                            if waiting && gs[layout.g_now()] - sts[layout.stride() * owner + 5] > gs[layout.g_idle_ms()] {
                                 borrow mut tab as &!tw in {
                                     push(tw, eng, owner, gs, out[0..wire.error(out, 0, true, "25P03", "cancho-db: the transaction was idle while another connection waited", "")]);
-                                    finish(heap, tw, eng, owner, gs, pg, w, roots, sts[stride() * owner..stride() * owner + stride()], sqs[exec.seq_room() * owner..exec.seq_room() * owner + exec.seq_room()]);
+                                    finish(heap, tw, eng, owner, gs, pg, w, roots, sts[layout.stride() * owner..layout.stride() * owner + layout.stride()], sqs[exec.seq_room() * owner..exec.seq_room() * owner + exec.seq_room()]);
                                 }
                                 // those who waited are served now
                                 wait = 0;
@@ -1985,5 +1859,5 @@ pub fn run[&h, &l, &k, &z, &q, &b, &i, &o, &r, &g, &s, &a, &x, &f, &n, &w, &u, &
             return 3;
         }
     }
-    return gs[g_stop()];
+    return gs[layout.g_stop()];
 }
