@@ -72,7 +72,7 @@ pub fn parts_of(n: int) -> [] int {
     return (n + part_size() - 1) / part_size();
 }
 
-// The characters of the text `t[at..at + n]` (UTF-8, as `exec.text_ok` holds it): the bytes that do not continue one.
+// The characters of the text `t[at..at + n]` (UTF-8, as `bytefn.text_ok` holds it): the bytes that do not continue one.
 pub fn chars[&t](t: &t [byte], at: int, n: int) -> [] int {
     var c = 0;
     var i = 0;

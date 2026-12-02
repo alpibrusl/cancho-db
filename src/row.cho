@@ -58,6 +58,12 @@ pub fn t_void() -> [] int {
     return 9;
 }
 
+// An interval (docs/m3-engine.md 6di): PostgreSQL's months, days and microseconds, a value of the evaluator (the microseconds in `a`, the months and days in
+// `b`, `cdb.interval`). No column is of it: it is answered as text, never stored.
+pub fn t_interval() -> [] int {
+    return 15;
+}
+
 // The tags of a reference (a large value in the tree) and of a value staged by the statement (6dh): the tag of the inline value plus 7, plus 9.
 pub fn is_ref(tag: int) -> [] bool {
     return tag == 10 || tag == 11;

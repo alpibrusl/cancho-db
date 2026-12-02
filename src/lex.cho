@@ -444,3 +444,103 @@ pub fn statements[&t, &o](toks: &t [int], n: int, out: &!o [int]) -> [] int {
     }
     return count;
 }
+
+// The words of PostgreSQL's grammar that the parser (src/parse.cho) needs and that are lexical: which are keywords, and which name a type. Moved here
+// from src/parse.cho unchanged (docs/m3-engine.md 6di), with the case-insensitive comparison they use.
+fn lower(c: int) -> [] int {
+    if c >= 'A' && c <= 'Z' {
+        return c + 32;
+    }
+    return c;
+}
+
+fn word_is[&s](sql: &s [byte], start: int, length: int, lit: &static [byte]) -> [] bool {
+    if length != len(lit) {
+        return false;
+    }
+    var i = 0;
+    while i < length {
+        if lower(int_of(sql[start + i])) != int_of(lit[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// PostgreSQL's reserved, type-or-function-name and column-name keywords (`pg_get_keywords()` on 16, catcodes R T C). None may
+// be a bare name here: PostgreSQL rejects most of them as a column, and the rest introduce syntax this parser does not read.
+fn reserved_words() -> [] &static [byte] {
+    return "all analyse analyze and any array as asc asymmetric authorization between bigint binary bit boolean both case cast char character check coalesce collate collation column concurrently constraint create cross current_catalog current_date current_role current_schema current_time current_timestamp current_user dec decimal default deferrable desc distinct do else end except exists extract false fetch float for foreign freeze from full grant greatest group grouping having ilike in initially inner inout int integer intersect interval into is isnull join json_array json_arrayagg json_object json_objectagg lateral leading least left like limit localtime localtimestamp national natural nchar none normalize not notnull null nullif numeric offset on only or order out outer overlaps overlay placing position precision primary real references returning right row select session_user setof similar smallint some substring symmetric system_user table tablesample then time timestamp to trailing treat trim true union unique user using values varchar variadic verbose when where window with xmlattributes xmlconcat xmlelement xmlexists xmlforest xmlnamespaces xmlparse xmlpi xmlroot xmlserialize xmltable";
+}
+
+// Is the text at `start` equal, ignoring case, to the `length` bytes of `words` from `at`?
+fn word_at[&s](sql: &s [byte], start: int, length: int, words: &static [byte], at: int) -> [] bool {
+    var i = 0;
+    while i < length {
+        if lower(int_of(sql[start + i])) != int_of(words[at + i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn is_reserved[&s](sql: &s [byte], start: int, length: int) -> [] bool {
+    let words = reserved_words();
+    var i = 0;
+    var ws = 0;
+    while i <= len(words) {
+        if i == len(words) || int_of(words[i]) == ' ' {
+            if i - ws == length && word_at(sql, start, length, words, ws) {
+                return true;
+            }
+            ws = i + 1;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// The closed list of types: a name that could be a user-defined type (with whatever that type's functions do) is refused.
+pub fn type_code[&s](sql: &s [byte], start: int, length: int) -> [] int {
+    if word_is(sql, start, length, "smallint") {
+        return 1;
+    }
+    if word_is(sql, start, length, "int") || word_is(sql, start, length, "integer") {
+        return 2;
+    }
+    if word_is(sql, start, length, "bigint") {
+        return 3;
+    }
+    if word_is(sql, start, length, "text") {
+        return 4;
+    }
+    if word_is(sql, start, length, "boolean") || word_is(sql, start, length, "bool") {
+        return 5;
+    }
+    if word_is(sql, start, length, "numeric") || word_is(sql, start, length, "decimal") {
+        return 6;
+    }
+    if word_is(sql, start, length, "varchar") {
+        return 7;
+    }
+    if word_is(sql, start, length, "date") {
+        return 8;
+    }
+    if word_is(sql, start, length, "timestamp") {
+        return 9;
+    }
+    if word_is(sql, start, length, "timestamptz") {
+        return 10;
+    }
+    if word_is(sql, start, length, "interval") {
+        return 12;
+    }
+    return 11;
+}
+
+// Whether the word is one of an interval's fields (`interval '1' day`, `interval '1-2' year to month`), which follow its string in PostgreSQL's grammar.
+pub fn interval_field[&s](sql: &s [byte], start: int, length: int) -> [] bool {
+    return word_is(sql, start, length, "year") || word_is(sql, start, length, "month") || word_is(sql, start, length, "day") || word_is(sql, start, length, "hour") || word_is(sql, start, length, "minute") || word_is(sql, start, length, "second");
+}

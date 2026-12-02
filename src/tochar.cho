@@ -1,0 +1,563 @@
+edition 9;
+module cdb.tochar;
+
+import cdb.interval;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// Two functions of a time (docs/m3-engine.md 6di): `to_char(t, format)`, a time written in a format, and `timezone(zone, t)`, which `t at time zone zone` is
+// lowered to. The format is read as PostgreSQL 16's `parse_format` reads it (src/backend/utils/adt/formatting.c): at each place a prefix (`FM`), then the
+// keyword that starts there, the first of PostgreSQL's list for that letter that matches as written (so the longest, and case as written), then a suffix;
+// otherwise a quoted text or one character. The keywords this file writes are written as `DCH_to_char` writes them; every other keyword PostgreSQL has, and
+// the suffixes `TH` and `SP` and the prefix `TM`, are refused rather than guessed. The zone is UTC, spelt as PostgreSQL reads it in every zone database.
+//
+// The values are the evaluator's (src/eval.cho, six ints each) and the answers its: 0, or -1 (`eval.unsupported`).
+
+fn unsupported() -> [] int {
+    return 0 - 1;
+}
+
+// The keyword at `f[at..end]`: (its number, its length), or (0, 0). PostgreSQL's DCH_keywords, in its order, for the first letter. The numbers: 1 to 99 the
+// keywords this file writes (`field`), 100 one PostgreSQL has that is refused.
+fn keyword[&f](f: &f [byte], at: int, end: int) -> [] (int, int) {
+    let c = int_of(f[at]);
+    if c == 'A' {
+        return first(f, at, end, "A.D.:100 A.M.:20 AD:100 AM:21");
+    }
+    if c == 'B' {
+        return first(f, at, end, "B.C.:100 BC:100");
+    }
+    if c == 'C' {
+        return first(f, at, end, "CC:100");
+    }
+    if c == 'D' {
+        return first(f, at, end, "DAY:40 DDD:7 DD:6 DY:43 Day:41 Dy:44 D:100");
+    }
+    if c == 'F' {
+        return first(f, at, end, "FF1:100 FF2:100 FF3:100 FF4:100 FF5:100 FF6:100 FX:100");
+    }
+    if c == 'H' {
+        return first(f, at, end, "HH24:8 HH12:9 HH:9");
+    }
+    if c == 'I' {
+        return first(f, at, end, "IDDD:100 ID:100 IW:100 IYYY:100 IYY:100 IY:100 I:100");
+    }
+    if c == 'J' {
+        return first(f, at, end, "J:100");
+    }
+    if c == 'M' {
+        return first(f, at, end, "MI:10 MM:5 MONTH:30 MON:33 MS:12 Month:31 Mon:34");
+    }
+    if c == 'O' {
+        return first(f, at, end, "OF:52");
+    }
+    if c == 'P' {
+        return first(f, at, end, "P.M.:20 PM:21");
+    }
+    if c == 'Q' {
+        return first(f, at, end, "Q:100");
+    }
+    if c == 'R' {
+        return first(f, at, end, "RM:100");
+    }
+    if c == 'S' {
+        return first(f, at, end, "SSSSS:100 SSSS:100 SS:11");
+    }
+    if c == 'T' {
+        return first(f, at, end, "TZH:100 TZM:100 TZ:50");
+    }
+    if c == 'U' {
+        return first(f, at, end, "US:13");
+    }
+    if c == 'W' {
+        return first(f, at, end, "WW:100 W:100");
+    }
+    if c == 'Y' {
+        return first(f, at, end, "Y,YYY:100 YYYY:1 YYY:2 YY:3 Y:4");
+    }
+    if c == 'a' {
+        return first(f, at, end, "a.d.:100 a.m.:22 ad:100 am:23");
+    }
+    if c == 'b' {
+        return first(f, at, end, "b.c.:100 bc:100");
+    }
+    if c == 'c' {
+        return first(f, at, end, "cc:100");
+    }
+    if c == 'd' {
+        return first(f, at, end, "day:42 ddd:7 dd:6 dy:45 d:100");
+    }
+    if c == 'f' {
+        return first(f, at, end, "ff1:100 ff2:100 ff3:100 ff4:100 ff5:100 ff6:100 fx:100");
+    }
+    if c == 'h' {
+        return first(f, at, end, "hh24:8 hh12:9 hh:9");
+    }
+    if c == 'i' {
+        return first(f, at, end, "iddd:100 id:100 iw:100 iyyy:100 iyy:100 iy:100 i:100");
+    }
+    if c == 'j' {
+        return first(f, at, end, "j:100");
+    }
+    if c == 'm' {
+        return first(f, at, end, "mi:10 mm:5 month:32 mon:35 ms:12");
+    }
+    if c == 'o' {
+        return first(f, at, end, "of:52");
+    }
+    if c == 'p' {
+        return first(f, at, end, "p.m.:22 pm:23");
+    }
+    if c == 'q' {
+        return first(f, at, end, "q:100");
+    }
+    if c == 'r' {
+        return first(f, at, end, "rm:100");
+    }
+    if c == 's' {
+        return first(f, at, end, "sssss:100 ssss:100 ss:11");
+    }
+    if c == 't' {
+        return first(f, at, end, "tzh:100 tzm:100 tz:51");
+    }
+    if c == 'u' {
+        return first(f, at, end, "us:13");
+    }
+    if c == 'w' {
+        return first(f, at, end, "ww:100 w:100");
+    }
+    if c == 'y' {
+        return first(f, at, end, "y,yyy:100 yyyy:1 yyy:2 yy:3 y:4");
+    }
+    return (0, 0);
+}
+
+// The first of `list` (`NAME:NUMBER` separated by spaces) whose name is at `f[at..end]` exactly as written: (its number, its length), or (0, 0).
+fn first[&f](f: &f [byte], at: int, end: int, list: &static [byte]) -> [] (int, int) {
+    var i = 0;
+    while i < len(list) {
+        var colon = i;
+        while int_of(list[colon]) != ':' {
+            colon = colon + 1;
+        }
+        var stop = colon + 1;
+        var num = 0;
+        while stop < len(list) && int_of(list[stop]) != ' ' {
+            num = num * 10 + int_of(list[stop]) - '0';
+            stop = stop + 1;
+        }
+        let n = colon - i;
+        var same = at + n <= end;
+        var k = 0;
+        while same && k < n {
+            same = int_of(f[at + k]) == int_of(list[i + k]);
+            k = k + 1;
+        }
+        if same {
+            return (num, n);
+        }
+        i = stop + 1;
+    }
+    return (0, 0);
+}
+
+fn starts[&f](f: &f [byte], at: int, end: int, two: &static [byte]) -> [] bool {
+    return at + 2 <= end && int_of(f[at]) == int_of(two[0]) && int_of(f[at + 1]) == int_of(two[1]);
+}
+
+fn put[&o](out: &!o [byte], at: int, c: int) -> [] int {
+    if at < 0 || at >= len(out) {
+        return 0 - 1;
+    }
+    out[at] = byte_of(c);
+    return at + 1;
+}
+
+// `v` (not negative) in decimal, at least `width` digits.
+fn num[&o](out: &!o [byte], at0: int, v: int, width: int) -> [] int {
+    var n = 1;
+    var div = 1;
+    while v / div >= 10 {
+        div = div * 10;
+        n = n + 1;
+    }
+    var at = at0;
+    var pad = width - n;
+    while pad > 0 {
+        at = put(out, at, '0');
+        pad = pad - 1;
+    }
+    while div > 0 {
+        at = put(out, at, '0' + v / div % 10);
+        div = div / 10;
+    }
+    return at;
+}
+
+// The `k`-th word of `names` (separated by spaces) in the case `case` asks (0 as written, 1 upper, 2 lower), cut to `cut` letters if `cut` > 0, and padded with
+// blanks to `pad` (0 none).
+fn word[&o](out: &!o [byte], at0: int, names: &static [byte], k: int, case: int, cut: int, pad: int) -> [] int {
+    var i = 0;
+    var w = 0;
+    while w < k && i < len(names) {
+        if int_of(names[i]) == ' ' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    var at = at0;
+    var n = 0;
+    while i < len(names) && int_of(names[i]) != ' ' && (cut == 0 || n < cut) {
+        var c = int_of(names[i]);
+        if case == 1 && c >= 'a' && c <= 'z' {
+            c = c - 32;
+        } else if case == 2 && c >= 'A' && c <= 'Z' {
+            c = c + 32;
+        }
+        at = put(out, at, c);
+        n = n + 1;
+        i = i + 1;
+    }
+    while n < pad {
+        at = put(out, at, ' ');
+        n = n + 1;
+    }
+    return at;
+}
+
+fn months() -> [] &static [byte] {
+    return "January February March April May June July August September October November December";
+}
+
+fn days() -> [] &static [byte] {
+    return "Sunday Monday Tuesday Wednesday Thursday Friday Saturday";
+}
+
+// One keyword `id` of the time `tm` (`interval.civil`), `fm` if it had the prefix, `tz` for a moment: where the output ends, or -1.
+fn field[&o, &t](out: &!o [byte], at: int, id: int, fm: bool, tm: &t [int], tz: bool) -> [] int {
+    var w = 0;
+    if id <= 13 {
+        // the numbers: their width, unless FM (which MS and US ignore)
+        var v = 0;
+        if id == 1 {
+            v = tm[0];
+            w = 4;
+        } else if id == 2 {
+            v = tm[0] % 1000;
+            w = 3;
+        } else if id == 3 {
+            v = tm[0] % 100;
+            w = 2;
+        } else if id == 4 {
+            v = tm[0] % 10;
+            w = 1;
+        } else if id == 5 {
+            v = tm[1];
+            w = 2;
+        } else if id == 6 {
+            v = tm[2];
+            w = 2;
+        } else if id == 7 {
+            v = tm[8];
+            w = 3;
+        } else if id == 8 {
+            v = tm[3];
+            w = 2;
+        } else if id == 9 {
+            v = tm[3] % 12;
+            if v == 0 {
+                v = 12;
+            }
+            w = 2;
+        } else if id == 10 {
+            v = tm[4];
+            w = 2;
+        } else if id == 11 {
+            v = tm[5];
+            w = 2;
+        } else if id == 12 {
+            return num(out, at, tm[6] / 1000, 3);
+        } else {
+            return num(out, at, tm[6], 6);
+        }
+        if fm {
+            w = 0;
+        }
+        return num(out, at, v, w);
+    }
+    if id >= 20 && id <= 23 {
+        // AM and PM in their four spellings, which say the half of the day whichever is written
+        let pm = tm[3] >= 12;
+        var text = "AM";
+        if id == 20 && pm {
+            text = "P.M.";
+        } else if id == 20 {
+            text = "A.M.";
+        } else if id == 21 && pm {
+            text = "PM";
+        } else if id == 22 && pm {
+            text = "p.m.";
+        } else if id == 22 {
+            text = "a.m.";
+        } else if id == 23 && pm {
+            text = "pm";
+        } else if id == 23 {
+            text = "am";
+        }
+        var p = at;
+        var i = 0;
+        while i < len(text) {
+            p = put(out, p, int_of(text[i]));
+            i = i + 1;
+        }
+        return p;
+    }
+    if id >= 30 && id <= 35 {
+        // MONTH Month month (blank-padded to 9 unless FM), MON Mon mon
+        var pad = 9;
+        if fm || id >= 33 {
+            pad = 0;
+        }
+        var cut = 0;
+        if id >= 33 {
+            cut = 3;
+        }
+        return word(out, at, months(), tm[1] - 1, case_shift(id), cut, pad);
+    }
+    if id >= 40 && id <= 45 {
+        // DAY Day day (to 9 unless FM), DY Dy dy
+        var pad = 9;
+        if fm || id >= 43 {
+            pad = 0;
+        }
+        var cut = 0;
+        if id >= 43 {
+            cut = 3;
+        }
+        return word(out, at, days(), tm[7], case_shift(id - 10), cut, pad);
+    }
+    if id == 50 || id == 51 {
+        // TZ and tz: the zone's abbreviation for a moment, nothing for a time of no zone
+        if !tz {
+            return at;
+        }
+        if id == 50 {
+            return word(out, at, "UTC", 0, 0, 0, 0);
+        }
+        return word(out, at, "utc", 0, 0, 0, 0);
+    }
+    // OF: the offset, which is 0 for both types
+    var p = put(out, at, '+');
+    if fm {
+        return num(out, p, 0, 0);
+    }
+    return num(out, p, 0, 2);
+}
+
+// The case a month's or a day's name is written in, by its keyword (30 MONTH, 31 Month, 32 month, 33 MON, 34 Mon, 35 mon): 1 upper, 0 as written, 2 lower.
+fn case_shift(id: int) -> [] int {
+    let k = (id - 30) % 3;
+    if k == 0 {
+        return 1;
+    }
+    if k == 1 {
+        return 0;
+    }
+    return 2;
+}
+
+// Write the time `v` in the format `f[fa..fe]` into `out` from `at0`: where it ends; -1 if `out` is too small; -2 if the format has a keyword, a prefix or a
+// suffix this file does not write.
+pub fn format[&f, &o](v: int, tz: bool, f: &f [byte], fa: int, fe: int, out: &!o [byte], at0: int) -> [] int {
+    var end = 0;
+    region g {
+        let tm = alloc_slice[g](9, 0);
+        interval.civil(v, tm);
+        end = format_in(tm, tz, f, fa, fe, out, at0);
+    }
+    return end;
+}
+
+fn format_in[&t, &f, &o](tm: &t [int], tz: bool, f: &f [byte], fa: int, fe: int, out: &!o [byte], at0: int) -> [] int {
+    var at = at0;
+    var i = fa;
+    while i < fe {
+        var fm = false;
+        if starts(f, i, fe, "FM") || starts(f, i, fe, "fm") {
+            fm = true;
+            i = i + 2;
+        } else if starts(f, i, fe, "TM") || starts(f, i, fe, "tm") {
+            // the translation mode's prefix
+            return 0 - 2;
+        }
+        var id = 0;
+        var n = 0;
+        if i < fe {
+            let (k, kn) = keyword(f, i, fe);
+            id = k;
+            n = kn;
+        }
+        if id >= 100 {
+            return 0 - 2;
+        }
+        if id > 0 {
+            i = i + n;
+            if starts(f, i, fe, "TH") || starts(f, i, fe, "th") || starts(f, i, fe, "SP") {
+                return 0 - 2;
+            }
+            at = field(out, at, id, fm, tm, tz);
+        } else if i < fe && int_of(f[i]) == '"' {
+            // a quoted text, a backslash in it quoting the next character
+            i = i + 1;
+            var open = true;
+            while open && i < fe {
+                var c = int_of(f[i]);
+                if c == '"' {
+                    open = false;
+                } else {
+                    if c == '\\' && i + 1 < fe {
+                        i = i + 1;
+                        c = int_of(f[i]);
+                    }
+                    at = put(out, at, c);
+                }
+                i = i + 1;
+            }
+        } else if i < fe {
+            // one character; a backslash outside quotes is itself, unless a quote follows it
+            if int_of(f[i]) == '\\' && i + 1 < fe && int_of(f[i + 1]) == '"' {
+                i = i + 1;
+            }
+            at = put(out, at, int_of(f[i]));
+            i = i + 1;
+        }
+        if at < 0 {
+            return 0 - 1;
+        }
+    }
+    return at;
+}
+
+// Whether the text `ar[a..a + n]` names UTC, as PostgreSQL 16 reads a zone in every zone database: its abbreviations `UTC`, `GMT`, `UCT`, `Z` and `Zulu`, and the
+// names `Etc/UTC` and `Etc/GMT`, in any case.
+pub fn utc[&a](ar: &a [byte], a: int, n: int) -> [] bool {
+    return is(ar, a, n, "utc") || is(ar, a, n, "gmt") || is(ar, a, n, "uct") || is(ar, a, n, "z") || is(ar, a, n, "zulu") || is(ar, a, n, "etc/utc") || is(ar, a, n, "etc/gmt");
+}
+
+fn is[&a](ar: &a [byte], a: int, n: int, word: &static [byte]) -> [] bool {
+    if n != len(word) {
+        return false;
+    }
+    var i = 0;
+    while i < n {
+        var c = int_of(ar[a + i]);
+        if c >= 'A' && c <= 'Z' {
+            c = c + 32;
+        }
+        if c != int_of(word[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// A literal of no type, or a parameter that had none, met as a text (eval's `met`): `info[3]` counts the parameters that met a type.
+fn as_text[&w, &i](ws: &!w [int], v: int, info: &!i [int]) -> [] int {
+    if ws[v] == 0 {
+        ws[v] = 3;
+        if ws[v + 5] == 1 {
+            ws[v + 5] = 0;
+            info[3] = info[3] + 1;
+        }
+    }
+    return 0;
+}
+
+fn set[&w](ws: &!w [int], v: int, ty: int, state: int, a: int, b: int, constant: int) -> [] int {
+    ws[v] = ty;
+    ws[v + 1] = state;
+    ws[v + 2] = a;
+    ws[v + 3] = b;
+    ws[v + 4] = constant;
+    ws[v + 5] = 0;
+    return 0;
+}
+
+// `to_char(t, f)` (`which` 14) and `timezone(z, t)` (15), the arguments at `top` and below, into `out`.
+pub fn call[&w, &a, &i](which: int, ops: int, top: int, out: int, all_const: int, ws: &!w [int], ar: &!a [byte], info: &!i [int]) -> [] int {
+    if ops != 2 {
+        return unsupported();
+    }
+    // the time and the text: to_char's first and second, timezone's second and first
+    var t = top;
+    var s = top - 6;
+    if which == 15 {
+        t = top - 6;
+        s = top;
+    }
+    let tt = ws[t];
+    if tt != 7 && tt != 8 || ws[s] != 0 && ws[s] != 3 {
+        // a literal of no type for the time (PostgreSQL finds several functions), a number, an interval, a zone that is an interval
+        return unsupported();
+    }
+    as_text(ws, s, info);
+    var ty = 3;
+    if which == 15 {
+        ty = 15 - tt;
+    }
+    // the first argument's error, then the second's, as they are computed
+    var failed = 0;
+    if ws[top + 1] == 2 {
+        failed = ws[top + 2];
+    } else if ws[top - 6 + 1] == 2 {
+        failed = ws[top - 6 + 2];
+    }
+    if failed != 0 {
+        if all_const == 1 {
+            return unsupported();
+        }
+        return set(ws, out, ty, 2, failed, 0, 0);
+    }
+    if ws[t + 1] == 1 || ws[s + 1] == 1 {
+        return set(ws, out, ty, 1, 0, 0, all_const);
+    }
+    let sa = ws[s + 2];
+    let sn = ws[s + 3];
+    if which == 15 {
+        if !utc(ar, sa, sn) {
+            // another zone, named or by its offset: not here (cancho-tz is where named zones would come from)
+            return unsupported();
+        }
+        let v = ws[t + 2];
+        return set(ws, out, ty, 0, v, 0, all_const);
+    }
+    if sn == 0 {
+        // PostgreSQL's to_char answers null for an empty format
+        return set(ws, out, 3, 1, 0, 0, all_const);
+    }
+    let start = info[0];
+    var limit = len(ar);
+    if limit - start > 65535 {
+        // the longest text the engine holds
+        limit = start + 65535;
+    }
+    if sn > 4096 || start > limit {
+        return unsupported();
+    }
+    var end = 0 - 1;
+    region g {
+        let fmt = alloc_slice[g](sn, byte_of(0));
+        var k = 0;
+        while k < sn {
+            fmt[k] = ar[sa + k];
+            k = k + 1;
+        }
+        end = format(ws[t + 2], tt == 8, fmt, 0, sn, ar[0..limit], start);
+    }
+    if end < 0 {
+        return unsupported();
+    }
+    info[0] = end;
+    return set(ws, out, 3, 0, start, end - start, all_const);
+}

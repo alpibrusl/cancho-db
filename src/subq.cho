@@ -851,6 +851,10 @@ pub fn type_name(ty: int) -> [] &static [byte] {
     if ty == 8 {
         return "timestamptz";
     }
+    if ty == 15 {
+        // an interval's text, PostgreSQL's own, read back as one (docs/m3-engine.md 6di)
+        return "interval";
+    }
     return "";
 }
 

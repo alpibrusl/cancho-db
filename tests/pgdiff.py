@@ -72,6 +72,8 @@ class Gen:
 
     def __init__(self, rng):
         self.r = rng
+        # times, intervals and AT TIME ZONE (docs/m3-engine.md 6di), drawn from a stream of their own so that the other cases are the ones they were
+        self.r2 = random.Random(6)
 
     def sp(self):
         return self.r.choice([" ", " ", " ", "  ", "\n", " /* c */ "])
@@ -141,7 +143,37 @@ class Gen:
             return "(" + self.t(d - 1) + ")"
         return self.maybe(self.i(d - 1), 1) + "::" + self.r.choice(["text", "varchar", "varchar(5)"])
 
+    def iv(self, d):
+        r2 = self.r2
+        base = r2.choice(["interval '1 day'", "INTERVAL '2 hours 30 minutes'", "'1 mon'::interval", "cast('1 day' as interval)", self.col("a") + " * interval '1 minute'",
+                          "interval '1 hour' * " + self.col("b"), "-interval '1 day'", "- interval '1 day' * 2", "$1::interval", "($1::int * interval '1 minute')"])
+        if d > 0 and r2.random() < 0.3:
+            return self.maybe(base + " " + r2.choice(["+", "-"]) + " " + self.iv(d - 1), 0.4)
+        return base
+
+    def ts(self, d):
+        r2 = self.r2
+        base = r2.choice(["now()", "now() at time zone 'utc'", "now() AT TIME ZONE 'UTC' at time zone 'utc'", "timezone('utc', now())", "'2026-01-01'::timestamp",
+                          "cast('2026-01-01' as timestamptz) at time zone 'Etc/UTC'", "- interval '1 day' + now()"])
+        if d > 0 and r2.random() < 0.5:
+            return self.maybe(self.ts(d - 1) + " " + r2.choice(["+", "-"]) + " " + self.iv(d - 1), 0.4)
+        return base
+
+    def tb(self, d):
+        r2 = self.r2
+        op = r2.choice(["=", "<>", "<", "<=", ">", ">="])
+        k = r2.random()
+        if k < 0.4:
+            return self.ts(d) + " " + op + " " + self.ts(d)
+        if k < 0.6:
+            return self.iv(d) + " " + op + " " + self.iv(d)
+        if k < 0.8:
+            return "(" + self.ts(d) + " - " + self.ts(d) + ") " + op + " " + self.iv(d)
+        return "to_char(" + self.ts(d) + ", " + r2.choice(["'YYYY'", "'HH24:MI'", "$2", self.col("c")]) + ") " + op + " " + self.col("c")
+
     def b(self, d):
+        if self.r2.random() < 0.08:
+            return self.tb(min(d, 2))
         r = self.r.random()
         s = self.sp
         if d <= 0 or r < 0.12:

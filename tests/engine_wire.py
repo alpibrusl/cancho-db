@@ -237,7 +237,7 @@ class Client:
                     names.append(body[at:end])
                     table, col, oid, size, mod, fmt = struct.unpack(">IHIhiH", body[end + 1:end + 19])
                     oids.append(oid)
-                    if self.strict and ((table, col, mod, fmt) != (0, 0, -1, 0) or size != {16: 1, 20: 8, 21: 2, 23: 4, 2278: 4, 1114: 8, 1184: 8}.get(oid, -1)):
+                    if self.strict and ((table, col, mod, fmt) != (0, 0, -1, 0) or size != {16: 1, 20: 8, 21: 2, 23: 4, 2278: 4, 1114: 8, 1184: 8, 1186: 16}.get(oid, -1)):
                         check("a column is described as PostgreSQL's protocol has it", False, (table, col, oid, size, mod, fmt))
                     at = end + 19
             elif t == b"D":
@@ -1833,8 +1833,21 @@ def clock(d):
     time.sleep(0.01)
     after = now()
     rows = c.query("select k from ev where at < now() order by k")[4]
+    # intervals by the extended protocol and its parameters (docs/m3-engine.md 6di): a row a month ahead, one a day back by an insert's select, a window of
+    # minutes from a parameter, and what the server answers of them, held to the test's own clock
+    ins = c.extended("insert into ev (k, at) values ($1, now() + interval '30 days')", ["3"])
+    sel = c.extended("insert into ev (k, at) select $1::int, now() - interval '1 day'", ["4"])
+    window = c.extended("select k from ev where at >= now() - ($1::int * interval '1 minute') order by k", ["5"])
+    day = c.extended("select k from ev where at > now() - interval '24 hours' order by k", [])
+    told = c.extended("select k, at - now() > interval '29 days 23 hours', to_char(at at time zone 'utc', 'YYYY-MM-DD'), at at time zone $2, $3::interval * 2 from ev where k = $1", ["3", "UTC", "1 day 01:00"])
+    ahead = (wall + datetime.timedelta(days=30)).strftime("%Y-%m-%d")
     c.close()
     srv.stop()
+    check("intervals through the server by the extended protocol: now() plus 30 days in an insert's values, minus a day in an insert's select, a window of $1 minutes and of 24 hours "
+          "back from now(), to_char and at time zone of the rows, an interval sent as PostgreSQL describes and writes it",
+          ins[0] is None and sel[0] is None and window[4] == [[b"1"], [b"2"], [b"3"]] and day[4] == [[b"1"], [b"2"], [b"3"]] and told[0] is None and told[3] == [23, 16, 25, 1114, 1186]
+          and told[4][0][:2] == [b"3", b"t"] and told[4][0][4] == b"2 days 02:00:00" and told[4][0][2].decode() in (ahead, (wall + datetime.timedelta(days=30, seconds=5)).strftime("%Y-%m-%d")),
+          (ins, sel, window, day, told, ahead))
     check("now() through the server is the server's clock (within 5 s of the test's, in UTC), one time for the statements of a transaction more than a second apart and for the "
           "rows it inserts by default, and a later one for the statement after it",
           abs((first[0] - wall).total_seconds()) < 5 and a[1] == b[1] and inside == [[b"2"]] and after[1] > b[1] and (after[0] - a[0]).total_seconds() >= 1 and rows == [[b"1"], [b"2"]],

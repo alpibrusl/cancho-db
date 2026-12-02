@@ -765,6 +765,24 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
             }
             return kids[nodes[6 * list + 2] + step - 1];
         }
+        if data == 27 {
+            // `x AT TIME ZONE z` is PostgreSQL's `timezone(z, x)` (docs/m3-engine.md 6di): a call, its arguments the other way round
+            if step == 0 {
+                sc[4] = 0;
+                r = w8(out, sc, 4);
+                if r >= 0 {
+                    r = wname_lit(out, sc, "timezone");
+                }
+                if r >= 0 {
+                    r = w32(out, sc, 2);
+                }
+                if r < 0 {
+                    return r;
+                }
+                return kids[first + 1];
+            }
+            return kids[first];
+        }
         if step == 0 {
             sc[4] = 0;
             if data == 25 || data == 26 {
@@ -1417,6 +1435,10 @@ fn write_output_name[&s, &t, &n, &k, &o](sql: &s [byte], toks: &t [int], nodes: 
                 return 0 - 1;
             }
             return at + n;
+        }
+        if kind == parse.n_bin() && nodes[6 * x + 1] == 27 {
+            // AT TIME ZONE is the call `timezone` (6di)
+            return put_text(out, at, "timezone");
         }
         if kind == parse.n_cast() {
             if weak == 0 {

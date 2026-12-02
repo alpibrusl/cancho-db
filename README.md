@@ -39,7 +39,9 @@ transaction):
   - `returning`, `on conflict do nothing` and `do update` by the key, `truncate`, `alter table add column` and `rename`;
   - indexes, unique ones too, used by `select`, `update` and `delete`;
   - identity columns, `serial` and sequences;
-  - `timestamp`, `timestamptz` and `now()`;
+  - `timestamp`, `timestamptz` and `now()`; intervals (`interval '1 day'`, `'00:10'::interval`, a parameter cast to one) added to and
+    subtracted from times as PostgreSQL does it in UTC, a difference of times, an integer times an interval, intervals compared; `at time zone`
+    for UTC; `to_char` of a time with PostgreSQL's common patterns;
   - texts of up to 65,535 bytes: a text longer than 512 bytes is stored out of line, as parts of the tree that the
     versions of its row share, and every expression reads it whole;
   - advisory locks by key, `pg_advisory_xact_lock` for a transaction and `pg_advisory_lock` and `pg_advisory_unlock` for a
@@ -74,7 +76,7 @@ private):
 
 - its 49 migration statements: all 49 run as written, and its own migration tool applies its 17 migrations to the
   server;
-- its 134 queries, one at a time: 89 run on that schema, and 11 more are stopped only by a constraint on the values the
+- its 134 queries, one at a time: 96 run on that schema, and 12 more are stopped only by a constraint on the values the
   measure binds; that says a statement was answered, not that its answer is right;
 - its own end-to-end check, with its database on the engine's server: all 1,599 checks pass, as they do against
   PostgreSQL 16 (1,592 before large values, 6dh).
@@ -85,6 +87,8 @@ private):
 - a reference of several columns, `on update` actions;
 - a merge that carries a schema change, or merges counters;
 - a record of what was read (reads make no commit);
+- an `interval` column, an interval sorted, grouped or made distinct, a zone other than UTC (named zones would come from
+  `cancho-tz`, an IANA zone library in cancho), `extract` and `date_trunc`, `date` and `time`;
 - a text longer than 65,535 bytes, a row whose values are more than 64 KiB together, a row of several texts of 500 bytes
   (each is refused `engine-too-big`), and `bytea` columns;
 - taking over a database PostgreSQL holds (the shadow run, M3j).

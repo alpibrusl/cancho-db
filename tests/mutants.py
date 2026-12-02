@@ -785,8 +785,8 @@ PARSE = [
     ("parse: any reserved word before a parenthesis is a call", "src/parse.cho", "(word_is(sql, a, l, \"coalesce\") || word_is(sql, a, l, \"greatest\") || word_is(sql, a, l, \"least\") || word_is(sql, a, l, \"nullif\"))) {", "true) {"),
     ("parse: a reserved word after a dot is a name", "src/parse.cho", "if is_reserved(sql, tstart(toks, pos + 2), tlen(toks, pos + 2)) {", "if false {"),
     ("parse: the keyword match is case sensitive", "src/parse.cho", "if lower(int_of(sql[start + i])) != int_of(lit[i]) {", "if int_of(sql[start + i]) != int_of(lit[i]) {"),
-    ("parse: the reserved list is case sensitive", "src/parse.cho", "if lower(int_of(sql[start + i])) != int_of(words[at + i]) {", "if int_of(sql[start + i]) != int_of(words[at + i]) {"),
-    ("parse: the reserved list's last word is lost", "src/parse.cho", "while i <= len(words) {", "while i < len(words) {"),
+    ("parse: the reserved list is case sensitive", "src/lex.cho", "if lower(int_of(sql[start + i])) != int_of(words[at + i]) {", "if int_of(sql[start + i]) != int_of(words[at + i]) {"),
+    ("parse: the reserved list's last word is lost", "src/lex.cho", "while i <= len(words) {", "while i < len(words) {"),
     ("parse: a name is not folded", "src/parse.cho", "p = put_text(out, p, sql, tstart(toks, tok), tlen(toks, tok), tkind(toks, tok) == lex.t_ident());", "p = put_text(out, p, sql, tstart(toks, tok), tlen(toks, tok), false);"),
     ("parse: a quoted name is folded", "src/parse.cho", "p = put_text(out, p, sql, tstart(toks, tok), tlen(toks, tok), tkind(toks, tok) == lex.t_ident());", "p = put_text(out, p, sql, tstart(toks, tok), tlen(toks, tok), true);"),
     ("parse: a sub-select is not refused in parentheses", "src/parse.cho", "if starts_query(sql, toks, pos + 1, end) {", "if false {"),
@@ -794,7 +794,13 @@ PARSE = [
     ("parse: a sub-select is not refused in a call", "src/parse.cho", "if starts_query(sql, toks, pos + 2, end) {", "if false {"),
     ("parse: an unknown type is accepted", "src/parse.cho", "    if !known {\n        return fail(st, pos, e_unknown_type());\n    }", "    if false {\n        return fail(st, pos, e_unknown_type());\n    }"),
     ("parse: a quoted type name is accepted", "src/parse.cho", "    if tkind(toks, pos) == lex.t_quoted() {\n        return fail(st, pos, e_unknown_type());\n    }", "    if false {\n        return fail(st, pos, e_unknown_type());\n    }"),
-    ("parse: decimal is not numeric", "src/parse.cho", 'if word_is(sql, start, length, "numeric") || word_is(sql, start, length, "decimal") {', 'if word_is(sql, start, length, "numeric") {'),
+    ("parse: AT TIME ZONE binds like +", "src/parse.cho", "        // AT: tighter than `*`, looser than unary minus and `::`\n        return 10;", "        // AT: tighter than `*`, looser than unary minus and `::`\n        return 8;"),
+    ("parse: AT TIME ZONE is not read", "src/parse.cho", 'if word_is(sql, a, l, "at") && kw(sql, toks, pos + 1, end, "time")', 'if false && kw(sql, toks, pos + 1, end, "time")'),
+    ("parse: interval '...' is a text", "src/parse.cho", "                        r = build(nodes, kids, vs, st, n_cast(), 12, 1, 0 - 1, 0 - 1);", "                        r = build(nodes, kids, vs, st, n_cast(), 4, 1, 0 - 1, 0 - 1);"),
+    ("parse: an interval's field is read as a name", "src/parse.cho", "    if code == 12 && p < end && tkind(toks, p) == lex.t_ident()", "    if false && tkind(toks, p) == lex.t_ident()"),
+    ("parse: an interval literal's field is read as a name", "src/parse.cho", "                    if pos + 2 < end && tkind(toks, pos + 2) == lex.t_ident() && lex.interval_field(", "                    if false && lex.interval_field("),
+    ("parse: interval is no type", "src/lex.cho", '    if word_is(sql, start, length, "interval") {\n        return 12;', '    if word_is(sql, start, length, "interval") {\n        return 11;'),
+    ("parse: decimal is not numeric", "src/lex.cho", 'if word_is(sql, start, length, "numeric") || word_is(sql, start, length, "decimal") {', 'if word_is(sql, start, length, "numeric") {'),
     ("parse: a modifier on text is accepted", "src/parse.cho", "        } else {\n            return fail(st, p, e_unknown_construct());\n        }\n        if p + 1 >= end", "        } else {\n            mods = 1;\n        }\n        if p + 1 >= end"),
     ("parse: a numeric has one modifier", "src/parse.cho", "            mods = 2;\n        } else if code == 7 {", "            mods = 1;\n        } else if code == 7 {"),
     ("parse: CASE needs no ELSE flag", "src/parse.cho", "build(nodes, kids, vs, st, n_case(), 0, st[4] - base, operand, has_else)", "build(nodes, kids, vs, st, n_case(), 0, st[4] - base, operand, 0)"),
@@ -1701,7 +1707,7 @@ EVAL = [
     ("eval: division by zero is out of range", "src/eval.cho", "        if y == 0 {\n            return (2, 0);", "        if y == 0 {\n            return (3, 0);"),
     ("eval: a result need not fit its type", "src/eval.cho", "    if !row.int_fits(ty, r) {\n        return (3, 0);\n    }\n    return (0, r);", "    return (0, r);"),
     ("eval: the narrower integer type wins", "src/eval.cho", "    if width(a) >= width(b) {", "    if width(a) <= width(b) {"),
-    ("eval: an underscore matches one byte", "src/eval.cho", "                s = s + char_len(int_of(ar[sa + s]));\n                p = p + 1;", "                s = s + 1;\n                p = p + 1;"),
+    ("eval: an underscore matches one byte", "src/bytefn.cho", "                s = s + char_len(int_of(ar[sa + s]));\n                p = p + 1;", "                s = s + 1;\n                p = p + 1;"),
     ("eval: NOT ILIKE is case sensitive", "src/eval.cho", "op == 13 || op == 15", "op == 13"),
     ("eval: NOT LIKE is LIKE", "src/eval.cho", "                } else if op >= 14 {\n                    bool3(ws, out, 0, 1 - m, all_const);", "                } else if op >= 14 {\n                    bool3(ws, out, 0, m, all_const);"),
     ("eval: 'yes' is not a boolean", "src/eval.cho", 'name_is(ar, at, n, "yes")', 'name_is(ar, at, n, "yess")'),
@@ -1738,7 +1744,7 @@ def run_eval(cancho):
                 continue
             f.write_text(text.replace(old, new))
             exe = work / "evalcheck"
-            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/evalcheck.cho")] + [str(work / "src" / x) for x in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "eval.cho")] + ["-o", str(exe)],
+            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/evalcheck.cho")] + [str(work / "src" / x) for x in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho")] + ["-o", str(exe)],
                                capture_output=True, text=True)
             if b.returncode != 0:
                 print("BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]))
@@ -2491,10 +2497,10 @@ ENGINE = [
     ('scan: the rows of the next table too', 'src/exec.cho',
      '    if nk < 4 || commit.be(contents(w.key2), 0, 4) != w.tid {\n        return 0 - 1;\n    }\n    if w.hin >= 0 {',
      '    if nk < 4 {\n        return 0 - 1;\n    }\n    if w.hin >= 0 {'),
-    ('text: a byte that is no UTF-8 is taken', 'src/exec.cho',
+    ('text: a byte that is no UTF-8 is taken', 'src/bytefn.cho',
      '        } else {\n            return false;\n        }\n        if i + more >= n {\n            return false;\n        }',
      '        } else {\n            more = 0;\n        }\n        if i + more >= n {\n            return false;\n        }'),
-    ('text: a sequence cut short is taken', 'src/exec.cho',
+    ('text: a sequence cut short is taken', 'src/bytefn.cho',
      '        if i + more >= n {\n            return false;\n        }',
      '        if i + more >= n {\n            return true;\n        }'),
     ('change: the image before left out', 'src/exec.cho',
@@ -3364,7 +3370,7 @@ ENGINE = [
     ('times: a text with a field out of range is an integer out of range', 'src/eval.cho', '                return set(ws, v, to, 2, 21, 0, 0);', '                return set(ws, v, to, 2, 3, 0, 0);'),
     ('times: a time of no zone and a moment are not compared', 'src/eval.cho', '    if is_time(tx) && is_time(ty) {\n        // a time of no zone beside a moment: read as that moment in UTC\n        return 8;\n    }\n', ''),
     ('times: two times are compared as texts', 'src/eval.cho', '    if is_int(t) || t == 2 || is_time(t) {', '    if is_int(t) || t == 2 {'),
-    ('times: arithmetic on a time has no operator, where PostgreSQL has intervals', 'src/eval.cho', 'if tx == 0 && ty == 0 || is_time(tx) || is_time(ty) {', 'if tx == 0 && ty == 0 {'),
+    ('times: arithmetic on a time or an interval has no operator', 'src/eval.cho', 'if is_time(tx) || is_time(ty) || tx == 15 || ty == 15 {', 'if false {'),
     ('times: a moment is not stored in a column of no zone', 'src/eval.cho', '|| is_int(from) && is_int(to) || is_time(from) && is_time(to) || to == 3;', '|| is_int(from) && is_int(to) || to == 3;'),
     ('times: a moment cast to text has no zone, and a time of no zone has one', 'src/eval.cho', '        let end = time.format(a, from == 8, false, ar, start);', '        let end = time.format(a, from == 7, false, ar, start);'),
     ('times: a text read as a time of no zone is moved by its offset', 'src/eval.cho', '            let rc = time.parse(ar, a, b, to == 8, ws[v + 3..v + 4]);', '            let rc = time.parse(ar, a, b, to == 7, ws[v + 3..v + 4]);'),
@@ -3489,10 +3495,90 @@ ENGINE = [
     ('large: a large value is put in an index', 'src/row.cho',
      '    if tag > 4 {\n        // a large value is not in an index (6dh): the row is too big for it\n        return 0 - 1;\n    }',
      ''),
+    # intervals, at time zone and to_char (docs/m3-engine.md 6di): judged by their part of tests/engine_check.py (ENGINE_CHECK_ONLY=interval, below)
+    ('interval: a unit given twice is taken', 'src/interval.cho', '        if shares(fmask, tmask) {', '        if false {'),
+    ('interval: ago negates nothing', 'src/interval.cho', '    if ago {\n        if usec == i64min()', '    if false {\n        if usec == i64min()'),
+    ('interval: a week is a day', 'src/interval.cho', '                        days = v * 7;', '                        days = v;'),
+    ("interval: a time's sign is dropped", 'src/interval.cho', '            if items[i + 5] == 2 {\n                t = 0 - t;', '            if false {\n                t = 0 - t;'),
+    ('interval: a minute of 60 is taken', 'src/interval.cho', '                if mi > 59 || sec > 60 {', '                if mi > 60 || sec > 60 {'),
+    ('interval: months past 32 bits are taken', 'src/interval.cho', '    if !fits32(months) {\n        return e_range();', '    if false {\n        return e_range();'),
+    ('interval: a number past 64 bits is a value', 'src/interval.cho', '            if items[i + 4] == 1 {\n                return e_field();', '            if false {\n                return e_field();'),
+    ("interval: a negative fraction of seconds is positive", 'src/interval.cho', "                    if c == '-' {\n                        frac = 0 - frac;", "                    if false {\n                        frac = 0 - frac;"),
+    ('interval: a word that is no unit is no error', 'src/interval.cho', '        if kind == 3 {\n            return e_format();', '        if false {\n            return e_format();'),
+    ('interval: a text of no field is an interval of nothing', 'src/interval.cho', '    if count == 0 {\n        return e_format();', '    if false {\n        return e_format();'),
+    ('interval: hours are minutes', 'src/interval.cho', '                    scale = 3600000000;', '                    scale = 60000000;'),
+    ('interval: milliseconds are microseconds', 'src/interval.cho', '                    scale = 1000;', '                    scale = 1;'),
+    ('interval: a part after a negative one has no plus', 'src/interval.cho', '    if st[1] == 1 && v > 0 {', '    if false {'),
+    ('interval: minus one is singular', 'src/interval.cho', "    if v != 1 {\n        at = put(out, at, 's');", "    if v > 1 {\n        at = put(out, at, 's');"),
+    ("interval: a fraction keeps its trailing zeros", 'src/interval.cho', '            while f % 10 == 0 {', '            while false {'),
+    ('interval: a year is ten months', 'src/interval.cho', '    var at = part(out, at0, months / 12, "year", st);\n    at = part(out, at, months % 12, "mon", st);',
+     '    var at = part(out, at0, months / 10, "year", st);\n    at = part(out, at, months % 10, "mon", st);'),
+    ('interval: an empty interval is written as nothing', 'src/interval.cho', '    if st[0] == 1 || hour != 0', '    if hour != 0'),
+    ('interval: a month is 31 days, on one side', 'src/interval.cho', '    let da = days_of(ba) + 30 * months_of(ba) + qa;', '    let da = days_of(ba) + 31 * months_of(ba) + qa;'),
+    ('interval: a negative time is not carried to a day before', 'src/interval.cho', '    if ra < 0 {\n        qa = qa - 1;', '    if false {\n        qa = qa - 1;'),
+    ("interval: the day is not cut to the month's last", 'src/interval.cho', '        if d > days_in(year, mon) {\n            d = days_in(year, mon);', '        if false {\n            d = days_in(year, mon);'),
+    ('interval: every year is a leap year', 'src/interval.cho', '    return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);', '    return true;'),
+    ('interval: months past December stay in the year', 'src/interval.cho', '            year = year + (mon - 1) / 12;', '            year = year + 0;'),
+    ('interval: months before January stay in the year', 'src/interval.cho', '            year = year + mon / 12 - 1;', '            year = year + mon / 12;'),
+    ("interval: a year past PostgreSQL's is refused, not its error", 'src/interval.cho', '        if year >= 294277 || year < 0 - 4713 {\n            return e_range();', '        if year >= 294277 || year < 0 - 4713 {\n            return unread();'),
+    ("interval: a day past PostgreSQL's is refused, not its error", 'src/interval.cho', '        if nd >= pg_end() {\n            return e_range();', '        if nd >= pg_end() {\n            return unread();'),
+    ("interval: a time before PostgreSQL's first is not its error", 'src/interval.cho', '    if !ok || r < pg_first() * day_us() || r >= pg_end() * day_us() {', '    if !ok {'),
+    ('interval: a time minus months adds them', 'src/interval.cho', '            if m != i32min() {\n                m = 0 - m;', '            if false {\n                m = 0 - m;'),
+    ('interval: a difference of times is all microseconds', 'src/interval.cho', '        return set(ws, out, 15, 0, diff - whole * day_us(), pack(0, whole), all_const);', '        return set(ws, out, 15, 0, diff, pack(0, 0), all_const);'),
+    ('interval: an interval minus an interval adds it', 'src/interval.cho', '        if op == 9 {\n            sign = 0 - 1;', '        if op == 9 {\n            sign = 1;'),
+    ('interval: a product multiplies the months alone', 'src/interval.cho', '    r[1] = d * n;', '    r[1] = d;'),
+    ('interval: a product past 2^53 is taken', 'src/interval.cho', '    if u > exact() || u < 0 - exact() || u != 0 && abs(n) > exact() / abs(u) {', '    if false {'),
+    ('interval: a division that leaves a remainder is answered', 'src/interval.cho', '        } else if m % n != 0 || d % n != 0 || u % n != 0 || ', '        } else if '),
+    ('interval: a division by zero is refused', 'src/interval.cho', '            rc = e_zero();', '            return unread();'),
+    ('interval: a literal beside a time is not refused', 'src/interval.cho', '    if tx == 0 || ty == 0 {\n        // a literal of no type', '    if false {\n        // a literal of no type'),
+    ('interval: an interval plus a time has no operator', 'src/interval.cho', '    } else if op == 8 && tx == 15 && is_time(ty) {\n        t = ty;', '    } else if false {\n        t = ty;'),
+    ('interval: minus an interval is the interval', 'src/interval.cho', '    return set(ws, out, 15, 0, 0 - u, pack(0 - m, 0 - d), all_const);', '    return set(ws, out, 15, 0, u, pack(m, d), all_const);'),
+    ("tochar: a day's name is the next day's", 'src/interval.cho', '    out[7] = wd;', '    out[7] = (wd + 1) % 7;'),
+    ('tochar: the day of the year starts at 0', 'src/interval.cho', '    out[8] = days - day_number(y, 1, 1) + 1;', '    out[8] = days - day_number(y, 1, 1);'),
+    ('tochar: HH12 at midnight is 0', 'src/tochar.cho', '            if v == 0 {\n                v = 12;', '            if false {\n                v = 12;'),
+    ('tochar: noon is AM', 'src/tochar.cho', '        let pm = tm[3] >= 12;', '        let pm = tm[3] > 12;'),
+    ('tochar: a month is not padded', 'src/tochar.cho', '        var pad = 9;\n        if fm || id >= 33 {', '        var pad = 0;\n        if fm || id >= 33 {'),
+    ('tochar: FM pads', 'src/tochar.cho', '        if fm {\n            w = 0;', '        if false {\n            w = 0;'),
+    ('tochar: MS is the microseconds', 'src/tochar.cho', '            return num(out, at, tm[6] / 1000, 3);', '            return num(out, at, tm[6], 3);'),
+    ('tochar: TZ of a time of no zone is UTC', 'src/tochar.cho', '        if !tz {\n            return at;', '        if false {\n            return at;'),
+    ('tochar: the first keyword of a letter is taken whatever follows', 'src/tochar.cho', '            same = int_of(f[at + k]) == int_of(list[i + k]);', '            same = true;'),
+    ('tochar: a quoted text is read for keywords', 'src/tochar.cho', "        } else if i < fe && int_of(f[i]) == '\"' {", '        } else if false {'),
+    ('tochar: a backslash outside quotes is dropped', 'src/tochar.cho', "            if int_of(f[i]) == '\\\\' && i + 1 < fe && int_of(f[i + 1]) == '\"' {", "            if int_of(f[i]) == '\\\\' && i + 1 < fe {"),
+    ('tochar: the suffixes are not refused', 'src/tochar.cho', '            if starts(f, i, fe, "TH") || starts(f, i, fe, "th") || starts(f, i, fe, "SP") {', '            if false {'),
+    ('tochar: a keyword it does not write is written', 'src/tochar.cho', '        if id >= 100 {\n            return 0 - 2;', '        if false {\n            return 0 - 2;'),
+    ('tochar: FM is read as text', 'src/tochar.cho', '            fm = true;\n            i = i + 2;', '            fm = true;\n            i = i + 0;'),
+    ('tochar: an empty format is an empty text', 'src/tochar.cho', "        // PostgreSQL's to_char answers null for an empty format\n        return set(ws, out, 3, 1, 0, 0, all_const);",
+     "        // PostgreSQL's to_char answers null for an empty format\n        return set(ws, out, 3, 0, 0, 0, all_const);"),
+    ('tochar: any zone is UTC', 'src/tochar.cho', '        if !utc(ar, sa, sn) {', '        if false {'),
+    ('tochar: Etc/GMT is not UTC', 'src/tochar.cho', ' || is(ar, a, n, "etc/gmt");', ';'),
+    ('tochar: at time zone keeps the type', 'src/tochar.cho', '        ty = 15 - tt;', '        ty = tt;'),
+    ("tochar: timezone's arguments in the order of to_char", 'src/tochar.cho', '    if which == 15 {\n        t = top - 6;\n        s = top;', '    if which == 15 {\n        t = top;\n        s = top - 6;'),
+    ('interval: interval names no type', 'src/eval.cho', '    if name_is(e, at, n, "interval") {\n        return 15;', '    if name_is(e, at, n, "interval") {\n        return 0 - 1;'),
+    ('interval: intervals are compared as texts', 'src/eval.cho', '    if t == 15 {\n        return interval.cmp(', '    if false {\n        return interval.cmp('),
+    ('interval: a text is not cast to an interval', 'src/eval.cho', ' || is_time(to) || to == 15) {\n        // from text', ' || is_time(to)) {\n        // from text'),
+    ('interval: an interval is not cast to text', 'src/eval.cho', '    if from == 15 && to == 3 {\n        return interval.to_text(ws, v, ar, info);', '    if false {\n        return interval.to_text(ws, v, ar, info);'),
+    ("interval: a constant that is no interval is its error", 'src/eval.cho', '            if rc < 0 || rc > 0 && constant {', '            if rc < 0 {'),
+    ("interval: an interval's minus is an integer's", 'src/eval.cho', '        } else if op == 1 && ws[x] == 15 {', '        } else if false {'),
+    ('interval: to_char is no function', 'src/eval.cho', '    if name_is(e, at + 3, nl, "to_char") {\n        return 14;', '    if name_is(e, at + 3, nl, "to_char") {\n        return 0;'),
+    ("interval: AT TIME ZONE's arguments in the order written", 'src/lower.cho', '                return kids[first + 1];\n            }\n            return kids[first];\n        }',
+     '                return kids[first];\n            }\n            return kids[first + 1];\n        }'),
+    ("interval: AT TIME ZONE's column is ?column?", 'src/lower.cho', '            return put_text(out, at, "timezone");', '            return put_text(out, at, "?column?");'),
+    ('interval: an interval is stored', 'src/exec.cho', '    if ty == row.t_interval() {\n        return 0 - 2;\n    }\n', ''),
+    ('interval: an interval sorted by is answered as its text', 'src/execs.cho', ' && !distinct && !sorted_by(w, k, no) && ', ' && !distinct && '),
+    ('interval: a distinct interval is answered as its text', 'src/execs.cho', ' && k < ni && !distinct && ', ' && k < ni && '),
+    ('interval: an aggregate of intervals has no function', 'src/execs.cho', '                if ty == row.t_interval() {\n                    // sum, min and max', '                if false {\n                    // sum, min and max'),
+    ('interval: a select of constants stores an interval', 'src/execd.cho', '            if contents(w.ws)[b] == row.t_interval() && interval.to_text(', '            if false && interval.to_text('),
+    ('interval: a UNION of intervals is answered', 'src/drive.cho', '                                if types[c] == row.t_interval() {', '                                if false {'),
+    ('interval: an interval is described as a text', 'src/answer.cho', '        return 1186;', '        return 25;'),
+    ("interval: a subquery's interval is not read back", 'src/subq.cho', '    if ty == 15 {\n        // an interval', '    if false {\n        // an interval'),
+    ('interval: a generated column of to_char is taken', 'src/gencol.cho', '    if timeish(', '    if false && timeish('),
+    ('interval: a generated column making an interval is taken', 'src/gencol.cho', '            if eval.eval(e, p, kinds, ctx, cx, 1, ws, ar, info) == 0 && ws[b] == row.t_interval() {', '            if false {'),
 ]
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
 WIRE = [
+    # an interval's size, as the server describes it (docs/m3-engine.md 6di)
+    ('interval: an interval is described as of no fixed size', 'src/wire.cho', '    if oid == 1186 {\n        // an interval, sixteen', '    if false {\n        // an interval, sixteen'),
     # advisory locks by key, and their waits (docs/m3-engine.md 6cw): held to tests/engine_sidebyside.py
     ('side: a key another holds is not waited for', 'src/serve.cho', '                } else if h != 0 && h != slot + 1 {\n                    if deadlock(gs, slot, h) {', '                } else if false {\n                    if deadlock(gs, slot, h) {'),
     ('side: a deadlock is waited for', 'src/serve.cho', '                    if deadlock(gs, slot, h) {', '                    if false {'),
@@ -4438,7 +4524,7 @@ def run_export(cancho):
     """Each mutant is an export tool of its own, held against what the test assembles from the test program's output (build/enginecheck, not mutated here)."""
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in EXPORT if not only or only in m[0]]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho",
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "facts.cho", "token.cho", "ir.cho")
     survivors = []
     for label, rel, old, new in table:
@@ -4493,7 +4579,7 @@ def run_wire(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho",
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
@@ -4555,7 +4641,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -4607,6 +4693,13 @@ def run_engine(cancho):
                         first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")]
                         return label, "killed   %-46s %s" % (label, (first[0] if first else (r.stdout + r.stderr).strip().splitlines()[-1:] or ["a crash"])[0][:90]), False
                 return label, "SURVIVED %-46s every value is whole and every part goes when it should" % label, True
+            if label.startswith(("interval: ", "tochar: ")):
+                # intervals, at time zone and to_char (docs/m3-engine.md 6di) are judged by their part of the differential, which runs alone
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="interval"))
+                if r.returncode != 0:
+                    first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                    return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
             if label.startswith("scrub: "):
                 # what an erase leaves in the file is judged by the search of the whole file (tests/engine_erase.py), on two seeds
                 for seed in ("1", "2"):

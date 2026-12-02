@@ -4,7 +4,7 @@ module cdb.parse_cases;
 // generator. Inputs and renderings are hex.
 
 pub fn n_parse() -> [] int {
-    return 305;
+    return 323;
 }
 
 pub fn parse_input(i: int) -> [] &static [byte] {
@@ -714,213 +714,267 @@ pub fn parse_input(i: int) -> [] &static [byte] {
         return "63617374286120617320696e74293a3a74657874";
     }
     if i == 235 {
-        return "613a3a74657874283529";
+        return "613a3a696e74657276616c";
     }
     if i == 236 {
-        return "613a3a6d6f6e6579";
+        return "696e74657276616c2027312064617927";
     }
     if i == 237 {
-        return "613a3a22696e7422";
+        return "494e54455256414c2027312064617927202a2032";
     }
     if i == 238 {
-        return "613a3a6d7974797065";
+        return "2d20696e74657276616c2027312064617927202b2061";
     }
     if i == 239 {
-        return "613a3a696e745b5d";
+        return "636173742827312720617320696e74657276616c29";
     }
     if i == 240 {
-        return "613a3a6e756d6572696328312c322c3329";
+        return "612061742074696d65207a6f6e65202775746327";
     }
     if i == 241 {
-        return "613a3a6e756d65726963287829";
+        return "612041542054494d45205a4f4e452027757463272061742074696d65207a6f6e652062";
     }
     if i == 242 {
-        return "613a3a7661726368617228312c3229";
+        return "61202b20622061742074696d65207a6f6e65202775746327";
     }
     if i == 243 {
-        return "613a3a";
+        return "61202a20622061742074696d65207a6f6e65202775746327";
     }
     if i == 244 {
-        return "613a3a2031";
+        return "2d612061742074696d65207a6f6e65202775746327";
     }
     if i == 245 {
-        return "63617374286129";
+        return "613a3a696e742061742074696d65207a6f6e65202775746327";
     }
     if i == 246 {
-        return "63617374286120617320696e74";
+        return "612061742074696d65207a6f6e65202775746327203d2062";
     }
     if i == 247 {
-        return "63617374286120617320696e742c206229";
+        return "612061742074696d65207a6f6e65202775746327207c7c2062";
     }
     if i == 248 {
-        return "63617374286120617329";
+        return "696e74657276616c2027312720646179";
     }
     if i == 249 {
-        return "6361737428612c206220617320696e7429";
+        return "613a3a696e74657276616c20646179";
     }
     if i == 250 {
-        return "63617374286120617320696e7420617320696e7429";
+        return "63617374286120617320696e74657276616c207365636f6e6429";
     }
     if i == 251 {
-        return "6120617320696e74";
+        return "696e74657276616c";
     }
     if i == 252 {
-        return "662829";
+        return "696e74657276616c2031";
     }
     if i == 253 {
-        return "4628612c20622b3129";
+        return "613a3a74657874283529";
     }
     if i == 254 {
-        return "636f756e74282a29";
+        return "613a3a6d6f6e6579";
     }
     if i == 255 {
-        return "434f554e5428202a2029";
+        return "613a3a22696e7422";
     }
     if i == 256 {
-        return "6e6f772829";
+        return "613a3a6d7974797065";
     }
     if i == 257 {
-        return "6c6f776572286129207c7c207570706572286229";
+        return "613a3a696e745b5d";
     }
     if i == 258 {
-        return "66286728682831292929";
+        return "613a3a6e756d6572696328312c322c3329";
     }
     if i == 259 {
-        return "662861292b67286229";
+        return "613a3a6e756d65726963287829";
     }
     if i == 260 {
-        return "662828612929";
+        return "613a3a7661726368617228312c3229";
     }
     if i == 261 {
-        return "6628612c20622c206329";
+        return "613a3a";
     }
     if i == 262 {
-        return "73756d282a29";
+        return "613a3a2031";
     }
     if i == 263 {
-        return "636f756e74282a20292b";
+        return "63617374286129";
     }
     if i == 264 {
-        return "662861";
+        return "63617374286120617320696e74";
     }
     if i == 265 {
-        return "6628612c29";
+        return "63617374286120617320696e742c206229";
     }
     if i == 266 {
-        return "66282c6129";
+        return "63617374286120617329";
     }
     if i == 267 {
-        return "662864697374696e6374206129";
+        return "6361737428612c206220617320696e7429";
     }
     if i == 268 {
-        return "6628616c6c206129";
+        return "63617374286120617320696e7420617320696e7429";
     }
     if i == 269 {
-        return "662873656c656374203129";
+        return "6120617320696e74";
     }
     if i == 270 {
-        return "226622286129";
+        return "662829";
     }
     if i == 271 {
-        return "612e62286329";
+        return "4628612c20622b3129";
     }
     if i == 272 {
-        return "66286129206f7665722028706172746974696f6e206279206229";
+        return "636f756e74282a29";
     }
     if i == 273 {
-        return "662861292066696c74657220287768657265206229";
+        return "434f554e5428202a2029";
     }
     if i == 274 {
-        return "6c65667428612c203129";
+        return "6e6f772829";
     }
     if i == 275 {
-        return "636f616c6573636528612c203129";
+        return "6c6f776572286129207c7c207570706572286229";
     }
     if i == 276 {
-        return "475245415445535428612c2062202b20312c203329";
+        return "66286728682831292929";
     }
     if i == 277 {
-        return "6c6561737428636f616c6573636528612c2062292c203129";
+        return "662861292b67286229";
     }
     if i == 278 {
-        return "636f616c65736365";
+        return "662828612929";
     }
     if i == 279 {
-        return "636f616c65736365202b2031";
+        return "6628612c20622c206329";
     }
     if i == 280 {
-        return "742e636f616c65736365";
+        return "73756d282a29";
     }
     if i == 281 {
-        return "6e756c6c696628612c203129";
+        return "636f756e74282a20292b";
     }
     if i == 282 {
-        return "4e554c4c49462861202b20312c206229";
+        return "662861";
     }
     if i == 283 {
-        return "737472696e675f61676728612c20272c27206f72646572206279206229";
+        return "6628612c29";
     }
     if i == 284 {
-        return "737472696e675f61676728612c20272c27204f524445522042592062202b20312044455343204e554c4c53204c41535429";
+        return "66282c6129";
     }
     if i == 285 {
-        return "737472696e675f61676728612c20272c27206f72646572206279206220617363206e756c6c7320666972737429";
+        return "662864697374696e6374206129";
     }
     if i == 286 {
-        return "6628672861206f726465722062792062292c206329";
+        return "6628616c6c206129";
     }
     if i == 287 {
-        return "737472696e675f61676728612c20272c27206f7264657220627920622c206329";
+        return "662873656c656374203129";
     }
     if i == 288 {
-        return "737472696e675f61676728612c20272c27206f7264657220627920622064657363206465736329";
+        return "226622286129";
     }
     if i == 289 {
-        return "737472696e675f61676728612c20272c27206f7264657220627929";
+        return "612e62286329";
     }
     if i == 290 {
-        return "737472696e675f61676728612c20272c27206f726465722062792062206e756c6c7329";
+        return "66286129206f7665722028706172746974696f6e206279206229";
     }
     if i == 291 {
-        return "6e756c6c6966";
+        return "662861292066696c74657220287768657265206229";
     }
     if i == 292 {
-        return "63757272656e745f74696d657374616d70";
+        return "6c65667428612c203129";
     }
     if i == 293 {
-        return "6578747261637428796561722066726f6d206129";
+        return "636f616c6573636528612c203129";
     }
     if i == 294 {
-        return "2828282828282828312929292929292929";
+        return "475245415445535428612c2062202b20312c203329";
     }
     if i == 295 {
-        return "2d202d202d202d202d202d202d2031";
+        return "6c6561737428636f616c6573636528612c2062292c203129";
     }
     if i == 296 {
-        return "6628312c20322c20332c20342c20352c203629";
+        return "636f616c65736365";
     }
     if i == 297 {
-        return "312b322b332b34";
+        return "636f616c65736365202b2031";
     }
     if i == 298 {
-        return "6628312c20322c20332c20342c20352c203629";
+        return "742e636f616c65736365";
     }
     if i == 299 {
-        return "31202b2032";
+        return "6e756c6c696628612c203129";
     }
     if i == 300 {
-        return "6628312c20322c20332c203429";
+        return "4e554c4c49462861202b20312c206229";
     }
     if i == 301 {
-        return "6628312c20322c203329";
+        return "737472696e675f61676728612c20272c27206f72646572206279206229";
     }
     if i == 302 {
-        return "2d282d282d312929";
+        return "737472696e675f61676728612c20272c27204f524445522042592062202b20312044455343204e554c4c53204c41535429";
     }
     if i == 303 {
-        return "282828283129292929";
+        return "737472696e675f61676728612c20272c27206f72646572206279206220617363206e756c6c7320666972737429";
     }
     if i == 304 {
+        return "6628672861206f726465722062792062292c206329";
+    }
+    if i == 305 {
+        return "737472696e675f61676728612c20272c27206f7264657220627920622c206329";
+    }
+    if i == 306 {
+        return "737472696e675f61676728612c20272c27206f7264657220627920622064657363206465736329";
+    }
+    if i == 307 {
+        return "737472696e675f61676728612c20272c27206f7264657220627929";
+    }
+    if i == 308 {
+        return "737472696e675f61676728612c20272c27206f726465722062792062206e756c6c7329";
+    }
+    if i == 309 {
+        return "6e756c6c6966";
+    }
+    if i == 310 {
+        return "63757272656e745f74696d657374616d70";
+    }
+    if i == 311 {
+        return "6578747261637428796561722066726f6d206129";
+    }
+    if i == 312 {
+        return "2828282828282828312929292929292929";
+    }
+    if i == 313 {
+        return "2d202d202d202d202d202d202d2031";
+    }
+    if i == 314 {
+        return "6628312c20322c20332c20342c20352c203629";
+    }
+    if i == 315 {
+        return "312b322b332b34";
+    }
+    if i == 316 {
+        return "6628312c20322c20332c20342c20352c203629";
+    }
+    if i == 317 {
+        return "31202b2032";
+    }
+    if i == 318 {
+        return "6628312c20322c20332c203429";
+    }
+    if i == 319 {
+        return "6628312c20322c203329";
+    }
+    if i == 320 {
+        return "2d282d282d312929";
+    }
+    if i == 321 {
+        return "282828283129292929";
+    }
+    if i == 322 {
         return "312b322b33";
     }
     return "";
@@ -1633,43 +1687,43 @@ pub fn parse_ok(i: int) -> [] int {
         return 1;
     }
     if i == 235 {
-        return 0;
+        return 1;
     }
     if i == 236 {
-        return 0;
+        return 1;
     }
     if i == 237 {
-        return 0;
+        return 1;
     }
     if i == 238 {
-        return 0;
+        return 1;
     }
     if i == 239 {
-        return 0;
+        return 1;
     }
     if i == 240 {
-        return 0;
+        return 1;
     }
     if i == 241 {
-        return 0;
+        return 1;
     }
     if i == 242 {
-        return 0;
+        return 1;
     }
     if i == 243 {
-        return 0;
+        return 1;
     }
     if i == 244 {
-        return 0;
+        return 1;
     }
     if i == 245 {
-        return 0;
+        return 1;
     }
     if i == 246 {
-        return 0;
+        return 1;
     }
     if i == 247 {
-        return 0;
+        return 1;
     }
     if i == 248 {
         return 0;
@@ -1684,34 +1738,34 @@ pub fn parse_ok(i: int) -> [] int {
         return 0;
     }
     if i == 252 {
-        return 1;
+        return 0;
     }
     if i == 253 {
-        return 1;
+        return 0;
     }
     if i == 254 {
-        return 1;
+        return 0;
     }
     if i == 255 {
-        return 1;
+        return 0;
     }
     if i == 256 {
-        return 1;
+        return 0;
     }
     if i == 257 {
-        return 1;
+        return 0;
     }
     if i == 258 {
-        return 1;
+        return 0;
     }
     if i == 259 {
-        return 1;
+        return 0;
     }
     if i == 260 {
-        return 1;
+        return 0;
     }
     if i == 261 {
-        return 1;
+        return 0;
     }
     if i == 262 {
         return 0;
@@ -1738,19 +1792,19 @@ pub fn parse_ok(i: int) -> [] int {
         return 0;
     }
     if i == 270 {
-        return 0;
+        return 1;
     }
     if i == 271 {
-        return 0;
+        return 1;
     }
     if i == 272 {
-        return 0;
+        return 1;
     }
     if i == 273 {
-        return 0;
+        return 1;
     }
     if i == 274 {
-        return 0;
+        return 1;
     }
     if i == 275 {
         return 1;
@@ -1762,31 +1816,31 @@ pub fn parse_ok(i: int) -> [] int {
         return 1;
     }
     if i == 278 {
-        return 0;
+        return 1;
     }
     if i == 279 {
-        return 0;
+        return 1;
     }
     if i == 280 {
         return 0;
     }
     if i == 281 {
-        return 1;
+        return 0;
     }
     if i == 282 {
-        return 1;
+        return 0;
     }
     if i == 283 {
-        return 1;
+        return 0;
     }
     if i == 284 {
-        return 1;
+        return 0;
     }
     if i == 285 {
-        return 1;
+        return 0;
     }
     if i == 286 {
-        return 1;
+        return 0;
     }
     if i == 287 {
         return 0;
@@ -1807,13 +1861,13 @@ pub fn parse_ok(i: int) -> [] int {
         return 0;
     }
     if i == 293 {
-        return 0;
+        return 1;
     }
     if i == 294 {
-        return 0;
+        return 1;
     }
     if i == 295 {
-        return 0;
+        return 1;
     }
     if i == 296 {
         return 0;
@@ -1825,21 +1879,75 @@ pub fn parse_ok(i: int) -> [] int {
         return 0;
     }
     if i == 299 {
-        return 0;
+        return 1;
     }
     if i == 300 {
-        return 0;
+        return 1;
     }
     if i == 301 {
         return 1;
     }
     if i == 302 {
-        return 0;
+        return 1;
     }
     if i == 303 {
         return 1;
     }
     if i == 304 {
+        return 1;
+    }
+    if i == 305 {
+        return 0;
+    }
+    if i == 306 {
+        return 0;
+    }
+    if i == 307 {
+        return 0;
+    }
+    if i == 308 {
+        return 0;
+    }
+    if i == 309 {
+        return 0;
+    }
+    if i == 310 {
+        return 0;
+    }
+    if i == 311 {
+        return 0;
+    }
+    if i == 312 {
+        return 0;
+    }
+    if i == 313 {
+        return 0;
+    }
+    if i == 314 {
+        return 0;
+    }
+    if i == 315 {
+        return 0;
+    }
+    if i == 316 {
+        return 0;
+    }
+    if i == 317 {
+        return 0;
+    }
+    if i == 318 {
+        return 0;
+    }
+    if i == 319 {
+        return 1;
+    }
+    if i == 320 {
+        return 0;
+    }
+    if i == 321 {
+        return 1;
+    }
+    if i == 322 {
         return 1;
     }
     return 0;
@@ -2552,43 +2660,43 @@ pub fn parse_want(i: int) -> [] &static [byte] {
         return "6361737428636173742822612220617320696e746567657229206173207465787429";
     }
     if i == 235 {
-        return "";
+        return "636173742822612220617320696e74657276616c29";
     }
     if i == 236 {
-        return "";
+        return "63617374282731206461792720617320696e74657276616c29";
     }
     if i == 237 {
-        return "";
+        return "2863617374282731206461792720617320696e74657276616c29202a203229";
     }
     if i == 238 {
-        return "";
+        return "28282d2063617374282731206461792720617320696e74657276616c2929202b2022612229";
     }
     if i == 239 {
-        return "";
+        return "636173742827312720617320696e74657276616c29";
     }
     if i == 240 {
-        return "";
+        return "282261222061742074696d65207a6f6e6520277574632729";
     }
     if i == 241 {
-        return "";
+        return "28282261222061742074696d65207a6f6e65202775746327292061742074696d65207a6f6e652022622229";
     }
     if i == 242 {
-        return "";
+        return "28226122202b20282262222061742074696d65207a6f6e652027757463272929";
     }
     if i == 243 {
-        return "";
+        return "28226122202a20282262222061742074696d65207a6f6e652027757463272929";
     }
     if i == 244 {
-        return "";
+        return "28282d20226122292061742074696d65207a6f6e6520277574632729";
     }
     if i == 245 {
-        return "";
+        return "28636173742822612220617320696e7465676572292061742074696d65207a6f6e6520277574632729";
     }
     if i == 246 {
-        return "";
+        return "28282261222061742074696d65207a6f6e6520277574632729203d2022622229";
     }
     if i == 247 {
-        return "";
+        return "28282261222061742074696d65207a6f6e6520277574632729207c7c2022622229";
     }
     if i == 248 {
         return "";
@@ -2603,34 +2711,34 @@ pub fn parse_want(i: int) -> [] &static [byte] {
         return "";
     }
     if i == 252 {
-        return "662829";
+        return "";
     }
     if i == 253 {
-        return "66282261222c2028226222202b20312929";
+        return "";
     }
     if i == 254 {
-        return "636f756e74282a29";
+        return "";
     }
     if i == 255 {
-        return "636f756e74282a29";
+        return "";
     }
     if i == 256 {
-        return "6e6f772829";
+        return "";
     }
     if i == 257 {
-        return "286c6f7765722822612229207c7c207570706572282262222929";
+        return "";
     }
     if i == 258 {
-        return "66286728682831292929";
+        return "";
     }
     if i == 259 {
-        return "28662822612229202b2067282262222929";
+        return "";
     }
     if i == 260 {
-        return "662822612229";
+        return "";
     }
     if i == 261 {
-        return "66282261222c202262222c2022632229";
+        return "";
     }
     if i == 262 {
         return "";
@@ -2657,55 +2765,55 @@ pub fn parse_want(i: int) -> [] &static [byte] {
         return "";
     }
     if i == 270 {
-        return "";
+        return "662829";
     }
     if i == 271 {
-        return "";
+        return "66282261222c2028226222202b20312929";
     }
     if i == 272 {
-        return "";
+        return "636f756e74282a29";
     }
     if i == 273 {
-        return "";
+        return "636f756e74282a29";
     }
     if i == 274 {
-        return "";
+        return "6e6f772829";
     }
     if i == 275 {
-        return "636f616c65736365282261222c203129";
+        return "286c6f7765722822612229207c7c207570706572282262222929";
     }
     if i == 276 {
-        return "6772656174657374282261222c2028226222202b2031292c203329";
+        return "66286728682831292929";
     }
     if i == 277 {
-        return "6c6561737428636f616c65736365282261222c20226222292c203129";
+        return "28662822612229202b2067282262222929";
     }
     if i == 278 {
-        return "";
+        return "662822612229";
     }
     if i == 279 {
-        return "";
+        return "66282261222c202262222c2022632229";
     }
     if i == 280 {
         return "";
     }
     if i == 281 {
-        return "6e756c6c6966282261222c203129";
+        return "";
     }
     if i == 282 {
-        return "6e756c6c69662828226122202b2031292c2022622229";
+        return "";
     }
     if i == 283 {
-        return "737472696e675f616767282261222c20272c27206f726465722062792022622229";
+        return "";
     }
     if i == 284 {
-        return "737472696e675f616767282261222c20272c27206f726465722062792028226222202b2031292064657363206e756c6c73206c61737429";
+        return "";
     }
     if i == 285 {
-        return "737472696e675f616767282261222c20272c27206f7264657220627920226222206e756c6c7320666972737429";
+        return "";
     }
     if i == 286 {
-        return "66286728226122206f7264657220627920226222292c2022632229";
+        return "";
     }
     if i == 287 {
         return "";
@@ -2726,13 +2834,13 @@ pub fn parse_want(i: int) -> [] &static [byte] {
         return "";
     }
     if i == 293 {
-        return "";
+        return "636f616c65736365282261222c203129";
     }
     if i == 294 {
-        return "";
+        return "6772656174657374282261222c2028226222202b2031292c203329";
     }
     if i == 295 {
-        return "";
+        return "6c6561737428636f616c65736365282261222c20226222292c203129";
     }
     if i == 296 {
         return "";
@@ -2744,21 +2852,75 @@ pub fn parse_want(i: int) -> [] &static [byte] {
         return "";
     }
     if i == 299 {
-        return "";
+        return "6e756c6c6966282261222c203129";
     }
     if i == 300 {
-        return "";
+        return "6e756c6c69662828226122202b2031292c2022622229";
     }
     if i == 301 {
-        return "6628312c20322c203329";
+        return "737472696e675f616767282261222c20272c27206f726465722062792022622229";
     }
     if i == 302 {
-        return "";
+        return "737472696e675f616767282261222c20272c27206f726465722062792028226222202b2031292064657363206e756c6c73206c61737429";
     }
     if i == 303 {
-        return "31";
+        return "737472696e675f616767282261222c20272c27206f7264657220627920226222206e756c6c7320666972737429";
     }
     if i == 304 {
+        return "66286728226122206f7264657220627920226222292c2022632229";
+    }
+    if i == 305 {
+        return "";
+    }
+    if i == 306 {
+        return "";
+    }
+    if i == 307 {
+        return "";
+    }
+    if i == 308 {
+        return "";
+    }
+    if i == 309 {
+        return "";
+    }
+    if i == 310 {
+        return "";
+    }
+    if i == 311 {
+        return "";
+    }
+    if i == 312 {
+        return "";
+    }
+    if i == 313 {
+        return "";
+    }
+    if i == 314 {
+        return "";
+    }
+    if i == 315 {
+        return "";
+    }
+    if i == 316 {
+        return "";
+    }
+    if i == 317 {
+        return "";
+    }
+    if i == 318 {
+        return "";
+    }
+    if i == 319 {
+        return "6628312c20322c203329";
+    }
+    if i == 320 {
+        return "";
+    }
+    if i == 321 {
+        return "31";
+    }
+    if i == 322 {
         return "282831202b203229202b203329";
     }
     return "";
@@ -3471,88 +3633,88 @@ pub fn parse_tag(i: int) -> [] &static [byte] {
         return "";
     }
     if i == 235 {
-        return "unknown-construct";
+        return "";
     }
     if i == 236 {
-        return "unknown-type";
+        return "";
     }
     if i == 237 {
-        return "unknown-type";
+        return "";
     }
     if i == 238 {
-        return "unknown-type";
+        return "";
     }
     if i == 239 {
-        return "syntax";
+        return "";
     }
     if i == 240 {
-        return "syntax";
+        return "";
     }
     if i == 241 {
-        return "syntax";
+        return "";
     }
     if i == 242 {
-        return "syntax";
+        return "";
     }
     if i == 243 {
-        return "syntax";
+        return "";
     }
     if i == 244 {
-        return "syntax";
+        return "";
     }
     if i == 245 {
-        return "syntax";
+        return "";
     }
     if i == 246 {
-        return "syntax";
+        return "";
     }
     if i == 247 {
-        return "syntax";
+        return "";
     }
     if i == 248 {
-        return "syntax";
+        return "unknown-construct";
     }
     if i == 249 {
-        return "syntax";
+        return "unknown-construct";
     }
     if i == 250 {
-        return "syntax";
+        return "unknown-construct";
     }
     if i == 251 {
-        return "syntax";
+        return "reserved-word";
     }
     if i == 252 {
-        return "";
+        return "reserved-word";
     }
     if i == 253 {
-        return "";
+        return "unknown-construct";
     }
     if i == 254 {
-        return "";
+        return "unknown-type";
     }
     if i == 255 {
-        return "";
+        return "unknown-type";
     }
     if i == 256 {
-        return "";
+        return "unknown-type";
     }
     if i == 257 {
-        return "";
+        return "syntax";
     }
     if i == 258 {
-        return "";
+        return "syntax";
     }
     if i == 259 {
-        return "";
+        return "syntax";
     }
     if i == 260 {
-        return "";
+        return "syntax";
     }
     if i == 261 {
-        return "";
+        return "syntax";
     }
     if i == 262 {
-        return "unsupported-operator";
+        return "syntax";
     }
     if i == 263 {
         return "syntax";
@@ -3567,28 +3729,28 @@ pub fn parse_tag(i: int) -> [] &static [byte] {
         return "syntax";
     }
     if i == 267 {
-        return "reserved-word";
+        return "syntax";
     }
     if i == 268 {
-        return "reserved-word";
+        return "syntax";
     }
     if i == 269 {
-        return "subquery";
+        return "syntax";
     }
     if i == 270 {
-        return "unknown-construct";
+        return "";
     }
     if i == 271 {
-        return "syntax";
+        return "";
     }
     if i == 272 {
-        return "syntax";
+        return "";
     }
     if i == 273 {
-        return "syntax";
+        return "";
     }
     if i == 274 {
-        return "reserved-word";
+        return "";
     }
     if i == 275 {
         return "";
@@ -3600,37 +3762,37 @@ pub fn parse_tag(i: int) -> [] &static [byte] {
         return "";
     }
     if i == 278 {
-        return "reserved-word";
+        return "";
     }
     if i == 279 {
-        return "reserved-word";
+        return "";
     }
     if i == 280 {
-        return "reserved-word";
+        return "unsupported-operator";
     }
     if i == 281 {
-        return "";
+        return "syntax";
     }
     if i == 282 {
-        return "";
+        return "syntax";
     }
     if i == 283 {
-        return "";
+        return "syntax";
     }
     if i == 284 {
-        return "";
+        return "syntax";
     }
     if i == 285 {
-        return "";
+        return "reserved-word";
     }
     if i == 286 {
-        return "";
+        return "reserved-word";
     }
     if i == 287 {
-        return "syntax";
+        return "subquery";
     }
     if i == 288 {
-        return "syntax";
+        return "unknown-construct";
     }
     if i == 289 {
         return "syntax";
@@ -3639,45 +3801,99 @@ pub fn parse_tag(i: int) -> [] &static [byte] {
         return "syntax";
     }
     if i == 291 {
-        return "reserved-word";
+        return "syntax";
     }
     if i == 292 {
         return "reserved-word";
     }
     if i == 293 {
-        return "reserved-word";
+        return "";
     }
     if i == 294 {
-        return "nested-too-deep";
+        return "";
     }
     if i == 295 {
-        return "nested-too-deep";
+        return "";
     }
     if i == 296 {
-        return "nested-too-deep";
+        return "reserved-word";
     }
     if i == 297 {
-        return "too-big";
+        return "reserved-word";
     }
     if i == 298 {
-        return "too-big";
+        return "reserved-word";
     }
     if i == 299 {
-        return "too-big";
+        return "";
     }
     if i == 300 {
-        return "too-big";
+        return "";
     }
     if i == 301 {
         return "";
     }
     if i == 302 {
-        return "nested-too-deep";
+        return "";
     }
     if i == 303 {
         return "";
     }
     if i == 304 {
+        return "";
+    }
+    if i == 305 {
+        return "syntax";
+    }
+    if i == 306 {
+        return "syntax";
+    }
+    if i == 307 {
+        return "syntax";
+    }
+    if i == 308 {
+        return "syntax";
+    }
+    if i == 309 {
+        return "reserved-word";
+    }
+    if i == 310 {
+        return "reserved-word";
+    }
+    if i == 311 {
+        return "reserved-word";
+    }
+    if i == 312 {
+        return "nested-too-deep";
+    }
+    if i == 313 {
+        return "nested-too-deep";
+    }
+    if i == 314 {
+        return "nested-too-deep";
+    }
+    if i == 315 {
+        return "too-big";
+    }
+    if i == 316 {
+        return "too-big";
+    }
+    if i == 317 {
+        return "too-big";
+    }
+    if i == 318 {
+        return "too-big";
+    }
+    if i == 319 {
+        return "";
+    }
+    if i == 320 {
+        return "nested-too-deep";
+    }
+    if i == 321 {
+        return "";
+    }
+    if i == 322 {
         return "";
     }
     return "";
@@ -4567,10 +4783,10 @@ pub fn parse_oscap(i: int) -> [] int {
         return 64;
     }
     if i == 294 {
-        return 4;
+        return 64;
     }
     if i == 295 {
-        return 4;
+        return 64;
     }
     if i == 296 {
         return 64;
@@ -4594,9 +4810,63 @@ pub fn parse_oscap(i: int) -> [] int {
         return 64;
     }
     if i == 303 {
-        return 4;
+        return 64;
     }
     if i == 304 {
+        return 64;
+    }
+    if i == 305 {
+        return 64;
+    }
+    if i == 306 {
+        return 64;
+    }
+    if i == 307 {
+        return 64;
+    }
+    if i == 308 {
+        return 64;
+    }
+    if i == 309 {
+        return 64;
+    }
+    if i == 310 {
+        return 64;
+    }
+    if i == 311 {
+        return 64;
+    }
+    if i == 312 {
+        return 4;
+    }
+    if i == 313 {
+        return 4;
+    }
+    if i == 314 {
+        return 64;
+    }
+    if i == 315 {
+        return 64;
+    }
+    if i == 316 {
+        return 64;
+    }
+    if i == 317 {
+        return 64;
+    }
+    if i == 318 {
+        return 64;
+    }
+    if i == 319 {
+        return 64;
+    }
+    if i == 320 {
+        return 64;
+    }
+    if i == 321 {
+        return 4;
+    }
+    if i == 322 {
         return 64;
     }
     return 0;
@@ -5492,7 +5762,7 @@ pub fn parse_vcap(i: int) -> [] int {
         return 64;
     }
     if i == 296 {
-        return 4;
+        return 64;
     }
     if i == 297 {
         return 64;
@@ -5516,6 +5786,60 @@ pub fn parse_vcap(i: int) -> [] int {
         return 64;
     }
     if i == 304 {
+        return 64;
+    }
+    if i == 305 {
+        return 64;
+    }
+    if i == 306 {
+        return 64;
+    }
+    if i == 307 {
+        return 64;
+    }
+    if i == 308 {
+        return 64;
+    }
+    if i == 309 {
+        return 64;
+    }
+    if i == 310 {
+        return 64;
+    }
+    if i == 311 {
+        return 64;
+    }
+    if i == 312 {
+        return 64;
+    }
+    if i == 313 {
+        return 64;
+    }
+    if i == 314 {
+        return 4;
+    }
+    if i == 315 {
+        return 64;
+    }
+    if i == 316 {
+        return 64;
+    }
+    if i == 317 {
+        return 64;
+    }
+    if i == 318 {
+        return 64;
+    }
+    if i == 319 {
+        return 64;
+    }
+    if i == 320 {
+        return 64;
+    }
+    if i == 321 {
+        return 64;
+    }
+    if i == 322 {
         return 64;
     }
     return 0;
@@ -6414,7 +6738,7 @@ pub fn parse_ncap(i: int) -> [] int {
         return 100;
     }
     if i == 297 {
-        return 4;
+        return 100;
     }
     if i == 298 {
         return 100;
@@ -6435,6 +6759,60 @@ pub fn parse_ncap(i: int) -> [] int {
         return 100;
     }
     if i == 304 {
+        return 100;
+    }
+    if i == 305 {
+        return 100;
+    }
+    if i == 306 {
+        return 100;
+    }
+    if i == 307 {
+        return 100;
+    }
+    if i == 308 {
+        return 100;
+    }
+    if i == 309 {
+        return 100;
+    }
+    if i == 310 {
+        return 100;
+    }
+    if i == 311 {
+        return 100;
+    }
+    if i == 312 {
+        return 100;
+    }
+    if i == 313 {
+        return 100;
+    }
+    if i == 314 {
+        return 100;
+    }
+    if i == 315 {
+        return 4;
+    }
+    if i == 316 {
+        return 100;
+    }
+    if i == 317 {
+        return 100;
+    }
+    if i == 318 {
+        return 100;
+    }
+    if i == 319 {
+        return 100;
+    }
+    if i == 320 {
+        return 100;
+    }
+    if i == 321 {
+        return 100;
+    }
+    if i == 322 {
         return 6;
     }
     return 0;
@@ -7336,16 +7714,16 @@ pub fn parse_kcap(i: int) -> [] int {
         return 100;
     }
     if i == 298 {
-        return 3;
+        return 100;
     }
     if i == 299 {
         return 100;
     }
     if i == 300 {
-        return 3;
+        return 100;
     }
     if i == 301 {
-        return 3;
+        return 100;
     }
     if i == 302 {
         return 100;
@@ -7354,6 +7732,60 @@ pub fn parse_kcap(i: int) -> [] int {
         return 100;
     }
     if i == 304 {
+        return 100;
+    }
+    if i == 305 {
+        return 100;
+    }
+    if i == 306 {
+        return 100;
+    }
+    if i == 307 {
+        return 100;
+    }
+    if i == 308 {
+        return 100;
+    }
+    if i == 309 {
+        return 100;
+    }
+    if i == 310 {
+        return 100;
+    }
+    if i == 311 {
+        return 100;
+    }
+    if i == 312 {
+        return 100;
+    }
+    if i == 313 {
+        return 100;
+    }
+    if i == 314 {
+        return 100;
+    }
+    if i == 315 {
+        return 100;
+    }
+    if i == 316 {
+        return 3;
+    }
+    if i == 317 {
+        return 100;
+    }
+    if i == 318 {
+        return 3;
+    }
+    if i == 319 {
+        return 3;
+    }
+    if i == 320 {
+        return 100;
+    }
+    if i == 321 {
+        return 100;
+    }
+    if i == 322 {
         return 100;
     }
     return 0;
@@ -8258,7 +8690,7 @@ pub fn parse_ocap(i: int) -> [] int {
         return 1024;
     }
     if i == 299 {
-        return 3;
+        return 1024;
     }
     if i == 300 {
         return 1024;
@@ -8273,6 +8705,60 @@ pub fn parse_ocap(i: int) -> [] int {
         return 1024;
     }
     if i == 304 {
+        return 1024;
+    }
+    if i == 305 {
+        return 1024;
+    }
+    if i == 306 {
+        return 1024;
+    }
+    if i == 307 {
+        return 1024;
+    }
+    if i == 308 {
+        return 1024;
+    }
+    if i == 309 {
+        return 1024;
+    }
+    if i == 310 {
+        return 1024;
+    }
+    if i == 311 {
+        return 1024;
+    }
+    if i == 312 {
+        return 1024;
+    }
+    if i == 313 {
+        return 1024;
+    }
+    if i == 314 {
+        return 1024;
+    }
+    if i == 315 {
+        return 1024;
+    }
+    if i == 316 {
+        return 1024;
+    }
+    if i == 317 {
+        return 3;
+    }
+    if i == 318 {
+        return 1024;
+    }
+    if i == 319 {
+        return 1024;
+    }
+    if i == 320 {
+        return 1024;
+    }
+    if i == 321 {
+        return 1024;
+    }
+    if i == 322 {
         return 1024;
     }
     return 0;
@@ -9186,12 +9672,66 @@ pub fn parse_rcap(i: int) -> [] int {
         return 64;
     }
     if i == 302 {
-        return 2;
+        return 64;
     }
     if i == 303 {
         return 64;
     }
     if i == 304 {
+        return 64;
+    }
+    if i == 305 {
+        return 64;
+    }
+    if i == 306 {
+        return 64;
+    }
+    if i == 307 {
+        return 64;
+    }
+    if i == 308 {
+        return 64;
+    }
+    if i == 309 {
+        return 64;
+    }
+    if i == 310 {
+        return 64;
+    }
+    if i == 311 {
+        return 64;
+    }
+    if i == 312 {
+        return 64;
+    }
+    if i == 313 {
+        return 64;
+    }
+    if i == 314 {
+        return 64;
+    }
+    if i == 315 {
+        return 64;
+    }
+    if i == 316 {
+        return 64;
+    }
+    if i == 317 {
+        return 64;
+    }
+    if i == 318 {
+        return 64;
+    }
+    if i == 319 {
+        return 64;
+    }
+    if i == 320 {
+        return 2;
+    }
+    if i == 321 {
+        return 64;
+    }
+    if i == 322 {
         return 64;
     }
     return 0;

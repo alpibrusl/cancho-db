@@ -17,6 +17,7 @@ import cdb.execc;
 import cdb.checks;
 import cdb.refs;
 import cdb.gencol;
+import cdb.interval;
 
 // Statements that change what a table is, or empties it, and tell the log each row they touch (docs/m3-engine.md 6ao, 6ar). The engine's own forms: no IR.
 
@@ -490,6 +491,10 @@ pub fn constant_row[&q, &s, &t, &n, &k](w: &!q exec.Work, sql: &s [byte], toks: 
                 contents(w.ws)[b] = row.t_text();
             }
             contents(w.pos)[exec.p_itype() + i] = contents(w.ws)[b];
+            if contents(w.ws)[b] == row.t_interval() && interval.to_text(contents(w.ws), b, contents(w.ar), contents(w.info)) < 0 {
+                // an interval answered as its text (docs/m3-engine.md 6di)
+                return exec.unsupported();
+            }
             let f = exec.enc(rows, fill, contents(w.ws), b, contents(w.ar));
             if f == 0 - 1 {
                 return exec.too_big();
