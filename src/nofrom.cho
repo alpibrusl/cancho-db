@@ -1,0 +1,203 @@
+edition 9;
+module cdb.nofrom;
+
+import cdb.build;
+import cdb.parse;
+import cdb.lower;
+import cdb.eval;
+import cdb.exec;
+import cdb.execd;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// A SELECT with no FROM (docs/m3-engine.md 6cn, 6dk 2): its items and its WHERE computed over nothing, one row or none, wherever it stands (the statement,
+// a subquery's SELECT, a derived table's). It reads nothing; what it calls is what it is held to the token and recorded as: each outermost call of its items
+// and its WHERE as the statement `Call` of that call (docs/spec/ir.md section 2, tag 5), the form the lowering gives `select f(...)` already.
+
+// Whether the SELECT at `top` has no FROM: its clauses are its items and, at most, a WHERE.
+pub fn shape[&n, &k](nodes: &n [int], kids: &k [int], top: int) -> [] bool {
+    if top < 0 || 6 * top + 5 >= len(nodes) || nodes[6 * top] != parse.n_select() {
+        return false;
+    }
+    let nc = nodes[6 * top + 3];
+    if nc < 1 || nc > 2 || nodes[6 * kids[nodes[6 * top + 2]]] != parse.n_items() {
+        return false;
+    }
+    return nc == 1 || nodes[6 * kids[nodes[6 * top + 2] + 1]] == parse.n_where();
+}
+
+// Whether the SELECT at `top` is one call of the engine's own and nothing else (`select cancho_last_commit()`, `select pg_advisory_lock(1)`): the statement
+// `Call` that `drive.run` answers itself (6ax, 6cp), not a row computed here.
+pub fn engine_call[&s, &t, &n, &k](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], top: int) -> [] bool {
+    if nodes[6 * top + 3] != 1 {
+        return false;
+    }
+    let items = kids[nodes[6 * top + 2]];
+    if nodes[6 * items + 3] != 1 {
+        return false;
+    }
+    let it = kids[nodes[6 * items + 2]];
+    if nodes[6 * it] != parse.n_item() || nodes[6 * it + 3] < 1 {
+        return false;
+    }
+    let ex = kids[nodes[6 * it + 2]];
+    if nodes[6 * ex] != parse.n_call() {
+        return false;
+    }
+    let tk = nodes[6 * ex + 1];
+    let a = parse.tstart(toks, tk);
+    let l = parse.tlen(toks, tk);
+    return l >= 7 && parse.word_is(sql, a, 7, "cancho_") || l >= 11 && parse.word_is(sql, a, 11, "pg_advisory");
+}
+
+// The expression of the WHERE of the SELECT at `top`, or -1.
+fn where_expr[&n, &k](nodes: &n [int], kids: &k [int], top: int) -> [] int {
+    if nodes[6 * top + 3] < 2 {
+        return 0 - 1;
+    }
+    let wh = kids[nodes[6 * top + 2] + 1];
+    if nodes[6 * wh + 3] < 1 {
+        return 0 - 1;
+    }
+    return kids[nodes[6 * wh + 2]];
+}
+
+// The statement `Call` of each outermost call of the items and the WHERE of the SELECT at `top`, each a u32 length and the bytes, into `out`: how much of it
+// they fill, or a refusal (a `now()`, which is no call, 6cn; what does not lower; what does not fit).
+pub fn calls[&q, &s, &t, &n, &k, &o](w: &!q exec.Work, sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], top: int, out: &!o [byte]) -> [] int {
+    let items = kids[nodes[6 * top + 2]];
+    let ni = nodes[6 * items + 3];
+    var o = 0;
+    var i = 0;
+    while i <= ni {
+        var ex = 0 - 1;
+        if i < ni {
+            let it = kids[nodes[6 * items + 2] + i];
+            if nodes[6 * it] != parse.n_item() || nodes[6 * it + 3] < 1 {
+                return exec.unsupported();
+            }
+            ex = kids[nodes[6 * it + 2]];
+        } else {
+            ex = where_expr(nodes, kids, top);
+        }
+        if ex >= 0 {
+            let ln = lower.literal(sql, toks, nodes, kids, ex, contents(w.lrs), contents(w.lit), contents(w.lsc));
+            if ln < 0 {
+                return exec.unsupported();
+            }
+            o = take(contents(w.lit)[0..ln], out, o);
+            if o < 0 {
+                return o;
+            }
+        }
+        i = i + 1;
+    }
+    return o;
+}
+
+// The outermost calls of the expression `e` as statements into `out` from `o`: where they end, or a refusal.
+fn take[&x, &o](e: &x [byte], out: &!o [byte], o: int) -> [] int {
+    var p = 0;
+    while p < len(e) {
+        let (size, ops) = eval.node_of(e, p);
+        if size < 1 || ops < 0 {
+            return exec.malformed();
+        }
+        if int_of(e[p]) == 3 || int_of(e[p]) == 0 {
+            // a `now()`, a column: neither is a SELECT with no FROM's (6cn)
+            return exec.unsupported();
+        }
+        p = p + size;
+    }
+    var q = o;
+    p = 0;
+    while p < len(e) {
+        let (size, ops) = eval.node_of(e, p);
+        if int_of(e[p]) == 4 {
+            let z = expr_end(e, p);
+            if z < 0 {
+                return exec.malformed();
+            }
+            if q + 4 + z - p > len(out) {
+                return exec.too_big();
+            }
+            build.put_be(out, q, z - p, 4);
+            out[q + 4] = byte_of(5);
+            exec.copy(e, p + 1, z - p - 1, out, q + 5);
+            q = q + 4 + z - p;
+            p = z;
+        } else {
+            p = p + size;
+        }
+    }
+    return q;
+}
+
+// Where the expression at `at` of `e` ends, or -1.
+fn expr_end[&x](e: &x [byte], at: int) -> [] int {
+    var owed = 1;
+    var p = at;
+    while owed > 0 {
+        if p >= len(e) {
+            return 0 - 1;
+        }
+        let (size, ops) = eval.node_of(e, p);
+        if size < 1 || ops < 0 || ops > len(e) {
+            return 0 - 1;
+        }
+        p = p + size;
+        owed = owed - 1 + ops;
+    }
+    return p;
+}
+
+// The row of the SELECT at `top`, computed over nothing as `execd.constant_row` computes its items (their errors of types raised, a value's refused), and no
+// row when its WHERE is false or null. A WHERE that is not a boolean is PostgreSQL's 42804; one that raises an error for its value is refused, as an item's is.
+// 0 with the answer in `w`, an error, or a refusal.
+pub fn row[&q, &s, &t, &n, &k](w: &!q exec.Work, sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], top: int, root: int) -> [] int {
+    let rc = execd.constant_row(w, sql, toks, nodes, kids, top, root);
+    if rc != 0 {
+        return rc;
+    }
+    let ex = where_expr(nodes, kids, top);
+    if ex < 0 {
+        return 0;
+    }
+    let ln = lower.literal(sql, toks, nodes, kids, ex, contents(w.lrs), contents(w.lit), contents(w.lsc));
+    if ln < 0 {
+        return exec.unsupported();
+    }
+    contents(w.info)[0] = exec.arena_start(w);
+    let r = eval.eval(contents(w.lit)[0..ln], 0, contents(w.lsc), contents(w.ctx), contents(w.cx), 0, contents(w.ws), contents(w.ar), contents(w.info));
+    let b = eval.max_nodes();
+    var held = false;
+    if r > 0 {
+        // a parameter and nothing else, which nothing gives a type
+        return exec.unsupported();
+    }
+    if r < 0 {
+        let s = exec.stat(w, r);
+        if s < 0 {
+            return s;
+        }
+    } else if contents(w.ws)[b] == 0 && contents(w.ws)[b + 1] == 1 {
+        // `where null`
+        held = false;
+    } else if contents(w.ws)[b] == 0 {
+        // a string of no type, which PostgreSQL reads as a boolean's text
+        return exec.unsupported();
+    } else if contents(w.ws)[b] != 2 {
+        exec.note(w, 6);
+    } else if contents(w.ws)[b + 1] == 2 {
+        return exec.unsupported();
+    } else {
+        held = contents(w.ws)[b + 1] == 0 && contents(w.ws)[b + 2] == 1;
+    }
+    if w.code != 0 {
+        return exec.verdict(w);
+    }
+    if !held {
+        w.count = 0;
+    }
+    return 0;
+}

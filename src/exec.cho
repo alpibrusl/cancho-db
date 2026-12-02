@@ -659,6 +659,13 @@ pub fn changes_len[&q](w: &q Work) -> [] int {
     return w.cfill;
 }
 
+// A write's changes kept across the SELECT that reads what it returned, in a `with` (docs/m3-engine.md 6dk 3).
+pub fn changes_set[&q](w: &!q Work, n: int, fill: int) -> [] int {
+    w.nchg = n;
+    w.cfill = fill;
+    return 0;
+}
+
 // The changes of the last statement, one after the other: the table's name (`u16` length and bytes), the plain key (the same), the image before (`u32` length and bytes, or 0xFFFFFFFF and nothing if the row
 // was not there) and the image after (the same).
 pub fn change_byte[&q](w: &!q Work, at: int) -> [] int {

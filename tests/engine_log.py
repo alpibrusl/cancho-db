@@ -145,8 +145,13 @@ def random_history(rng, n):
             op = rng.choice(["=", "<", ">"])
             # a key is moved one row at a time: moving several is refused, since the order would decide the answer (engine-order-dependent)
             out.append("update rnd set n = %d%s where k %s %d" % (rng.randrange(1000), rng.choice(["", ", t = 'u'"] + ([", k = k + 40"] if op == "=" else [])), op, k))
-        elif c < 0.92:
+        elif c < 0.90:
             out.append("delete from rnd where k %s %d" % (rng.choice(["=", "=", "<"]), k))
+        elif c < 0.92:
+            # a writing `with` (6dk 3) on rows that are always there: its two statements are counted from the change lines it prints (a write of no row prints
+            # none), and `insert ... select` is statemented's below, since nothing in its answer tells its derived SELECT apart
+            out.append(rng.choice(["with u as (update acct set cents = cents + 1 where id = 1 returning id) select count(*) from u",
+                                   "with d as (update acct set cents = cents - 1 where id = 2 returning cents, id) select id, cents from d"]))
         elif c < 0.985 or intxn:
             out.append("update acct set cents = cents + 1 where id = %d" % rng.choice([1, 2, 4, 30]))
         elif c < 0.989:
@@ -209,6 +214,11 @@ class Files:
             if f[0] == "ok" and f[1] not in ("BEGIN", "COMMIT", "ROLLBACK"):
                 self.ran += 1
                 self.wrote = f[1] != "SELECT"
+                self.selw = f[1] == "SELECT"
+            if f[0] == "C" and getattr(self, "selw", False):
+                # a SELECT that wrote is a writing `with` (6dk 3): its write and its RETURNING, and its SELECT reads only what the write returned
+                self.ran += 1
+                self.selw = False
             if f[0] == "N" and self.wrote:
                 # a write that returns what it wrote is two statements: the write, and the select of what it returns (6au)
                 self.ran += 1
@@ -830,6 +840,40 @@ def subqueried(work):
         check("%s, commits that read through subqueries: ok, the rows at the end compared (%d rows)" % (cmd, n), v.startswith("ok commits=%d " % len(recs)) and v.endswith(" final"), v)
 
 
+def statemented(work):
+    """Commits made by `insert ... select ... from` and by a writing `with` (docs/m3-engine.md 6dk): the INSERT of one row of the engine's parameters and the SELECT it
+    ran; the write of the `with`, its RETURNING, and what its SELECT read of the stored tables. Their statements counted and their effects exactly those written
+    here, at L2 with statements by the three verifiers of L2, and the changes and the rows by the three of L3a."""
+    path = str(work / "stmts")
+    out = run(path, WHO + ["create table acct (id integer primary key, owner text not null, cents bigint not null)", "create table note (k text primary key, body text)",
+                           "create table pair (a integer, b text, v integer, primary key (a, b))", "insert into acct values (1, 'ana', 100), (2, 'bo', 250), (3, 'cy', 0)",
+                           "insert into note values ('first', 'hello'), ('', null), ('second', 'x')",
+                           "insert into pair (a, b, v) select id, owner, 1 from acct where id < 3",
+                           "insert into pair (a, b, v) select 9, 'n', coalesce(max(v), 0) + 1 from pair",
+                           "with u as (update acct set cents = cents + 1 where id = 1 returning id) select count(*) from u join note on note.k = 'first'",
+                           "begin", "with d as (delete from note where k = '' returning k) select k from d",
+                           "insert into note select k || '2', body from note where k = 'first'", "select coalesce(5, 6) where true", "commit", "!commit"])
+    said = [l for l in out if l.startswith(("refused", "err", "error"))]
+    log, recs, lines, live, n, _ = read_back(path, tables=["acct", "note", "pair"])
+    told = [l1v.decode(r[4:4 + int.from_bytes(r[:4], "big")])[3] for r in recs[-4:]]
+    counts = [len(t[5]) for t in told]
+    effects = [sorted(t[3]) for t in told]
+    # the first insert: itself and its SELECT; the second the same; the `with`: the update, its RETURNING, and its SELECT, of `u` and of `note` (what it read of
+    # `u` is no stored table's); the transaction: the delete and its RETURNING (its SELECT reads `d` alone), the insert and its SELECT, and the `Call` of a SELECT with no
+    # FROM (6dk 2)
+    check("commits of insert ... select and of a writing with name the write, its RETURNING and each SELECT that read a stored table (%s statements)" % counts,
+          not said and counts == [2, 2, 3, 5] and not any(t.startswith(b"#") for e in effects for _, t in e)
+          and effects[0] == [(0, b"acct"), (0, b"acct.id"), (0, b"acct.owner"), (1, b"pair")]
+          and effects[1] == [(0, b"pair"), (0, b"pair.v"), (1, b"pair"), (3, b"coalesce"), (3, b"max")]
+          and effects[2] == [(0, b"acct"), (0, b"acct.cents"), (0, b"acct.id"), (0, b"note"), (0, b"note.k"), (1, b"acct")]
+          and effects[3] == [(0, b"note"), (0, b"note.body"), (0, b"note.k"), (1, b"note"), (3, b"coalesce")], (said, counts, effects))
+    authority(work, log, KEPT[0], KEPT[1], "commits of insert ... select and of a writing with")
+    store = ("\n".join(["CHODBDL2"] + lines) + "\n").encode()
+    for cmd in VERIFIERS:
+        v = verdict(cmd, work, log, store, live)
+        check("%s, commits of insert ... select and of a writing with: ok, the rows at the end compared (%d rows)" % (cmd, n), v.startswith("ok commits=%d " % len(recs)) and v.endswith(" final"), v)
+
+
 def main():
     rng = random.Random(SEED)
     history = FIXED + random_history(rng, COUNT)
@@ -881,6 +925,7 @@ def main():
         as_of(work)
         clocked(work)
         subqueried(work)
+        statemented(work)
         print("commits %d, changes %d, rows at the end %d" % (len(files.records), len(files.deltas), nrows))
     if FAILED:
         print("FAIL engine log: %d failed" % len(FAILED))

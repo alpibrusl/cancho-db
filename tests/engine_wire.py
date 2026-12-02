@@ -520,6 +520,7 @@ def durability(d):
     check("500 selects of one row take under 5 s", t2 - t1 < 5, t2 - t1)
     c.close()
     extended_protocol(srv)
+    statements_wire(srv)
     # an SSLRequest first
     c = Client(srv.port, ssl_first=True)
     check("an SSLRequest is answered N and the startup goes on", c.ssl_answer == b"N" and c.query("select count(*) from dur")[4] == [[b"41"]])
@@ -545,6 +546,36 @@ def durability(d):
             got = b""
         check("a client from another address (%s) is closed unread" % mine, got == b"", got)
     return srv
+
+
+def statements_wire(srv):
+    """`insert ... select`, a SELECT with no FROM and a writing `with` through the server, by the extended protocol with parameters (docs/m3-engine.md 6dk)."""
+    c = Client(srv.port)
+    c.query("create table sw1 (k bigint, n integer, v text, primary key (k, n))")
+    c.query("create table sw2 (id bigint primary key, x integer)")
+    c.query("insert into sw2 values (1, 10), (2, 20)")
+    # the next number of a key, `$1` used twice with no cast; a row inserted only under a condition
+    nxt = [c.extended("insert into sw1 (k, n, v) select $1, coalesce(max(n), 0) + 1, $2 from sw1 where k = $1 returning n", ["7", "a"]) for _ in range(3)]
+    cond = [c.extended("insert into sw1 (k, n, v) select $1::bigint, 1, 'c' where not exists (select 1 from sw1 where k = $1::bigint)", [x]) for x in ("7", "8")]
+    check("insert ... select by the extended protocol: the next number of a key three times (1, 2, 3), and a row under a condition (none, then one)",
+          [(x[0], x[4], x[5]) for x in nxt] == [(None, [[b"1"]], "INSERT 0 1"), (None, [[b"2"]], "INSERT 0 1"), (None, [[b"3"]], "INSERT 0 1")]
+          and [(x[0], x[5]) for x in cond] == [(None, "INSERT 0 0"), (None, "INSERT 0 1")], (nxt, cond))
+    nofrom = c.extended("select $1::bigint + 1, (select count(*) from sw2), exists (select 1 from sw2 where id = $1::bigint)", ["2"])
+    derived = c.extended("select sw2.x from sw2, (select $1::bigint as k) p where sw2.id = p.k", ["1"])
+    bare = c.extended("select $1", ["abc"])
+    check("a SELECT with no FROM of a parameter's cast, a subquery and an exists, one as a derived table, and a bare parameter refused (PostgreSQL types it text: 6dk 2), by the extended protocol",
+          (nofrom[0], nofrom[2], nofrom[4], derived[4]) == (None, [b"?column?", b"count", b"exists"], [[b"3", b"2", b"t"]], [[b"10"]]) and (bare[0], bare[1]) == ("0A000", "cancho-db: refused engine-unsupported"),
+          (nofrom, derived, bare))
+    wr = c.extended("with u as (update sw2 set x = x + $1::integer returning id) select count(*) from u", ["5"])
+    after = c.query("select x from sw2 order by id")
+    desc = c.raw(message(b"P", b"\0with u as (update sw2 set x = 0) select 1\0" + struct.pack(">H", 0)) + message(b"D", b"S\0") + message(b"S", b""))
+    kept = c.query("select x from sw2 order by id")
+    check("a writing with by the extended protocol: its count, its write committed; described before it runs, it is refused describe-statement and writes nothing",
+          (wr[0], wr[4], wr[5]) == (None, [[b"2"]], "SELECT 1") and after[4] == [[b"15"], [b"25"]] and (desc[0], desc[1]) == ("0A000", "cancho-db: refused describe-statement")
+          and kept[4] == [[b"15"], [b"25"]], (wr, after, desc, kept))
+    c.query("drop table sw1")
+    c.query("drop table sw2")
+    c.close()
 
 
 def extended_protocol(srv):
@@ -1007,6 +1038,16 @@ def logins(d):
           all((x[0], x[1]) == ("42501", "cancho-db: refused effect-denied") for x in denied) and all(x[0] is None for x in allowed) and own[0] is None and own[4] == [[b"5"]]
           and owned[0] is None and owned[4] == [[b"5"]],
           [(x[0], x[1]) for x in denied] + [(x[0], x[1]) for x in allowed] + [own[:2], owned[:2]])
+    # an `insert ... select ... from` reads what its SELECT reads (6dk 4): a token that may write lt and not read lu is refused one from lu, by both protocols, and one
+    # for both is answered; a writing `with` is held to the token for its write and for what its SELECT reads
+    isel = [one.query("insert into lt (k, v) select k + 100, v from lu where k > 1000"), one.extended("insert into lt (k, v) select k + $1::integer, v from lu where k > 1000", ["100"]),
+            a.query("insert into lt (k, v) select k + 100, v from lu where k > 1000"), one.query("insert into lt (k, v) select k + 100, v from lt where k > 1000"),
+            one.query("with u as (update lt set v = v where k = 999 returning k) select count(*) from u"), one.query("with u as (update lt set v = v where k = 999 returning k) select count(*) from lu"),
+            blind.query("with u as (update lt set v = v where k = 999 returning k) select count(*) from u")]
+    check("insert ... select and a writing with hold to the token what they read: a token for lt alone is refused one from lu (both protocols), one for both is answered, "
+          "lt from lt is; a writing with of lt is answered, one that reads lu refused, and one for a token that may not read lt refused",
+          [(x[0], x[1]) for x in isel[:2]] == [("42501", "cancho-db: refused effect-denied")] * 2 and (isel[2][0], isel[2][5], isel[3][0], isel[3][5]) == (None, "INSERT 0 0", None, "INSERT 0 0")
+          and (isel[4][0], isel[4][4]) == (None, [[b"0"]]) and [(x[0], x[1]) for x in isel[5:]] == [("42501", "cancho-db: refused effect-denied")] * 2, [(x[0], x[1], x[5]) for x in isel])
     # in a transaction a statement that is not allowed fails it; by the extended protocol it is the same refusal
     one.query("begin")
     t1 = [one.query("insert into lt values (7, 'h')"), one.query("insert into lu values (7, 'h')"), one.query("select v from lt"), one.query("commit")]

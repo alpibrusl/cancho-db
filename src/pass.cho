@@ -11,6 +11,8 @@ import cdb.answer;
 import cdb.subq;
 import cdb.vtab;
 import cdb.derived;
+import cdb.insel;
+import cdb.cte;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -98,7 +100,32 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
     if n < 0 {
         return 0 - 1;
     }
-    var any = false;
+    if parse.kw(sql, contents(b.t2), 0, n, "with") {
+        // `with` (6dk 3): its read-only CTEs written in as derived tables (src/cte.cho), and what is left prepared as any statement is
+        let l = cte.inline(sql, contents(b.t2), n, contents(b.ct), contents(b.nx));
+        if l < 0 {
+            return derived.refuse(b, l);
+        }
+        if 4 * (l + 4) > 32768 || l + 256 > 16384 {
+            return derived.refuse(b, exec.too_big());
+        }
+        return prepared(pg, w, b, contents(b.ct)[0..l], root, true);
+    }
+    return prepared(pg, w, b, sql, root, false);
+}
+
+// `prepare` of the text `sql` (`force`: written again by it already, and so returned whatever the passes find).
+fn prepared[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int, force: bool) -> [file_read] int {
+    let n = lex.tokenize(sql, contents(b.t2));
+    if n < 0 {
+        return 0 - 1;
+    }
+    if parse.kw(sql, contents(b.t2), 0, n, "create") || parse.kw(sql, contents(b.t2), 0, n, "alter") {
+        // a definition's subqueries (a check's, a default's) are no values to compute: the parser refuses them, as PostgreSQL does (6dk 2: one with no FROM is
+        // computed now, and would otherwise be written into the definition as a constant)
+        return 0 - 1;
+    }
+    var any = force;
     var i = 0;
     while i + 1 < n {
         if subq.tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") {
@@ -110,6 +137,11 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
         i = i + 1;
     }
     if top_distinct_on(sql, contents(b.t2), n) {
+        any = true;
+    }
+    // an `insert ... select ... from` (6dk 1): its SELECT computed, and the row written again (src/insel.cho)
+    let ins = insel.spot(sql, contents(b.t2), n) >= 0;
+    if ins {
         any = true;
     }
     if !any {
@@ -143,6 +175,9 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
             o = build.put_bytes(contents(b.text), o, vtab.name(contents(w.vti), contents(w.vt), vtab.count(contents(w.vti)) - 1));
             o = subq.put_text(contents(b.text), o, "\"");
         }
+    }
+    if o >= 0 && ins {
+        o = insel.rewrite(pg, w, b, o, root);
     }
     return o;
 }
@@ -209,8 +244,10 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
             let after = subq.after_close(sql, contents(b.t2), i + 1, n);
             // among the items (a SELECT's, a RETURNING's): where a value stands, or a whole item, whose column PostgreSQL names `exists`
             let lead = i > 0 && (subq.tok_is(sql, contents(b.t2), i - 1, n, ',') || parse.kw(sql, contents(b.t2), i - 1, n, "select") || parse.kw(sql, contents(b.t2), i - 1, n, "distinct") || parse.kw(sql, contents(b.t2), i - 1, n, "returning"));
-            let whole = named && lead && after >= 0 && (after >= n || subq.tok_is(sql, contents(b.t2), after, n, ',') || parse.kw(sql, contents(b.t2), after, n, "from"));
-            if !whole && !subq.value_place(sql, contents(b.t2), i, n) || after < 0 {
+            let whole = named && lead && after >= 0 && (after >= n || subq.tok_is(sql, contents(b.t2), after, n, ',') || parse.kw(sql, contents(b.t2), after, n, "from") || parse.kw(sql, contents(b.t2), after, n, "where"));
+            // (with its own name, `exists (...) as e`, it keeps it: 6dk)
+            let aliased = named && lead && after >= 0 && parse.kw(sql, contents(b.t2), after, n, "as");
+            if !whole && !aliased && !subq.value_place(sql, contents(b.t2), i, n) || after < 0 {
                 return 0 - 2;
             }
             let close = after - 1;
@@ -455,7 +492,7 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
             }
             let close = j - 1;
             let lead = parse.kw(sql, contents(b.t2), i - 1, n, "select") || parse.kw(sql, contents(b.t2), i - 1, n, "distinct") || parse.kw(sql, contents(b.t2), i - 1, n, "returning") || subq.tok_is(sql, contents(b.t2), i - 1, n, ',');
-            let whole = named && lead && depth == 0 && (j >= n || subq.tok_is(sql, contents(b.t2), j, n, ',') || parse.kw(sql, contents(b.t2), j, n, "from"));
+            let whole = named && lead && depth == 0 && (j >= n || subq.tok_is(sql, contents(b.t2), j, n, ',') || parse.kw(sql, contents(b.t2), j, n, "from") || parse.kw(sql, contents(b.t2), j, n, "where"));
             // (among the items, under a cast or as a CASE's ELSE the column takes the subquery's name through them: 6cl)
             let through = named && (j < n && contents(b.t2)[4 * j] == lex.t_cast() || parse.kw(sql, contents(b.t2), i - 1, n, "else") || subq.tok_is(sql, contents(b.t2), i - 1, n, '(') && parse.kw(sql, contents(b.t2), i - 2, n, "cast"));
             // (an item with its own name, `(select ...) as x`, keeps it)

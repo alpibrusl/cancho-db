@@ -13,6 +13,8 @@ import cdb.ptype;
 import cdb.answer;
 import cdb.tables;
 import cdb.vtab;
+import cdb.nofrom;
+import cdb.commit;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -49,14 +51,17 @@ pub struct Sub {
     dq: Box[[byte]],
     dt: Box[[int]],
     dx: Box[[int]],
+    // a `with`'s text with its read-only CTEs written in (6dk 3)
+    ct: Box[[byte]],
 }
 
 pub fn new[&h](heap: &!h Heap) -> [heap] Sub {
-    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 16384, byte_of(0)), q2: box_slice(heap, 16384, byte_of(0)), rd: box_slice(heap, 32768, byte_of(0)), rf: box_slice(heap, 2, 0), nx: box_slice(heap, 16384, byte_of(0)), dq: box_slice(heap, 16384, byte_of(0)), dt: box_slice(heap, 4 * 16400, 0), dx: box_slice(heap, 8 + 256, 0) };
+    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 16384, byte_of(0)), q2: box_slice(heap, 16384, byte_of(0)), rd: box_slice(heap, 32768, byte_of(0)), rf: box_slice(heap, 2, 0), nx: box_slice(heap, 16384, byte_of(0)), dq: box_slice(heap, 16384, byte_of(0)), dt: box_slice(heap, 4 * 16400, 0), dx: box_slice(heap, 8 + 256, 0), ct: box_slice(heap, 16384, byte_of(0)) };
 }
 
 pub fn free[&h](heap: &!h Heap, b: Sub) -> [heap] int {
-    let Sub { tb, t2, nb, kb, vb, ob, rb, st, gb, cb, sc, schema, ir, text, vtx, lst, q2, rd, rf, nx, dq, dt, dx } = b;
+    let Sub { tb, t2, nb, kb, vb, ob, rb, st, gb, cb, sc, schema, ir, text, vtx, lst, q2, rd, rf, nx, dq, dt, dx, ct } = b;
+    unbox_slice(heap, ct);
     unbox_slice(heap, nx);
     unbox_slice(heap, dq);
     unbox_slice(heap, dt);
@@ -157,6 +162,25 @@ pub fn scalar[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub,
         return exec.unsupported();
     }
     let top = contents(b.st)[2];
+    if nofrom.shape(contents(b.nb), contents(b.kb), top) {
+        // a SELECT with no FROM (docs/m3-engine.md 6dk 2): what it calls is what it is kept as
+        let cl = nofrom.calls(w, sql, contents(b.tb), contents(b.nb), contents(b.kb), top, contents(b.ir));
+        if cl < 0 {
+            return cl;
+        }
+        var at = 0;
+        while at + 4 <= cl {
+            let l = commit.be(contents(b.ir), at, 4);
+            if !keep_bytes(b, contents(b.ir)[at + 4..at + 4 + l]) {
+                return exec.too_big();
+            }
+            at = at + 4 + l;
+        }
+        if ptype.any(w) {
+            return exec.unsupported();
+        }
+        return nofrom.row(w, sql, contents(b.tb), contents(b.nb), contents(b.kb), top, root);
+    }
     let ln = lower.lower(sql, contents(b.tb), contents(b.nb), contents(b.kb), top, contents(b.schema)[0..sl], contents(b.rb), contents(b.ir), contents(b.sc));
     if ln < 0 {
         return exec.unsupported();

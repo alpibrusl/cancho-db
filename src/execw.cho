@@ -20,6 +20,8 @@ import cdb.via;
 import cdb.uniq;
 import cdb.large;
 import cdb.largex;
+import cdb.vtab;
+import cdb.answer;
 
 // The statements of the engine that write rows (docs/m3-engine.md 6g): INSERT, UPDATE, DELETE (the ones that define are in src/execc.cho). Each reads the tree it is given and answers as src/exec.cho says; on 0 the new root is
 // `exec.root_of`, the number of rows `exec.count_of`, and the changes are recorded. Nothing of the tree it was given is overwritten, so a statement that fails has changed nothing.
@@ -215,15 +217,43 @@ pub fn insert[&q, &z, &x, &k, &s, &t, &n, &d](p: &!z pager.Pager, w: &!q exec.Wo
     if at + 4 > len(e) {
         return exec.malformed();
     }
-    let nr = commit.be(e, at, 4);
+    var nr = commit.be(e, at, 4);
     at = at + 4;
     if nr > exec.max_rows() {
         return exec.too_big();
     }
+    // an `insert ... select ... from` (6dk 1): its one row made once for each row of the derived table the driver computed, each value checked first as a constant's
+    let src = vtab.source(contents(w.vti));
+    var nd = nr;
+    let at0 = at;
+    if src >= 0 {
+        nd = vtab.rows(contents(w.vti), src);
+        let pc = before_rows(w, e, at, kinds, nr, nc);
+        if pc < 0 {
+            return pc;
+        }
+        if nd == 0 {
+            // (no row: what follows the one row is where the statement's IR ends)
+            at = pc;
+        }
+        if w.code != 0 {
+            if ic >= 0 {
+                return exec.unsupported();
+            }
+            return exec.verdict(w);
+        }
+    }
     // the rows are made first: an error of a constant comes before any row is stored
     var fill = 0;
     var r = 0;
-    while r < nr {
+    var stop = false;
+    while r < nd && !stop {
+        if src >= 0 {
+            at = at0;
+            if !bind_row(w, src, r) {
+                return exec.too_big();
+            }
+        }
         if at + 4 > len(e) || commit.be(e, at, 4) != nc {
             return exec.malformed();
         }
@@ -313,11 +343,32 @@ pub fn insert[&q, &z, &x, &k, &s, &t, &n, &d](p: &!z pager.Pager, w: &!q exec.Wo
             }
             build.put_be(contents(w.rows), fill, ra, 2);
             fill = exec.copy(contents(w.nrow), 0, ra, contents(w.rows), fill + 2);
+        } else if src >= 0 {
+            // a row of the SELECT that raises an error: the rows before it are stored first, and an error of theirs is PostgreSQL's (6dk 1)
+            stop = true;
         }
-        r = r + 1;
+        if !stop {
+            r = r + 1;
+        }
     }
     if at != len(e) {
         return exec.malformed();
+    }
+    if stop {
+        if ic >= 0 || exec.draw_id(w) != 0 {
+            return exec.unsupported();
+        }
+        let code = w.code;
+        w.code = 0;
+        let before = store_rows(p, w, root, r);
+        if before != 0 && before != exec.e_ref() {
+            return before;
+        }
+        w.code = code;
+        return exec.verdict(w);
+    }
+    if src >= 0 {
+        nr = nd;
     }
     if w.code != 0 {
         if exec.draw_id(w) != 0 || ic >= 0 && exec.params_inner_bound(w) {
@@ -371,6 +422,60 @@ pub fn insert[&q, &z, &x, &k, &s, &t, &n, &d](p: &!z pager.Pager, w: &!q exec.Wo
         }
     }
     return sr;
+}
+
+// Before the rows of a row source (6dk 1): its one row's values checked as `checked` checks them, its parameters null. Where the row ends, or a refusal.
+fn before_rows[&q, &x, &k](w: &!q exec.Work, e: &x [byte], at: int, kinds: &k [int], nr: int, nc: int) -> [] int {
+    if nr != 1 || at + 4 > len(e) || commit.be(e, at, 4) != nc {
+        return exec.malformed();
+    }
+    if exec.draw_id(w) != 0 {
+        return exec.unsupported();
+    }
+    var a = at + 4;
+    var i = 0;
+    while i < nc {
+        let s = checked(w, e, a, kinds, 0, contents(w.pos)[exec.p_scol() + i]);
+        if s < 0 {
+            return s;
+        }
+        a = contents(w.info)[1];
+        i = i + 1;
+    }
+    return a;
+}
+
+// The parameters of the row source `src` bound to its row `r`: each its value's text (`answer.text`), or a null. False if they do not fit.
+fn bind_row[&q](w: &!q exec.Work, src: int, r: int) -> [] bool {
+    let p0 = vtab.source_p0(contents(w.vti));
+    let np = vtab.source_np(contents(w.vti));
+    var pend = vtab.source_pend(contents(w.vti));
+    let def = vtab.def(contents(w.vti), contents(w.vt), src);
+    let ra = contents(w.vti)[vtab.index_at(vtab.first(contents(w.vti), src) + r)];
+    let pa = eval.params_at();
+    var j = 0;
+    while j < np {
+        let c = contents(w.vti)[vtab.source_cols() + j];
+        var at = ra;
+        var k = 0;
+        while k < c {
+            at = answer.skip(contents(w.vt), at);
+            k = k + 1;
+        }
+        let l = answer.text(row.col_type(def, c), contents(w.vt), at, contents(w.ar), pend);
+        if l < 0 - 1 || pend + 65536 > len(contents(w.ar)) {
+            return false;
+        }
+        contents(w.cx)[pa + 2 * (p0 + j) + 1] = pend;
+        contents(w.cx)[pa + 2 * (p0 + j) + 2] = l;
+        if l > 0 {
+            pend = pend + l;
+        }
+        j = j + 1;
+    }
+    contents(w.cx)[pa] = p0 + np;
+    w.pend = pend;
+    return true;
 }
 
 // Whether the row `r` has a value outside the range its column was given (a check; a null is inside).

@@ -880,7 +880,8 @@ the same *before* the statement, and in the statement's text: the driver finds t
 
 **`insert ... select` with no `from` (design).** It is one row of expressions with a condition: the parser reads it as the `values` row it is, and keeps the condition beside the
 statement as a SELECT of it (as `returning` keeps its items, 6aa); the engine computes the condition first, over nothing, and stores the row or no row. An engine form (the proxy keeps
-its `insert-select` refusal). `insert ... select ... from` stays refused.
+its `insert-select` refusal). `insert ... select ... from` stays refused. *(Corrected by 6dk: `insert ... select ... from` is answered since 6dk 1, written
+again as this form with the engine's parameters and made once for each row of the SELECT, computed first.)*
 
 **Built, and what the differential corrected.**
 
@@ -4434,7 +4435,9 @@ no subquery. Each item is lowered alone as a column's default is (`lower.literal
 lowering's for any SELECT (`lower.output_names`). An error of constants is refused as the evaluator refuses one (6e: whether
 PostgreSQL raises it depends on where the constant sits), and so is a parameter, which nothing here gives a type. **It reads nothing,
 so it is in no record** (6au), and nothing is asked of the token: it has no effect a token could grant or deny. *A choice:* a record
-of it would be a statement no verifier reads, as no IR says it.
+of it would be a statement no verifier reads, as no IR says it. *(Corrected by 6dk 2: a WHERE, a parameter with a cast, a call and a subquery
+are answered now, in `src/nofrom.cho`; each outermost call is held to the token and recorded as the statement `Call` it is, and what a subquery
+reads is recorded as 6co records it. One of constants alone still reads nothing and is in no record.)*
 
 **Built.** `drive.bare` (the shape), the branch of `drive.run` that takes it, `execd.constant_row` (the row). A text that `prepare`
 wrote (6ac: a subquery computed first) is not taken: what its subquery read would be in no record of a statement that reads nothing.
@@ -5369,7 +5372,9 @@ client commit: 49 of 49 migration statements, **96 of 134 queries**, 12 more sto
 `nondeterministic`. The end-to-end check: 1,599 of 1,599, as after 6dh.)* *(And with 6dj built: **98 of 134**, 12 stopped by a placeholder's constraint; refused: 12
 `engine-unsupported`, 3 `subquery`, 2 `syntax`, 2 `insert-select`, 2 `unsupported-statement`, 1 `reserved-word`, 1 `unknown-table`, 1
 `nondeterministic`: most of the statements no longer refused `subquery` are now refused for something further in them. The end-to-end check:
-1,599 of 1,599.)*
+1,599 of 1,599.)* *(And with 6dk built: **103 of 134**, 13 stopped by a placeholder's constraint; refused: 11
+`engine-unsupported`, 3 `subquery`, 2 `syntax`, 1 `reserved-word`, 1 `unknown-table`; none is refused `insert-select`,
+`unsupported-statement` or `nondeterministic` any more. The end-to-end check: 1,599 of 1,599.)*
 (b) **Its own end-to-end check, with its database on the engine's server** (new, and the measure that counts): **1,592 of 1,599** checks
 pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`. *(Measured again with 6dh built, the engine at
 the commit that builds it: **1,599 of 1,599**.)*
@@ -5385,7 +5390,7 @@ measured again by both measures:
 3. **Subqueries**: in `from` (with a set operation or `distinct on` inside), a subquery within a subquery, a scalar subquery with
    `order by ... limit`. *(Built: 6dj.)*
 4. **Statements**: `insert ... select` from a table, `select` with a `where` and no `from`, `with` a writing statement that
-   returns rows.
+   returns rows. *(Built: 6dk.)*
 5. **Functions and aggregates**: `string_agg` with its own `order by`, `count(distinct ...)`, `md5`, `left`, `split_part`.
 6. **Building JSON**: `json_build_object`, `json_agg`, `jsonb_pretty`, and the casts between `json`, `jsonb` and `text`.
 7. **`nextval`** on a sequence the schema made.
@@ -5981,6 +5986,256 @@ the text, its alias and columns, run, a UNION inside it, `distinct on`, 21000), 
   item of a SELECT that is the statement; two columns of one name read by that name or by `*`, a name with a space or a colon, an interval column in a
   derived table; DISTINCT ON with `nulls first|last` (the engine's ORDER BY refuses them) or a LIMIT or OFFSET by parameter; `update ... from` and `delete ...
   using`; a SELECT with no FROM as a derived table; an index or a key bound for a derived table (it is read whole, its WHERE applied after the copy); CTEs.
+  *(Corrected by 6dk: a SELECT with no FROM as a derived table, and CTEs, read-only and one that writes, are answered since 6dk 2 and 3.)*
+
+## 6dk. Statements: `insert ... select`, a SELECT with no FROM, and `with` (design, written before the code)
+
+**Why.** 6df's fourth item. What a client writes and the engine refuses, measured with `build/enginecheck` at c57b8c7: `insert into t (k, n, v)
+select ... from t where ...` (the parser's `insert-select`: only 6ac's form with no FROM is taken); `select coalesce((select ...), -1)`, `select
+(select count(*) ...)`, `select exists (...)`, `select 1 where exists (...)`, `select $1::bigint + 1`, a derived table `(select $2::bigint as k)`,
+`k in (select 1)` (`engine-unsupported`, `cannot-lower`, `subquery`: 6cn answers constants alone); and `with u as (update ... returning 1) select
+count(*) from u` and `with x as (select ...) select ... from x` (`unsupported-statement`). The common shapes are the next number of a key (`insert
+... select $1, coalesce(max(v), 0) + 1, ... from t where k = $1`), a row inserted only under a condition, a value or a flag read with nothing around
+it, and a write whose rows are counted.
+
+**What the engine has to work with** (read: `src/stmt.cho` `insert`, `src/drive.cho` `run` and `bare`, `src/execd.cho` `constant_row`,
+`src/execw.cho` `insert`, `src/pass.cho`, `src/subq.cho` `scalar`, `src/derived.cho`, `src/vtab.cho`, `src/exec.cho` `start`, `src/session.cho`
+`close`, `src/wire.cho` `rows_kind`, `src/lower.cho` (the SELECT with no FROM), `docs/spec/ir.md`).
+
+- *The IR* (`docs/spec/ir.md` 2, 6): an `Insert` is a table, its columns and rows of expressions, and a row that names a column (`Col`) is
+  malformed; no tag of v1 or v2 holds a SELECT inside an INSERT, a subquery, or a CTE (§1 says so: "no subqueries, no `RETURNING`, no CTEs").
+  A `Select2` needs a FROM. The one SELECT with no FROM the lowering takes is `select f(...)` of one call and nothing else, which is the
+  statement `Call` (tag 5: the expression `Call` with another tag).
+- *What the engine already does around them*: a subquery is computed before its statement and a parameter with a cast is put in its place
+  (6ac), what it read held to the token and recorded with the statement (6co); a derived table is computed into the statement's room and read
+  as a table, and a statement over derived tables is recorded as what it read of the stored tables (6dj, `vtab.shape`). RETURNING runs a
+  SELECT over the rows a write kept, and records it after the write (6aa, 6au). An INSERT's rows are made (`checked`, `staged`), then stored
+  in order by `store_rows`, which holds each to the table (nulls, checks, keys, unique indexes, ON CONFLICT) and looks references up at the
+  end (6ca). A constant that raises is noted before any row (`checked`), as PostgreSQL raises it when it plans.
+- *How a statement's write reaches its commit*: `session.close` commits when the tree the statement leaves is another and `exec.changes_of`
+  is above 0; the kind of the statement plays no part. A SELECT's `exec.start` empties the counts and changes, so a write followed by a read
+  in one statement has to keep them across the read.
+- `src/lower.cho` is at 1,987 lines, `src/parse.cho` 1,969, `src/exec.cho` 1,925, `src/execs.cho` 1,906, `src/stmt.cho` 1,853, `src/drive.cho`
+  1,491: nothing is added to the first five but a few lines, and the new code goes into new files.
+
+*Measured on PostgreSQL 16.15 here* (each is a statement of the gate below):
+
+- `insert ... select` reads the table as it was before the statement: `insert into t (k, n, v) select 1, coalesce(max(n), 0) + 1, 'z' from t
+  where k = 1` inserts one more than the largest; `insert into t select k, n, 'q' from t` is `23505` on the first row (its own key), and with `on
+  conflict do nothing` inserts none.
+- An item is assigned to its column as a VALUES item is: an integer into a `text` column is its text; a `text` into a `bigint` is `42804`;
+  `5000000000::bigint` into an `integer` is `22003` **even with `where false`** (the constant is cast when the statement is planned); an item of a
+  column out of range is `22003` at its row. A literal or a parameter with no type (`'x'`, `$2`, `null`) takes the column's type, as in VALUES.
+- `select 1 where false` is no row; `select 1/0 where false` is `22012` (folded when planned); `select 1 where 1` is `42804`. The columns of a
+  SELECT with no FROM are named `?column?`, after a call (`coalesce`), after a scalar subquery's own item (`count`), and `exists`.
+- `with u as (update s set x = 99 where id = 1 returning id) select x from s where id = 1` answers the old `x`: the SELECT reads the tables
+  as they were before the statement, and the rows the CTE returns. `with d as (delete ...) select count(*) from d`, a writing CTE with no
+  RETURNING read by name, is `0A000`. Two writing CTEs in one statement are answered. `with x as (select ...)` referenced twice is answered.
+
+**1. `insert ... select ... from` (choice: PostgreSQL 16's semantics).**
+
+- *The shape*: `insert into t [(columns)] select [distinct] items from ... [where ...] [group by ...] [having ...] [order by ...] [limit ...]
+  [offset ...] [on conflict do nothing | on conflict (...) do nothing] [returning ...]`, the SELECT anything the engine answers (joins,
+  aggregates, derived tables, subqueries, a UNION). `on conflict ... do update` is refused when more than one row is selected, as a VALUES list of
+  several rows is (`engine-unsupported`; PostgreSQL's `21000` where two rows meet one key). *(Corrected by 6dk's build: it is refused whatever the
+  rows, by the parser, `on-conflict`: the statement is written again in 6ac's form, which takes no DO UPDATE.)* A `nextval` in it is refused (PostgreSQL
+  draws one a row; 6ad draws one a statement).
+- *Computed before the statement, into the derived tables' room* (6dj): the driver runs the SELECT as a derived table, so it reads the tables
+  as they were (PostgreSQL's snapshot) and its rows are bounded by the room: 262,144 rows and 16 MiB of rows (an answer's), past which the
+  statement is refused **`engine-too-big`, never cut short**. An item that is a literal of no type, a parameter of no cast or `null` alone is
+  not computed there (a `0` stands in its place, which keeps the positions an ORDER BY or a GROUP BY names): it is assigned to its column as a
+  VALUES item is. *(Corrected by 6dk's build: every item that is a constant, literals, parameters, casts, operators and parentheses with no column and no
+  call, is written again as it is, not only one of no type: a constant computed in the SELECT missed PostgreSQL's `22003` of `5000000000::bigint` into an
+  `integer` with `where false`, which is raised when the statement is planned.)* In a SELECT with a UNION every item is computed (PostgreSQL types a
+  UNION's own literals as `text`).
+- *Then inserted as one VALUES row, once for each row*: the statement is written again as `insert into t (columns) select X1, ..., Xm [on
+  conflict ...] [returning ...]` (6ac's form with no FROM), where `Xi` is the item as written for one not computed and `($p::type)` for one
+  computed, `$p` a parameter of the engine's own (6ac), of the derived table's column type; the executor makes that row once for each row of
+  the derived table, the parameters bound to that row's values (their text, read back as 6dj binds a scalar subquery's value). So each value
+  is assigned to its column as PostgreSQL assigns a value of that type (integer widths with `22003`, an integer into `text`, `text` into an
+  integer `42804`), and a constant of the row is checked before any row (`22003` with no row). A `bytea` column of the SELECT is refused
+  (`engine-unsupported`; a text that is read back as one is not bound here, 6dj).
+- *Order of errors, PostgreSQL's*: the rows are stored in the SELECT's order, each held to the table before the next (`store_rows`); an error
+  in making row `j` (`22003`) is raised after rows `0` to `j - 1` are stored, so a key met twice before it is `23505` first; a reference that
+  finds nothing is the statement's error at its end (6ca), after every row. An error raised computing the SELECT refuses the statement
+  (`engine-order-dependent`, as 6dj's derived tables: PostgreSQL might meet it after a row's error).
+- *Identity columns, defaults, generated columns, checks, references, unique indexes* are the INSERT's, unchanged.
+
+**2. A SELECT with no FROM (choice).**
+
+- *The shape*: `select [distinct] items [where condition]`, the items and the condition any expression of constants, parameters with a
+  type, casts, calls and the values the driver put in for scalar subqueries, `exists (...)` and `in (select ...)` (6ac, 6cf, 6ck); no
+  other clause (`group by`, `having`, `order by`, `limit`, `offset`: refused as before). One row, or none if the condition is false or null.
+- *Wherever it stands*: as the statement; as a subquery's SELECT (a scalar subquery, an `exists`, an `in`'s list) and as a derived table's
+  (`from (select $2::bigint as k) p`), through `subq.scalar`, which all of them go through.
+- *Errors*: a condition that is not a boolean is `42804`; an error of the statement's types (`42883`, `42804`) is raised; an error of a
+  value (`1/0`) is refused as 6cn refuses it (PostgreSQL folds constants when it plans, with or without the condition). A parameter alone,
+  with no type (`select $1`), is refused (PostgreSQL's `42P18`). *(Corrected by 6dk's build: PostgreSQL 16 does not say `42P18`. By the simple protocol
+  there is no parameter, `42P02`; by the extended protocol it types the parameter `text` and answers. The engine refuses both, `engine-unsupported`.)* `now()` stays refused (it is no call: below).
+
+**3. `with` (choice).**
+
+- *A read-only CTE*, `with x [(columns)] as [[not] materialized] (select ...)`: written into the text in place of each reference to `x` in a
+  FROM (after FROM, JOIN, or a comma of one) as the derived table `(select ...) as x [(columns)]`, so it is computed as 6dj computes one,
+  once for each reference; a later CTE may read an earlier one. PostgreSQL inlines such a CTE or computes it once; both read one snapshot, so
+  the rows are the same.
+- *A writing CTE*, `with u [(columns)] as (insert | update | delete ... [returning ...]) select ...`: the write runs first, as the statement
+  it is (its token, its RETURNING, its changes); the rows it returns become a derived table, read by the SELECT where it names `u` in a FROM;
+  the SELECT then runs over the tree as it was before the write (PostgreSQL's snapshot: it sees the tables as they were, and the write only
+  through `u`). The statement's answer is the SELECT's; the tree it leaves is the write's. `u` read in a subquery of the SELECT, a writing CTE
+  without RETURNING that the SELECT names, a second writing CTE (PostgreSQL answers it), a writing CTE whose own body is an `insert ...
+  select ... from`, and a main statement other than a SELECT after a writing CTE are refused (`engine-unsupported`). `with recursive` is
+  refused (`engine-unsupported`); so is a CTE name spelled twice.
+- *Where*: the read-only CTEs and the subqueries are the driver's text pass (`prepare`); the writing CTE is `drive.run`'s, which runs the
+  write and the SELECT as two statements of its own and keeps the write's counts and changes across the SELECT (restored after it).
+
+**4. The IR and the effects (choice: no IR change, no verifier change).** Each statement is recorded as what it writes and what it reads,
+in the IR there is:
+
+- `insert ... select ... from`: the `Insert` of the one row written again (its values are the engine's parameters and the items not
+  computed; no `Col`), `write t`; the SELECT run for the derived table, recorded as 6dj records a SELECT it ran (`read` of each table and
+  column it names, `call` of each call); and the RETURNING's SELECT, as 6au. A token that may write `t` and not read `s` is refused `insert into
+  t select ... from s` (`42501 effect-denied`), before anything runs. The rows written are in the commit's facts, as every INSERT's are; the
+  `Insert` is the shape of each row, as an INSERT with parameters is.
+- A SELECT with no FROM: each outermost call of its items and its condition is recorded as the statement `Call` of that call (the form the
+  lowering already gives `select f(...)`), held to the token as `call f`; what its subqueries read is recorded as 6co records it. One with no
+  call and no subquery reads nothing and is in no record (6cn). Inside a subquery, its calls are what the subquery is recorded as.
+- `with`: a read-only CTE is a derived table (6dj: what it read of the stored tables); a writing CTE is its write's statements (the IR of the
+  write and of its RETURNING), then the SELECT's reading of the stored tables, then the subqueries': exactly the statements that ran. So a
+  commit's effects are those of the writing statement plus the reads. `docs/spec/ir.md` and the three verifiers are unchanged, and
+  `tests/authority.sh` holds what each program reaches as before.
+- *Open, for an IR change*: none needed by 1 to 3. A record that says *which* rows an `insert ... select` wrote in the IR (rather than in the
+  facts) would need an `Insert` whose rows are a SELECT (a v4 tag); it is not proposed.
+
+**5. Through the server (choice).** The extended protocol's Describe of a `with` that writes is refused `describe-statement` (it would run
+the write), as one with RETURNING is (6da): `wire.rows_kind` says 2 for a text whose first word is `with` and that has `insert`, `update` or
+`delete`. *(Corrected by 6dk's build: it was already refused, and `rows_kind` is unchanged. A Describe runs a statement only when `drive.reads_only`
+says it only reads, which takes a `select` alone, so every `with` is refused `describe-statement`, a read-only one too; the change to `rows_kind` was
+written, found unreachable by its mutant, and taken out.)* A `with` is never read beside a transaction (`drive.reads_only` takes a `select` alone).
+
+**6. Correlated scalar subqueries (stretch: built only if 1 to 5 are done and green).** 6cl computes one that names the statement around it
+by one equality, once, keyed; nested inside an `in (select ... where c = (select ...))` or another scalar subquery it is refused. Computed
+for each outer row, with a bound on the work, would answer those.
+
+**7. Room (choice).** New files: `src/insel.cho` (the driver's part of 1: the INSERT's SELECT found, its items, computed, the row written
+again), `src/nofrom.cho` (2: the shape, the row, the calls recorded), `src/cte.cho` (3: the CTEs read, a reference written as a derived table
+or as the writing CTE's, the writing CTE's rows kept). Each in every build list that has `src/derived.cho`.
+
+**Gate, written before the code.**
+
+1. *The differential* (`tests/engine_check.py`, `STMTFIXED` on tables with nulls, an empty table, a composite key, a check, a reference and a
+   unique index, held to PostgreSQL 16, none refused): `insert ... select` with WHERE, joins, aggregates, the next number of a key, casts of
+   parameters and constants, `distinct`, `order by ... limit`, a UNION, a derived table, a subquery, zero, one and many rows, nulls, RETURNING
+   with a cast, ON CONFLICT DO NOTHING (with and without a target), the errors `23505`, `23502`, `23514`, `23503`, `22003` (of a row and of a
+   constant with no row), `42804`, the table read as it was; `insert ... select ... where` with no FROM under a subquery's condition; SELECTs with
+   no FROM (constants, parameters, expressions, scalar subqueries, `exists`, casts, a WHERE true, false and null, the names PostgreSQL gives),
+   as a derived table and in an `in`; `with` writing (update, delete, insert, each with RETURNING read by `count(*)`, its columns, a WHERE, a
+   join with a table that it wrote, which shows the old rows) and read-only (once, twice, a column list, one reading another). And `STMTUNSUP`,
+   refused on purpose, each beside PostgreSQL 16's answer (two writing CTEs, `with recursive`, a writing CTE read in a subquery or without
+   RETURNING, `select $1`, ON CONFLICT DO UPDATE of several rows, a `nextval`, a `bytea` item, a SELECT past the room). `ENGINE_CHECK_ONLY=
+   statements` runs them alone.
+2. *Random histories*: the generator now and then writes an insert as `insert ... select ... from` another table of the history, and a
+   write with RETURNING as a writing `with` whose rows are counted (from a stream of their own); seeds 1 to 3.
+3. *Through the server* (`tests/engine_wire.py`), by the extended protocol with parameters: the next number of a key by `insert ... select`
+   with `$1` used twice, a row under a condition, a SELECT with no FROM of a parameter's cast and of a subquery, a writing `with`; and a token
+   that may write `t` and not read `s` refused `insert into t select ... from s`, and one that may read both answered.
+4. *The log* (`tests/engine_log.py`): commits made by `insert ... select` and by a writing `with`, their statements counted and their
+   effects exactly those written in the test, verified by the three verifiers at L2 and L3a; `tests/engine_crash.py` with `insert ... select`
+   in its histories, the insert's path having changed.
+5. *Mutants* of the new files and the glue, labelled `statements:`, routed to `ENGINE_CHECK_ONLY=statements`; the log's labelled `log:`, the
+   server's in `wire`.
+6. *Measured*: an `insert ... select` of 10,000 rows against 10,000 inserts in one transaction.
+
+**As built** (2 Dec 2026). 1 to 5 are built; 6 is not (below). No IR change and no verifier change: `docs/spec/ir.md` and the three verifiers are
+untouched, and `tests/authority.sh` passes as before.
+
+- *Code.* `src/insel.cho` (new, 289 lines): `spot` (an `insert into t [(columns)] select` with a FROM or a UNION at its own depth, before its ON CONFLICT or
+  RETURNING), `tail`, `constant_end` (an item of literals, parameters, casts, operators and parentheses, its alias taken off), `rewrite` (the SELECT written into
+  `b.text` with ` 0 ` for each constant item, computed by `derived.compute`, and the statement written again as `insert into t [(columns)] select X1, ..., Xm
+  tail`, each computed `Xi` a `($p::type)` of a parameter of the engine's own added null, its column of the derived table noted). `src/cte.cho` (new, 347):
+  `read` (the CTEs, their column lists and bodies, which of them writes; `recursive`, a name twice, more than 8, a body that is no SELECT, INSERT, UPDATE or
+  DELETE, two that write and no main statement refused), `inline` (each reference to a read-only CTE at a FROM's place written as `(body) as name [(columns)]`),
+  `parts` (the writing CTE and its main statement), `refs` (the main statement's references to the writing CTE written as the derived table of its rows; one in a
+  subquery refused). `src/nofrom.cho` (new, 203): `shape`, `engine_call`, `calls` (each outermost call of the items and the WHERE as the statement `Call` it is),
+  `row` (the row, or none, over nothing, by `execd.constant_row`): 6cn's branch moved out of `src/drive.cho` and grown by the WHERE, the parameters, the
+  calls and the subqueries. `src/vtab.cho`:
+  the row source (`set_source`, `source`, its parameters' first number, count and where their text ends, and the derived column each takes, `vti[4..7]` and
+  `vti[160..]`), emptied with the room. `src/execw.cho` `insert`: with a row source, the one row's constants checked first (`before_rows`, `22003` with no row),
+  then the row made once for each row of the source with its parameters bound again (`bind_row`, each value's text as `answer.text` writes it), a row that
+  raises stopping the making, the rows before it stored, and their error first. `src/pass.cho`: a `with` inlined before the passes, an `insert ... select`
+  rewritten after them, and a CREATE or ALTER left alone. `src/drive.cho`: `with_run` (the writing CTE run as a statement of its own, its rows made a derived
+  table by `returned_table`, the main SELECT run over the tree as it was with the write's counts and changes kept aside, the record put together), the branch
+  of `run` that takes a SELECT with no FROM through `nofrom`, and an `insert ... select` or a `with` in a failed transaction answered `25P02`. `src/subq.cho`:
+  a buffer for the CTEs' text; `src/exec.cho`: `changes_set`; `proxy/enginecheck.cho`: the changes of a SELECT
+  that wrote printed. The three new files are in every build list that has `src/derived.cho` (`scripts/check.sh` twice,
+  `tests/authority.sh`, `tests/mutants.py` twice); `src/answer.cho` is added to the export tool's lists, as `src/execw.cho` now imports it.
+- *Tests.* `tests/engine_check.py`: `STMTFIXED`, **96 statements on four tables, none refused, each answer PostgreSQL 16's** (`st1` of a composite key, `st2`
+  with nulls, the empty `st0`, `st3` with a check, a reference and a unique index): `insert ... select` with WHERE, joins, GROUP BY and HAVING, the next number
+  of a key (three times, by parameters with and without casts, one used twice), `distinct`, `order by ... limit`, a UNION and a UNION ALL, a derived table, a
+  scalar subquery among the items, zero, one and many rows, nulls, RETURNING with a cast and `*`, ON CONFLICT DO NOTHING with and without a target, its own table
+  read as it was (`23505` on the first row), the errors `23505`, `23502`, `23514`, `23503`, `22003` of a row and of a constant with no row, `42804`, and a key met
+  again before an integer out of range on the next row (`23505` first); SELECTs with no FROM of constants, parameters, scalar subqueries, `exists`, casts, a
+  WHERE true, false, null and of a subquery, the names PostgreSQL gives, as a derived table and in an `in`; `with` writing (an update, a delete, an insert, each
+  with RETURNING read by `count(*)`, by its columns, with a WHERE, joined with the table it wrote, which shows the old rows, a column list) and read-only (once,
+  twice, a column list, one reading another, beside a writing one). `STMTUNSUP`, **19 refused on purpose, each beside PostgreSQL 16's answer** (`with
+  recursive`, and a CTE named `recursive`; two writing CTEs; a writing CTE read in a subquery, read without RETURNING (`0A000`), or before a main statement that
+  is no SELECT; a name twice (`42712`); a writing CTE whose own body is an `insert ... select ... from` (PostgreSQL's `23505` there); `select $1` (`42P02`); `upper` with no FROM; `now()`; `1 / 0`
+  with no FROM and in an `insert ... select` with no row (`22012`); a `nextval` of no sequence; ON CONFLICT DO UPDATE; an ORDER BY before a UNION (`42601`);
+  an error raised computing the SELECT (`22012`, 1's `engine-order-dependent`); a name a writing CTE returns twice; `$1` used twice with no cast and no
+  FROM, which no column types, 6cg). Six refusals of a SELECT with no FROM (6cn's and 6ac's) are answered now
+  and are in `FIXED`. `ENGINE_CHECK_ONLY=statements` runs them alone. The random histories: now and then an INSERT of the history is written as `insert ...
+  select ... from` another table, and a write with RETURNING as a writing `with` whose rows are counted or read, from a stream of their own (42, 35 and 30
+  of the first kind, 105, 86 and 83 `with` in seeds 1 to 3, the histories otherwise the ones they were); the three seeds agree. `tests/engine_wire.py`: `statements_wire`, by the extended
+  protocol, the next number of a key with a bare `$1` used twice, a row under a condition, a SELECT with no FROM of a parameter's cast, a subquery and an
+  `exists`, one as a derived table, a writing `with` committed, and one described first refused `describe-statement`, writing nothing; in `logins`, a token that
+  may write `lt` and not read `lu` refused `insert into lt select ... from lu` by both protocols, one for both answered, a writing `with` of `lt` answered, one
+  whose SELECT reads `lu` refused, and one for a token that may not read `lt` refused. `tests/engine_log.py`: `statemented`, four commits made by two `insert
+  ... select`, a writing `with` whose SELECT also reads a stored table, and a transaction of both: their statements counted (2, 2, 3, 4), their effects exactly
+  the ones written in the test, at L2 with statements by the three verifiers of L2 (and refused with a statement taken out or changed) and by the three of
+  L3a; its random histories have writing `with`s (their two statements counted from the change lines they print). `tests/engine_crash.py`: an `insert ...
+  select` in two of its six steps and a writing `with` in one, every crash point (215 steps, 430 crashes).
+- *Mutants.* All in `tests/mutants.py engine`, all killed: 19 new, 2 of 6cn's rewritten, 2 re-anchored, 1 dropped. 16 labelled `statements:` (an insert ...
+  select not spotted, a constant item computed, ON CONFLICT taken into the SELECT, the parameters taking the first columns, one row whatever the source has,
+  the parameters bound once, a row that raises stopping nothing, no row ending at the row, a CTE not inlined, `with recursive` read as `with`, a name twice
+  taken, W's changes dropped, the main SELECT reading the tree W wrote, W's changes not kept aside, a returned name twice taken, a parameter used twice with no
+  cast answered), judged by `ENGINE_CHECK_ONLY=statements`; one labelled `with:` (a refused statement's draws kept), judged by the whole differential on three
+  seeds, since the second seed found it; four labelled `stmts:`, judged by `tests/engine_log.py`: a writing `with`'s commit naming only its SELECT, only its
+  write, and 6cn's two of `wire` rewritten for what 6dk 2 turned round (a SELECT with no FROM was in no record, and is now the `Call` of each call: one not
+  recorded, and a call taken for a constant). Four first survived and were killed by statements added for them: a parameter used twice with no cast answered
+  (no case had one with no FROM: `select coalesce($1, $1)` now), a row that raises stopping nothing (no case had an error of a stored row before the row that
+  raises: one now has), `with recursive` read as `with` (the parser's next token refused it anyway: a CTE named `recursive` now shows it), and a writing
+  `with`'s commit naming only its write (its SELECT read nothing stored in every case: one now joins a table); 6cn's two rewritten first survived too, `wire`
+  holding nothing of a read's record, and are killed by a SELECT with no FROM in a transaction of `statemented`. 6cn's two of `src/drive.cho` whose text moved
+  to `src/nofrom.cho` were re-anchored, and one was dropped: `values bound are no matter` held 6cn's refusal of a parameter, which 6dk 2 answers. One written
+  for 5 was dropped with the code it judged (5's correction). Not written, as equivalent: the item count of an `insert ... select` checked against the derived
+  table's (they are the same SELECT's), and the ` 0 ` written for a constant item replaced by another constant (only its position is read).
+- *Measured* (`python3 scripts/measure_key.py build/engine statements`, two runs of three, one machine of 4 cores, a server with no log key, the simple
+  protocol): 10,000 rows of three columns copied by **one `insert ... select`: 211 to 300 ms**; the same rows inserted by **10,000 INSERTs in one
+  transaction: 4,735 to 5,436 ms**, about 20 times as long. The difference is the work a statement costs (its text read, lowered, held to the token and
+  recorded, and a round trip) against the work a row costs; the one statement's 10,000 rows are bound and checked one by one, as the INSERT's own are.
+  6dj's room bounds one at 262,144 rows (`engine-too-big`, never cut short).
+- *Found on the way.*
+  - **An aggregate's SELECT writes into the buffer of changes** (`w.chg` is its scratch): the main SELECT of a writing `with` that counted its rows overwrote
+    the write's changes, and the test program read past them (a crash, found by the first `count(*)`). The changes are copied aside and back around it.
+  - **A name a writing CTE returns twice was read wrongly**: `with w as (insert ... returning cast(k as text), *) select * from w` has two columns named `k`, and
+    `*` gave the first one's type for both (the second seed found it). It is refused, as 6dj refuses a derived table's, **and the refusal gives back what the
+    write drew**: the write had run and drawn an identity value, which a refused statement must not (the next insert's value was one more than PostgreSQL's).
+    The draws noted before the write are put back when the statement is refused after it.
+  - **A subquery in a CREATE TABLE's check would have been computed into the definition** once a SELECT with no FROM is answered: `create table c (n integer
+    check (n > (select 1)))` became `check (n > 1)`. `prepare` leaves a CREATE or an ALTER alone, and it is refused `subquery` as before (PostgreSQL's `0A000`).
+  - **An `insert ... select` in a failed transaction was refused `insert-select`** (the parser's tag, which the driver reached only after the mode was
+    read) instead of `25P02`: answered as every statement there is.
+  - A constant item computed in the derived SELECT missed PostgreSQL's `22003` with `where false` (it is raised when the statement is planned, with no row): the
+    design's "a literal of no type, a parameter of no cast or `null` alone" is corrected in 1 below; every constant item is written again as it is.
+  - The `-x` of an item was first read as the constant `-` and the alias `x`: an alias with no AS is taken only after what ends a value.
+  - A buffer of 220,000 bytes asked of a region is past its one chunk of 65,536: the buffers of `with_run` are boxes of the heap.
+- *Corrections of this section's design, in place*: 1's constants, 1's ON CONFLICT DO UPDATE, 2's `select $1`.
+- *Not yet.* 6: a correlated scalar subquery nested in an `in` or another scalar subquery stays refused; computed for each outer row it would need a bound on
+  the work, not designed. Two writing CTEs; a writing CTE read in a subquery or whose main statement is not a SELECT; a writing CTE whose own body is an
+  `insert ... select ... from` (refused, as the design said); ON CONFLICT DO UPDATE in an `insert ... select`; a `nextval` in one (refused `insert-select`);
+  a `bytea` item; `with recursive`. A RETURNING of `n::bigint` from an `integer`, a scalar subquery cast to text, and `upper` or `lower` with no FROM were
+  refused before this slice and still are. *Open, for an IR change:* none needed; the record of *which* rows an `insert ... select` wrote is in the facts, as 4
+  says, and an `Insert` whose rows are a SELECT (a v4 tag) is not proposed.
 
 ## 7. Taking over, safely
 

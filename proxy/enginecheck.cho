@@ -310,7 +310,8 @@ fn run_sql[&h, &i, &z, &q, &s, &f, &r, &b](heap: &!h Heap, io: &!i Io, pg: &!z p
                 putchar(io, '\n');
                 put_rows(io, w);
             }
-            if kind != 6 && kind < 9 || kind == answer.k_drop_table() || kind == answer.k_alter_table() || kind == answer.k_truncate() {
+            // (a SELECT with changes: a `with` that writes, docs/m3-engine.md 6dk 3)
+            if kind != 6 && kind < 9 || kind == answer.k_drop_table() || kind == answer.k_alter_table() || kind == answer.k_truncate() || kind == 6 && exec.changes_of(w) > 0 {
                 put_changes(io, w);
             }
         } else if o != drive.o_control() {

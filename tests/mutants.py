@@ -1824,9 +1824,30 @@ ENGINE = [
     ('in: the sides of the ON are taken the wrong way', 'src/subq.cho', '    if l != item {', '    if l == item {'),
     ('in: a column with no table said is either', 'src/subq.cho', '            } else if qualifier || !column && !call', '            } else if qualifier || false && !call'),
     # a SELECT with no FROM whose items are constants (docs/m3-engine.md 6cn)
-    ('nofrom: the SELECT is lowered as any other', 'src/drive.cho', '    } else if head == parse.n_select() && bare(', '    } else if false && bare('),
-    ('nofrom: a clause is no matter', 'src/drive.cho', '    if nodes[6 * top + 3] != 1 || nodes', '    if nodes'),
-    ('nofrom: values bound are no matter', 'src/drive.cho', 'if exec.params_bound(w) > 0 || part {', 'if part {'),
+    # (moved to src/nofrom.cho by 6dk 2; 6cn's `values bound are no matter` is gone with what it held: a parameter of such a SELECT is answered since 6dk 2, and the one
+    # refusal left of parameters is the one below, judged with 6dk's)
+    ('nofrom: the SELECT is lowered as any other', 'src/drive.cho', '    } else if head == parse.n_select() && nofrom.shape(', '    } else if false && nofrom.shape('),
+    ('nofrom: a clause is no matter', 'src/nofrom.cho', '    return nc == 1 || nodes[6 * kids[nodes[6 * top + 2] + 1]] == parse.n_where();', '    return true;'),
+    ('statements: a parameter twice with no cast is answered', 'src/drive.cho', '        if ptype.any(w) {\n            // (a parameter used twice', '        if false {\n            // (a parameter used twice'),
+    # statements (docs/m3-engine.md 6dk), each judged by its part of the differential (ENGINE_CHECK_ONLY=statements); `insert ... select ... from` (1)
+    ('statements: an insert ... select is not spotted', 'src/insel.cho', '            return s;\n', '            return 0 - 1;\n'),
+    ('statements: a constant item is computed', 'src/insel.cho', 'if !union && ce > start {', 'if false {'),
+    ('statements: ON CONFLICT is part of the SELECT', 'src/insel.cho', ' || kw(sql, toks, i, n, "on") && kw(sql, toks, i + 1, n, "conflict")', ''),
+    ('statements: the parameters take the first columns', 'src/insel.cho', 'contents(w.vti)[vtab.source_cols() + np] = c;', 'contents(w.vti)[vtab.source_cols() + np] = np;'),
+    ('statements: one row whatever the source has', 'src/execw.cho', 'nd = vtab.rows(contents(w.vti), src);', 'nd = 1;'),
+    ('statements: the parameters are bound once', 'src/execw.cho', '        if src >= 0 {\n            at = at0;', '        if src >= 0 && r == 0 {\n            at = at0;'),
+    ('statements: a row that raises stops nothing', 'src/execw.cho', '            stop = true;\n', ''),
+    ('statements: no row ends at the row', 'src/execw.cho', '            at = pc;\n', ''),
+    # a writing `with` (3) and the CTEs read only (inlined)
+    ('statements: a CTE is not inlined', 'src/cte.cho', ' && derived.place(sql, toks, i, n) > 0 && !is(', ' && false && !is('),
+    ('statements: WITH RECURSIVE is read as WITH', 'src/cte.cho', '    if kw(sql, toks, 1, n, "recursive") {', '    if false {'),
+    ('statements: a name spelled twice is taken', 'src/cte.cho', '            if same_name(sql, toks, d[6 * j], i) {', '            if false {'),
+    ("statements: W's changes are dropped", 'src/drive.cho', '                                out = r1;\n', ''),
+    ('statements: S reads the tree W wrote', 'src/drive.cho', 'run(heap, pg, w, m, text[0..ql], root, 0, true, tk, reads);', 'run(heap, pg, w, m, text[0..ql], r1, 0, true, tk, reads);'),
+    ("statements: W's changes are not kept aside", 'src/drive.cho', '                            exec.copy(contents(cvw), 0, cfill, contents(w.chg), 0);\n', ''),
+    ('statements: a returned name twice is taken', 'src/drive.cho', ' || named(def, at, nb[0..l])', ''),
+    # (held to the three seeds: the second found it)
+    ('with: the draws of a refused statement stay', 'src/drive.cho', '                if rc < 0 {\n                    exec.seq_give(w, sqv);\n                }\n', ''),
     ('nofrom: a string is of no type', 'src/execd.cho', '                contents(w.ws)[b] = row.t_text();\n', ''),
     ('nofrom: a refusal of a constant is answered', 'src/execd.cho', '            let s = exec.stat(w, r);\n            if s < 0 {\n                return s;\n            }\n        } else {\n            if contents', '            let s = exec.stat(w, r);\n        } else {\n            if contents'),
     ('nofrom: no row', 'src/execd.cho', '    w.count = 1;\n    w.nitems = ni;', '    w.count = 0;\n    w.nitems = ni;'),
@@ -3063,6 +3084,11 @@ ENGINE = [
     ('stmts: the effects of a statement are not noted', 'src/facts.cho',
      '                        root = put(p, w, root, kl, "e");',
      '                        root = root;'),
+    # a SELECT with no FROM is recorded as the `Call` of each call (docs/m3-engine.md 6dk 2; 6cn's two of `wire`, which held its being in no record, moved here)
+    ('stmts: a SELECT with no FROM is not recorded', 'src/drive.cho', 'kept = keep_each(w, contents(m.ir)[0..hw[5]]) && keep_each(w, reads);', 'kept = keep_each(w, reads);'),
+    ('stmts: a call with no FROM is a constant', 'src/nofrom.cho', '        if int_of(e[p]) == 4 {', '        if false {'),
+    ("stmts: a writing with's commit names only its SELECT", 'src/drive.cho', 'if !keep_each(w, saved[0..sl]) || !keep_each(w, saved[sl..s2]) {', 'if !keep_each(w, saved[sl..s2]) {'),
+    ("stmts: a writing with's commit names only its write", 'src/drive.cho', 'if !keep_each(w, saved[0..sl]) || !keep_each(w, saved[sl..s2]) {', 'if !keep_each(w, saved[0..sl]) {'),
     ('stmts: a transaction of any length is committed', 'src/facts.cho',
      '                    if r % 1024 != 32 || il + 32 > len(ids) {',
      '                    if r % 1024 != 32 {'),
@@ -3652,8 +3678,6 @@ WIRE = [
     ('subtoken: the server refuses nothing prepare refused', 'src/serve.cho', '                } else if pl == 0 - 3 {', '                } else if false {'),
     ("subtoken: the server does not settle a statement's 21000", 'src/serve.cho', '                    drive.settle(w, m, sub);\n', ''),
     # a SELECT with no FROM (docs/m3-engine.md 6cn): the engine's own calls, which engine_wire.py makes, are no constants
-    ('nofrom: it is recorded', 'src/drive.cho', 'mode != 4 && !constant {', 'mode != 4 {'),
-    ('nofrom: a call is a constant', 'src/drive.cho', 'if j != top && nodes[6 * j] == parse.n_call() {', 'if false {'),
     # declared parameter types and binary values (docs/m3-engine.md 6cz): held to tests/engine_drivers.py, against PostgreSQL
     ('drivers: a declared type is not written as a cast', 'src/wire.cho', '                if len(name) > 1 {', '                if false {'),
     ('drivers: a string, a quoted name or a comment is read for parameters', 'src/wire.cho', "        var j = cut.skip(src, i, len(src));", "        var j = i;"),
@@ -4562,7 +4586,7 @@ def run_export(cancho):
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in EXPORT if not only or only in m[0]]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "facts.cho", "token.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "facts.cho", "token.cho", "ir.cho")
     survivors = []
     for label, rel, old, new in table:
         with tempfile.TemporaryDirectory() as tmp:
@@ -4617,7 +4641,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "pass.cho", "derived.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "pass.cho", "derived.cho", "nofrom.cho", "insel.cho", "cte.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -4678,7 +4702,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "pass.cho", "derived.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "pass.cho", "derived.cho", "nofrom.cho", "insel.cho", "cte.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -4733,6 +4757,13 @@ def run_engine(cancho):
             if label.startswith("derived: "):
                 # subqueries in FROM, within each other, DISTINCT ON, 21000 (docs/m3-engine.md 6dj) are judged by their part of the differential, which runs alone
                 r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="subquery"))
+                if r.returncode != 0:
+                    first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                    return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("statements: "):
+                # statements (docs/m3-engine.md 6dk) are judged by their part of the differential, which runs alone
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="statements"))
                 if r.returncode != 0:
                     first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
                     return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
