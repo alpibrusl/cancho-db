@@ -286,6 +286,8 @@ class Gen:
         self.spoil_checks = True   # (the history's tables must be made: none of its checks is one PostgreSQL refuses)
         # (and the intervals of a condition on a time, docs/m3-engine.md 6di, drawn apart too)
         self.ri = random.Random(SEED * 977 + 3)
+        # (and the SELECTs made derived tables, docs/m3-engine.md 6dj, drawn apart too)
+        self.rd = random.Random(SEED * 613 + 11)
 
     def check_expr(self, t):
         """A check over the columns of `t` (docs/m3-engine.md 6bz): comparisons, arithmetic that can raise, patterns, lengths; now and then one PostgreSQL refuses."""
@@ -2717,7 +2719,6 @@ UNSUP = [
     (P("select k from fz where n = (select max(n) from fz) and k = $2", "1", "2"), "42P18"),         # a parameter the statement does not name
     ("select k from fz where n = (select k, n from fz where k = 1)", "42601"),                        # several columns
     ("select k from fz where n = (select nope from fz where k = 1)", "42703"),                        # it fails
-    ("select k from fz where n > (select count(*) from fz where n > (select 5 from fz where k = 1))", None),   # one in another
     ("select k from fz where cast((select 'x' from fz where k = 1) as integer) = 1 and k > 99", "22P02"),  # a condition with no column in it is computed once, before any row
     ("select cast((select count(*) from fz) as text) from fz", None),
     ("select k from fz where n = (select 1 / (k - 1) from fz where k = 1)", "22012"),
@@ -3357,6 +3358,8 @@ INTFIXED = [
     ("select 5::interval from tiv", "set"),
     ("insert into tiv (k, t) values (50, interval '1 day')", "write"),
     ("select case when k > 1 then interval '1 day' else t end from tiv", "set"),
+    # a scalar subquery of an interval, bound back as one (docs/m3-engine.md 6dj, 4; refused by 6di)
+    ("select k from tiv where n::interval = (select n::interval from tiv where k = 3)", "set"), ("select k, (select n::interval from tiv where k = 1) as x from tiw where k = 1", "set"),
 ]
 # What PostgreSQL answers and the engine refuses on purpose (docs/m3-engine.md 6di), each beside what PostgreSQL 16 says (None: an answer).
 INTUNSUP = [
@@ -3384,7 +3387,8 @@ INTUNSUP = [
                                                                "Y,YYY", "AD", "BC", "IW", "W", "FF3", "ID", "I", "IY", "ww", "j", "d", "atmosphere", "date"]] + [
     ("select to_char(5, '999') from tiv", None), ("select to_char(interval '1 day', 'HH24') from tiv", None), ("select to_char('2026-01-01', 'YYYY') from tiv", "42725"),
     ("select to_char(n, 'x') from tiv", "42883"), ("select to_char(i, 'x') from tiv", None), ("select to_char(t, 'a.d') from tiv", None),
-    ("select k, (select n::interval from tiv where k = 1) from tiw where k = 1", None), ("select k from tiv where n::interval = (select n::interval from tiv where k = 3)", None),
+    # (a scalar subquery of an interval is answered since 6dj, and is in INTFIXED; as a whole item whose item is a cast it is refused by 6cl's naming, as any such is)
+    ("select k, (select n::interval from tiv where k = 1) from tiw where k = 1", None),
 ]
 
 
@@ -3457,6 +3461,203 @@ def intervals(pg):
     pg.query("drop table tiv")
     pg.query("drop table tiw")
     return ifails, notes
+
+
+# Subqueries in FROM, within each other, and a scalar one with ORDER BY ... LIMIT (docs/m3-engine.md 6dj): answered, each held to PostgreSQL 16's answer. On tables
+# with nulls, repeated values, an empty one, and times.
+SUBFIXED = [
+    ("create table dq1 (k integer primary key, g integer, s text, n bigint)", "ddl"),
+    ("insert into dq1 values (1, 1, 'a', 10), (2, 1, 'b', 20), (3, 2, null, 30), (4, null, 'd', null), (5, 2, 'e', 50), (6, 3, 'a', 60)", "write"),
+    ("create table dq2 (k integer primary key, a integer, t text)", "ddl"),
+    ("insert into dq2 values (1, 10, 'x'), (2, 20, 'y'), (3, null, 'x'), (7, 70, null)", "write"),
+    ("create table dq0 (k integer primary key, v integer)", "ddl"),
+    ("create table dqt (k integer primary key, z timestamptz, d timestamp)", "ddl"),
+    ("insert into dqt values (1, '2026-01-01 00:00:00+00', '2025-06-01 12:00'), (2, '2026-03-01 10:00:00+00', null), (3, '2024-02-29 23:59:59.5+00', '2024-01-01')", "write"),
+    # long texts: a derived table's rows are more than a row of the tree holds, together more than a bound row's room
+    ("create table dqb (k integer primary key, s text)", "ddl"),
+] + [("insert into dqb values (%d, '%s')" % (j, chr(97 + j % 26) * (1500 + 37 * j)), "write") for j in range(40)] + [
+    # a derived table, with an alias and with none (PostgreSQL 16 takes either), its columns as PostgreSQL names them and as a column list renames them
+    ("select * from (select k, g from dq1) d", "set"),
+    ("select * from (select k, g from dq1)", "set"),
+    ("select k from (select k, g from dq1) as d where g = 1", "set"),
+    ("select d.k, d.g from (select k, g from dq1 where k > 1) d where d.g is not null order by d.k", "order"),
+    ("select x, y from (select k, s from dq1) as d(x, y) order by x", "order"),
+    ("select x, s from (select k, s from dq1) d(x) order by x", "order"),
+    ("select * from (select k, s, g from dq1) d (a) order by a", "order"),
+    ("select * from (select k::text, 'x', n * 2 as m, s as \"Q\" from dq1) d order by 1", "order"),
+    ("select count(*) from (select k + 1, g + 1 from dq1 where k > 2) d", "set"),
+    ("select \"Q\" from (select s as \"Q\" from dq1 where k < 3) d order by 1", "order"),
+    ("select * from (select count(*) from dq1) d", "set"),
+    ("select * from (select max(n), min(s), count(g) from dq1) d", "set"),
+    ("select count(*) from (select k + 1, g + 1 from dq1) d", "set"),
+    ("select \"D\".k from (select k from dq1) \"D\" order by 1", "order"),
+    ("select * from (select k from dq1) as dq2 order by k", "order"),
+    # WHERE, GROUP BY, HAVING, aggregates, ORDER BY, LIMIT and OFFSET inside and outside
+    ("select g, count(*), min(n), max(s) from (select g, n, s from dq1) d group by g order by g", "order"),
+    ("select g, count(*) from (select g from dq1 where k > 1) d group by g having count(*) > 1 order by g", "order"),
+    ("select count(*), count(g), min(n), min(s), max(k) from (select * from dq1) d", "set"),
+    ("select * from (select k, n from dq1 where n is not null order by n desc limit 3) d order by k", "order"),
+    ("select * from (select k from dq1 order by k limit 2 offset 1) d", "set"),
+    ("select k from (select k from dq1) d order by k desc limit 2", "order"),
+    ("select k from (select k from dq1) d order by k limit 2 offset 3", "order"),
+    ("select g, c from (select g, count(*) as c from dq1 group by g) d where c > 1 order by g", "order"),
+    ("select d.k * 2, length(d.s) from (select k, s from dq1 where s like 'a%') d order by 1", "order"),
+    # joins: with a table (the table the derived one reads, too), with another derived table, left, inner, a comma
+    ("select d.k, dq2.t from (select k, g from dq1) d join dq2 on d.k = dq2.k order by d.k", "order"),
+    ("select d.k, e.t from (select k, g from dq1) d left join (select k, t from dq2) e on d.k = e.k order by d.k", "order"),
+    ("select d.k, e.a from (select k from dq1) d, (select k, a from dq2) e where d.k = e.k order by d.k", "order"),
+    ("select d.k, dq1.s from (select k from dq1 where g = 1) d join dq1 on dq1.k = d.k order by d.k", "order"),
+    ("select dq2.k, d.c from dq2 join (select g, count(*) as c from dq1 group by g) d on d.g = dq2.k order by dq2.k", "order"),
+    ("select dq2.k, d.m from dq2, (select max(k) as m from dq1) d order by dq2.k", "order"),
+    ("select dq2.k, d.k from dq2 left join (select k from dq1 where k > 2) d on d.k = dq2.k order by dq2.k", "order"),
+    ("select e.t, count(*) from (select k, g from dq1) d join (select k, t from dq2) e on d.k = e.k group by e.t order by e.t", "order"),
+    # empty: a table, a WHERE no row meets, a join with nothing
+    ("select * from (select k, v from dq0) d", "set"),
+    ("select k, length(s), substr(s, 1, 3) from (select k, s from dqb where k > 3) d order by k", "order"),
+    ("select count(*), max(length(s)) from (select s from dqb union all select s from dqb) d", "set"),
+    ("select count(*), max(v) from (select k, v from dq0) d", "set"),
+    ("select d.k from (select k from dq1) d join (select k from dq0) e on d.k = e.k", "set"),
+    ("select * from (select k from dq1 where k > 99) d", "set"),
+    # UNION and UNION ALL inside: one of each, nulls equal; integers of two widths widened; text
+    ("select * from (select k from dq1 union select a from dq2) d order by k", "order"),
+    ("select k, count(*) from (select k from dq1 union all select k from dq2) d group by k order by k", "order"),
+    ("select * from (select g from dq1 union select k from dq0) d order by g", "order"),
+    ("select * from (select k from dq1 union all select n from dq1) d order by 1", "order"),
+    ("select * from (select s from dq1 union select t from dq2) d order by s", "order"),
+    ("select count(*) from (select g from dq1 union select g from dq1 union all select g from dq1) d", "set"),
+    ("select x from (select k, s from dq1 union select k, t from dq2) d(x) order by x", "order"),
+    ("select k from (select k from dq1) d union select k from dq2", "set"),
+    # DISTINCT ON: its ORDER BY first, positions, a table's name, ties broken, nulls a group of their own, LIMIT and OFFSET; inside a derived table and as the statement
+    ("select distinct on (g) g, k from dq1 order by g, k", "order"),
+    ("select distinct on (g) g, k from dq1 order by g desc, k", "order"),
+    ("select distinct on (g) k, g from dq1 order by g, k desc", "order"),
+    ("select distinct on (g, s) g, s, k from dq1 order by g, s, k", "order"),
+    ("select distinct on (s) s, k from dq1 order by s, k limit 2", "order"),
+    ("select distinct on (s) s, k from dq1 order by s, k offset 1", "order"),
+    ("select distinct on (s) s, k from dq1 order by 1, 2", "order"),
+    ("select distinct on (g) k, g from dq1 order by dq1.g, k", "order"),
+    ("select distinct on (g, k) k, g from dq1 order by k, g", "order"),
+    ("select distinct on (g, k) k, g from dq1 order by g", "order"),
+    ("select distinct on (g) g from dq1", "set"),
+    ("select distinct on (k) k, g from dq1", "set"),
+    ("select distinct on (v) v from dq0 order by v", "order"),
+    ("select distinct on (g) g, k from dq1 where k > 2 order by g, k", "order"),
+    ("select distinct on (g) g, count(*) from dq1 group by g order by g", "order"),
+    ("select * from (select distinct on (g) g, k, s from dq1 order by g, k desc) d order by k", "order"),
+    ("select g, k from (select distinct on (g) g, k from dq1 order by g, k limit 2 offset 1) d order by g", "order"),
+    ("select count(*) from (select distinct on (s) s from dq1 order by s) d", "set"),
+    ("select distinct on (g) k, g from dq1 order by k, g", "set"),
+    ("select distinct on (g + 0) k, g from dq1 order by g, k", "set"),
+    ("select * from (select distinct on (g) k, g from dq1 order by k, g) d", "set"),
+    # nested: a derived table in one, at each depth to 4; a scalar subquery in a derived table, in a subquery's WHERE; a derived table in an IN, a scalar
+    # subquery, an EXISTS
+    ("select * from (select * from (select k, g from dq1) a where g > 0) b order by k", "order"),
+    ("select count(*) from (select * from (select * from (select k from dq1) a) b) c", "set"),
+    ("select max(k) from (select k from (select k from (select k from (select k from dq1) a) b) c) d", "set"),
+    ("select k from dq1 where k in (select k from (select k from (select k from (select k from dq1 where g = 2) a) b) c) order by k", "order"),
+    ("select * from (select k, (select max(a) from dq2) as m from dq1) d order by k", "order"),
+    ("select * from (select k, (select max(a) from dq2) from dq1 where k < 3) d order by k", "order"),
+    ("select k from dq1 where g in (select g from dq1 where k < (select max(k) from dq2 where a < 50)) order by k", "order"),
+    ("select k from dq2 where k in (select k from (select k from dq1 where g = 1) d) order by k", "order"),
+    ("select k, (select count(*) from (select g from dq1 where g is not null) d) from dq2 order by k", "order"),
+    ("select k from dq2 where exists (select 1 from (select k from dq1 where k = 6) d) order by k", "order"),
+    ("select k from dq1 where n > (select count(*) from dq1 where n > (select 5 from dq1 where k = 1)) order by k", "order"),
+    ("select k + (select max(k) from (select k from dq1 where g = 1) d) from dq2 order by 1", "order"),
+    # correlated subqueries keep what the engine does (6ci, 6cl), now inside a derived table too
+    ("select * from (select k, (select count(*) from dq2 where dq2.k = dq1.k) as c from dq1) d order by k", "order"),
+    ("select * from (select k from dq1 where exists (select 1 from dq2 where dq2.k = dq1.k)) d order by k", "order"),
+    ("select * from (select k, (select t from dq2 where dq2.k = dq1.k) as t from dq1) d order by k", "order"),
+    ("select k, (select (select max(a) from dq2) from dq1 where k = 1) from dq2 order by k", "order"),
+    # a scalar subquery with ORDER BY ... LIMIT: one row, none (a null), two among the items (21000 where a row computes it, the answer where none does), OFFSET;
+    # a time and an interval
+    ("select k, (select n from dq1 where n is not null order by n desc limit 1) from dq2 order by k", "order"),
+    ("select k, (select s from dq1 order by k desc limit 1 offset 1) from dq2 order by k", "order"),
+    ("select k, (select n from dq1 where k > 99 order by n limit 1) from dq2 order by k", "order"),
+    ("select k, (select n from dq1 order by n limit 2) from dq2 order by k", "order"),
+    ("select k, (select n from dq1 order by n limit 2) from dq2 where k > 99", "order"),
+    ("select count(*), (select n from dq1 order by n limit 2) from dq0", "set"),
+    ("select k, (select n from dq1 order by n limit 2) as two from dq2 limit 0", "set"),
+    ("select (select k from dq1 order by k limit 1 offset 2) as third, k from dq2 order by k", "order"),
+    ("select k from dq1 where n = (select n from dq1 where n is not null order by n desc limit 1)", "set"),
+    ("select k, (select z from dqt order by z desc limit 1) from dq2 order by k", "order"),
+    ("select k from dqt where d < (select d from dqt where d is not null order by d desc limit 1) order by k", "order"),
+    ("select k from dqt where z > (select z from dqt order by z limit 1) order by k", "order"),
+    # parameters inside a derived table and a nested subquery
+    (P("select * from (select k, g from dq1 where g = $1) d order by k", "1"), "order"),
+    (P("select k, (select n from dq1 where k = $1 order by n limit 1) from dq2 order by k", "3"), "order"),
+    (P("select count(*) from (select k from (select k, g from dq1 where k > $1) a where g = $2) b", "1", "2"), "set"),
+    (P("select * from (select k, g from dq1) d where g = $1 or k = $1 order by k", "2"), "order"),
+    # what writes with them, read first
+    ("insert into dq2 values (100, (select max(k) from (select k from dq1) d), 'w')", "write"),
+    ("update dq2 set a = (select count(*) from (select k from dq1 where g = 1) d) where k = 1", "write"),
+    ("update dq2 set t = 'z' where k in (select k from (select k from dq1 where g = 2) d)", "write"),
+    ("delete from dq2 where k in (select k + 1 from (select k from dq1 where k = 6) d)", "write"),
+    ("select * from dq2 order by k", "order"),
+]
+# What PostgreSQL answers or raises and the engine refuses on purpose (docs/m3-engine.md 6dj), each beside what PostgreSQL 16 says (None: an answer).
+SUBUNSUP = [
+    ("select * from dq1, lateral (select dq1.k) d", None),
+    ("select count(*) from (select k from (select k from (select k from (select k from (select k from dq1) a) b) c) d) e", None),
+    ("select * from (select k, g from dq1) d(x, y, z)", "42P10"),
+    ("select k from (select k, k from dq1) d", "42702"),
+    ("select * from (select k, k from dq1) d", None),
+    ("select * from (select k + 1, g + 1 from dq1) d", None),
+    ("select * from (select k::text, 'x', k + 1, n * 2, s as \"Q\" from dq1) d order by 3", None),
+    ("select * from (select k, g from dq1) d(g) where g = 1", "42702"),
+    ("select * from (select k, s as \"a b\" from dq1) d", None),
+    ("select * from (select interval '1 day' as i from dq1) d", None),
+    ("select distinct on (g) g, s from dq1 order by g", None),
+    ("select distinct on (g) k from dq1", None),
+    ("select distinct on (g) g, k from dq1 order by g nulls first, k", None),
+    ("select distinct on (g) g, k from dq1 order by g, k limit $1", "42P02"),
+    ("select * from (select k, 10 / (k - 3) from dq1) d where k = 1", None),
+    ("select k from dq1 where n = (select n from dq1 order by n limit 2)", "21000"),
+    ("select case when k > 99 then (select n from dq1 order by n limit 2) end from dq1", None),
+    ("select k, 1 / (k - 1), (select n from dq1 order by n limit 2) from dq1", "22012"),
+    ("update dq2 set a = 1 from (select k from dq1) d where dq2.k = d.k", None),
+    ("select k from dq2 where exists (select 1 from (select k from dq1 where dq1.k = dq2.k) d)", None),
+    ("select k, (select max(d.a) from (select a from dq2 where dq2.k = dq1.k) d) from dq1", None),
+    ("select \"#d1\".k from (select k from dq1)", "42P01"),
+    ("select * from (select k from dq1 union select k from dq2 order by 1) d", None),
+    ("select dq1.k, d.a from dq1, lateral (select a from dq2 where k = 1) d", None),
+    ("select * from (select k from dq1 union select s from dq1) d", "42804"),
+    ("select cast((select count(*) from dq1) as text) from dq2", None),
+]
+
+
+def subquery_refusals(pg):
+    """SUBUNSUP (docs/m3-engine.md 6dj): each refused with a tag, and PostgreSQL 16's answer the one written beside it."""
+    notes = []
+    setup = [x[0] for x in SUBFIXED[:7]]   # (the tables with their rows, before the long texts)
+    with tempfile.TemporaryDirectory() as d:
+        eng = run_engine(os.path.join(d, "sunsup.db"), lines(setup) + lines(x[0] for x in SUBUNSUP))
+    for (sql, want), ans in zip(SUBUNSUP, eng[len(setup):]):
+        pg.query("begin")
+        err, _, _, _ = pg.query(sql)
+        pg.query("rollback")
+        if not ans[:1] or not ans[0].startswith("refused ") or ans[0] == "refused effect-denied":
+            raise SystemExit("engine_check: %s: the engine says %s, and this is one it does not answer" % (sql, ans))
+        if err != want:
+            if PGMAJOR[0] == 16:
+                raise SystemExit("engine_check: %s: PostgreSQL says %s, expected %s" % (sql, err, want))
+            notes.append("%s: %s, where PostgreSQL 16 says %s" % (sql, err, want))
+    return notes
+
+
+def subqueries(pg):
+    """SUBFIXED, none refused and each answer PostgreSQL's; then SUBUNSUP."""
+    with tempfile.TemporaryDirectory() as d:
+        seng = run_engine(os.path.join(d, "subquery.db"), lines(t[0] for t in SUBFIXED))
+    def table(sql):
+        m = re.match(r"(?:insert into|update|delete from) (dq\w+)", sql)
+        return m.group(1) if m else "dq1"
+    scounts, sfails, _, _ = compare(pg, [(sql, how, table(sql)) for sql, how in SUBFIXED], seng, True)
+    print("engine_check: %d statements of subqueries in FROM, within each other and with ORDER BY ... LIMIT, none refused: %s" % (len(SUBFIXED), ", ".join("%s=%d" % kv for kv in sorted(scounts.items()))))
+    notes = subquery_refusals(pg)
+    print("engine_check: %d of them refused on purpose, each beside PostgreSQL's answer" % len(SUBUNSUP))
+    for t in ("dq1", "dq2", "dq0", "dqt", "dqb"):
+        pg.query("drop table " + t)
+    return sfails, notes
 
 
 def history(seed):
@@ -3804,6 +4005,17 @@ def erasure():
             raise SystemExit("engine_check: text that is not UTF-8: %s" % heads)
 
 
+def derive(rd, sql, how, name):
+    """A SELECT of the history read as a derived table (docs/m3-engine.md 6dj): whole, counted, or in another; its rows in no order."""
+    h = "count" if how == "count" else "set"
+    r = rd.random()
+    if r < 0.45:
+        return ("select * from (%s) d" % sql, h, name)
+    if r < 0.7:
+        return ("select count(*) from (%s) d" % sql, "set", name)
+    return ("select * from (select * from (%s) a) b" % sql, h, name)
+
+
 def generate(rng, n, params=True):
     """A random history of `n` statements, as (sql, how it is compared, the table it is about); `params`: some go with parameters, by the extended protocol."""
     g = Gen(rng)
@@ -3865,6 +4077,8 @@ def generate(rng, n, params=True):
         else:
             sql, how = g.select()
             stmts.append((sql, how, g.t.name))
+        if stmts[-1][1] in ("set", "order", "count") and str(stmts[-1][0]).startswith("select ") and g.rd.random() < 0.15:
+            stmts[-1] = derive(g.rd, *stmts[-1])
         if params and stmts[-1][1] != "ddl" and rng.random() < 0.3:
             stmts[-1] = (parametrise(rng, stmts[-1][0]),) + stmts[-1][1:]
     if open_txn:
@@ -3882,6 +4096,15 @@ def main():
     pg = Pg(DB)
     version = pg.query("show server_version")[2][0][0].decode().split()[0]
     PGMAJOR[0] = int(version.split(".")[0])
+    if os.environ.get("ENGINE_CHECK_ONLY") == "subquery":
+        # (the subqueries' part alone, which their mutants are judged by: tests/mutants.py)
+        sfails, notes = subqueries(pg)
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if sfails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (sfails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
     if os.environ.get("ENGINE_CHECK_ONLY") == "interval":
         # (the intervals' part alone, which their mutants are judged by: tests/mutants.py)
         ifails, notes = intervals(pg)
@@ -3934,6 +4157,9 @@ def main():
     print("engine_check: %d statements on tables with times, none refused: %s" % (len(TIMEFIXED), ", ".join("%s=%d" % kv for kv in sorted(tcounts.items()))))
     ifails, inotes = intervals(pg)
     fails += ifails
+    sfails, snotes = subqueries(pg)
+    fails += sfails
+    inotes += snotes
     with tempfile.TemporaryDirectory() as d:
         ueng = run_engine(os.path.join(d, "uniq.db"), lines(u[0] for u in UNIQFIXED))
     ucounts, ufails, _, _ = compare(pg, [(sql, how, "fubr" if " fubr" in sql else "fub" if " fub" in sql else "fuh" if " fuh" in sql else "fui" if " fui" in sql else "fua") for sql, how in UNIQFIXED], ueng, True)

@@ -12,6 +12,7 @@ import cdb.execs;
 import cdb.ptype;
 import cdb.answer;
 import cdb.tables;
+import cdb.vtab;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -41,14 +42,25 @@ pub struct Sub {
     // the IR of every SELECT run for the statement's subqueries (6co), each a u32 length and the bytes, and how much of `rd` they fill
     rd: Box[[byte]],
     rf: Box[[int]],
+    // the derived tables and nesting of 6dj (src/derived.cho): the text a pass reads (the one before it wrote), a derived table's SELECT as the driver writes
+    // it again, its tokens, and the statement's state: [0] a scalar subquery of several rows among the items (21000), [1] what the statement is refused or raises,
+    // [8 + d] whether a pass is in a list of output columns at the depth d of parentheses
+    nx: Box[[byte]],
+    dq: Box[[byte]],
+    dt: Box[[int]],
+    dx: Box[[int]],
 }
 
 pub fn new[&h](heap: &!h Heap) -> [heap] Sub {
-    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 16384, byte_of(0)), q2: box_slice(heap, 16384, byte_of(0)), rd: box_slice(heap, 32768, byte_of(0)), rf: box_slice(heap, 2, 0) };
+    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 16384, byte_of(0)), q2: box_slice(heap, 16384, byte_of(0)), rd: box_slice(heap, 32768, byte_of(0)), rf: box_slice(heap, 2, 0), nx: box_slice(heap, 16384, byte_of(0)), dq: box_slice(heap, 16384, byte_of(0)), dt: box_slice(heap, 4 * 16400, 0), dx: box_slice(heap, 8 + 256, 0) };
 }
 
 pub fn free[&h](heap: &!h Heap, b: Sub) -> [heap] int {
-    let Sub { tb, t2, nb, kb, vb, ob, rb, st, gb, cb, sc, schema, ir, text, vtx, lst, q2, rd, rf } = b;
+    let Sub { tb, t2, nb, kb, vb, ob, rb, st, gb, cb, sc, schema, ir, text, vtx, lst, q2, rd, rf, nx, dq, dt, dx } = b;
+    unbox_slice(heap, nx);
+    unbox_slice(heap, dq);
+    unbox_slice(heap, dt);
+    unbox_slice(heap, dx);
     unbox_slice(heap, tb);
     unbox_slice(heap, t2);
     unbox_slice(heap, nb);
@@ -85,8 +97,26 @@ pub fn reads[&b](b: &b Sub) -> [] &b [byte] {
 // Keep the IR the SELECT just lowered to (`ln` bytes of `ir`) among the reads: false if there is no room for it. (One run twice, a probe and then for its rows, is kept twice: it ran
 // twice.)
 fn keep_read[&b](b: &!b Sub, ln: int) -> [] bool {
+    if vtab.reads_derived(contents(b.ir)[0..ln]) {
+        // a SELECT over derived tables (6dj): what it read of the stored tables, if anything
+        var kept = false;
+        region g {
+            let sh = alloc_slice[g](32768, byte_of(0));
+            let sl = vtab.shape(contents(b.ir)[0..ln], sh);
+            if sl == 0 {
+                kept = true;
+            } else if sl > 0 {
+                kept = keep_bytes(b, sh[0..sl]);
+            }
+        }
+        return kept;
+    }
+    return keep_bytes(b, contents(b.ir)[0..ln]);
+}
+
+fn keep_bytes[&b, &e](b: &!b Sub, ir: &e [byte]) -> [] bool {
     let rd = contents(b.rd);
-    let ir = contents(b.ir);
+    let ln = len(ir);
     let fill = contents(b.rf)[0];
     if fill + 4 + ln > len(rd) {
         return false;
@@ -101,6 +131,11 @@ fn keep_read[&b](b: &!b Sub, ln: int) -> [] bool {
     return true;
 }
 
+// The length of the schema `scalar` lowered with (in `schema`): what names its output columns (src/derived.cho).
+pub fn schema_len[&b](b: &b Sub) -> [] int {
+    return contents(b.rf)[1];
+}
+
 // Run the SELECT `sql` (a subquery's text) on the tree `root`: 0 with its rows left in `w`, or anything else (a refusal, an error).
 pub fn scalar[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], root: int) -> [file_read] int {
     if len(sql) + 4 > 4096 {
@@ -110,6 +145,7 @@ pub fn scalar[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub,
     if sl < 0 {
         return sl;
     }
+    contents(b.rf)[1] = sl;
     let n = lex.tokenize(sql, contents(b.tb));
     if n < 0 || !ptype.params_fit(w, sql, contents(b.tb), n, true) {
         return exec.unsupported();

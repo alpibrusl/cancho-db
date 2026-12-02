@@ -10,6 +10,7 @@ import cdb.exec;
 import cdb.build;
 import cdb.via;
 import cdb.interval;
+import cdb.vtab;
 
 // SELECT of the engine (docs/m3-engine.md 6g to 6i) over one table: the rows the WHERE lets through, their items, ORDER BY, DISTINCT, LIMIT and OFFSET; and, grouped, aggregates, GROUP BY and HAVING.
 
@@ -107,6 +108,12 @@ fn order[&r, &p](rows: &r [byte], pos: &p [int], a: int, b: int, mode: int, nite
         j = j + 1;
     }
     return 0;
+}
+
+// How the rows of the answer at `a` and `b` compare by the ORDER BY of the SELECT `w` ran: 0 if they tie on every expression of it (docs/m3-engine.md 6dj: which
+// of two rows that tie `distinct on` keeps is PostgreSQL's plan's).
+pub fn order_cmp[&q](w: &q exec.Work, a: int, b: int) -> [] int {
+    return order(contents(w.rows), contents(w.pos), a, b, 0, w.nitems, w.norder);
 }
 
 fn merge_pass[&s, &d, &r, &p](src: &s [int], dst: &!d [int], rows: &r [byte], pos: &p [int], n: int, width: int, mode: int, nitems: int, norder: int) -> [] int {
@@ -383,9 +390,18 @@ fn join_load[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
         let tid = contents(w.pos)[t];
         let dl = contents(w.pos)[t + 7];
         contents(w.pos)[t + 1] = n;
+        if vtab.is_tid(tid) {
+            // a derived table's rows, from the statement's room for them (docs/m3-engine.md 6dj)
+            let (f2, n2) = vtab.load(contents(w.vti), contents(w.vt), vtab.table_of(tid), contents(w.jbuf), contents(w.jix), fill, n);
+            if f2 < 0 {
+                return exec.too_big();
+            }
+            fill = f2;
+            n = n2;
+        }
         commit_key(w, tid);
         var kl = 4;
-        var more = true;
+        var more = !vtab.is_tid(tid);
         while more {
             let r = btree.next_after(p, contents(w.sc), root, contents(w.key)[0..kl], false, contents(w.key2), contents(w.cur));
             if r == btree.not_found() {

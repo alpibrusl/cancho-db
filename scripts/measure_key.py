@@ -11,6 +11,12 @@ table the design note reads.
 
 The same, for docs/m3-engine.md 6di: a table `kt` of 10,000 rows with a `timestamptz`, and a select of all of them with `to_char`, with a time plus an interval,
 with `at time zone`, and a count by a window back from now(), each beside the same select without it.
+
+    python3 scripts/measure_key.py build/engine derived
+
+The same, for docs/m3-engine.md 6dj: tables `kd` of 10,000 rows and `ke` of 20,000, and SELECTs of a derived table over each (whole, counted with a condition,
+grouped, sorted with a LIMIT, nested two deep, DISTINCT ON), each beside the same select on the table: what the room for derived tables costs, and whether it grows
+with the rows as the table's own reading does.
 """
 import os
 import socket
@@ -55,6 +61,24 @@ def main():
             body = struct.pack(">I", 196608) + b"user\0x\0database\0x\0\0"
             c.sendall(struct.pack(">I", len(body) + 4) + body)
             ready()
+            if sys.argv[2:] == ["derived"]:
+                for name, n in (("kd", 10000), ("ke", 20000)):
+                    q("create table %s (k integer primary key, g integer, s text)" % name)
+                    for b in range(n // 200):
+                        q("insert into %s values " % name + ",".join("(%d, %d, 's%d')" % (b * 200 + i, (b * 200 + i) % 97, i) for i in range(200)))
+                for name in ("kd", "ke"):
+                    for plain, derived in [("select k, g, s from %s", "select * from (select k, g, s from %s) d"),
+                                           ("select count(*) from %s where g = 3", "select count(*) from (select k, g from %s) d where g = 3"),
+                                           ("select g, count(*) from %s group by g", "select g, count(*) from (select g from %s) d group by g"),
+                                           ("select k from %s order by k desc limit 10", "select k from (select k from %s) d order by k desc limit 10"),
+                                           ("select count(*) from %s", "select count(*) from (select * from (select k from %s) a) b"),
+                                           ("select g, min(k) from %s group by g", "select distinct on (g) g, k from %s order by g, k")]:
+                        for sql in (plain % name, derived % name):
+                            t = time.time()
+                            for _ in range(20):
+                                q(sql)
+                            print("%7.2f ms  %s" % ((time.time() - t) / 20 * 1000, sql))
+                return
             if sys.argv[2:] == ["times"]:
                 q("create table kt (k integer primary key, t timestamptz not null)")
                 for b in range(50):

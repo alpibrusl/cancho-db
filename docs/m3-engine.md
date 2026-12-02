@@ -872,6 +872,8 @@ the same *before* the statement, and in the statement's text: the driver finds t
 - The value is no constant to PostgreSQL's planner (it is known when the statement runs, not when it is planned), so the evaluator does not treat such a parameter as one: an error made
   of it is an error of a row, not of the statement.
 - PostgreSQL computes the subquery only if it is reached; the engine always. So a subquery that raises an error, or is refused, or has more than one row, refuses the statement.
+  *(Corrected by 6dj: one of more than one row that is a whole item of a SELECT that is the statement is PostgreSQL's `21000` when the statement gives a row, and
+  its answer when it gives none; a subquery inside another, and one in a `from`, are computed too.)*
 - A subquery that names a column of the statement around it is not this (it is computed for each row): its SELECT does not lower alone, and the statement is refused.
 - *Corrected (6co):* what the subquery read was held to no token and was in no record of the commit, which named only the statement with the value in its place.
   Since 6co the SELECT of each subquery is held to the token and recorded with the statement.
@@ -5378,7 +5380,7 @@ measured again by both measures:
    in the image a verifier hashes, not in the record.)* First, because it is what the end-to-end check is refused on.
 2. **Time**: `interval` (literals, a time plus or minus one, a number times one), `at time zone`, `to_char` with a format. *(Built: 6di.)*
 3. **Subqueries**: in `from` (with a set operation or `distinct on` inside), a subquery within a subquery, a scalar subquery with
-   `order by ... limit`.
+   `order by ... limit`. *(Built: 6dj.)*
 4. **Statements**: `insert ... select` from a table, `select` with a `where` and no `from`, `with` a writing statement that
    returns rows.
 5. **Functions and aggregates**: `string_agg` with its own `order by`, `count(distinct ...)`, `md5`, `left`, `split_part`.
@@ -5565,6 +5567,7 @@ made by moving code by concern before anything is added.
   `IntervalStyle = postgres` (`EncodeInterval`): `1 year 2 mons 3 days 04:05:06.789`, `00:10:00`, `1 mon`, `-1 days`, `-1 days +02:00:00` (a
   sign before a part that follows a negative one), hours past 24 as they are (`100:00:00`). A scalar subquery of an interval is bound back
   as `'...'::interval`, which the reader below reads. *(Corrected while built: an `in (select ...)` of intervals is, a scalar subquery of one is refused, below.)*
+  *(Corrected by 6dj: a scalar subquery of an interval is answered, its value bound as `($n::interval)`.)*
 
 **2. What is read (choice).** `interval '...'`, `'...'::interval`, `cast('...' as interval)`, and a parameter cast to interval (`$1::interval`),
 whose text is read the same way:
@@ -5716,11 +5719,15 @@ pure functions on bytes and ints, each in every build list that has `src/eval.ch
     answers them otherwise.
   - A scalar subquery of an interval is refused: the engine computes a scalar subquery with `distinct` (to find a second row), which compares the
     stored values, and an interval is not stored. An `in (select ...)` of intervals is answered. *(Corrects the design, which said both.)*
+    *(Corrected by 6dj: neither scalar path computes with `distinct`. The one that names nothing around it is run as written and its value was bound
+    only as a `bigint`, `integer`, `smallint`, `boolean` or `text`, which refused an interval and a time alike; the keyed one (6cl) runs `sub_run_by`
+    with `distinct` false. Since 6dj a time and an interval are bound too, and a scalar subquery of an interval is answered; as a whole item whose own
+    item is a cast it is refused by 6cl's naming, as any such item is, and with an alias it is answered.)*
   - A statement is refused when the arithmetic of any row it computes leaves the engine's years, even a row its `where` then drops: with a row of
     9999-12-31, `where k = 1 and t + interval '1 month' > ...` is refused (the conjuncts are computed together). PostgreSQL answers.
   - The engine has no join of a table with itself; the differences of times are tested against constants of each type instead.
-- *Not yet.* An `interval` column, and an interval sorted, grouped, made distinct, aggregated, in a `union`, in a scalar subquery or an item of a
-  grouped `select`; any zone but UTC: named zones would come from `cancho-tz` (an IANA zone library in cancho, conformance-tested), a later slice, and
+- *Not yet.* An `interval` column, and an interval sorted, grouped, made distinct, aggregated, in a `union`, in a scalar subquery *(answered since
+  6dj)* or an item of a grouped `select`; any zone but UTC: named zones would come from `cancho-tz` (an IANA zone library in cancho, conformance-tested), a later slice, and
   a POSIX or offset string after them; a fraction of any unit but seconds, ISO 8601 and the SQL standard's forms, `decade` and longer units; an interval
   times a `numeric` or a float, a division that carries a fraction down; `justify_*`, `age`, `extract`, `date_trunc`, `date` and `time`; `to_char`
   of a number or an interval and the patterns not listed in 5; a parameter declared `interval` by `Parse` (refused `parameter-types`, as before) and
@@ -5889,6 +5896,88 @@ the text, its alias and columns, run, a UNION inside it, `distinct on`, 21000), 
    with the three verifiers (`tests/engine_log.py`).
 5. *Mutants* of `src/vtab.cho`, `src/derived.cho` and the glue, labelled `subquery:`, routed to `ENGINE_CHECK_ONLY=subquery`, all killed.
 6. *Measured*: a SELECT of a derived table over 10,000 rows (and 20,000) against the same SELECT on the table.
+
+**As built** (2 Dec 2026).
+
+- *Room first, each a move by concern and unchanged:* `sqlstate` and `refusal_name` from `src/exec.cho` to `src/codes.cho` (their callers in `src/serve.cho`,
+  `src/drive.cho` and the test program name `codes.` now); the text pass, `prepare` and `item_name`, from `src/drive.cho` to `src/pass.cho`, where 6ae's
+  mutants of it now point (`drive.prepare` is the entry the server calls, and calls it). 23 mutants whose text moved were re-anchored to the new files, and ten
+  whose lines this slice changed were rewritten to break the same thing in the new lines; all killed, with the rest of their groups (78 runs).
+- *Code.* `src/vtab.cho` (new): the room for derived tables, pure functions on `Work.vt` and `Work.vti` (a table begun, a row added, the rows of the last one
+  emptied for a UNION's one of each, a type widened, a joined table's rows loaded, the schema's lines), and the reading of the stored tables an IR names
+  (`reads_derived`, `shape`). `src/derived.cho` (new): the depth, a leaf, the place of a `(select` (FROM, LATERAL, an UPDATE's FROM), a derived table with its
+  alias and column list (`table`), its SELECT run with a UNION inside (`compute`, `part`, `one_of_each`), DISTINCT ON written again (`distinct_on`) and its rows
+  kept (`keep_first`, 42P10 by PostgreSQL's rule, ties refused), and the statement's state for after it (`refuse`, `why`, 21000). `src/pass.cho`: passes
+  innermost first, a mark of the list of items for each depth of parentheses (inherited by a call's or a cast's), the derived table's branch, 21000, a time and an
+  interval bound. `src/exec.cho`: the two buffers in `Work`, `bind_derived` for the first table and a joined one, a derived table's scan, its lines in
+  `schema`. `src/execs.cho`: `join_load` of a derived table, `order_cmp`. `src/ptype.cho`: a parameter's type from a derived table's column. `src/subq.cho`:
+  four buffers in `Sub`, `keep_read` keeping the reading of stored tables. `src/drive.cho`: `refuse`, `settle`, `permitted_read` and `keep_stmt` (the token and
+  the record of a statement over derived tables), the room emptied for a text `prepare` did not write. `src/codes.cho`: `21000`, `42P10`. `src/serve.cho` and
+  `proxy/enginecheck.cho`: `refuse` for -3, `settle` after a prepared text. Every build list that has `src/exec.cho` has `src/vtab.cho`, and every one that has
+  `src/drive.cho` has `src/codes.cho`, `src/pass.cho` and `src/derived.cho`.
+- *Tests.* `tests/engine_check.py`: `SUBFIXED`, **152 statements on five tables, none refused, each answer PostgreSQL 16's** (`dq1` with nulls and repeated
+  values, `dq2`, the empty `dq0`, `dqt` of times, `dqb` of 40 texts of 1,500 to 2,943 bytes): derived tables with and without an alias, a column list shorter
+  than the columns, the names PostgreSQL gives (`count`, `?column?`, a quoted alias, an alias that is a table's name); WHERE, GROUP BY, HAVING, aggregates,
+  ORDER BY, LIMIT and OFFSET inside and outside; joins with a table (the one the derived table reads too), with another derived table, left, comma; empty
+  tables and a join with nothing; `union` and `union all` inside, integers of two widths, nulls, three SELECTs; DISTINCT ON with ties broken, nulls, two
+  expressions, positions, `t.g`, LIMIT and OFFSET, no ORDER BY, at the top and inside, and its two `42P10`s; nesting at each depth to 4, a scalar subquery in
+  a derived table and in a subquery's WHERE, a derived table in an `in`, a scalar subquery and an `exists`; scalar subqueries with ORDER BY and LIMIT of one
+  row, none, two (`21000`; its answer of no row; an aggregate's one row over an empty table; `limit 0`), OFFSET, a `timestamptz` and a `timestamp`;
+  parameters inside, and one used twice bare against a derived table's columns; correlated subqueries inside a derived table (a count, an `exists`, a
+  value: keyed, as 6ci and 6cl compute them); an insert, two updates and a delete that read through derived tables.
+  `SUBUNSUP`, **26 refused on purpose, each beside PostgreSQL 16's answer** (LATERAL twice, depth 5, a column list too long, two columns of one name named
+  and read by `*`, a name with a space, an interval column, DISTINCT ON's ties, its NULLS FIRST, its LIMIT by parameter, an error inside a derived table that
+  PostgreSQL's plan does not meet, 21000 in a WHERE, under a CASE and after an item that raises, `update ... from`, a derived table that names the statement
+  around it (in an `exists` and in a scalar subquery), the driver's own name spelled, a UNION's ORDER BY inside, a UNION of integer and text inside, a subquery under a cast among the items).
+  `ENGINE_CHECK_ONLY=subquery` runs the two alone, in under a second. 6ac's pinned refusal of a subquery in another (`UNSUP`) is answered now and is in
+  `SUBFIXED`'s form; 6di's of a scalar subquery of an interval is answered in a WHERE and with an alias (`INTFIXED`). The random histories: now and then a
+  SELECT of the history is read as a derived table, counted, or in another (149, 156 and 176 of them in seeds 1 to 3, 36, 32 and 41 of those with parameters, drawn
+  from a stream of their own so the histories are otherwise the ones they were); the three seeds agree. `tests/engine_wire.py`: `subqueries`, through the
+  server by the extended protocol with parameters inside a derived table, a nested one, a DISTINCT ON, a scalar subquery with `LIMIT $1` of one row and of two
+  (`21000`), an insert and an update that read through derived tables; its log at L2 with statements and by the three verifiers; and in `logins`, a token for
+  one table refused five statements that read the other only through a derived table and one that joins a derived table of its own table with the other, one
+  of its own table through two answered, and the record of a
+  transaction that read through one naming `read lu` and `read lu.v` and nothing of the derived table. `tests/engine_log.py`: `subqueried`, five commits
+  made by statements that read through derived tables, nested ones, DISTINCT ON, a scalar subquery with LIMIT, a join of a stored table with a derived one (a
+  column read only in its ON, another only in its WHERE): their statements counted (3, 3, 7, 2, 3), their effects exactly the ones written in the test, the
+  log at L2 with statements by the three verifiers of L2 (and refused with a statement taken out or changed) and by the three of L3a.
+- *Mutants.* 54 new: 44 in `tests/mutants.py engine` labelled `derived:` (the room, the depth, leaves, the place, the alias and column list, two columns of one
+  name, a UNION inside, DISTINCT ON, the passes, the marks of the lists of items, 21000, the types bound, the executor's binding, scan and schema, a
+  parameter's type), judged by `ENGINE_CHECK_ONLY=subquery`; 6 labelled `log:` (a statement over derived tables told as itself, what it read not told, an ON,
+  a WHERE, the derived tables named, a subquery over them kept as itself), judged by `tests/engine_log.py`; 4 in `wire` labelled `subtoken:` (the token asked
+  for the derived tables, not for what was read, the server's `refuse` and `settle`), judged by `tests/engine_wire.py`. All killed. Three first survived and were
+  killed by statements added for them: a derived table's row running to the end of all the rows (values past the definition's are never read, until the rows
+  pass the 64 KiB a bound row holds: `dqb`'s long texts), and the driver's name spelled (with an alias the lowering looks the alias up, not the name: the case is
+  now one with no alias), and what a statement over derived tables read not asked of the token (every case read the other table inside the derived table:
+  one now joins a derived table of its own table with the other). One was dropped as equivalent: LATERAL taken for a derived table leaves the word in the text, which the parser refuses (only the tag
+  differs). Not written, as equivalent: `same_item` without its shortcut for one item (it compares an item's IR with itself); `join_load` reading the tree for
+  a derived table too (no key of the tree is under a derived table's number); `shape` keeping a column twice (effects are a set); a derived table joined with
+  itself (no statement can name one twice); an UPDATE's FROM taken for a derived table (the parser refuses `update ... from`). And the four mutants of 6ac
+  labelled `subquery:`, which the new route first took by its prefix, are judged by the whole differential as before (this slice's are `derived:`).
+- *Measured* (`python3 scripts/measure_key.py build/engine derived`, three runs, one machine, a server with no log key, the mean of 20 statements by the simple
+  protocol), ranges over the runs, on 10,000 rows and on 20,000: all the rows, **21.5 to 25.3 and 45.4 to 46.4 ms** from the table, **23.6 to 27.0 and
+  50.6 to 53.5 ms** from a derived table of them; a count with a condition, 6.4 to 9.1 and 12.1 to 17.5 against 8.3 to 9.4 and 19.8 to 23.7; GROUP BY, 8.4
+  to 9.0 and 18.4 to 22.5 against 9.9 to 11.5 and 16.2 to 25.7; ORDER BY with LIMIT 10, 6.4 to 8.4 and 16.0 to 19.4 against 8.8 to 10.5 and 18.9 to 22.5;
+  a count, 4.9 to 6.0 and 8.4 to 13.2 against 8.2 to 10.0 and 12.9 to 17.8 through two derived tables, one in the other; DISTINCT ON, 12.2 to 14.2 and 21.8
+  to 22.1, beside a GROUP BY of the same groups, 9.6 to 11.7 and 16.4 to 18.5. So a derived table costs a few milliseconds per 10,000 rows on top of the
+  reading (the copy into the room and the reading out of it, about 0.2 to 0.4 µs a row), and twice the rows cost about twice: it grows with the rows, as the
+  table's own reading does, not with their square.
+- *Found on the way.*
+  - **PostgreSQL 16 takes a derived table with no alias** (16 made it optional): the brief this slice was written from said 16 requires one. It is answered.
+  - **Two columns of one name gave a wrong answer**: `select * from (select k::text, 'x', k + 1, ...) d` has three columns named `?column?`, and a column is
+    read by its name (the IR's `Col` names the table and the column), so `*` gave the first one's values for all three. The first run of `SUBFIXED` found it;
+    such a table is refused wherever a `*` or the name reads it, and answered where nothing does (`count(*)`).
+  - 6di's finding that a scalar subquery is computed with `distinct` was wrong (corrected there): what refused an interval, and a time, was the list of
+    types a value is bound as. Both are bound now, so a scalar subquery of the latest time, the common case of `order by ... limit 1`, is answered.
+  - The mark of a list of items, made one per depth of parentheses, first lost the list inside a call's or a cast's parentheses: `select cast((select count(*)
+    ...) as text)` was answered with the column named `text`, where PostgreSQL says `count` (6cl refuses it). 6ac's pinned refusal found it; a parenthesis that
+    is no subquery's now takes its parent's mark.
+  - The reading of the stored tables first walked an `Opt`'s flag as a node, and every statement over derived tables was refused `effect-denied` (no token
+    was even set): the first run showed it.
+- *Not yet.* `lateral`, a derived table that names the statement around it, and a correlated scalar subquery with a LIMIT (6cl); `21000` anywhere but a whole
+  item of a SELECT that is the statement; two columns of one name read by that name or by `*`, a name with a space or a colon, an interval column in a
+  derived table; DISTINCT ON with `nulls first|last` (the engine's ORDER BY refuses them) or a LIMIT or OFFSET by parameter; `update ... from` and `delete ...
+  using`; a SELECT with no FROM as a derived table; an index or a key bound for a derived table (it is read whole, its WHERE applied after the copy); CTEs.
 
 ## 7. Taking over, safely
 

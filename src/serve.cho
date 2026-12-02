@@ -8,6 +8,7 @@ import cdb.commit;
 import cdb.pager;
 import cdb.pstore;
 import cdb.exec;
+import cdb.codes;
 import cdb.drive;
 import cdb.execd;
 import cdb.messages;
@@ -849,6 +850,11 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                     after = drive.run(heap, pg, w, m, "rollback", on, mode, false, tk, sql[0..0]);
                 } else if pl >= 0 {
                     after = drive.run(heap, pg, w, m, drive.text(sub)[0..pl], on, mode, true, tk, subq.reads(sub));
+                    // (a scalar subquery of several rows among the items: 21000 if the statement gave a row, docs/m3-engine.md 6dj)
+                    drive.settle(w, m, sub);
+                } else if pl == 0 - 3 {
+                    // refused, or an error PostgreSQL raises when it plans, by `prepare` (6dj): nothing ran
+                    drive.refuse(w, m, sub);
                 } else {
                     after = drive.run(heap, pg, w, m, sql, on, mode, false, tk, sql[0..0]);
                 }
@@ -1005,7 +1011,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                     } else if !bound {
                         p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", "too-many-values");
                     } else if said == 0 && o == drive.o_error() {
-                        p = wire.error(out, p, false, exec.sqlstate(drive.code(m)), "cancho-db: error ", exec.sqlstate(drive.code(m)));
+                        p = wire.error(out, p, false, codes.sqlstate(drive.code(m)), "cancho-db: error ", codes.sqlstate(drive.code(m)));
                     } else if said == 0 && o == drive.o_denied() {
                         // the token does not allow it (6at): PostgreSQL's code for a privilege that is missing
                         p = wire.error(out, p, false, "42501", "cancho-db: refused ", drive.refusal(m));

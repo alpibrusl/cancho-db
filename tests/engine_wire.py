@@ -988,17 +988,25 @@ def logins(d):
     # through it, and a token for both is answered
     through = ["select k from lt where k in (select k from lu) order by k", "select k from lt where exists (select 1 from lu where lu.k = lt.k) order by k",
                "select k, (select count(*) from lu) from lt order by k", "select k from lt where k = (select max(k) from lu)",
-               "select k, exists (select 1 from lu where lu.k = lt.k) from lt order by k", "update lt set v = 'q' where k in (select k from lu)"]
+               "select k, exists (select 1 from lu where lu.k = lt.k) from lt order by k", "update lt set v = 'q' where k in (select k from lu)",
+               # and a derived table's (6dj): alone, joined with the statement's own table, inside a subquery, nested, a DISTINCT ON
+               "select k from (select k from lu) d order by k", "select lt.k from lt join (select k from lu) d on d.k = lt.k order by lt.k",
+               "select k from lt where k in (select k from (select k from lu) d) order by k", "select count(*) from (select * from (select k from lu) a) b",
+               "select distinct on (v) v from lu order by v",
+               # and a statement over a derived table of its own table that reads the other itself: what it read of the stored tables is asked too
+               "select d.k, lu.v from (select k from lt) d join lu on lu.k = d.k order by d.k"]
     denied = [one.query(q) for q in through]
     allowed = [a.query(q) for q in through]
     own = one.query("select k from lt where k in (select k from lt) order by k")
+    owned = one.query("select k from (select k from (select k from lt) a) b order by k")
     # and so does each SELECT of a UNION (6ct)
     joined = [one.query("select k from lt union select k from lu"), a.query("select k from lt union select k from lu"), one.query("select k from lt union all select k from lt")]
     check("each SELECT of a UNION is held to the token: one for one table is refused a UNION with another, one for both is answered, and one of its own table alone too",
           (joined[0][0], joined[0][1]) == ("42501", "cancho-db: refused effect-denied") and joined[1][0] is None and joined[2][0] is None, [x[:2] for x in joined])
     check("a subquery's reads are the statement's: a token for one table is refused each kind of subquery of another (in, exists, scalar, an item, in an update), and one for both is answered",
-          all((x[0], x[1]) == ("42501", "cancho-db: refused effect-denied") for x in denied) and all(x[0] is None for x in allowed) and own[0] is None and own[4] == [[b"5"]],
-          [(x[0], x[1]) for x in denied] + [(x[0], x[1]) for x in allowed] + [own[:2]])
+          all((x[0], x[1]) == ("42501", "cancho-db: refused effect-denied") for x in denied) and all(x[0] is None for x in allowed) and own[0] is None and own[4] == [[b"5"]]
+          and owned[0] is None and owned[4] == [[b"5"]],
+          [(x[0], x[1]) for x in denied] + [(x[0], x[1]) for x in allowed] + [own[:2], owned[:2]])
     # in a transaction a statement that is not allowed fails it; by the extended protocol it is the same refusal
     one.query("begin")
     t1 = [one.query("insert into lt values (7, 'h')"), one.query("insert into lu values (7, 'h')"), one.query("select v from lt"), one.query("commit")]
@@ -1012,6 +1020,8 @@ def logins(d):
     told = [a.query("begin"), a.query("insert into lt values (9, 'r')"), a.query("select k from lt where k in (select k from lu)"), a.query("commit")]
     # and what a UNION's SELECTs read is in the record of its commit (6ct): the last commit
     told2 = [a.query("begin"), a.query("insert into lt values (10, 's')"), a.query("select k from lt where k = 10 union select k from lu"), a.query("commit")]
+    # and what a derived table read (6dj): the last commit
+    told3 = [a.query("begin"), a.query("insert into lt values (11, 't')"), a.query("select count(*) from (select v from lu) d"), a.query("commit")]
     for c in (a, ro, one, blind):
         c.close()
     t9 = int(time.time() * 1000)
@@ -1027,9 +1037,12 @@ def logins(d):
           len(recs) >= 6 and len(kept) == 3 and all(i[2] in ids for i in infos) and len(set(i[2] for i in infos)) == 3 and all(t0 - 1000 <= t <= t9 + 1000 for t in times) and times == sorted(times)
           and all(i[1] == bytes(32) for i in infos), (len(recs), len(kept), times[:3], t0, t9))
     check("a read made only through a subquery is in the record of its commit, with the statement's own effects",
-          [x[5] for x in told] == ["BEGIN", "INSERT 0 1", "SELECT 0", "COMMIT"] and (0, b"lu") in infos[-2][3] and (1, b"lt") in infos[-2][3], (told, infos[-2][3]))
+          [x[5] for x in told] == ["BEGIN", "INSERT 0 1", "SELECT 0", "COMMIT"] and (0, b"lu") in infos[-3][3] and (1, b"lt") in infos[-3][3], (told, infos[-3][3]))
     check("a read made only through a UNION is in the record of its commit",
-          [x[5] for x in told2] == ["BEGIN", "INSERT 0 1", "SELECT 2", "COMMIT"] and (0, b"lu") in infos[-1][3] and (1, b"lt") in infos[-1][3], (told2, infos[-1][3]))
+          [x[5] for x in told2] == ["BEGIN", "INSERT 0 1", "SELECT 2", "COMMIT"] and (0, b"lu") in infos[-2][3] and (1, b"lt") in infos[-2][3], (told2, infos[-2][3]))
+    check("a read made only through a derived table is in the record of its commit: the table and the column it named, and nothing of the derived table",
+          [x[5] for x in told3] == ["BEGIN", "INSERT 0 1", "SELECT 1", "COMMIT"] and (0, b"lu") in infos[-1][3] and (0, b"lu.v") in infos[-1][3] and (1, b"lt") in infos[-1][3]
+          and not any(t.startswith(b"#") for _, t in infos[-1][3]), (told3, infos[-1][3]))
     verified(d, os.path.join(d, "login.db"), ["create table lt ", "create table lu "], "a server with a login", login=True)
     # the whole of a random history under a login, against the test program's answers (which is asked nothing about who): a token that allows everything changes no answer
     srv = Server(os.path.join(d, "login2.db"), login=True)
@@ -1854,6 +1867,35 @@ def clock(d):
           (wall, first, a, b, inside, after, rows))
 
 
+def subqueries(d):
+    """Subqueries in FROM, within each other, and a scalar one with ORDER BY ... LIMIT through the server (docs/m3-engine.md 6dj): by the extended protocol, with
+    parameters inside them; commits made by statements that read through them, whose log a login's tokens and the three verifiers hold."""
+    path = os.path.join(d, "subq.db")
+    srv = Server(path, login=True)
+    c = Client(srv.port, password=mint("password", "--effects", ALL), database="main")
+    made = [c.query("create table st (k integer primary key, g integer, v text)"), c.query("create table su (k integer primary key, n bigint)"),
+            c.query("insert into st values (1, 1, 'a'), (2, 1, 'b'), (3, 2, 'c'), (4, null, 'd')")]
+    got = [c.extended("select * from (select k, v from st where g = $1) d order by k", ["1"]),
+           c.extended("select k, (select max(k) from (select k from st where k < $1) d) from st where k = $2", ["3", "1"]),
+           c.extended("select distinct on (g) g, k from st where k > $1 order by g, k desc", ["0"]),
+           c.extended("select k, (select k from st order by k limit $1) from st where k = 1", ["1"]),
+           c.extended("select k, (select k from st order by k limit $1) from st where k = 1", ["2"]),
+           c.extended("select count(*) from (select * from (select k from st where g = $1) a) b", ["1"]),
+           c.extended("insert into su values ($1, (select count(*) from (select k from st where g = $2) d))", ["10", "1"]),
+           c.extended("update su set n = (select max(k) from (select k from (select k from st where k < $1) a) b) where k = $2", ["4", "10"]),
+           c.extended("select * from su", [])]
+    c.query("begin")
+    inside = [c.query("insert into su values (11, 0)"), c.query("select count(*) from (select v from st) d"), c.query("commit")]
+    c.close()
+    srv.stop()
+    check("subqueries through the server by the extended protocol, with parameters inside: a derived table, a nested one, DISTINCT ON, a scalar subquery with LIMIT $1 "
+          "of one row and of two (21000), an insert and an update that read through derived tables",
+          [m[0] for m in made] == [None] * 3 and got[0][4] == [[b"1", b"a"], [b"2", b"b"]] and got[1][4] == [[b"1", b"2"]] and got[2][4] == [[b"1", b"2"], [b"2", b"3"], [None, b"4"]]
+          and got[3][4] == [[b"1", b"1"]] and got[4][0] == "21000" and got[5][4] == [[b"2"]] and got[6][5] == "INSERT 0 1" and got[7][5] == "UPDATE 1" and got[8][4] == [[b"10", b"3"]]
+          and got[0][2] == [b"k", b"v"] and [x[5] for x in inside] == ["INSERT 0 1", "SELECT 1", "COMMIT"], [(x[0], x[2], x[4], x[5]) for x in got] + [x[5] for x in inside])
+    verified(d, path, ["create table st ", "create table su "], "a server whose commits read through derived tables", login=True)
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         differential(d)
@@ -1874,6 +1916,7 @@ def main():
         sync_failing(d)
         copying(d)
         clock(d)
+        subqueries(d)
         with_psql(d)
         with_cancho_pg(d)
     if FAILED:

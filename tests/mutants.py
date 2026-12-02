@@ -1837,15 +1837,15 @@ ENGINE = [
     ('scalar: an aggregate is not grouped by the keys', 'src/subq.cho', '        if agg {\n            ng = nc;', '        if agg {\n            ng = 0;'),
     ('scalar: a key two rows have is taken', 'src/subq.cho', '        if q >= 0 && !agg {\n            // a key two rows have', '        if false {\n            // a key two rows have'),
     ('scalar: a null key is a value', 'src/subq.cho', '                let m = put_const(w, b, exec.type_of(w, c), at, out, p);\n                if m == 0 - 2 {\n                    null = true;', '                let m = put_const(w, b, exec.type_of(w, c), at, out, p);\n                if m == 0 - 9 {\n                    null = true;'),
-    ("names: a call's item is named after its last token", 'src/drive.cho', '        nt = a;\n    } else if f - a >= 2', '        nt = f - 1;\n    } else if f - a >= 2'),
-    ('names: a name is not folded to lower case', 'src/drive.cho', "            if toks[4 * nt] == lex.t_ident() && c >= 'A' && c <= 'Z' {\n                c = c + 32;", "            if toks[4 * nt] == lex.t_ident() && c >= 'A' && c <= 'Z' {\n                c = c;"),
-    ('names: a correlated whole item is not named', 'src/drive.cho', '                o = kq;\n                if whole {\n                    o = item_name(', '                o = kq;\n                if false {\n                    o = item_name('),
-    ('names: an uncorrelated whole item is not named', 'src/drive.cho', '"::text)");\n                }\n                if whole {\n                    o = item_name(', '"::text)");\n                }\n                if false {\n                    o = item_name('),
-    ('names: under a cast or an ELSE is answered', 'src/drive.cho', '            if !ok || depth != 0 || through {', '            if !ok || depth != 0 {'),
-    ('names: an item with its own name is refused', 'src/drive.cho', '            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || named_item;', '            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole;'),
-    ('in: a null among the values is left out', 'src/drive.cho', '                if nulls {\n                    // a null among the values', '                if false {\n                    // a null among the values'),
-    ('in: an empty subquery is a null', 'src/drive.cho', '                o = subq.put_text(contents(b.text), o, "(false and ");', '                o = subq.put_text(contents(b.text), o, "(");'),
-    ('in: NOT IN of an empty subquery is IN', 'src/drive.cho', '                if nt < i - 1 {\n                    o = subq.put_text(contents(b.text), o, "(not ");', '                if false {\n                    o = subq.put_text(contents(b.text), o, "(not ");'),
+    ("names: a call's item is named after its last token", 'src/pass.cho', '        nt = a;\n    } else if f - a >= 2', '        nt = f - 1;\n    } else if f - a >= 2'),
+    ('names: a name is not folded to lower case', 'src/pass.cho', "            if toks[4 * nt] == lex.t_ident() && c >= 'A' && c <= 'Z' {\n                c = c + 32;", "            if toks[4 * nt] == lex.t_ident() && c >= 'A' && c <= 'Z' {\n                c = c;"),
+    ('names: a correlated whole item is not named', 'src/pass.cho', '                o = kq;\n                if whole {\n                    o = item_name(', '                o = kq;\n                if false {\n                    o = item_name('),
+    ('names: an uncorrelated whole item is not named', 'src/pass.cho', '                o = subq.put_text(contents(b.text), o, ")");\n                if whole {\n                    o = item_name(', '                o = subq.put_text(contents(b.text), o, ")");\n                if false {\n                    o = item_name('),
+    ('names: under a cast or an ELSE is answered', 'src/pass.cho', '            if !ok || depth != 0 || through {', '            if !ok || depth != 0 {'),
+    ('names: an item with its own name is refused', 'src/pass.cho', '            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || named_item;', '            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole;'),
+    ('in: a null among the values is left out', 'src/pass.cho', '                if nulls {\n                    // a null among the values', '                if false {\n                    // a null among the values'),
+    ('in: an empty subquery is a null', 'src/pass.cho', '                o = subq.put_text(contents(b.text), o, "(false and ");', '                o = subq.put_text(contents(b.text), o, "(");'),
+    ('in: NOT IN of an empty subquery is IN', 'src/pass.cho', '                if nt < i - 1 {\n                    o = subq.put_text(contents(b.text), o, "(not ");', '                if false {\n                    o = subq.put_text(contents(b.text), o, "(not ");'),
     ('in: the values are computed after the statement', 'src/subq.cho', '            if r != 0 || exec.columns_of(w) != 1 ||', '            if r != 0 || exec.columns_of(w) != 9 ||'),
     ('string_agg: DESC is ascending', 'src/execs.cho', '    if desc {\n        return 0 - c;\n    }', '    if false {\n        return 0 - c;\n    }'),
     ('string_agg: nulls are always last', 'src/execs.cho', '    let first = dir / 2 % 2 == 1 || desc && dir / 4 % 2 == 0;', '    let first = false;'),
@@ -1867,8 +1867,8 @@ ENGINE = [
     ('keyed: a disjunct with no correlation is false', 'src/subq.cho', '                    if exec.count_of(w) > 0 {\n                        q = put_text(out, q, "true");', '                    if exec.count_of(w) > 99 {\n                        q = put_text(out, q, "true");'),
     ('keyed: a disjunct keeps its parentheses', 'src/subq.cho', "            var a1 = i;\n            if a1 - a0 >= 2 && tok_is(sql, toks, a0, n, '(') && after_close(sql, toks, a0, n) == a1 {", '            var a1 = i;\n            if false {'),
     ('spread: a disjunct keeps its parentheses', 'src/subq.cho', "                    var a1 = i;\n                    if a1 - a0 >= 2 && tok_is(sql, toks, a0, n, '(') && after_close(sql, toks, a0, n) == a1 {", '                    var a1 = i;\n                    if false {'),
-    ('exists: a whole item is not named exists', 'src/drive.cho', '            if whole {\n                if o + 16 > 16384 {', '            if false {\n                if o + 16 > 16384 {'),
-    ('exists: the first item is refused', 'src/drive.cho', '|| parse.kw(sql, contents(b.t2), i - 1, n, "select") || parse.kw(sql, contents(b.t2), i - 1, n, "distinct")', '|| parse.kw(sql, contents(b.t2), i - 1, n, "distinct")'),
+    ('exists: a whole item is not named exists', 'src/pass.cho', '            if whole {\n                if o + 16 > 16384 {', '            if false {\n                if o + 16 > 16384 {'),
+    ('exists: the first item is refused', 'src/pass.cho', '|| parse.kw(sql, contents(b.t2), i - 1, n, "select") || parse.kw(sql, contents(b.t2), i - 1, n, "distinct")', '|| parse.kw(sql, contents(b.t2), i - 1, n, "distinct")'),
     ('keyed: a LIMIT is taken', 'src/subq.cho', '} else if parse.kw(sql, toks, i, n, "group") || parse.kw(sql, toks, i, n, "having") || parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "limit") || parse.kw(sql, toks, i, n, "offset")', '} else if parse.kw(sql, toks, i, n, "group") || parse.kw(sql, toks, i, n, "having") || parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "offset")'),
     ('nullif: the else is b', 'src/lower.cho', '            sc[4] = 1;\n            return kids[first];\n        }\n        if step == count && nodes', '            sc[4] = 1;\n            return kids[first + 1];\n        }\n        if step == count && nodes'),
     ('nullif: a <> b', 'src/lower.cho', '                    r = w8(out, sc, 5);\n                }\n                if r >= 0 {\n                    r = w8(out, sc, 0);\n                }', '                    r = w8(out, sc, 5);\n                }\n                if r >= 0 {\n                    r = w8(out, sc, 1);\n                }'),
@@ -1884,9 +1884,9 @@ ENGINE = [
     ("ptype: a subquery's uses are not noted", 'src/subq.cho', '    let pr = ptype.record(pg, w, root, contents(b.ir)[0..ln]);\n    if pr < 0 {\n        return pr;\n    }\n    return execs.select', '    let pr = 0;\n    if pr < 0 {\n        return pr;\n    }\n    return execs.select'),
     ('ptype: a repeated bare parameter is refused as before', 'src/ptype.cho', '                if later && bare {', '                if later && bare && false {'),
     ('ptype: what is known of the parameters is kept from the statement before', 'src/ptype.cho', '    if !part {\n        // a statement, tested whole', '    if false {\n        // a statement, tested whole'),
-    ('exists: one row is false', 'src/drive.cho', '                if exec.count_of(w) > 0 {\n                    vn = subq.put_text(contents(b.vtx), 0, "true");', '                if exec.count_of(w) > 1 {\n                    vn = subq.put_text(contents(b.vtx), 0, "true");'),
-    ('exists: a subquery that raises is answered', 'src/drive.cho', '            if rc != 0 {\n                // one that names the statement around it, by one equality (6ci)', '            if rc < 0 {\n                // one that names the statement around it, by one equality (6ci)'),
-    ("exists: its own parentheses are the statement's", 'src/drive.cho', '            i = after;\n        } else if parse.kw(sql, contents(b.t2), i, n, "nextval")', '            i = i + 1;\n        } else if parse.kw(sql, contents(b.t2), i, n, "nextval")'),
+    ('exists: one row is false', 'src/pass.cho', '                if exec.count_of(w) > 0 {\n                    vn = subq.put_text(contents(b.vtx), 0, "true");', '                if exec.count_of(w) > 1 {\n                    vn = subq.put_text(contents(b.vtx), 0, "true");'),
+    ('exists: a subquery that raises is answered', 'src/pass.cho', '            if rc != 0 {\n                // one that names the statement around it, by one equality (6ci)', '            if rc < 0 {\n                // one that names the statement around it, by one equality (6ci)'),
+    ("exists: its own parentheses are the statement's", 'src/pass.cho', '            i = after;\n        } else if parse.kw(sql, contents(b.t2), i, n, "nextval")', '            i = i + 1;\n        } else if parse.kw(sql, contents(b.t2), i, n, "nextval")'),
     ('upsert: the target is not looked at first', 'src/execw.cho', '            skipped = h == upsert.target(w) + 1;', '            skipped = false;'),
     ('upsert: a target that is an index skips a taken key', 'src/execw.cho', 'mode == upsert.m_skip_target() && upsert.target(w) < 0;', 'mode == upsert.m_skip_target();'),
     ('upsert: with a target, another index is skipped', 'src/execw.cho', '            if dup == 1 && mode != upsert.m_skip_any() {', '            if dup == 1 && mode == upsert.m_none() {'),
@@ -2273,9 +2273,7 @@ ENGINE = [
     ('join: a table is read once, not once for each row before it', 'src/execs.cho',
      '                level = level + 1;\n                contents(w.pos)[exec.p_tab() + 8 * level + 3] = 0;',
      '                level = level + 1;'),
-    ("join: every table's rows are the second table's", 'src/execs.cho',
-     '        contents(w.pos)[t + 1] = n;\n        commit_key(w, tid);',
-     '        contents(w.pos)[t + 1] = 0;\n        commit_key(w, tid);'),
+    ("join: every table's rows are the second table's", 'src/execs.cho', '        contents(w.pos)[t + 1] = n;\n        if vtab.is_tid(tid) {', '        contents(w.pos)[t + 1] = 0;\n        if vtab.is_tid(tid) {'),
     ('join: grouping by a column frees no column', 'src/execs.cho',
      '        if int_of(e[inner]) == 0 && (inner != ga || w.ntab > 1) {',
      '        if int_of(e[inner]) == 0 && inner != ga {'),
@@ -2796,29 +2794,17 @@ ENGINE = [
     ("identity: an error before the rows is answered beside a subquery's value", 'src/execw.cho',
      '        if exec.draw_id(w) != 0 || ic >= 0 && exec.params_inner_bound(w) {',
      '        if exec.draw_id(w) != 0 {'),
-    ('drive: a subquery of several rows gives its first', 'src/drive.cho', '                if exec.count_of(w) > 1 || exec.columns_of(w) != 1 {\n                    return 0 - 2;\n                }\n                var vn', '                if exec.columns_of(w) != 1 {\n                    return 0 - 2;\n                }\n                var vn'),
-    ('drive: a subquery of several columns gives its first', 'src/drive.cho', '                if exec.count_of(w) > 1 || exec.columns_of(w) != 1 {\n                    return 0 - 2;\n                }\n                var vn', '                if exec.count_of(w) > 1 {\n                    return 0 - 2;\n                }\n                var vn'),
-    ('drive: a subquery that fails is a null', 'src/drive.cho',
-     '            if rc != 0 {\n                // one that names the statement around it (6cl)',
-     '            if rc < 0 {\n                // one that names the statement around it (6cl)'),
-    ('drive: a subquery of no row is an empty text', 'src/drive.cho', '                if vn < 0 {\n                    added = exec.param_add(w, contents(b.vtx)[0..0], true);', '                if vn < 0 {\n                    added = exec.param_add(w, contents(b.vtx)[0..0], false);'),
-    ('drive: a nextval in a later row is drawn', 'src/drive.cho', "                if k + 2 < i && subq.tok_is(sql, contents(b.t2), k, n, ')') && subq.tok_is(sql, contents(b.t2), k + 1, n, ',') && subq.tok_is(sql, contents(b.t2), k + 2, n, '(') {\n                    ok = false;\n                }\n", ''),
-    ('drive: a nextval under a CASE is drawn', 'src/drive.cho',
-     '                if parse.kw(sql, contents(b.t2), k, n, "case") {\n                    ok = false;\n                }\n',
-     ''),
-    ('drive: a nextval after a COALESCE, an AND, an OR or an IN is drawn', 'src/drive.cho',
-     '                if k < i && (parse.kw(sql, contents(b.t2), k, n, "coalesce") || parse.kw(sql, contents(b.t2), k, n, "and") || parse.kw(sql, contents(b.t2), k, n, "or") || parse.kw(sql, contents(b.t2), k, n, "in")) {\n                    ok = false;\n                }\n',
-     ''),
-    ('drive: a second nextval takes the place of the first', 'src/drive.cho',
-     'var ok = parse.kw(sql, contents(b.t2), 0, n, "insert") && exec.draw_id(w) == 0 && i >= 2',
-     'var ok = parse.kw(sql, contents(b.t2), 0, n, "insert") && i >= 2'),
-    ('drive: a nextval outside an insert is drawn', 'src/drive.cho',
-     'var ok = parse.kw(sql, contents(b.t2), 0, n, "insert") && exec.draw_id(w) == 0 && i >= 2',
-     'var ok = exec.draw_id(w) == 0 && i >= 2'),
-    ('drive: the value drawn is given again', 'src/drive.cho',
-     '            exec.draw_set(w, id, v + 1);',
-     '            exec.draw_set(w, id, v);'),
-    ('drive: a statement with a subquery need not name every parameter bound', 'src/drive.cho', '    if !ptype.params_fit(w, sql, contents(b.t2), n, false) {', '    if !ptype.params_fit(w, sql, contents(b.t2), n, true) {'),
+    ('drive: a subquery of several rows gives its first', 'src/pass.cho', '                if exec.count_of(w) > 1 {\n                    // more than one row', '                if false {\n                    // more than one row'),
+    ('drive: a subquery of several columns gives its first', 'src/pass.cho', '                if exec.columns_of(w) != 1 {\n                    return 0 - 2;\n                }\n                if exec.count_of(w) > 1 {', '                if false {\n                    return 0 - 2;\n                }\n                if exec.count_of(w) > 1 {'),
+    ('drive: a subquery that fails is a null', 'src/pass.cho', '            if rc != 0 {\n                // one that names the statement around it (6cl)', '            if rc < 0 {\n                // one that names the statement around it (6cl)'),
+    ('drive: a subquery of no row is an empty text', 'src/pass.cho', '                if vn < 0 {\n                    added = exec.param_add(w, contents(b.vtx)[0..0], true);', '                if vn < 0 {\n                    added = exec.param_add(w, contents(b.vtx)[0..0], false);'),
+    ('drive: a nextval in a later row is drawn', 'src/pass.cho', "                if k + 2 < i && subq.tok_is(sql, contents(b.t2), k, n, ')') && subq.tok_is(sql, contents(b.t2), k + 1, n, ',') && subq.tok_is(sql, contents(b.t2), k + 2, n, '(') {\n                    ok = false;\n                }\n", ''),
+    ('drive: a nextval under a CASE is drawn', 'src/pass.cho', '                if parse.kw(sql, contents(b.t2), k, n, "case") {\n                    ok = false;\n                }\n', ''),
+    ('drive: a nextval after a COALESCE, an AND, an OR or an IN is drawn', 'src/pass.cho', '                if k < i && (parse.kw(sql, contents(b.t2), k, n, "coalesce") || parse.kw(sql, contents(b.t2), k, n, "and") || parse.kw(sql, contents(b.t2), k, n, "or") || parse.kw(sql, contents(b.t2), k, n, "in")) {\n                    ok = false;\n                }\n', ''),
+    ('drive: a second nextval takes the place of the first', 'src/pass.cho', 'var ok = parse.kw(sql, contents(b.t2), 0, n, "insert") && exec.draw_id(w) == 0 && i >= 2', 'var ok = parse.kw(sql, contents(b.t2), 0, n, "insert") && i >= 2'),
+    ('drive: a nextval outside an insert is drawn', 'src/pass.cho', 'var ok = parse.kw(sql, contents(b.t2), 0, n, "insert") && exec.draw_id(w) == 0 && i >= 2', 'var ok = exec.draw_id(w) == 0 && i >= 2'),
+    ('drive: the value drawn is given again', 'src/pass.cho', '            exec.draw_set(w, id, v + 1);', '            exec.draw_set(w, id, v);'),
+    ('drive: a statement with a subquery need not name every parameter bound', 'src/pass.cho', '    if !ptype.params_fit(w, sql, contents(b.t2), n, again) {', '    if !ptype.params_fit(w, sql, contents(b.t2), n, true) {'),
     ('facts: a row touched twice is a fact from its second touch', 'src/facts.cho',
      '            exec.copy(contents(w.cur), 0, 33, contents(w.uval), 0);\n        } else if g != btree.not_found() {',
      '        } else if g != btree.not_found() {'),
@@ -3101,12 +3087,8 @@ ENGINE = [
     ('stmts: a renaming is told of the old name only', 'src/drive.cho',
      '        kept = keep_named(w, sql, contents(m.tb), contents(m.nb)[6 * top + 1], 4, 1) && keep_named(w, sql, contents(m.tb), contents(m.nb)[6 * top + 4], 4, 1);',
      '        kept = keep_named(w, sql, contents(m.tb), contents(m.nb)[6 * top + 1], 4, 1);'),
-    ('stmts: a statement is not told at all', 'src/drive.cho',
-     '        kept = exec.stmt_add(w, contents(m.ir)[0..hw[5]]);',
-     '        kept = true;'),
-    ('stmts: the statement before is told again', 'src/drive.cho',
-     '    exec.stmts_clear(w);\n',
-     ''),
+    ('stmts: a statement is not told at all', 'src/drive.cho', '        kept = keep_stmt(w, contents(m.ir)[0..hw[5]]);', '        kept = true;'),
+    ('stmts: the statement before is told again', 'src/drive.cho', '    exec.stmts_clear(w);\n    if !part {', '    if !part {'),
     ('log: a commit has the number after its parent', 'src/facts.cho',
      'seq = commit.be(contents(w.cur), 0, 8) + 1;', 'seq = commit.be(contents(w.cur), 0, 8);'),
     ('log: a commit names its parent', 'src/facts.cho',
@@ -3380,7 +3362,7 @@ ENGINE = [
     ("times: the row's image writes a moment with no zone", 'src/row.cho', 'ty == 8, true, out, w), \'"\');', 'ty == 7, true, out, w), \'"\');'),
     ('times: a client is told a moment is a time of no zone', 'src/answer.cho', '    if ty == row.t_ts() {\n        return 1114;', '    if ty == row.t_ts() {\n        return 1184;'),
     ('times: a client is sent a moment with no zone', 'src/answer.cho', 'ty == row.t_tstz(), false, out, oat);', 'ty == row.t_ts(), false, out, oat);'),
-    ('times: a field out of range has no SQLSTATE of its own', 'src/exec.cho', '    if code == 20 {\n        return "22008";\n    }\n', ''),
+    ('times: a field out of range has no SQLSTATE of its own', 'src/codes.cho', '    if code == 20 {\n        return "22008";\n    }\n', ''),
     ('times: the least and the greatest of times are not computed', 'src/execs.cho', '|| ty == 3 || row.is_time(ty)) {', '|| ty == 3) {'),
     ('times: an index is not read by a time', 'src/via.cho', '    if inty && (vt == 1 || vt == 5 || vt == 6 || row.is_time(vt)) {', '    if inty && (vt == 1 || vt == 5 || vt == 6) {'),
     ('times: a column of moments is made one of no zone', 'src/execc.cho', '        } else if code == 10 {\n            ty = row.t_tstz();', '        } else if code == 10 {\n            ty = row.t_ts();'),
@@ -3573,6 +3555,58 @@ ENGINE = [
     ("interval: a subquery's interval is not read back", 'src/subq.cho', '    if ty == 15 {\n        // an interval', '    if false {\n        // an interval'),
     ('interval: a generated column of to_char is taken', 'src/gencol.cho', '    if timeish(', '    if false && timeish('),
     ('interval: a generated column making an interval is taken', 'src/gencol.cho', '            if eval.eval(e, p, kinds, ctx, cx, 1, ws, ar, info) == 0 && ws[b] == row.t_interval() {', '            if false {'),
+    # subqueries in FROM, within each other, DISTINCT ON and a scalar subquery's 21000 (docs/m3-engine.md 6dj): judged by their part of the differential, which runs
+    # alone (`derived:`), and what is told of a statement over derived tables by the log's verifiers (`log:`)
+    ('derived: a derived table is never found', 'src/vtab.cho', '            if same {\n                return k;', '            if false {\n                return k;'),
+    ("derived: a derived table's row runs to the end of all of them", 'src/vtab.cho', '    if r + 1 < vi[2] {\n        z = vi[head() + r + 1];', '    if false {\n        z = vi[head() + r + 1];'),
+    ("derived: a UNION's integers are not widened", 'src/vtab.cho', '    if i == c && c < n {\n        vt[at] = byte_of(ty);', '    if false {\n        vt[at] = byte_of(ty);'),
+    ("derived: a UNION's one of each keeps the rows it was given", 'src/vtab.cho', '    vi[2] = f;\n    vi[8 + 8 * k + 1] = 0;', '    vi[8 + 8 * k + 1] = 0;'),
+    ("derived: a joined derived table's rows are one", 'src/vtab.cho', '        f = f + 2 + nv;\n        m = m + 1;', '        f = f + 2 + nv;'),
+    ("derived: a derived table's line of the schema has no column", 'src/vtab.cho', '        var c = 0;\n        while c < nc {\n            let cn = row.col_name(d, c);', '        var c = nc;\n        while c < nc {\n            let cn = row.col_name(d, c);'),
+    ('derived: no subquery is deep', 'src/derived.cho', '                    sd = sd + st[pd];', '                    sd = sd + 0;'),
+    ('derived: a subquery five deep is answered', 'src/pass.cho', '    if deep > derived.max_depth() {', '    if false {'),
+    ('derived: a subquery may stand three deep', 'src/derived.cho', 'pub fn max_depth() -> [] int {\n    return 4;', 'pub fn max_depth() -> [] int {\n    return 3;'),
+    ("derived: a name of the derived tables' is the statement's to spell", 'src/derived.cho', "        if toks[4 * i] == lex.t_quoted() && toks[4 * i + 2] > 0 && int_of(sql[toks[4 * i + 1]]) == '#' {", '        if false {'),
+    ('derived: a subquery with another inside it is computed first', 'src/derived.cho', '            if j > i && kw(sql, toks, j + 1, n, "select") {\n                return false;', '            if false {\n                return false;'),
+    ('derived: an alias after AS is not read', 'src/derived.cho', '        al = j + 1;\n        j = j + 2;', '        j = j + 2;'),
+    ('derived: a column list is not read', 'src/derived.cho', '        c0 = j + 1;\n        c1 = ca - 1;', '        c1 = ca - 1;'),
+    ('derived: two columns of one name are read by a star', 'src/derived.cho', ' && (spelled(sql, toks, n, i, close, x) || star(sql, toks, n, i, close)) {', ' && spelled(sql, toks, n, i, close, x) {'),
+    ('derived: two columns of one name are read by their name', 'src/derived.cho', ' && (spelled(sql, toks, n, i, close, x) || star(sql, toks, n, i, close)) {', ' && star(sql, toks, n, i, close) {'),
+    ("derived: a derived table's name is not quoted", 'src/derived.cho', '    var q = subq.put_text(out, o, "\\"");\n    q = build.put_bytes(out, q, nm);\n    q = subq.put_text(out, q, "\\"");', '    var q = o;\n    q = build.put_bytes(out, q, nm);'),
+    ('derived: an error computing a derived table is answered', 'src/derived.cho', '    if rc > 0 {\n        return exec.order_dependent();\n    }\n    if rc < 0 {\n        return rc;\n    }\n    let ni = exec.columns_of(w);', '    if rc != 0 {\n        return rc;\n    }\n    let ni = exec.columns_of(w);'),
+    ("derived: a UNION's columns of two types are taken", 'src/derived.cho', '                    vtab.set_type(contents(w.vti), contents(w.vt), c, widest(t, was));\n                } else {\n                    return exec.unsupported();', '                    vtab.set_type(contents(w.vti), contents(w.vt), c, widest(t, was));\n                } else {'),
+    ('derived: UNION is UNION ALL', 'src/derived.cho', '            distinct = !all;', '            distinct = false;'),
+    ('derived: UNION ALL is UNION', 'src/derived.cho', '            distinct = !all;', '            distinct = true;'),
+    ("derived: a UNION's ORDER BY is the last SELECT's", 'src/derived.cho', '        if any && clause_at(text, contents(b.dt), a, u, nt) {', '        if false {'),
+    ('derived: DISTINCT ON keeps every row', 'src/derived.cho', '        kept = kept + 1;\n        r = g;', '        kept = kept + 1;\n        r = r + 1;'),
+    ('derived: DISTINCT ON takes the first of rows that tie', 'src/derived.cho', "                    // a row that ties the first and differs from it: which PostgreSQL gives is its plan's\n                    return exec.order_dependent();", '                    g = g + 0;'),
+    ("derived: DISTINCT ON's ORDER BY may begin with another", 'src/derived.cho', '            if skipped {\n                return codes.e_distinct_on();\n            }', '            if false {\n                return codes.e_distinct_on();\n            }'),
+    ("derived: DISTINCT ON's expression may be in no ORDER BY", 'src/derived.cho', '            if !found {\n                return codes.e_distinct_on();', '            if false {\n                return codes.e_distinct_on();'),
+    ("derived: DISTINCT ON's OFFSET is not applied", 'src/derived.cho', '        if kept >= off && (lim < 0 || kept < off + lim) {', '        if lim < 0 || kept < off + lim {'),
+    ("derived: DISTINCT ON's LIMIT is not applied", 'src/derived.cho', '        if kept >= off && (lim < 0 || kept < off + lim) {', '        if kept >= off {'),
+    ('derived: a derived table is a scalar subquery', 'src/pass.cho', ' && derived.place(sql, contents(b.t2), i, n) != 0 {', ' && false {'),
+    ('derived: the next pass reads the statement again', 'src/pass.cho', '        o = pass(pg, w, b, contents(b.nx)[0..o], root, true);', '        o = pass(pg, w, b, sql, root, true);'),
+    ('derived: one pass fewer', 'src/pass.cho', '    while o >= 0 && k < deep {', '    while o >= 0 && k + 1 < deep {'),
+    ("derived: a statement's DISTINCT ON is the parser's", 'src/pass.cho', '        if n2 >= 0 && top_distinct_on(contents(b.text)[0..o], contents(b.t2), n2) {', '        if false {'),
+    ('derived: parentheses in a list of items are in none', 'src/pass.cho', '            contents(b.dx)[8 + depth0] = contents(b.dx)[8 + depth0 - 1];', '            contents(b.dx)[8 + depth0] = 0;'),
+    ("derived: a subquery's items name no column", 'src/pass.cho', '        } else if parse.kw(sql, contents(b.t2), i, n, "select") && !(depth0 == 0 && parse.kw(sql, contents(b.t2), 0, n, "insert")) || depth0 == 0', '        } else if depth0 == 0 && parse.kw(sql, contents(b.t2), i, n, "select") && !(depth0 == 0 && parse.kw(sql, contents(b.t2), 0, n, "insert")) || depth0 == 0'),
+    ('derived: two rows anywhere among the items wait for 21000', 'src/pass.cho', '                    if !((whole || named_item) && depth0 == 0 && ', '                    if !(depth0 == 0 && '),
+    ('derived: a time is not a value bound', 'src/pass.cho', '                if !added || num > 99 || len(subq.type_name(ty)) == 0 {', '                if !added || num > 99 || len(subq.type_name(ty)) == 0 || ty > 6 {'),
+    ('derived: 21000 is never raised', 'src/drive.cho', '            exec.stmts_clear(w);\n            done(hw, o_error(), codes.e_more_rows());', '            exec.stmts_clear(w);'),
+    ('derived: 21000 over no row', 'src/drive.cho', '        if hw[0] == o_ok() && hw[2] == 6 && exec.count_of(w) > 0 {', '        if hw[0] == o_ok() && hw[2] == 6 {'),
+    ('derived: an error beside a 21000 is answered', 'src/drive.cho', '        } else if hw[0] == o_error() {\n            done(hw, o_refused(), exec.order_dependent());', '        } else if false {\n            done(hw, o_refused(), exec.order_dependent());'),
+    ('derived: an error when planned is a refusal', 'src/drive.cho', '    if c > 0 {\n        done(hw, o_error(), c);', '    if c > 0 {\n        done(hw, o_refused(), c);'),
+    ('derived: a joined derived table is looked for in the tree', 'src/exec.cho', '    if vk >= 0 {\n        return bind_derived(w, vk, j, kind, onpos);', '    if false {\n        return bind_derived(w, vk, j, kind, onpos);'),
+    ("derived: a derived table's scan begins where the last ended", 'src/exec.cho', '    contents(w.vti)[3] = 0;\n', ''),
+    ("derived: a derived table's row is not bound", 'src/exec.cho', '        contents(w.cx)[5] = n;\n        return len(one);', '        return len(one);'),
+    ('derived: the schema has no derived table', 'src/exec.cho', '    if m < 0 {\n        return too_big();\n    }\n    return m;', '    if m < 0 {\n        return too_big();\n    }\n    return n;'),
+    ('derived: a parameter meets no type in a derived table', 'src/ptype.cho', '        if vk >= 0 {\n            let vd = vtab.def(', '        if false {\n            let vd = vtab.def('),
+    ('log: a statement over derived tables is told as itself', 'src/drive.cho', 'fn keep_stmt[&q, &e](w: &!q exec.Work, e: &e [byte]) -> [] bool {\n    if !vtab.reads_derived(e) {', 'fn keep_stmt[&q, &e](w: &!q exec.Work, e: &e [byte]) -> [] bool {\n    if true {'),
+    ('log: what a statement over derived tables read is not told', 'src/drive.cho', '        if sl == 0 {\n            kept = true;\n        } else if sl > 0 {\n            kept = exec.stmt_add(w, sh[0..sl]);', '        if sl >= 0 {\n            kept = true;\n        } else if sl > 0 {\n            kept = exec.stmt_add(w, sh[0..sl]);'),
+    ("log: a join's ON is not read", 'src/vtab.cho', '        let (o2, m2) = take_cols(e, p + 4 + nl, q, out, o, m, 6);', '        let (o2, m2) = (o, m);'),
+    ('log: a WHERE is not read', 'src/vtab.cho', '    let (o3, m3) = opt_cols(e, p, w, out, o, m);', '    let (o3, m3) = (o, m);'),
+    ('log: the reading names the derived tables', 'src/vtab.cho', "        if int_of(e[p + 2]) != '#' {\n            if o + 4 + nl > len(out) {", '        if true {\n            if o + 4 + nl > len(out) {'),
+    ('log: a subquery over derived tables is kept as itself', 'src/subq.cho', 'fn keep_read[&b](b: &!b Sub, ln: int) -> [] bool {\n    if vtab.reads_derived(contents(b.ir)[0..ln]) {', 'fn keep_read[&b](b: &!b Sub, ln: int) -> [] bool {\n    if false {'),
 ]
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
@@ -3602,16 +3636,21 @@ WIRE = [
     ("side: an unlock waits for a plain transaction", 'src/drive.cho', '        if parse.kw(sql, toks, i, n, "pg_advisory_xact_lock") {\n            return false;\n        }\n        if parse.tkind(toks, i) == lex.t_ident()', '        if lock_word(sql, toks, i, n) {\n            return false;\n        }\n        if parse.tkind(toks, i) == lex.t_ident()'),
     ("side: unlock answers a void", 'src/drive.cho', 'advisory_op(e) == 3);', 'false);'),
     # UNION (docs/m3-engine.md 6ct): each SELECT held to the token and recorded, by tests/engine_wire.py's login
-    ('union: a SELECT is not held to the token', 'src/drive.cho', '                } else if !permitted(heap, tk, contents(m.ir)[0..ln]) {', '                } else if false {'),
-    ('union: a SELECT is not recorded', 'src/drive.cho', '                } else if !exec.stmt_add(w, contents(m.ir)[0..ln]) {', '                } else if false {'),
+    ('union: a SELECT is not held to the token', 'src/drive.cho', '                } else if !permitted_read(heap, tk, contents(m.ir)[0..ln]) {', '                } else if false {'),
+    ('union: a SELECT is not recorded', 'src/drive.cho', '                } else if !keep_stmt(w, contents(m.ir)[0..ln]) {', '                } else if false {'),
     # an advisory lock (docs/m3-engine.md 6cp): held to tests/engine_beside.py and tests/engine_sidebyside.py
     ('beside: an advisory lock reads', 'src/drive.cho', 'if parse.kw(sql, toks, i, n, "pg_advisory_xact_lock") {\n            return false;', 'if false {\n            return false;'),
     # what a subquery the driver computes first reads, the statement reads (docs/m3-engine.md 6co): held to tests/engine_wire.py's login
     ("subtoken: a subquery's reads are not asked of the token", 'src/drive.cho', '            let rl = commit.be(reads, ra, 4);\n            if !permitted(heap, tk, reads[ra + 4..ra + 4 + rl]) {', '            let rl = commit.be(reads, ra, 4);\n            if false {'),
     ("subtoken: a subquery's reads are not recorded", 'src/drive.cho', 'kept = exec.stmt_add(w, reads[rb + 4..rb + 4 + rl]);', 'kept = true;'),
     ('subtoken: a subquery run is not kept', 'src/subq.cho', '    if !keep_read(b, ln) {', '    if false && !keep_read(b, ln) {'),
-    ("subtoken: the reads of the statement before are this one's", 'src/drive.cho', '    subq.reads_clear(b);\n', ''),
+    ("subtoken: the reads of the statement before are this one's", 'src/pass.cho', '    subq.reads_clear(b);\n', ''),
     ('subtoken: the server does not give the reads', 'src/serve.cho', 'tk, subq.reads(sub));', 'tk, sql[0..0]);'),
+    # derived tables (docs/m3-engine.md 6dj): what a statement over them read is what the token is asked, and the server applies what `prepare` decided
+    ('subtoken: a statement over derived tables is held to the token as itself', 'src/drive.cho', 'fn permitted_read[&h, &k, &e](heap: &!h Heap, tk: &k [byte], e: &e [byte]) -> [heap] bool {\n    if !vtab.reads_derived(e) {', 'fn permitted_read[&h, &k, &e](heap: &!h Heap, tk: &k [byte], e: &e [byte]) -> [heap] bool {\n    if true {'),
+    ('subtoken: what a statement over derived tables read is not asked of the token', 'src/drive.cho', '        if sl == 0 {\n            yes = true;\n        } else if sl > 0 {\n            yes = permitted(heap, tk, sh[0..sl]);', '        if sl >= 0 {\n            yes = true;\n        } else if sl > 0 {\n            yes = permitted(heap, tk, sh[0..sl]);'),
+    ('subtoken: the server refuses nothing prepare refused', 'src/serve.cho', '                } else if pl == 0 - 3 {', '                } else if false {'),
+    ("subtoken: the server does not settle a statement's 21000", 'src/serve.cho', '                    drive.settle(w, m, sub);\n', ''),
     # a SELECT with no FROM (docs/m3-engine.md 6cn): the engine's own calls, which engine_wire.py makes, are no constants
     ('nofrom: it is recorded', 'src/drive.cho', 'mode != 4 && !constant {', 'mode != 4 {'),
     ('nofrom: a call is a constant', 'src/drive.cho', 'if j != top && nodes[6 * j] == parse.n_call() {', 'if false {'),
@@ -4253,9 +4292,7 @@ WIRE = [
     ('login: the token is not kept with the log', 'src/serve.cho',
      '                wn = facts.who_fixed() + len(tk);',
      '                wn = facts.who_fixed();'),
-    ('login: the effects of a statement are not held against the token', 'src/drive.cho',
-     '        if !permitted(heap, tk, e) {\n            done(hw, o_denied(), kind);\n            return root;\n        }\n',
-     ''),
+    ('login: the effects of a statement are not held against the token', 'src/drive.cho', '        if !permitted_read(heap, tk, e) {\n            done(hw, o_denied(), kind);\n            return root;\n        }\n', ''),
     ('login: what a statement returns is not held against the token', 'src/drive.cho',
      '                if !permitted(heap, tk, ir2[0..l2]) {',
      '                if false {'),
@@ -4524,7 +4561,7 @@ def run_export(cancho):
     """Each mutant is an export tool of its own, held against what the test assembles from the test program's output (build/enginecheck, not mutated here)."""
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in EXPORT if not only or only in m[0]]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho",
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "facts.cho", "token.cho", "ir.cho")
     survivors = []
     for label, rel, old, new in table:
@@ -4579,8 +4616,8 @@ def run_wire(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho",
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "pass.cho", "derived.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -4641,7 +4678,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "pass.cho", "derived.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -4693,6 +4730,13 @@ def run_engine(cancho):
                         first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")]
                         return label, "killed   %-46s %s" % (label, (first[0] if first else (r.stdout + r.stderr).strip().splitlines()[-1:] or ["a crash"])[0][:90]), False
                 return label, "SURVIVED %-46s every value is whole and every part goes when it should" % label, True
+            if label.startswith("derived: "):
+                # subqueries in FROM, within each other, DISTINCT ON, 21000 (docs/m3-engine.md 6dj) are judged by their part of the differential, which runs alone
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="subquery"))
+                if r.returncode != 0:
+                    first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                    return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
             if label.startswith(("interval: ", "tochar: ")):
                 # intervals, at time zone and to_char (docs/m3-engine.md 6di) are judged by their part of the differential, which runs alone
                 r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="interval"))
