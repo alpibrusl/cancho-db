@@ -5365,7 +5365,8 @@ measured again by both measures:
 
 1. **Large values** (6dh): a value that does not fit a row (800 bytes, the tree's limit) is stored out of line, in pages of its own,
    written copy-on-write with the row, freed with it, wiped by an erase, and carried whole in the commit's record (whose limit is 16 MiB,
-   `docs/spec/commit.md`). First, because it is what the end-to-end check is refused on.
+   `docs/spec/commit.md`). *(Corrected by 6dh: the record carries the hashes of the row images, never the images (6as); a large value is
+   in the image a verifier hashes, not in the record.)* First, because it is what the end-to-end check is refused on.
 2. **Time**: `interval` (literals, a time plus or minus one, a number times one), `at time zone`, `to_char` with a format.
 3. **Subqueries**: in `from` (with a set operation or `distinct on` inside), a subquery within a subquery, a scalar subquery with
    `order by ... limit`.
@@ -5392,6 +5393,67 @@ builds the compiler from its seed with clang (`scripts/build-standalone.sh`), no
   machine before a restart, which runs this measure about a third slower now: the old compiler's engine gave 2.60 to 2.77 ms with the log
   then and 4.15 to 4.77 now).
 - `sh scripts/check.sh checks`: all green with the new compiler.
+
+## 6dh. Large values (design, written before the code)
+
+**Why.** A stored row is at most 748 bytes (6n: the tree's 800, less the 32 bytes of salts and the history entry's flag), and a longer
+one is refused `engine-too-big`, never cut. It is the one refusal between the engine and the client of 6df's end-to-end check, and
+PostgreSQL takes a text value of a gigabyte.
+
+**What the engine has to work with** (read: `src/btree.cho`, `src/exec.cho`, `src/pstore.cho`, `src/facts.cho`, `src/erase.cho` paths
+named below). A tree entry is a key of at most 200 bytes and a value under 1024 (`next_after` answers `klen * 1024 + vlen`); the sweep
+(6c) and `purge` (6bh) know two page types, leaf and internal, and treat any other as damage; history entries copy the old value whole
+(6n); an erase finds what to remove through the by-key entries and leaves the zeroing of old pages to the sweep (6bf); a commit's facts
+carry the hashes of row images, not the images (6as), and the verifiers get images from the exported dumps; a message is at most 1 MiB
+(`layout.in_size()`), and a stored text value carries a 16-bit length (`src/row.cho`).
+
+**The choice: out-of-line values are tree entries, not pages of a new type.** A value is cut into parts of 768 bytes stored under the
+key `0xFFFFFFFD` + table (4) + value id (8) + part (2), in the same tree as the row. Pages of a new type (PostgreSQL's TOAST is a table,
+not a page type either) would need the sweep, `purge`, the page checker and the crash tests taught a third kind of page; entries ride on
+what the tree already guarantees: copy-on-write, a fork's sharing, the sweep's reach, the crash tests. The record's 700-byte parts (6as)
+are the same pattern, already built.
+
+- **In the row**, a value longer than **512 bytes** (choice) is a reference: a new column tag, the value's length in bytes (4), its
+  length in characters (4, for `length`), and its id (8). A row then holds any number of large values in 17 bytes each.
+- **The id** comes from a counter entry of the tree (`0xFFFFFFFD` + table + `0xFF...`), so a rollback takes it back with everything else,
+  and ids are unique within a tree, which is all a key needs.
+- **Each row version owns its parts** (choice): an insert or an update writes new parts for every large value of the new row, even one
+  the update did not change. Sharing parts between versions would save the copy and need a count of owners; the copy is measured, and
+  sharing is the next step if it matters.
+- **The parts live as long as the version**: a delete moves the row to history (6n) and its parts stay, so `AS OF` and a merge read
+  them; `cancho_history_trim` deletes the parts of each version it trims; dropping or truncating a table deletes its parts with its rows;
+  **an erase deletes the parts of every version it removes**, through the same by-key entries it walks now, and the sweep zeroes the
+  pages, as for any entry (6bf).
+- **A value's limit** is 1,000,000 bytes (choice: under the 1 MiB message, so a statement that carries one fits); longer is
+  `engine-too-big`, as now. A key column, an indexed column and a unique column keep the in-row limit: a large value there is
+  `engine-too-big`.
+
+**Reading.** A row is decoded as now; a reference is resolved when the value is needed whole: as an item of a `select` or `returning`
+(the answer is built from the parts; a row of answers over the 1 MiB output buffer is `engine-too-big`), in the image of a fact (the
+change buffer is 16 MiB, and a commit's images must fit it), and in an export. What is answered without the parts: `is null`,
+`length`, `octet_length` (from the reference), and `coalesce` and `case` that pass the value through. **Any other expression over a
+large value** (`=`, `like`, `~`, `||`, a cast) **is refused `engine-large-value`** in this part: each is a resolution into the
+evaluator's buffers, which are sized for in-row values, and is built when a client asks for it. A `check` that reads a large value with
+`length` works; one with `~` is refused when the row is written.
+
+**Merge (6dd) and fork (6dc).** A fork shares the tree, parts included. A merge writes the rows it takes as new versions, so it writes
+their parts (the copy above).
+
+**Gate, written before the code.**
+
+- The differential (`tests/engine_check.py`'s random histories, against PostgreSQL) with text and bytea values of 0 to 200,000 bytes,
+  around 512 and the 768-byte part, through insert, update of the large column and of another, delete, `returning`, a rollback, and a
+  `select` of them; `length`, `octet_length`, `is null`, `coalesce`, and a `check` with `length`.
+- Refused, with PostgreSQL's answer beside each: a large value compared, matched, concatenated, cast; in a key, an index, a unique
+  column; over 1,000,000 bytes.
+- `AS OF` before and after an update of a large value; a fork and a write on each side; a merge that takes a large value.
+- **An erase leaves no byte of the value in the file**: the test that holds an erase to that (6bf) with a value of 100 kB, every
+  version of it, after the sweep and after a restart.
+- **Crash**: the crash test of gate 2 (6m) with large values, a kill at every durable step; the failing-`fsync` test.
+- **The log**: the three verifiers at L3a over a log with large values (the images hashed whole).
+- *Measured:* a commit that writes a 50 kB value, and one that updates another column of its row; the file's growth for 1,000 such
+  updates; and the client's end-to-end check (6df), which must then pass.
+- Mutants on the cut, the reference, the counter, each deletion of parts (trim, drop, erase) and the refusals.
 
 ## 7. Taking over, safely
 
