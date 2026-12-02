@@ -15,6 +15,10 @@ import cdb.time;
 // A stored row: for each column in order a tag, 0 for null or the column's storage tag (1 for the three integer types, else the type), then the value: integer 8 bytes (two's complement, big-endian), boolean 1 byte, text and bytea a `u16` length and the bytes.
 // A stored key: for each key column in key order, integer as 8 bytes big-endian with the sign bit flipped, boolean as 1 byte, text and bytea as the bytes with each 0x00 written 0x00 0xFF and then 0x00 0x00:
 // so keys compare as their values do, column by column.
+// A large value (docs/m3-engine.md 6dh): a text or a bytea longer than 512 bytes is stored out of line, as parts of the tree (src/large.cho), and the row holds a
+// reference to it: tag 10 (a text) or 11 (a bytea), then its length in bytes (`u32`), in characters (`u32`) and its id (`u64`). While a statement runs, a value it
+// made and has not stored yet is held the same way with tag 12 or 13 and, for the id, where the value is in the statement's staging (`Work.big`); such a row is
+// never in the tree.
 
 pub fn t_int() -> [] int {
     return 1;
@@ -52,6 +56,23 @@ pub fn t_tstz() -> [] int {
 // never stored.
 pub fn t_void() -> [] int {
     return 9;
+}
+
+// The tags of a reference (a large value in the tree) and of a value staged by the statement (6dh): the tag of the inline value plus 7, plus 9.
+pub fn is_ref(tag: int) -> [] bool {
+    return tag == 10 || tag == 11;
+}
+
+pub fn is_staged(tag: int) -> [] bool {
+    return tag == 12 || tag == 13;
+}
+
+// The tag the value has inline: 3 (a text) or 4 (a bytea) for a reference or a staged value, else the tag itself.
+pub fn inline_tag(tag: int) -> [] int {
+    if tag >= 10 && tag <= 13 {
+        return 3 + tag % 2;
+    }
+    return tag;
 }
 
 // Whether `ty` is one of the two types of time.
@@ -179,7 +200,7 @@ pub fn key_columns[&d](def: &d [byte]) -> [] int {
 }
 
 // The length of the stored value at `at` of a row (its tag included), or -1 if it is not well formed there.
-fn value_len[&r](row: &r [byte], at: int) -> [] int {
+pub fn value_len[&r](row: &r [byte], at: int) -> [] int {
     if at >= len(row) {
         return 0 - 1;
     }
@@ -195,6 +216,8 @@ fn value_len[&r](row: &r [byte], at: int) -> [] int {
         if at + 3 <= len(row) {
             n = 3 + commit.be(row, at + 1, 2);
         }
+    } else if tag >= 10 && tag <= 13 {
+        n = 17;
     }
     if n < 0 || at + n > len(row) {
         return 0 - 1;
@@ -220,8 +243,13 @@ pub fn value_at[&d, &r](def: &d [byte], row: &r [byte], i: int) -> [] int {
     return at;
 }
 
-// Whether `row` is a row of `def`: one value for each column, of the column's type or null, a boolean of 0 or 1, a key column not null, and no bytes over.
+// Whether `row` is a row of `def`: one value for each column, of the column's type or null, a boolean of 0 or 1, a key column not null, and no bytes over. A text
+// or a bytea may be a reference (6dh), and with `staged` a value the statement staged.
 pub fn row_ok[&d, &r](def: &d [byte], row: &r [byte]) -> [] bool {
+    return row_ok_as(def, row, false);
+}
+
+pub fn row_ok_as[&d, &r](def: &d [byte], row: &r [byte], staged: bool) -> [] bool {
     let n = columns(def);
     if n < 0 {
         return false;
@@ -236,6 +264,10 @@ pub fn row_ok[&d, &r](def: &d [byte], row: &r [byte]) -> [] bool {
         let tag = int_of(row[at]);
         if tag == 0 {
             if col_pk(def, i) > 0 {
+                return false;
+            }
+        } else if is_ref(tag) || is_staged(tag) && staged {
+            if inline_tag(tag) != storage_tag(col_type(def, i)) || col_pk(def, i) > 0 {
                 return false;
             }
         } else if tag != storage_tag(col_type(def, i)) {
@@ -343,6 +375,10 @@ fn json_value[&o, &r](out: &!o [byte], at: int, row: &r [byte], vat: int, ty: in
     let tag = int_of(row[vat]);
     if tag == 0 {
         return puts(out, at, "null");
+    }
+    if tag > 4 {
+        // a reference: an image is made of the row resolved (6dh), never of this
+        return 0 - 1;
     }
     if tag == 1 && is_time(ty) {
         // a time, as to_jsonb writes it: a string, ISO 8601 with a T, and `+00:00` for a moment
@@ -467,6 +503,10 @@ pub fn index_part[&r, &o](row: &r [byte], vat: int, cap: int, out: &!o [byte], w
     if tag == 0 {
         return put1(out, w0, 0);
     }
+    if tag > 4 {
+        // a large value is not in an index (6dh): the row is too big for it
+        return 0 - 1;
+    }
     var w = put1(out, w0, 1);
     if tag == 1 {
         var i = 0;
@@ -508,7 +548,10 @@ pub fn stored_key[&d, &r, &o](def: &d [byte], row: &r [byte], out: &!o [byte]) -
     while k <= kc && w >= 0 {
         let vat = value_at(def, row, key_col(def, k));
         let tag = int_of(row[vat]);
-        if tag == 1 {
+        if tag > 4 {
+            // (a key column holds no large value, 6dh)
+            w = 0 - 1;
+        } else if tag == 1 {
             var i = 0;
             while i < 8 && w >= 0 {
                 var b = int_of(row[vat + 1 + i]);

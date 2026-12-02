@@ -11,6 +11,7 @@ import cdb.tables;
 import cdb.stmt;
 import cdb.lower;
 import cdb.exec;
+import cdb.largex;
 
 // A generated column (docs/m3-engine.md 6cc): `name type generated always as (expression) stored`. When the table is made, each expression is lowered over
 // the table's columns, its type learnt, and kept under the catalog by the table's number and the column (`tables.gen_key`), as a check's is (src/checks.cho),
@@ -101,7 +102,7 @@ pub fn prepare[&q, &s, &t, &n, &k, &m](w: &!q exec.Work, sql: &s [byte], toks: &
     contents(w.cx)[1] = nl;
     contents(w.cx)[2] = 64;
     contents(w.cx)[3] = dl;
-    contents(w.cx)[4] = 1024;
+    contents(w.cx)[4] = exec.row_slot(0);
     contents(w.cx)[5] = 0 - 1;
     var status = 0;
     region g {
@@ -328,7 +329,7 @@ pub fn code_of(r: int) -> [] int {
 // The row `r` made whole: each generated column's value computed with the row bound (the other columns as the row has them), assigned to the column's type,
 // and put in its place. The new row is written into `out` from 0: its length; or an error of the expression or of the assignment (as an insert's, 22003 among
 // them) as `failed(code)`, which `code_of` reads back; or a refusal. With no generated column, `r` is copied as it is.
-pub fn fill[&q, &r, &o](w: &!q exec.Work, r: &r [byte], out: &!o [byte]) -> [] int {
+pub fn fill[&q, &z, &r, &o](p: &!z pager.Pager, w: &!q exec.Work, r: &r [byte], out: &!o [byte]) -> [file_read] int {
     let n = contents(w.cki)[k_count()];
     if n == 0 {
         return exec.copy(r, 0, len(r), out, 0);
@@ -336,9 +337,11 @@ pub fn fill[&q, &r, &o](w: &!q exec.Work, r: &r [byte], out: &!o [byte]) -> [] i
     let b = eval.max_nodes();
     let dl = w.dlen;
     let nc = row.columns(contents(w.ctx)[64..64 + dl]);
-    // the row bound as it is: what the expressions read
-    exec.copy(r, 0, len(r), contents(w.ctx), 1024);
-    contents(w.cx)[5] = len(r);
+    // the row bound as it is: what the expressions read, its large values whole (docs/m3-engine.md 6dh)
+    let br = largex.bind_row(p, w, r);
+    if br < 0 {
+        return br;
+    }
     // each value, into `tmp` from 98304, one after the other
     var va = 98304;
     var i = 0;
@@ -367,8 +370,9 @@ pub fn fill[&q, &r, &o](w: &!q exec.Work, r: &r [byte], out: &!o [byte]) -> [] i
         if contents(w.ws)[b + 1] == 2 {
             return failed(contents(w.ws)[b + 2] - 1);
         }
-        let f = exec.enc(contents(w.tmp), va, contents(w.ws), b, contents(w.ar));
-        if f < 0 || f - va > exec.max_stored_row() {
+        // (not into the last 4096 bytes of `tmp`, which an UPDATE gives as `out`)
+        let f = exec.enc(contents(w.tmp)[0..126976], va, contents(w.ws), b, contents(w.ar));
+        if f < 0 {
             return exec.too_big();
         }
         contents(w.cki)[k_count() + 1 + 3 * max_gens() + 2 * i] = va;
@@ -394,12 +398,12 @@ pub fn fill[&q, &r, &o](w: &!q exec.Work, r: &r [byte], out: &!o [byte]) -> [] i
             i = i + 1;
         }
         if from >= 0 {
+            // (a large value staged, 6dh)
             let at = contents(w.cki)[k_count() + 1 + 3 * max_gens() + 2 * from];
-            let vl = contents(w.cki)[k_count() + 2 + 3 * max_gens() + 2 * from];
-            if ra + vl > exec.max_stored_row() {
-                return exec.too_big();
+            ra = largex.place(w, contents(w.tmp), at, out, ra);
+            if ra < 0 {
+                return ra;
             }
-            ra = exec.copy(contents(w.tmp), at, vl, out, ra);
         } else {
             if ra + ol > exec.max_stored_row() {
                 return exec.too_big();

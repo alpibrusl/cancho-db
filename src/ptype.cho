@@ -8,6 +8,7 @@ import cdb.btree;
 import cdb.pager;
 import cdb.tables;
 import cdb.exec;
+import cdb.lex;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -18,7 +19,7 @@ import cdb.exec;
 // its subqueries, its `returning`), is in one of those places and they all have one type.
 //
 // In `w.pty`, for a parameter `i` (1 to 99): at `i` the type its typed uses met (0 none yet, -1 two types), at `100 + i` how many uses met none, at `200 + i`
-// whether it is one this file decides (set by `exec.params_fit`), at `300 + i` how many uses met a type, at `400 + i` how many times the statement's text names it.
+// whether it is one this file decides (set by `params_fit`), at `300 + i` how many uses met a type, at `400 + i` how many times the statement's text names it.
 
 fn at_most() -> [] int {
     return 99;
@@ -404,4 +405,131 @@ pub fn record[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x
         return 0;
     }
     return 0;
+}
+
+fn low_case(c: int) -> [] int {
+    if c >= 'A' && c <= 'Z' {
+        return c + 32;
+    }
+    return c;
+}
+
+// Whether the tokens at `a` and `b` are the same word, whatever its case.
+fn same_word[&s, &t](sql: &s [byte], toks: &t [int], a: int, b: int) -> [] bool {
+    if toks[4 * a] != lex.t_ident() || toks[4 * b] != lex.t_ident() || toks[4 * a + 2] != toks[4 * b + 2] {
+        return false;
+    }
+    var i = 0;
+    while i < toks[4 * a + 2] {
+        if low_case(int_of(sql[toks[4 * a + 1] + i])) != low_case(int_of(sql[toks[4 * b + 1] + i])) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// Whether the token at `a` is the word `word` (given in lower case), whatever its case.
+fn is_word[&s, &t](sql: &s [byte], toks: &t [int], a: int, word: &static [byte]) -> [] bool {
+    if toks[4 * a] != lex.t_ident() || toks[4 * a + 2] != len(word) {
+        return false;
+    }
+    var i = 0;
+    while i < len(word) {
+        if low_case(int_of(sql[toks[4 * a + 1] + i])) != int_of(word[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The number a parameter token names.
+fn param_number[&s, &t](sql: &s [byte], toks: &t [int], i: int) -> [] int {
+    var v = 0;
+    var j = 1;
+    while j < toks[4 * i + 2] {
+        v = v * 10 + int_of(sql[toks[4 * i + 1] + j]) - '0';
+        j = j + 1;
+    }
+    return v;
+}
+
+// Whether the statement's parameters are ones the engine reads as PostgreSQL does (docs/m3-engine.md 6w): the statement names every one that was bound and no other, and one it names more than once
+// is each time written with the same cast (`$1::bigint`). PostgreSQL gives a parameter the type of its first use and reads the later ones as that type; the evaluator reads each use as a literal on
+// its own, which is the same only where every use says its type.
+pub fn params_fit[&q, &s, &t](w: &!q exec.Work, sql: &s [byte], toks: &t [int], n: int, part: bool) -> [] bool {
+    let count = contents(w.cx)[eval.params_at()];
+    if !part {
+        // a statement, tested whole: what src/ptype.cho knows of its parameters starts again (6cg)
+        var z = 0;
+        while z < 500 {
+            contents(w.pty)[z] = 0;
+            z = z + 1;
+        }
+    }
+    var seen = 0;
+    var i = 0;
+    while i < n {
+        if toks[4 * i] == lex.t_param() {
+            let v = param_number(sql, toks, i);
+            if v > count {
+                return false;
+            }
+            // the first use of this parameter, and every use is to be cast as it is
+            var first = 0;
+            while first < i && (toks[4 * first] != lex.t_param() || param_number(sql, toks, first) != v) {
+                first = first + 1;
+            }
+            if first == i {
+                seen = seen + 1;
+                var later = false;
+                var j = i + 1;
+                while j < n {
+                    if toks[4 * j] == lex.t_param() && param_number(sql, toks, j) == v {
+                        later = true;
+                    }
+                    j = j + 1;
+                }
+                if !later {
+                    // `$1 between a and b` is `$1 >= a and $1 <= b`: two uses
+                    var k = i + 1;
+                    while k < n && toks[4 * k] == lex.t_punct() && int_of(sql[toks[4 * k + 1]]) == ')' {
+                        k = k + 1;
+                    }
+                    if k < n && is_word(sql, toks, k, "not") {
+                        k = k + 1;
+                    }
+                    later = k < n && is_word(sql, toks, k, "between");
+                }
+                let bare = i + 1 >= n || toks[4 * (i + 1)] != lex.t_cast();
+                if later && bare {
+                    // every use bare: answered if each meets one type from a column, which src/ptype.cho decides once the statement is lowered (6cg). The uses are
+                    // counted when the statement is tested whole; a part of it (a subquery, what is left around one) is a part of those
+                    if v > 99 {
+                        return false;
+                    }
+                    contents(w.pty)[200 + v] = 1;
+                    if !part {
+                        contents(w.pty)[400 + v] = contents(w.pty)[400 + v] + 1;
+                    }
+                } else if later && (i + 2 >= n || toks[4 * (i + 2)] != lex.t_ident()) {
+                    return false;
+                }
+            } else if toks[4 * (first + 1)] != lex.t_cast() {
+                // a later use of one whose first is bare: bare too
+                if i + 1 < n && toks[4 * (i + 1)] == lex.t_cast() {
+                    return false;
+                }
+                if !part {
+                    contents(w.pty)[400 + v] = contents(w.pty)[400 + v] + 1;
+                }
+            } else if i + 2 >= n || toks[4 * (i + 1)] != lex.t_cast() || !same_word(sql, toks, first + 2, i + 2) {
+                return false;
+            }
+        }
+        i = i + 1;
+    }
+    // (`part`: the text is a part of a statement that was tested whole, a subquery or what is left around one)
+    return part || seen == count;
 }

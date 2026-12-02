@@ -340,90 +340,84 @@ fn takes[&p, &g](p: &p [byte], prog: &g [int], o: int, c: int) -> [] bool {
     return m;
 }
 
-// Whether the text `s` has a match of the pattern `p`, compiled into `prog`: 1 or 0. No search and nothing given back: the places of the text (counted in
-// characters) where a match of the atoms so far may end are kept, and an atom moves them on. From a place, an atom that may come `lo` to `hi` times ends at every
-// place from `lo` on to `hi` or to as far as the characters it takes run, whichever is nearer: a stretch, so an atom is one pass over the text, and the whole is
-// atoms by characters, whatever the pattern.
+// Whether the text `s` has a match of the pattern `p`, compiled into `prog`: 1 or 0, or -1 for a text of more than 65,535 characters. No search and nothing given
+// back: the places of the text (counted in characters) where a match of the atoms so far may end are kept, and an atom moves them on, in one pass over the text: a
+// place q' is an end of the atom if, at the nearest place q at or before q' - lo where the atoms before may end, the characters from q to q' are all ones the atom
+// takes, and no more than its `hi` of them. So the whole is atoms by characters, whatever the pattern. *(Corrected while large values were built, docs/m3-engine.md
+// 6dh: it kept four arrays of ints a character, which a region of 64 KiB holds for 2,000 characters; a longer text stopped the program. Now two bytes a
+// character, each array in a region of its own.)*
 pub fn matches[&p, &g, &s](p: &p [byte], prog: &g [int], s: &s [byte]) -> [] int {
     let n = prog[0];
     let sl = len(s);
+    var m = 0;
+    var at = 0;
+    while at < sl {
+        let (cp, l) = char_at(s, at, sl);
+        m = m + 1;
+        at = at + l;
+    }
+    if m + 1 > 65536 {
+        return 0 - 1;
+    }
     var found = 0;
-    region r {
-        let cps = alloc_slice[r](sl + 1, 0);
-        var m = 0;
-        var at = 0;
-        while at < sl {
-            let (cp, l) = char_at(s, at, sl);
-            cps[m] = cp;
-            m = m + 1;
-            at = at + l;
-        }
+    region r1 {
         // `ends[q]`: a match of the atoms so far may end before character q. With no `^` it may begin anywhere.
-        let ends = alloc_slice[r](m + 1, 0);
-        let run = alloc_slice[r](m + 2, 0);
-        let edge = alloc_slice[r](m + 3, 0);
-        var q = 0;
-        while q <= m {
-            if q == 0 || prog[1] == 0 {
-                ends[q] = 1;
-            }
-            q = q + 1;
-        }
-        var i = 0;
-        while i < n {
-            let o = 3 + 5 * i;
-            // how many characters from q on the atom takes, one after another
-            run[m] = 0;
-            q = m - 1;
-            while q >= 0 {
-                if takes(p, prog, o, cps[q]) {
-                    run[q] = run[q + 1] + 1;
-                } else {
-                    run[q] = 0;
+        let ends = alloc_slice[r1](m + 1, byte_of(0));
+        region r2 {
+            let next = alloc_slice[r2](m + 1, byte_of(0));
+            var q = 0;
+            while q <= m {
+                if q == 0 || prog[1] == 0 {
+                    ends[q] = byte_of(1);
                 }
-                q = q - 1;
-            }
-            q = 0;
-            while q <= m + 1 {
-                edge[q] = 0;
                 q = q + 1;
             }
-            q = 0;
-            while q <= m {
-                if ends[q] == 1 {
-                    var hi = run[q];
-                    if prog[o + 4] >= 0 && prog[o + 4] < hi {
-                        hi = prog[o + 4];
+            var i = 0;
+            while i < n {
+                let o = 3 + 5 * i;
+                let lo = prog[o + 3];
+                let hi = prog[o + 4];
+                // the last character before q' the atom does not take, and the nearest place at or before q' - lo where the atoms before may end
+                var b = 0 - 1;
+                var ps = 0 - 1;
+                var ca = 0;
+                q = 0;
+                while q <= m {
+                    let x = q - lo;
+                    if x >= 0 && int_of(ends[x]) == 1 {
+                        ps = x;
                     }
-                    if hi >= prog[o + 3] {
-                        edge[q + prog[o + 3]] = edge[q + prog[o + 3]] + 1;
-                        edge[q + hi + 1] = edge[q + hi + 1] - 1;
+                    if ps >= 0 && ps > b && (hi < 0 || q - ps <= hi) {
+                        next[q] = byte_of(1);
+                    } else {
+                        next[q] = byte_of(0);
                     }
+                    if q < m {
+                        let (cp, l) = char_at(s, ca, sl);
+                        if !takes(p, prog, o, cp) {
+                            b = q;
+                        }
+                        ca = ca + l;
+                    }
+                    q = q + 1;
                 }
-                q = q + 1;
+                q = 0;
+                while q <= m {
+                    ends[q] = next[q];
+                    q = q + 1;
+                }
+                i = i + 1;
             }
-            var open = 0;
-            q = 0;
-            while q <= m {
-                open = open + edge[q];
-                if open > 0 {
-                    ends[q] = 1;
-                } else {
-                    ends[q] = 0;
+            if prog[2] == 1 {
+                found = int_of(ends[m]);
+            } else {
+                q = 0;
+                while q <= m {
+                    if int_of(ends[q]) == 1 {
+                        found = 1;
+                    }
+                    q = q + 1;
                 }
-                q = q + 1;
-            }
-            i = i + 1;
-        }
-        if prog[2] == 1 {
-            found = ends[m];
-        } else {
-            q = 0;
-            while q <= m {
-                if ends[q] == 1 {
-                    found = 1;
-                }
-                q = q + 1;
             }
         }
     }

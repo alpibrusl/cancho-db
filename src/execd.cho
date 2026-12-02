@@ -78,7 +78,7 @@ pub fn truncate_table[&q, &z, &s, &t, &n](p: &!z pager.Pager, w: &!q exec.Work, 
             }
             nroot = nw;
             // each row is a row deleted, and a fact of the commit (6ao)
-            let cr = exec.change(w, contents(w.cur)[0..rl], true, contents(w.cur)[0..0], false);
+            let cr = exec.change(p, w, contents(w.cur)[0..rl], true, contents(w.cur)[0..0], false);
             if cr < 0 {
                 return cr;
             }
@@ -159,7 +159,7 @@ pub fn rename_table[&q, &z, &s, &t, &n](p: &!z pager.Pager, w: &!q exec.Work, ro
         } else if rl < 0 {
             return rl;
         } else {
-            let cr = exec.change(w, contents(w.cur)[0..rl], true, contents(w.cur)[0..0], false);
+            let cr = exec.change(p, w, contents(w.cur)[0..rl], true, contents(w.cur)[0..0], false);
             if cr < 0 {
                 return cr;
             }
@@ -233,7 +233,7 @@ pub fn rename_table[&q, &z, &s, &t, &n](p: &!z pager.Pager, w: &!q exec.Work, ro
                 return nw;
             }
             nroot = nw;
-            let cr = exec.change(w, contents(w.cur)[0..0], false, contents(w.nrow)[0..rl], true);
+            let cr = exec.change(p, w, contents(w.cur)[0..0], false, contents(w.nrow)[0..rl], true);
             if cr < 0 {
                 return cr;
             }

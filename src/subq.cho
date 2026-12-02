@@ -111,7 +111,7 @@ pub fn scalar[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub,
         return sl;
     }
     let n = lex.tokenize(sql, contents(b.tb));
-    if n < 0 || !exec.params_fit(w, sql, contents(b.tb), n, true) {
+    if n < 0 || !ptype.params_fit(w, sql, contents(b.tb), n, true) {
         return exec.unsupported();
     }
     parse.reset(contents(b.st));

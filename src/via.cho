@@ -373,8 +373,10 @@ pub fn next[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_re
     if !row.row_ok(contents(w.ctx)[64..64 + dl], contents(w.cur)[0..nv]) {
         return exec.damaged();
     }
-    exec.copy(contents(w.cur), 0, nv, contents(w.ctx), 1024);
-    contents(w.cx)[5] = nv;
+    let b = exec.bind_at(p, w, root, 0, contents(w.cur)[0..nv]);
+    if b < 0 {
+        return b;
+    }
     if how != 0 {
         w.viar = w.viar - 1;
     }

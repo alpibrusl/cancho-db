@@ -109,7 +109,21 @@ FIXED += ["create table chkd (k integer primary key, v integer check (v > 0), co
           "create table gend (k integer primary key, a text, h text generated always as (a || '!') stored)", "insert into gend (k, a) values (1, 'a'), (2, null)",
           "update gend set a = 'b' where k = 1"]
 FIXED += ["create table %s (k integer primary key)" % t for t in MANY] + ["begin"] + ["insert into %s values (%d)" % (t, i) for i, t in enumerate(MANY)] + ["commit"]
-TABLES = ["acct", "note", "pair", "rnd", "gone", "chkd", "refd", "gend"] + MANY
+
+
+def large(i, n):
+    """A text of `n` bytes, the `i`th of its kind: no part of it is another's."""
+    return "".join("large value %d, %d; " % (i, j) for j in range(n // 10 + 1))[:n]
+
+
+# large values (docs/m3-engine.md 6dh): out of line in the tree, whole in every image a verifier hashes; written, shared by two versions, written over in a
+# transaction, moved to another key, renamed with their table, deleted
+FIXED += ["create table big (k integer primary key, v text, n integer)", "insert into big values (1, '%s', 0)" % large(1, 3000),
+          "insert into big values (2, '%s', 0)" % large(2, 20000), "update big set n = 1 where k = 1", "update big set v = '%s' where k = 1" % large(3, 1500),
+          "begin", "update big set v = v || 'x' where k = 2", "update big set v = '%s' where k = 2" % large(4, 800), "commit",
+          "update big set k = 3 where k = 2", "delete from big where k = 1", "insert into big values (4, '%s', 4)" % large(5, 60000),
+          "alter table big rename to bigger", "update bigger set n = 5 where k = 4", "alter table bigger rename to big"]
+TABLES = ["acct", "note", "pair", "rnd", "gone", "chkd", "refd", "gend", "big"] + MANY
 
 
 def random_history(rng, n):
@@ -370,7 +384,8 @@ def exported(work, path, files, live, nrows):
     # a renaming is two statements, one definition for each name (6au): the commits that define two names with one statement run are the renamings of the history
     defined = [len([e for e in l1.decode(r[4:4 + int.from_bytes(r[:4], "big")])[3][3] if e[0] == 2]) for r in recs]
     want = [n + 1 if n == 1 and d == 2 else n for n, d in zip(files.named, defined)]
-    check("the history has its two renamings", sum(1 for n, d in zip(files.named, defined) if n == 1 and d == 2) == 2)
+    # (four: two of `gone`, two of `big`, whose rows have large values)
+    check("the history has its four renamings", sum(1 for n, d in zip(files.named, defined) if n == 1 and d == 2) == 4)
     check("each commit names the statements that ran in its transaction: %d statements in %d commits" % (sum(counts), len(counts)),
           len(counts) == len(want) and counts == want and min(counts) >= 1, [(i, c, n) for i, (c, n) in enumerate(zip(counts, want)) if c != n][:5])
     # who, what and when (6at, 6au): the log, the tokens and the statements out of the page file, judged at L2 with statements
