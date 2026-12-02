@@ -5532,6 +5532,131 @@ conflict (`largex.same_rows`). A transaction beside the others put on a branch t
   let go in a transaction of several statements is noted in 1 MiB (about 35,000 a statement); an expression that fills the arena is
   `engine-unsupported`, not `engine-too-big`.
 
+## 6di. Time: `interval`, `at time zone`, `to_char` (design, written before the code)
+
+**Why.** 6df's second item. 6bp's first two slices made a time a value that is stored, compared and taken from the clock; what a client
+then writes is arithmetic on it (`now() - interval '24 hours'` in a `where`, `now() + interval '30 days'` in an insert, `now() - ($1::int *
+interval '1 minute')` with a parameter), a time read in UTC (`at time zone 'UTC'`), and a time written in a format (`to_char`). 6bp refused
+all three. This slice answers them as PostgreSQL 16 does in a session whose zone is UTC, and refuses the rest of what PostgreSQL reads.
+
+**What the engine has to work with** (read: `src/eval.cho`, `src/time.cho`, `src/parse.cho`, `src/lower.cho`, `src/exec.cho`, `src/execs.cho`,
+`docs/spec/ir.md`). A value of the evaluator is six ints (type, state, `a`, `b`, constant, spare); a time is its microseconds since 2000-01-01
+in `a`. A cast is the IR's `Cast` with a free type name (`docs/spec/ir.md` §6), so a cast to a new type needs no IR change. A built-in
+function (`length`, `coalesce`, `split_part`) is a `Call` whose effect is `call <name>`, which a token allows as it allows any call
+(`call *`, or the name); `now()` is a `Nondet`; `~` is lowered to a `Call` of `textregexeq`, a name the SQL never spells: so an operator
+lowered to a call is an existing convention. The one place a value is written into a row is `exec.enc` (6bp), and every sort, `distinct`,
+group and `union` compares the values so written. `src/eval.cho` is at 1,988 lines, `src/parse.cho` at 1,999, `src/exec.cho` at 1,991: room is
+made by moving code by concern before anything is added.
+
+**1. An interval is a value, not yet a column type (choice).**
+
+- *What it is*: PostgreSQL's triple, months (32 bits), days (32 bits) and microseconds (64 bits). In the evaluator, type 15 (`row.t_interval`),
+  the microseconds in `a` and the months and days together in `b` (months × 2³² + days); `coalesce`, `case`, `greatest`, `least`, `in` and
+  the slots carry `a` and `b` as they do for any value, so nothing else has to learn it.
+- *Not stored*: a column of type `interval` (`create table`, `add column`) is refused `engine-unsupported`; so is an interval that reaches
+  `exec.enc` anywhere but an answer (a key of `group by`, of `order by`, of `distinct`, of a `union`, an aggregate's argument): `enc` refuses it
+  rather than writing what would sort as its text. Stored in a text column it is its text, as PostgreSQL's assignment cast does.
+- *Sent to a client*: an interval that is an item of a `select` (one not sorted by it nor `distinct`) or of a `select` with no `from` is written
+  as text when its row is made, and the column is described as PostgreSQL's `interval` (1186, 16 bytes). The text is PostgreSQL's default
+  `IntervalStyle = postgres` (`EncodeInterval`): `1 year 2 mons 3 days 04:05:06.789`, `00:10:00`, `1 mon`, `-1 days`, `-1 days +02:00:00` (a
+  sign before a part that follows a negative one), hours past 24 as they are (`100:00:00`). A scalar subquery of an interval is bound back
+  as `'...'::interval`, which the reader below reads.
+
+**2. What is read (choice).** `interval '...'`, `'...'::interval`, `cast('...' as interval)`, and a parameter cast to interval (`$1::interval`),
+whose text is read the same way:
+
+- one or more `<integer> <unit>`, the unit after spaces or none (`1day`), case-insensitive: `microsecond(s)`, `us`, `usec(s)`, `usecond(s)`;
+  `millisecond(s)`, `ms`, `msec(s)`, `msecond(s)`; `second(s)`, `sec(s)`, `s`; `minute(s)`, `min(s)`, `m`; `hour(s)`, `hr(s)`, `h`; `day(s)`,
+  `d`; `week(s)`, `w`; `month(s)`, `mon(s)`; `year(s)`, `yr(s)`, `y`; seconds alone may have a fraction of up to six digits;
+- `hh:mm`, `hh:mm:ss`, `hh:mm:ss.ffffff` (hours of any size, minutes to 59, seconds to 60, as PostgreSQL's `DecodeTimeCommon`);
+- a sign before any number or time (`-1 days +02:00:00`), and `ago` at the end, which negates the whole.
+
+PostgreSQL reads the fields right to left and refuses a unit given twice (`1 day 1 day`, `1 hour 01:00`): this does the same, so that when a
+text has two faults the error is the one PostgreSQL finds first. *Errors, PostgreSQL's*: a text with no field, or with a word that is no unit
+(`foo`, `1 day foo`, ``) is `22007`; a unit twice, `22007`; a number past 64 bits, a field past its own range (more than 2³¹ − 1 days, a
+minute of 60 in a time) is `22015`; months in all past 2³¹ − 1 (`178956971 years`) is `22008`. *Refused, `engine-unsupported`, because
+PostgreSQL reads them*: a fraction of any unit but seconds, or of more than six digits; `decade`, `century`, `millennium` and their
+abbreviations; ISO 8601 (`P1D`), SQL's `1-2` and `1 2:03`, the fields of `interval '1' day`; a number with no unit (`'1'`); `@`, a comma, a
+sign apart from its number, `mm:ss.f`, a unit word with no number, a word PostgreSQL takes for a longer one (`microsecondsxyz`); `infinity`
+(PostgreSQL 16 says `22007`, measured; a later version reads it); `ago` anywhere but at the end (16 reads `1 day ago 2 hours` as `-1 days
+-02:00:00`, measured; a later version refuses it); a text of more than 128 bytes. A text that
+is no interval and is a constant is refused as a constant that raises always is here (6bp): PostgreSQL raises it when it plans, whatever the rows.
+
+**3. Arithmetic, as PostgreSQL does it in UTC (choice of what, PostgreSQL's of how).**
+
+- `timestamp ± interval`, `timestamptz ± interval`, `interval + timestamp[tz]`: `timestamp_pl_interval`'s three steps, each on the result of
+  the one before: the months by the calendar (the month moved, the day of the month cut to the month's last: 31 January + 1 month is 29 February
+  in 2024 and 28 in 2023; 29 February + 1 year is 28 February), then the days, then the microseconds. A step whose result PostgreSQL holds and
+  the engine does not (before year 1 or after 9999) is refused `engine-unsupported`; past PostgreSQL's own range (294276 AD, 4714 BC) it is
+  its error, `22008`. `timestamptz` is the same arithmetic: in UTC a day is always 24 hours.
+- `timestamp - timestamp`, `timestamptz - timestamptz` (and one of each, read in UTC as 6bp does): an interval of days and microseconds,
+  `justify_hours` of the difference, as PostgreSQL's `timestamp_mi` (`29 days`, `-29 days -10:00:00`).
+- `interval ± interval`, unary `-`: each field added with its overflow, `22008`.
+- `integer * interval`, `interval * integer` (any of the three integer types): PostgreSQL has no such operator; it converts the integer to
+  `double precision` and multiplies each field in floating point. Where that is exact (each product's magnitude under 2⁵³) the answer is the
+  product; months or days out of 32 bits are `22008`; a microsecond product past 2⁵³ is refused, `engine-unsupported`, where rounding in
+  floating point would decide it.
+- `interval / integer`: only when each field divides exactly (`interval '3 mons' / 3`): there is nothing to cascade then. A division that
+  would carry a fraction of a month into days and of a day into time (`interval '1 mon' / 2` is `15 days`) is refused; `/ 0` is `22012`.
+- `=`, `<>`, `<`, `<=`, `>`, `>=`, `between`, `in`, `greatest`, `least` between intervals: by `interval_cmp_value`, a month of 30 days and a
+  day of 24 hours (`interval '1 mon' = interval '30 days'` is true), compared without overflow.
+- An operand that is a literal of no type (`now() - '1 day'`) is refused: PostgreSQL chooses the operator by the other operand (`timestamp -
+  timestamp` there, so `22007`), which this slice does not reproduce. A numeric or float factor is refused (no such type here). Any other pair
+  is PostgreSQL's `42883`.
+- A constant expression that raises (`interval '2147483647 days' + interval '1 day'`) is refused, as 6bp's constants are.
+
+**4. `at time zone` (choice).** `x at time zone z` is lowered to the call `timezone(z, x)`, as PostgreSQL itself does, so `timezone(z, x)`
+written so is the same. A `timestamptz` gives the `timestamp` of that moment in the zone, a `timestamp` gives the `timestamptz` of that time in
+the zone: in UTC both keep the number and change the type. The zone is a text (a constant, a parameter, or a column's value) that names UTC,
+case-insensitively, as PostgreSQL 16 reads it on this machine: `utc`, `gmt`, `uct`, `z`, `zulu` (PostgreSQL's own abbreviations) and
+`etc/utc`, `etc/gmt` (in every zone database). *Measured on PostgreSQL 16.15 here*: `Universal` is refused there (`22023`; Ubuntu's zone
+database has no such link any more), and `Etc/UCT`, `Etc/Zulu`, `Etc/Universal` are links of the same kind; they are refused here,
+`engine-unsupported`, as is every other zone: a named one, an abbreviation, a POSIX or offset string (`UTC+2`, `+02`, whose sign PostgreSQL
+inverts), a text with a space. A null zone or time is null. The time must have its type (a literal of none is refused: PostgreSQL finds two
+functions for it).
+
+**5. `to_char(t, f)` (choice).** `t` a `timestamp` or a `timestamptz` (written in UTC), `f` a text (a constant, a parameter, a column). The
+format is read as PostgreSQL's `parse_format` reads it, a keyword at a time, the longest first and case as written: `YYYY`, `YYY`, `YY`, `Y`,
+`MM`, `DD`, `DDD`, `HH24`, `HH12`, `HH`, `MI`, `SS`, `MS`, `US` (and their lower-case spellings), `AM`, `PM`, `am`, `pm`, `A.M.`, `P.M.`,
+`a.m.`, `p.m.`, `Mon`, `MON`, `mon`, `Month`, `MONTH`, `month` (blank-padded to 9), `Dy`, `DY`, `dy`, `Day`, `DAY`, `day` (to 9), `TZ`, `tz`
+(`UTC` and `utc` for a `timestamptz`, nothing for a `timestamp`), `OF` (`+00`, for both); the prefix `FM` (no padding, no leading zeros; `FM`
+before what is no keyword is dropped, as PostgreSQL drops it); a double-quoted text copied, a backslash in it quoting the next character; a
+backslash outside quotes is itself unless a `"` follows; every other character copied. *Refused, `engine-unsupported`*: every other keyword
+PostgreSQL reads (`Q`, `WW`, `W`, `IYYY`, `IW`, `ID`, `I...`, `J`, `D`, `CC`, `RM`, `SSSS`, `SSSSS`, `TZH`, `TZM`, `FF1`-`FF6`, `FX`, `AD`, `BC`,
+`Y,YYY` and their spellings), the suffixes `TH`, `th`, `SP` and the prefix `TM`: their answers are not reproduced, so none is guessed. `to_char`
+of a number, an interval, a text, or a literal of no type (PostgreSQL's `42725`) is refused. An empty format is null (PostgreSQL's
+`to_char` answers null for it), a null one null. The result is a text of at most 65,535 bytes, the engine's own limit; longer is refused.
+
+**6. The IR and the effects (choice: nothing new).** An interval literal is a `Cast` to `interval` of a text `Const`; `at time zone` is a
+`Call` of `timezone` with two arguments; `to_char` a `Call` of `to_char`. The effects are `call timezone` and `call to_char`, which a token
+allows as any call; the IR spec and the verifier are unchanged, and `tests/authority.sh` holds what each program reaches as before (no new
+capability). The parser learns `interval` as a type (refused for a column by the engine, passed to PostgreSQL by the proxy), `interval
+'...'` (a cast of the string), and `at time zone` as an infix operator of PostgreSQL's precedence (`AT`: tighter than `*`, looser than
+unary `-` and `::`), rendered as `(x AT TIME ZONE z)` for the proxy. A generated column whose expression has an interval or `to_char` in it is
+refused: PostgreSQL refuses most of them (`42P17`: `interval_in`, `interval_out`, `to_char` and `timestamptz + interval` are not immutable).
+
+**7. Room (choice: moves by concern, each unchanged).** `like` and its helpers from `src/eval.cho` to `src/bytefn.cho` (the bytes of a
+text); PostgreSQL's reserved words and the closed list of type names from `src/parse.cho` to `src/lex.cho` (words, which the lexer reads);
+the new code in new files: `src/interval.cho` (read, write, compare and add intervals and times) and `src/tochar.cho` (the format), both
+pure functions on bytes and ints, each in every build list that has `src/eval.cho`.
+
+**Gate, written before the code.**
+
+1. *The differential* (`tests/engine_check.py`, a new fixed list held to PostgreSQL in UTC, none refused): each form of literal, each unit and
+   abbreviation, signs, `ago`, a fraction of seconds, each error (`22007`, `22015`, `22008`) from a column's text; each arithmetic pair;
+   31 January + 1 month in a leap year and not, 29 February ± 1 year, 31 March − 1 month, a month, a day and time at once, negative intervals,
+   a difference of times both ways, overflow; each comparison and the 30-day month; each `at time zone` spelling both ways; `to_char` with
+   every pattern on several times (midnight, noon, 12:xx, 31 December, years before 1000), `FM`, quotes and backslashes; intervals sent to the
+   client and into a text column; and a list refused on purpose, each with PostgreSQL 16's answer beside it.
+2. *Random histories*: the generator's conditions on a time column get interval arithmetic and `at time zone`.
+3. *With the clock*: `now() - interval '24 hours'` in a `where`, `now() + interval '30 days'` in a `values` list and in an insert's
+   `select`, `now() - ($1::int * interval '1 minute')` with a parameter, held to the test program's clock; through the server, by the
+   extended protocol with parameters (`tests/engine_wire.py`), held to the test's own clock; the log of such commits verified by the three
+   verifiers (`tests/engine_log.py`).
+4. *The parser*: `tests/parse_diff.py` generates `at time zone` and `interval '...'`, the rendering's plan PostgreSQL's.
+5. *Mutants* of `src/interval.cho`, `src/tochar.cho` and the glue, each routed to the test that kills it.
+6. *Measured*: a select over 10,000 rows with `to_char`, and one with interval arithmetic, against the same select without it.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
