@@ -69,14 +69,15 @@ engine does not infer). Through the proxy, all five.
 
 **Its clients.** [`cancho-hooks`](https://github.com/alpibrusl/cancho-hooks) runs on it: its own history test passes 43
 checks across its 11 scenarios. Seven statements that make PostgreSQL roles were cut from a copy of the test; nothing else
-was changed. `cancho-ota` is being measured ([`docs/m3-engine.md`](docs/m3-engine.md) 6bx):
+was changed. `cancho-ota` runs on it too ([`docs/m3-engine.md`](docs/m3-engine.md) 6bx and 6df, counts only, its repository being
+private):
 
 - its 49 migration statements: all 49 run as written, and its own migration tool applies its 17 migrations to the
   server;
-- its 134 queries: 78 run on that schema, and 11 more are stopped only by a constraint on the values the measure binds;
-  that says a statement was answered, not yet that its answer is right.
-
-Running its own test suite against the engine is the next measure.
+- its 134 queries, one at a time: 89 run on that schema, and 11 more are stopped only by a constraint on the values the
+  measure binds; that says a statement was answered, not that its answer is right;
+- its own end-to-end check, with its database on the engine's server: all 1,599 checks pass, as they do against
+  PostgreSQL 16 (1,592 before large values, 6dh).
 
 **What the engine does not do yet:**
 - subqueries in `from`, CTEs, `intersect` and `except`, window functions;
@@ -89,7 +90,8 @@ Running its own test suite against the engine is the next measure.
 - taking over a database PostgreSQL holds (the shadow run, M3j).
 
 It is not a speed project: a commit costs about 2.1 to 2.4 ms with its log signed and recorded, 1.4 to 1.5 ms without, on the test
-machine, and about 4 ms through the sidecar (`scripts/measure_commit.py`, 6dg). A merge reads every row of both branches: about 0.23 s for 100 changed rows of
+machine, and about 4 ms through the sidecar (`scripts/measure_commit.py`, 6dg). A commit that inserts a 50 kB text costs
+about 5.4 to 5.9 ms, against 2.1 to 2.8 ms for a 100-byte one (`scripts/measure_large.py`, 6dh). A merge reads every row of both branches: about 0.23 s for 100 changed rows of
 20,000 (`scripts/measure_merge.py`).
 
 ### The proxy
