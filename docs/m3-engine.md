@@ -5362,7 +5362,8 @@ migration statements run, and 89 of 134 queries (78 at 6cl); 11 more are stopped
 values. Refused: 8 `subquery`, 8 `engine-unsupported`, 6 `syntax`, 6 `reserved-word`, 2 `insert-select`, 2 `unsupported-statement`,
 1 `unknown-table`, 1 `nondeterministic`; 7 of the refused are strings it completes at run time, which a static measure cannot judge.
 (b) **Its own end-to-end check, with its database on the engine's server** (new, and the measure that counts): **1,592 of 1,599** checks
-pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`.
+pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`. *(Measured again with 6dh built, the engine at
+the commit that builds it: **1,599 of 1,599**.)*
 
 **The engine's work, in this order (choice)**, each a section of its own, held to PostgreSQL by the differential, with its mutants, and
 measured again by both measures:
