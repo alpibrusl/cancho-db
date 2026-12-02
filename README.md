@@ -81,7 +81,7 @@ private):
 
 - its 49 migration statements: all 49 run as written, and its own migration tool applies its 17 migrations to the
   server;
-- its 134 queries, one at a time: 98 run on that schema, and 12 more are stopped only by a constraint on the values the
+- its 134 queries, one at a time: 103 run on that schema, and 13 more are stopped only by a constraint on the values the
   measure binds; that says a statement was answered, not that its answer is right;
 - its own end-to-end check, with its database on the engine's server: all 1,599 checks pass, as they do against
   PostgreSQL 16 (1,592 before large values, 6dh).
