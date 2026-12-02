@@ -13,7 +13,7 @@ concurrency:
 
 env:
   # The compiler these sources are built with. Also `[package] cancho` in cancho.toml (checked below).
-  CANCHO_REV: 1d3ec24d1b96b39f0b1b474d46ebff7ae94a10e3
+  CANCHO_REV: 1506cec8bc353dadb62c6bc29dd1aa0bf9ab831d
 
 jobs:
   # The gate in twelve parts, run at once (scripts/check.sh says what each is and checks that this list is its own): the checks, and eleven shards of the mutants.
@@ -56,7 +56,8 @@ jobs:
       - name: Build cancho
         if: steps.compiler.outputs.cache-hit != 'true'
         working-directory: cancho
-        run: cargo build --release -p cancho
+        # cancho is built by cancho since its Rust was removed: from the committed seed, with clang (scripts/build-standalone.sh)
+        run: sh scripts/build-standalone.sh --seed --rev "$CANCHO_REV" --out target/release
 
       - name: cancho.toml names the compiler CI builds
         working-directory: db

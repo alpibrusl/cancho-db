@@ -216,86 +216,86 @@ fn serve[&h, &o, &d, &p, &b, &m](heap: &!h Heap, io: &!o Io, dir: &d Dir, pk: &p
     borrow mut info as &!iw in {
         borrow mut tip as &!tw in {
             borrow mut ids as &!dw in {
-              borrow mut bnames as &!nw in {
-               borrow mut binfo as &!bw in {
-                borrow mut cgb as &!gw in {
-                 borrow mut cbrb as &!rw in {
-                  borrow mut txb as &!yw in {
-                match store.open_log(heap, dir, pk, branch, contents(iw), contents(tw), contents(dw), contents(nw), contents(bw), contents(gw), contents(rw), contents(yw)) {
-                    Opened::Failed(code) => {
-                        io.write_all(io, "refused ");
-                        if code >= 1000 {
-                            io.write_all(io, store.refusal_name(code));
-                        } else {
-                            io.write_all(io, "errno-");
-                            io.print_nat(io, code);
-                        }
-                        io.write_all(io, " rule=");
-                        io.print_nat(io, contents(iw)[1]);
-                        io.write_all(io, " record=");
-                        io.print_nat(io, contents(iw)[2]);
-                        io.newline(io);
-                    }
-                    Opened::Ok(lf) => {
-                        var log = lf;
-                        print_line(io, contents(iw), contents(tw));
-                        err_hex(io, "ids ", contents(dw)[0..32 * contents(iw)[0]]);
-                        // the commit graph: one line `commit I br B p P0 P1` for each commit, the parents' indices plus one (0 for none)
-                        var ci = 0;
-                        while ci < contents(iw)[0] && 2 * ci + 1 < len(contents(gw)) {
-                            io.error_all(io, "commit ");
-                            err_nat(io, ci);
-                            io.error_all(io, " br ");
-                            err_nat(io, int_of(contents(rw)[ci]));
-                            io.error_all(io, " p ");
-                            err_nat(io, contents(gw)[2 * ci] + 1);
-                            io.error_all(io, " ");
-                            err_nat(io, contents(gw)[2 * ci + 1] + 1);
-                            io.error_all(io, "\n");
-                            ci = ci + 1;
-                        }
-                        // the branch table: one line `branch NAME next HAS TIPHEX` for each, in table order
-                        var bq = 0;
-                        while bq < contents(iw)[6] {
-                            io.error_all(io, "branch ");
-                            io.error_all(io, contents(nw)[bq * store.branch_name_max()..bq * store.branch_name_max() + contents(bw)[3 * bq]]);
-                            io.error_all(io, " next ");
-                            err_nat(io, contents(bw)[3 * bq + 1]);
-                            io.error_all(io, " has ");
-                            err_nat(io, contents(bw)[3 * bq + 2]);
-                            io.error_all(io, " idx ");
-                            err_nat(io, contents(yw)[bq] + 1);
-                            err_hex(io, " tip ", contents(tw)[64 * bq..64 * bq + 64]);
-                            bq = bq + 1;
-                        }
-                        st = 0;
-                        if int_of(mode[0]) == 'h' {
-                            // hold: wait for standard input to close
-                            flush_out(io);
-                            while getchar(io) >= 0 {
-                            }
-                        } else if int_of(mode[0]) == 'a' {
-                            borrow mut log as &!lw in {
-                                let n = append_all(heap, io, dir, lw);
-                                io.write_all(io, "appended ");
-                                if n >= 0 {
-                                    io.print_nat(io, n);
-                                } else {
-                                    io.write_all(io, "failed");
-                                    st = 1;
+                borrow mut bnames as &!nw in {
+                    borrow mut binfo as &!bw in {
+                        borrow mut cgb as &!gw in {
+                            borrow mut cbrb as &!rw in {
+                                borrow mut txb as &!yw in {
+                                    match store.open_log(heap, dir, pk, branch, contents(iw), contents(tw), contents(dw), contents(nw), contents(bw), contents(gw), contents(rw), contents(yw)) {
+                                        Opened::Failed(code) => {
+                                            io.write_all(io, "refused ");
+                                            if code >= 1000 {
+                                                io.write_all(io, store.refusal_name(code));
+                                            } else {
+                                                io.write_all(io, "errno-");
+                                                io.print_nat(io, code);
+                                            }
+                                            io.write_all(io, " rule=");
+                                            io.print_nat(io, contents(iw)[1]);
+                                            io.write_all(io, " record=");
+                                            io.print_nat(io, contents(iw)[2]);
+                                            io.newline(io);
+                                        }
+                                        Opened::Ok(lf) => {
+                                            var log = lf;
+                                            print_line(io, contents(iw), contents(tw));
+                                            err_hex(io, "ids ", contents(dw)[0..32 * contents(iw)[0]]);
+                                            // the commit graph: one line `commit I br B p P0 P1` for each commit, the parents' indices plus one (0 for none)
+                                            var ci = 0;
+                                            while ci < contents(iw)[0] && 2 * ci + 1 < len(contents(gw)) {
+                                                io.error_all(io, "commit ");
+                                                err_nat(io, ci);
+                                                io.error_all(io, " br ");
+                                                err_nat(io, int_of(contents(rw)[ci]));
+                                                io.error_all(io, " p ");
+                                                err_nat(io, contents(gw)[2 * ci] + 1);
+                                                io.error_all(io, " ");
+                                                err_nat(io, contents(gw)[2 * ci + 1] + 1);
+                                                io.error_all(io, "\n");
+                                                ci = ci + 1;
+                                            }
+                                            // the branch table: one line `branch NAME next HAS TIPHEX` for each, in table order
+                                            var bq = 0;
+                                            while bq < contents(iw)[6] {
+                                                io.error_all(io, "branch ");
+                                                io.error_all(io, contents(nw)[bq * store.branch_name_max()..bq * store.branch_name_max() + contents(bw)[3 * bq]]);
+                                                io.error_all(io, " next ");
+                                                err_nat(io, contents(bw)[3 * bq + 1]);
+                                                io.error_all(io, " has ");
+                                                err_nat(io, contents(bw)[3 * bq + 2]);
+                                                io.error_all(io, " idx ");
+                                                err_nat(io, contents(yw)[bq] + 1);
+                                                err_hex(io, " tip ", contents(tw)[64 * bq..64 * bq + 64]);
+                                                bq = bq + 1;
+                                            }
+                                            st = 0;
+                                            if int_of(mode[0]) == 'h' {
+                                                // hold: wait for standard input to close
+                                                flush_out(io);
+                                                while getchar(io) >= 0 {
+                                                }
+                                            } else if int_of(mode[0]) == 'a' {
+                                                borrow mut log as &!lw in {
+                                                    let n = append_all(heap, io, dir, lw);
+                                                    io.write_all(io, "appended ");
+                                                    if n >= 0 {
+                                                        io.print_nat(io, n);
+                                                    } else {
+                                                        io.write_all(io, "failed");
+                                                        st = 1;
+                                                    }
+                                                    io.newline(io);
+                                                }
+                                            }
+                                            file_close(log);
+                                        }
+                                    }
                                 }
-                                io.newline(io);
                             }
                         }
-                        file_close(log);
                     }
                 }
             }
-               }
-              }
-                  }
-                 }
-                }
         }
     }
     unbox_slice(heap, ids);

@@ -84,8 +84,8 @@ Running its own test suite against the engine is the next measure.
 - a record of what was read (reads make no commit);
 - taking over a database PostgreSQL holds (the shadow run, M3j).
 
-It is not a speed project: a commit's file writes cost about 0.6 ms on the test disk, its signature 1.6 ms, about 2.7 ms in all
-with the log (`scripts/measure_commit.py`). A merge reads every row of both branches: about 0.23 s for 100 changed rows of
+It is not a speed project: a commit costs about 2.1 to 2.4 ms with its log signed and recorded, 1.4 to 1.5 ms without, on the test
+machine, and about 4 ms through the sidecar (`scripts/measure_commit.py`, 6dg). A merge reads every row of both branches: about 0.23 s for 100 changed rows of
 20,000 (`scripts/measure_merge.py`).
 
 ### The proxy
