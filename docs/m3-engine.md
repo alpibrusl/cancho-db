@@ -5361,7 +5361,10 @@ here of it is counts and refusal tags only (6bx's rule); which of its statements
 **Two measures.** (a) Its statements one at a time (`scripts/measure_client.py`, its commit feb14de, the engine at fa5597b): 49 of 49
 migration statements run, and 89 of 134 queries (78 at 6cl); 11 more are stopped only by a constraint on the measure's placeholder
 values. Refused: 8 `subquery`, 8 `engine-unsupported`, 6 `syntax`, 6 `reserved-word`, 2 `insert-select`, 2 `unsupported-statement`,
-1 `unknown-table`, 1 `nondeterministic`; 7 of the refused are strings it completes at run time, which a static measure cannot judge.
+1 `unknown-table`, 1 `nondeterministic`; 7 of the refused are strings it completes at run time, which a static measure cannot judge. *(Measured again with 6di built, the same
+client commit: 49 of 49 migration statements, **96 of 134 queries**, 12 more stopped only by a placeholder's constraint; refused: 8 `subquery`,
+8 `engine-unsupported`, 2 `syntax`, 2 `reserved-word`, 2 `insert-select`, 2 `unsupported-statement`, 1 `unknown-table`, 1
+`nondeterministic`. The end-to-end check: 1,599 of 1,599, as after 6dh.)*
 (b) **Its own end-to-end check, with its database on the engine's server** (new, and the measure that counts): **1,592 of 1,599** checks
 pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`. *(Measured again with 6dh built, the engine at
 the commit that builds it: **1,599 of 1,599**.)*
