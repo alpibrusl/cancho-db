@@ -39,7 +39,9 @@ transaction):
   - `returning`, `on conflict do nothing` and `do update` by the key, `truncate`, `alter table add column` and `rename`;
   - indexes, unique ones too, used by `select`, `update` and `delete`;
   - identity columns, `serial` and sequences;
-  - `timestamp`, `timestamptz` and `now()`;
+  - `timestamp`, `timestamptz` and `now()`; intervals (`interval '1 day'`, `'00:10'::interval`, a parameter cast to one) added to and
+    subtracted from times as PostgreSQL does it in UTC, a difference of times, an integer times an interval, intervals compared; `at time zone`
+    for UTC; `to_char` of a time with PostgreSQL's common patterns;
   - texts of up to 65,535 bytes: a text longer than 512 bytes is stored out of line, as parts of the tree that the
     versions of its row share, and every expression reads it whole;
   - advisory locks by key, `pg_advisory_xact_lock` for a transaction and `pg_advisory_lock` and `pg_advisory_unlock` for a
@@ -85,6 +87,8 @@ private):
 - a reference of several columns, `on update` actions;
 - a merge that carries a schema change, or merges counters;
 - a record of what was read (reads make no commit);
+- an `interval` column, an interval sorted, grouped or made distinct, a zone other than UTC (named zones would come from
+  `cancho-tz`, an IANA zone library in cancho), `extract` and `date_trunc`, `date` and `time`;
 - a text longer than 65,535 bytes, a row whose values are more than 64 KiB together, a row of several texts of 500 bytes
   (each is refused `engine-too-big`), and `bytea` columns;
 - taking over a database PostgreSQL holds (the shadow run, M3j).

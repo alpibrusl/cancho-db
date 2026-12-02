@@ -175,6 +175,10 @@ fn type_size(oid: int) -> [] int {
         // (a time is eight bytes, as PostgreSQL describes it)
         return 8;
     }
+    if oid == 1186 {
+        // an interval, sixteen (docs/m3-engine.md 6di)
+        return 16;
+    }
     if oid == 20 {
         return 8;
     }

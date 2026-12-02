@@ -38,6 +38,10 @@ pub fn oid(ty: int) -> [] int {
     if ty == row.t_void() {
         return 2278;
     }
+    if ty == row.t_interval() {
+        // (answered as its text, docs/m3-engine.md 6di)
+        return 1186;
+    }
     // a literal that never met a type: PostgreSQL's `unknown`, which it does not send for a column (the executor makes it text first)
     return 705;
 }

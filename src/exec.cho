@@ -10,6 +10,7 @@ import cdb.pager;
 import cdb.tables;
 import cdb.index;
 import cdb.large;
+import cdb.bytefn;
 import std.crypto;
 
 // The executor of the engine (docs/m3-engine.md 6g): what the statements share. SELECT is in src/execs.cho, the statements that write in src/execw.cho.
@@ -435,6 +436,13 @@ pub fn sqlstate(code: int) -> [] &static [byte] {
     }
     if code == 23 {
         return "22011";
+    }
+    // a text that is no interval, and a field of one past its range (docs/m3-engine.md 6di)
+    if code == 24 {
+        return "22007";
+    }
+    if code == 25 {
+        return "22015";
     }
     return "XX000";
 }
@@ -957,55 +965,8 @@ pub fn put_i64[&o](out: &!o [byte], at: int, v: int) -> [] int {
     return 0;
 }
 
-// Whether the bytes are text PostgreSQL would store: UTF-8 (no overlong form, no surrogate, nothing above U+10FFFF) with no zero byte.
-pub fn text_ok[&a](ar: &a [byte], at: int, n: int) -> [] bool {
-    var i = 0;
-    while i < n {
-        let c = int_of(ar[at + i]);
-        var more = 0;
-        var least = 0;
-        var v = c;
-        if c == 0 {
-            return false;
-        }
-        if c < 128 {
-            more = 0;
-        } else if c >= 194 && c < 224 {
-            more = 1;
-            v = c - 192;
-            least = 128;
-        } else if c >= 224 && c < 240 {
-            more = 2;
-            v = c - 224;
-            least = 2048;
-        } else if c >= 240 && c < 245 {
-            more = 3;
-            v = c - 240;
-            least = 65536;
-        } else {
-            return false;
-        }
-        if i + more >= n {
-            return false;
-        }
-        var k = 1;
-        while k <= more {
-            let d = int_of(ar[at + i + k]);
-            if d < 128 || d >= 192 {
-                return false;
-            }
-            v = v * 64 + d - 128;
-            k = k + 1;
-        }
-        if v < least || v > 1114111 || v >= 55296 && v < 57344 {
-            return false;
-        }
-        i = i + more + 1;
-    }
-    return true;
-}
-
-// The value at `v` of `ws` (not an error value) as a stored value into `out` at `at`: the position after it, -1 if it does not fit, -2 if it is text that `text_ok` refuses.
+// The value at `v` of `ws` (not an error value) as a stored value into `out` at `at`: the position after it, -1 if it does not fit, -2 if it is text that `bytefn.text_ok` refuses (moved there unchanged, 6di), or an interval
+// (docs/m3-engine.md 6di: never stored; an answer's interval is made text before it is written here)
 pub fn enc[&o, &w, &a](out: &!o [byte], at: int, ws: &w [int], v: int, ar: &a [byte]) -> [] int {
     let ty = ws[v];
     if ws[v + 1] != 0 {
@@ -1014,6 +975,9 @@ pub fn enc[&o, &w, &a](out: &!o [byte], at: int, ws: &w [int], v: int, ar: &a [b
         }
         out[at] = byte_of(0);
         return at + 1;
+    }
+    if ty == row.t_interval() {
+        return 0 - 2;
     }
     if ty == 1 || ty == 5 || ty == 6 || row.is_time(ty) {
         if at + 9 > len(out) {
@@ -1038,7 +1002,7 @@ pub fn enc[&o, &w, &a](out: &!o [byte], at: int, ws: &w [int], v: int, ar: &a [b
     var tag = 3;
     if ty == 4 {
         tag = 4;
-    } else if !text_ok(ar, ws[v + 2], n) {
+    } else if !bytefn.text_ok(ar, ws[v + 2], n) {
         return 0 - 2;
     }
     out[at] = byte_of(tag);

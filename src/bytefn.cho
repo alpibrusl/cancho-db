@@ -354,3 +354,136 @@ fn cut_at[&a](ar: &a [byte], at: int, d0: int, dn: int) -> [] bool {
     }
     return k == dn;
 }
+
+// LIKE (docs/m3-engine.md M3d), moved here from src/eval.cho unchanged (6di): the bytes of a text and of a pattern.
+fn char_len(c: int) -> [] int {
+    if c < 128 {
+        return 1;
+    }
+    if c >= 240 {
+        return 4;
+    }
+    if c >= 224 {
+        return 3;
+    }
+    if c >= 192 {
+        return 2;
+    }
+    return 1;
+}
+
+fn fold(c: int, insensitive: bool) -> [] int {
+    if insensitive && c >= 'A' && c <= 'Z' {
+        return c + 32;
+    }
+    return c;
+}
+
+// LIKE: 1 if `s` matches the pattern `p`, 0 if not, -1 if the pattern ends in its escape character. `%` is any run of characters, `_` one character (of UTF-8), `\` takes the next one as it is.
+pub fn like[&a](ar: &a [byte], sa: int, sn: int, pa: int, pn: int, insensitive: bool) -> [] int {
+    // a pattern that ends in a lone backslash is an error whatever the string
+    var q = 0;
+    while q < pn {
+        if int_of(ar[pa + q]) == '\\' {
+            if q + 1 >= pn {
+                return 0 - 1;
+            }
+            q = q + 2;
+        } else {
+            q = q + 1;
+        }
+    }
+    var s = 0;
+    var p = 0;
+    var star_p = 0 - 1;
+    var star_s = 0;
+    while s < sn {
+        var step = 0;
+        if p < pn {
+            let pc = int_of(ar[pa + p]);
+            if pc == '%' {
+                star_p = p + 1;
+                star_s = s;
+                p = p + 1;
+                step = 1;
+            } else if pc == '_' {
+                s = s + char_len(int_of(ar[sa + s]));
+                p = p + 1;
+                step = 1;
+            } else {
+                var lit_at = p;
+                if pc == '\\' {
+                    lit_at = p + 1;
+                }
+                if fold(int_of(ar[pa + lit_at]), insensitive) == fold(int_of(ar[sa + s]), insensitive) {
+                    s = s + 1;
+                    p = lit_at + 1;
+                    step = 1;
+                }
+            }
+        }
+        if step == 0 {
+            if star_p < 0 {
+                return 0;
+            }
+            star_s = star_s + char_len(int_of(ar[sa + star_s]));
+            s = star_s;
+            p = star_p;
+        }
+    }
+    while p < pn && int_of(ar[pa + p]) == '%' {
+        p = p + 1;
+    }
+    if p == pn {
+        return 1;
+    }
+    return 0;
+}
+
+// (moved here from src/exec.cho unchanged, docs/m3-engine.md 6di) Whether the bytes are text PostgreSQL would store: UTF-8 (no overlong form, no surrogate, nothing above U+10FFFF) with no zero byte.
+pub fn text_ok[&a](ar: &a [byte], at: int, n: int) -> [] bool {
+    var i = 0;
+    while i < n {
+        let c = int_of(ar[at + i]);
+        var more = 0;
+        var least = 0;
+        var v = c;
+        if c == 0 {
+            return false;
+        }
+        if c < 128 {
+            more = 0;
+        } else if c >= 194 && c < 224 {
+            more = 1;
+            v = c - 192;
+            least = 128;
+        } else if c >= 224 && c < 240 {
+            more = 2;
+            v = c - 224;
+            least = 2048;
+        } else if c >= 240 && c < 245 {
+            more = 3;
+            v = c - 240;
+            least = 65536;
+        } else {
+            return false;
+        }
+        if i + more >= n {
+            return false;
+        }
+        var k = 1;
+        while k <= more {
+            let d = int_of(ar[at + i + k]);
+            if d < 128 || d >= 192 {
+                return false;
+            }
+            v = v * 64 + d - 128;
+            k = k + 1;
+        }
+        if v < least || v > 1114111 || v >= 55296 && v < 57344 {
+            return false;
+        }
+        i = i + more + 1;
+    }
+    return true;
+}

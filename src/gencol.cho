@@ -149,6 +149,33 @@ fn marks_pos[&q](w: &q exec.Work, c: int) -> [] int {
     return at;
 }
 
+// Whether the expression `e` makes an interval or calls `to_char` (docs/m3-engine.md 6di). PostgreSQL refuses a generated column whose expression is not
+// immutable (42P17), and most of these are not (`interval_in`, `interval_out`, `to_char`, a `timestamptz` plus an interval); which are is not told apart here:
+// all are refused. An interval is made by a cast to it or by a difference of times, which is computed (over the row the column's definition was checked with)
+// to know its type.
+fn timeish[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], kinds: &k [int], ctx: &c [byte], cx: &i [int], ws: &!w [int], ar: &!a [byte], info: &!n [int], start: int) -> [] bool {
+    let b = eval.max_nodes();
+    var p = 0;
+    while p < len(e) {
+        let tag = int_of(e[p]);
+        if tag == 4 && eval.scalar_fn(e, p) == 14 || tag == 10 && p + 11 <= len(e) && commit.be(e, p + 1, 2) == 8 && exec.same(e, p + 3, 8, "interval", 0, 8) {
+            return true;
+        }
+        if tag == 5 && p + 1 < len(e) && int_of(e[p + 1]) == 9 {
+            info[0] = start;
+            if eval.eval(e, p, kinds, ctx, cx, 1, ws, ar, info) == 0 && ws[b] == row.t_interval() {
+                return true;
+            }
+        }
+        let n = eval.node_size(e, p);
+        if n < 1 {
+            return false;
+        }
+        p = p + n;
+    }
+    return false;
+}
+
 // One generated column of `prepare`: staged, or an error noted, or a refusal.
 fn one[&q, &s, &t, &n, &k, &l](w: &!q exec.Work, sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], node: int, tab: int, line: &l [byte], nc: int, total: int) -> [] int {
     let b = eval.max_nodes();
@@ -187,6 +214,9 @@ fn one[&q, &s, &t, &n, &k, &l](w: &!q exec.Work, sql: &s [byte], toks: &t [int],
     let ty = contents(w.ws)[b];
     if ty == 0 || contents(w.ws)[b + 1] == 2 {
         // a literal alone, or a constant that raises: not here
+        return exec.unsupported();
+    }
+    if timeish(contents(w.lit)[0..ln], contents(w.lsc), contents(w.ctx), contents(w.cx), contents(w.ws), contents(w.ar), contents(w.info), exec.arena_start(w)) {
         return exec.unsupported();
     }
     if !eval.assignable(ty, row.col_type(contents(w.ent)[6..6 + dl], c)) {

@@ -6,6 +6,11 @@
 A server on a page file of its own is given a table `kg` of 20,000 rows whose key is two columns (a text of 200 values, then an integer), and one `kk` of
 20,000 whose key is one integer; each statement is run 20 times by the simple protocol and the mean is printed in milliseconds. Nothing is asserted: it is the
 table the design note reads.
+
+    python3 scripts/measure_key.py build/engine times
+
+The same, for docs/m3-engine.md 6di: a table `kt` of 10,000 rows with a `timestamptz`, and a select of all of them with `to_char`, with a time plus an interval,
+with `at time zone`, and a count by a window back from now(), each beside the same select without it.
 """
 import os
 import socket
@@ -50,6 +55,19 @@ def main():
             body = struct.pack(">I", 196608) + b"user\0x\0database\0x\0\0"
             c.sendall(struct.pack(">I", len(body) + 4) + body)
             ready()
+            if sys.argv[2:] == ["times"]:
+                q("create table kt (k integer primary key, t timestamptz not null)")
+                for b in range(50):
+                    q("insert into kt values " + ",".join("(%d, '2026-%02d-%02d %02d:%02d:%02d.%03d+00')" % (b * 200 + i, 1 + i % 12, 1 + i % 28, i % 24, b % 60, i % 60, b * 7 % 1000)
+                                                          for i in range(200)))
+                for sql in ["select k, t from kt", "select k, to_char(t, 'YYYY-MM-DD HH24:MI:SS.MS Dy') from kt", "select k, t + interval '1 month 2 days 03:00' from kt",
+                            "select k, t at time zone 'utc' from kt", "select count(*) from kt where t > '2026-06-01'", "select count(*) from kt where t > now() - interval '30 days'",
+                            "select count(*) from kt where t - interval '1 mon' > '2026-05-01'"]:
+                    t = time.time()
+                    for _ in range(20):
+                        q(sql)
+                    print("%7.2f ms  %s" % ((time.time() - t) / 20 * 1000, sql))
+                return
             q("create table kg (g text not null, n integer not null, v text, primary key (g, n))")
             q("create table kk (k integer primary key, v text)")
             for b in range(100):

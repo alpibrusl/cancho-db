@@ -273,6 +273,7 @@ SMALL = [0, 1, 2, 3, 5, 7, 10, 12, 100, -1, -3]
 TIMETYPES = ("timestamp", "timestamptz")
 TIMES = ["2026-11-27 10:00:00", "2026-11-27 10:00:00+02", "2026-11-27T08:00:00Z", "2025-01-01", "1999-12-31 23:59:59.999999", "2026-11-27 10:00:00.5-03:30", "2000-02-29 12:30",
          "0001-01-01 00:00:00", "9999-12-31 23:59:59", "2026-11-27 10:00:01", "2026-02-30 10:00:00", "Nov 27 2026"]
+IGEN = ["1 day", "-1 month", "2 hours 30 minutes", "1 year", "00:00:01", "1 mon -1 days", "1 day ago", "36 hours", "-00:00:00.5", "13 months"]
 EDGE = [32767, -32768, 2147483647, -2147483648, 9223372036854775807, 3000000000, 65536, 46341]
 
 
@@ -283,6 +284,8 @@ class Gen:
         # the checks are drawn apart, so that the histories of the seeds are the statements they were before there were any
         self.rc = random.Random(SEED * 131 + 7)
         self.spoil_checks = True   # (the history's tables must be made: none of its checks is one PostgreSQL refuses)
+        # (and the intervals of a condition on a time, docs/m3-engine.md 6di, drawn apart too)
+        self.ri = random.Random(SEED * 977 + 3)
 
     def check_expr(self, t):
         """A check over the columns of `t` (docs/m3-engine.md 6bz): comparisons, arithmetic that can raise, patterns, lengths; now and then one PostgreSQL refuses."""
@@ -373,7 +376,18 @@ class Gen:
         if times and r < 0.25:
             # a time beside a text of one, or another column of times
             other = q(self.pick(TIMES)) if self.r.random() < 0.75 or len(times) < 2 else self.pick(times)
-            return "(%s %s %s)" % (self.pick(times), self.pick(["=", "<>", "<", "<=", ">", ">="]), other)
+            col = self.pick(times)
+            op = self.pick(["=", "<>", "<", "<=", ">", ">="])
+            ri = self.ri.random()
+            if ri < 0.25:
+                # a time moved by an interval, which the parameters of a statement may give (`$1::interval`), or read in UTC
+                col = "(%s %s %s::interval)" % (col, self.ri.choice(["+", "-"]), q(self.ri.choice(IGEN)))
+            elif ri < 0.32:
+                col = "(%s at time zone %s)" % (col, q(self.ri.choice(["utc", "UTC", "Etc/UTC", "gmt"])))
+            elif ri < 0.4 and len(times) > 1:
+                # a difference of two times, against an interval
+                return "((%s - %s) %s %s::interval)" % (col, self.ri.choice(times), op, q(self.ri.choice(IGEN)))
+            return "(%s %s %s)" % (col, op, other)
         if r < 0.45:
             return "(%s %s %s)" % (self.int_(d - 1), self.pick(["=", "<>", "<", "<=", ">", ">="]), self.int_(d - 1))
         if r < 0.58:
@@ -2589,9 +2603,7 @@ UNSUP = [
     ("insert into fts values (2, '2026-11-27 10:00:00 Europe/Madrid', null)", None),   # a zone by its name
     ("insert into fts values (2, '2026-11-27 10:00:00.1234567', null)", None),          # more digits than are kept: PostgreSQL rounds
     ("select k from fts where at = '2026-13-01'", "22008"),              # a constant that is no date: an error when PostgreSQL plans
-    ("select at - d from fts", None),                                    # an interval
-    ("select d - d from fts", None),
-    ("select at + 1 from fts", "42883"),
+    # (`at - d`, `d - d` and `at + 1` were here, refused: 6di answers them, INTFIXED)
     ("select at || 'x' from fts", None),
     ("select case when k = 1 then at else d end from fts", None),         # the two types in one CASE: PostgreSQL makes them moments
     ("select coalesce(d, at) from fts", None),
@@ -3230,6 +3242,152 @@ TIMEFIXED = [
 ]
 
 
+# Intervals, `at time zone` and `to_char` (docs/m3-engine.md 6di), held to PostgreSQL in UTC and none refused: each literal form and unit, the errors of a text
+# that is no interval (from a column: a constant's error is refused, as 6bp's are), each arithmetic pair, a month's end, each comparison, each spelling of UTC,
+# and every pattern of `to_char` on times of several kinds.
+IVALS = ["1 microsecond", "2 microseconds", "3 us", "4 usec", "5 usecs", "6 usecond", "7 useconds", "1 millisecond", "2 milliseconds", "3 ms", "4 msec", "5 msecs",
+         "6 msecond", "7 mseconds", "1 second", "2 seconds", "3 sec", "4 secs", "5 s", "1 minute", "2 minutes", "3 min", "4 mins", "5 m", "1 hour", "2 hours", "3 hr",
+         "4 hrs", "5 h", "1 day", "2 days", "3 d", "1 week", "2 weeks", "3 w", "1 month", "2 months", "3 mon", "4 mons", "1 year", "2 years", "3 yr", "4 yrs", "5 y",
+         "1 DAY", "1 Days", "1day", "  1 day  ", "01:02", "01:02:03", "01:02:03.5", "-01:02", "+01:02:03.000001", "100:00:00", "1:2", "00:00:60", "1 day -1:00",
+         "1 day ago", "1 day 2 hours ago", "-1 day ago", "0 days", "-0 days", "1.5 seconds", "-1.5 seconds", "0.000001 s", "1.000 s 1 ms", "1 year -1 mon",
+         "-1 mon +1 day -00:00:01", "1 year 2 mons 3 days 04:05:06.789", "2 weeks 1 d", "1 s 1 ms 1 us", "2147483647 days", "-2147483648 days", "178956970 years",
+         "-178956970 years -8 mons", "9223372036854775807 microseconds", "-9223372036854775808 microseconds", "2562047788 hours", "1 mon 1 day 01:00", "25 hours",
+         "-24 hours", "1 hour 2 minutes 3 seconds 4 milliseconds 5 microseconds", "3 days 1 week", "13 months", "-13 months", "+1 day", "1 day +2 hours", "01:02 1 day"]
+# texts of a column, each the only row its statement reads: PostgreSQL's errors
+IBAD = ["foo", "1 day 1 day", "2147483648 days", "25:61", "178956971 years", "", "-2147483648 days ago", "1 hour 01:00", "1 day foo", "9223372036854775808 us", "-25:61",
+        "   ", "1 s 1.5 s", "1:60:00", "2562047789 hours", "1 week 1 week", "foo 99999999999 days", "1 year 2147483647 years", "1.5 s 1 ms"]
+TOCHAR = ["YYYY", "YYY", "YY", "Y", "yyyy", "yyy", "yy", "y", "MM", "mm", "DD", "dd", "DDD", "ddd", "HH24", "hh24", "HH12", "hh12", "HH", "hh", "MI", "mi", "SS", "ss",
+          "MS", "ms", "US", "us", "AM", "PM", "am", "pm", "A.M.", "P.M.", "a.m.", "p.m.", "Mon", "MON", "mon", "Month", "MONTH", "month", "Dy", "DY", "dy", "Day", "DAY",
+          "day", "TZ", "tz", "OF", "of", "FMYYYY", "FMYYY", "FMYY", "FMY", "FMMM", "FMDD", "FMDDD", "FMHH24", "FMHH12", "FMHH", "FMMI", "FMSS", "FMMS", "FMUS",
+          "FMMonth", "FMMONTH", "fmmonth", "FMDay", "FMDAY", "FMday", "FMOF", "FMTZ", "FMam", "YYYY-MM-DD HH24:MI:SS.US", "YYYYMMDD", 'YYYY-MM-DD"T"HH24:MI:SS',
+          "HH12:MI am", "Mon DD, YYYY", "Day, DD Month YYYY", "Hh24 yYyy", "mOn", "Am aM", "FMFMYYYY", "FMxyz", "FM", "\\YYYY", "a\\b", '"a\\"b"', '\\"YYYY\\"',
+          '"YYYY MM" YYYY', '"unterminated', "MONTHMonth", "ñ YYYY ñ", "HH24:MI:SS.MS", "DDD/YYYY", " . , - / : ; ", "xx", "YYYYYYYY", "MMMM", "HH24HH12", "S", "M",
+          "Fm", "fM", "f", "PMam", "A.M", "ddMM", "Today", "TODAY", "MIMS", "USMS", "  "]
+ITIMES = ["2024-01-31 00:00:00", "2023-01-31 12:00:00", "2024-02-29 12:34:56.789", "0005-12-31 23:59:59", "9999-12-31 00:00:00", "2026-11-27 12:00:00",
+          "0999-06-15 06:07:08.000001", "2000-01-01 00:00:00", "2023-03-31 23:59:59.999999", "1999-12-31 13:00:00"]
+INTFIXED = [
+    ("create table tiv (k integer primary key, t timestamp, z timestamptz, n text, i integer, b bigint, f text)", "ddl"),
+    ("insert into tiv values " + ", ".join("(%d, '%s', '%s+00', %s, %s, %s, %s)" % (j + 1, ITIMES[j], ITIMES[(j + 3) % len(ITIMES)],
+                                                                             q(["1 day 02:00:00", "-1 mons +1 day -00:00:01", "1 year 2 mons 3 days 04:05:06.789", "00:10:00", "", "100:00:00", "-3 days",
+                                                                                "1 mon", "2 hours ago", "-1 days +02:00:00"][j]) if j != 4 else "null",
+                                                                             [3, -2, 0, 1000000, "null", 7, 1, -1, 2, 6][j], [9007199254740993, -5, 0, 2, "null", 1, 3, 4, 100, -1][j],
+                                                                             q(["YYYY-MM-DD", "utc", "HH12:MI am", "Etc/GMT", "", "Month", "Z", "FMDD", "gmt", "Dy"][j]))
+                                       for j in range(10)), "write"),
+    ("create table tiw (k integer primary key, n text)", "ddl"),
+    ("insert into tiw values " + ", ".join("(%d, %s)" % (j + 1, q(x)) for j, x in enumerate(IBAD)), "write"),
+] + [("select k, interval %s from tiv where k = 1" % q(x), "set") for x in IVALS] + [
+    ("select k, %s::interval, cast(%s as interval) from tiv where k = 1" % (q(x), q(x)), "set") for x in IVALS[::7]] + [
+    ("select k, n::interval from tiw where k = %d" % (j + 1), "set") for j in range(len(IBAD))] + [
+    # an interval sent, its text written into a text column, and back; one that goes through a scalar subquery
+    ("select k, n, n::interval, cast(n as interval)::text from tiv order by k", "order"),
+    ("select k, n::interval, i, b from tiv where i > 0 order by k", "order"),
+    ("update tiv set f = interval '1 day 02:00' + interval '3 mons' where k = 5", "write"),
+    ("select k, f from tiv where k = 5", "set"),
+    ("insert into tiw values (100, interval '-1 days +02:00:00')", "write"),
+    ("select k, n, n::interval = interval '-1 days +02:00:00' from tiw where k = 100", "set"),
+    ("delete from tiw where k = 100", "write"),
+    ("select interval '1 day 02:00', '1 mon'::interval, cast('00:00:01' as interval)", "set"),
+    # a time plus or minus an interval: the month by the calendar and its last day, then the days, then the time
+    ("select k, t, t + interval '1 month', t - interval '1 month', t + interval '1 year', t - interval '1 year', interval '1 mon' + t from tiv where k <> 5 order by k", "order"),
+    ("select k, z, z + interval '1 month', z - interval '1 month', z + interval '13 months', z - interval '25 months', interval '1 year' + z from tiv where k not in (2, 7) order by k", "order"),
+    ("select k, t + interval '4 years', t - interval '4 years', t + interval '-1 mon', t - interval '-11 mons', t + interval '1 mon 1 day 01:00' from tiv where k in (1, 2, 3, 6, 9) order by k", "order"),
+    ("select k, t + interval '1 day 2 hours', t - interval '36 hours', t + interval '1 day -24 hours', t + interval '0.000001 s', t - interval '1 mon -31 days' from tiv where k <> 5 order by k", "order"),
+    ("select k, t + n::interval, z - n::interval, n::interval + t from tiv where k not in (2, 5) order by k", "order"),
+    ("select k, t - interval '1 day', t + interval '1 day -24 hours' from tiv where k = 5", "set"),
+    ("select k, z + interval '2 days ago', z at time zone 'utc' + interval '1 hour' from tiv order by k", "order"),
+    # a difference of times: days and microseconds of one sign
+    ("select k, t - '2024-01-01 06:00'::timestamp, '2024-01-01 06:00'::timestamp - t, z - '2000-01-01'::timestamptz, t - '2000-01-01'::timestamptz, '9999-12-31'::timestamptz - t, '0001-01-01'::timestamp - z from tiv order by k", "order"),
+    ("select k, t - z, (t - z) + interval '1 day', - (t - z) from tiv order by k", "order"),
+    # intervals together, negated, multiplied and divided
+    ("select k, n::interval + interval '1 day', n::interval - interval '1 mon', - n::interval, n::interval - n::interval from tiv where k <> 5 order by k", "order"),
+    ("select k, i * interval '1 hour', interval '1 mon 1 day 01:00' * i, i * n::interval from tiv where k in (1, 2, 3, 6, 7, 8, 9, 10) order by k", "order"),
+    ("select k, b * interval '1 day', interval '1 minute' * b, i::smallint * interval '2 hours', i::bigint * interval '1 week' from tiv where k in (2, 3, 6, 7, 8, 9, 10) order by k", "order"),
+    ("select k, interval '6 days 06:00' / i, interval '12 mons' / i from tiv where k in (1, 2, 7, 8, 9, 10) order by k", "order"),
+    ("select k, n::interval / i from tiv where k = 7", "set"),
+    ("select k, interval '6 days' / i from tiv where k = 3", "set"),
+    # out of range: PostgreSQL's 22008, from a row
+    ("select k, n::interval + interval '2147483647 days' from tiv where k = 1", "set"),
+    ("select k, - (n::interval + interval '-2147483647 days') from tiv where k = 7", "set"),
+    ("select k, i * interval '100000 years' from tiv where k = 4", "set"),
+    ("select k, b * interval '1 day' from tiv where k = 1", "set"),
+    ("select k, t + interval '300000 years' from tiv where k = 1", "set"),
+    ("select k, t + interval '200000000 days' from tiv where k = 1", "set"),
+    ("select k, t + interval '2562047788 hours' from tiv where k = 1", "set"),
+    ("select k, t - interval '-178956970 years' from tiv where k = 1", "set"),
+    ("select k, n::interval * 2147483647 from tiv where k = 8", "set"),
+    ("select k, t - interval '45000000 hours' from tiv where k = 4", "set"),
+    # compared: a month of 30 days, a day of 24 hours
+    ("select k from tiv where n::interval > interval '1 day'", "set"),
+    ("select k from tiv where n::interval <= interval '00:10' or n::interval is null", "set"),
+    ("select k from tiv where n::interval between interval '-1 mon' and interval '1 mon'", "set"),
+    ("select k from tiv where n::interval in (interval '30 days', interval '10 minutes', '1 day 02:00:00')", "set"),
+    ("select k from tiv where n::interval <> '1 mon'", "set"),
+    ("select k, n::interval < interval '1 year', n::interval >= '2 days' from tiv order by k", "order"),
+    ("select interval '1 day' = interval '24 hours', interval '1 mon' = interval '30 days', interval '1 mon' > interval '29 days 23:59:59', interval '-1 day' < interval '-23 hours', interval '1 year' = interval '360 days', interval '2147483647 days' > interval '178956970 years'", "set"),
+    ("select k, greatest(n::interval, interval '1 day'), least(n::interval, interval '1 day'), coalesce(n::interval, interval '0 s'), case when k > 3 then n::interval else interval '1 hour' end from tiv order by k", "order"),
+    ("select k from tiv where t - interval '1 month' > '2023-12-31' and z - interval '1 day' < '2030-01-01'", "set"),
+    ("select k from tiv where t - interval '1 day' >= '2023-01-30 12:00:00'", "set"),
+    ("select k from tiv where z - t > interval '1 day'", "set"),
+    ("select interval '1 day -21:00' < interval '20:00', interval '-1 day 21:00' > interval '-20:00', interval '1 mon -29 days -23:00' < interval '2:00' from tiw where k = 1", "set"),
+    ("select k from tiv where n::interval in (select n::interval from tiv where k in (1, 3))", "set"),
+    # `at time zone`, and `timezone`: a moment in UTC is a time of no zone, and the other way
+    ("select k, z at time zone 'utc', t at time zone 'UTC', timezone('GMT', z), timezone('zulu', t), z at time zone 'Z', t at time zone 'uct', z at time zone 'etc/gmt', z at time zone 'Etc/UTC', t at time zone 'Zulu', z at time zone 'gMt' from tiv order by k", "order"),
+    ("select k, z at time zone f from tiv where k in (2, 4, 7, 9)", "set"),
+    ("select k, z at time zone null, timezone(null, t), (z at time zone 'utc') at time zone 'utc', - interval '1 day' + t at time zone 'utc' from tiv order by k", "order"),
+    ("select k from tiv where z at time zone 'utc' = t", "set"),
+    ("select k, z at time zone 'utc' + interval '1 hour', (t + interval '1 hour') at time zone 'utc' from tiv order by k", "order"),
+    # to_char: a time and a moment, in UTC
+    ("select k, to_char(t, f), to_char(z, f) from tiv order by k", "order"),
+    ("select k, to_char(t, null), to_char(null::timestamp, 'YYYY'), to_char(t, ''), to_char(t, 'YYYY') is null from tiv where k = 1", "set"),
+] + [("select k, to_char(t, %s), to_char(z, %s) from tiv order by k" % (q(x), q(x)), "order") for x in TOCHAR] + [
+    (P("select k, to_char(t, $1) from tiv order by k", "YYYY-MM-DD HH24:MI:SS"), "order"),
+    (P("select k, z at time zone $1 from tiv where k = 1", "UTC"), "set"),
+    (P("select k, t + $1::interval from tiv where k = 1", "1 mon 2 days"), "set"),
+    (P("select k from tiv where t > $1::timestamp - ($2::int * interval '1 minute')", "2024-02-29 12:40:00", "10"), "set"),
+    # the operators there are not, and the casts: PostgreSQL's errors
+    ("select t + t from tiv", "set"),
+    ("select t * 2 from tiv", "set"),
+    ("select z + 1 from tiv", "set"),
+    ("select - t from tiv", "set"),
+    ("select interval '1 day' + 1 from tiv", "set"),
+    ("select n::interval * n::interval from tiv", "set"),
+    ("select t < interval '1 day' from tiv", "set"),
+    ("select interval '1 day'::integer from tiv", "set"),
+    ("select cast(t as interval) from tiv", "set"),
+    ("select 5::interval from tiv", "set"),
+    ("insert into tiv (k, t) values (50, interval '1 day')", "write"),
+    ("select case when k > 1 then interval '1 day' else t end from tiv", "set"),
+]
+# What PostgreSQL answers and the engine refuses on purpose (docs/m3-engine.md 6di), each beside what PostgreSQL 16 says (None: an answer).
+INTUNSUP = [
+    ("select interval 'P1D' from tiv", None), ("select interval '1-2' from tiv", None), ("select interval '1' day from tiv", None), ("select '1'::interval day from tiv", None),
+    ("select interval '1' from tiv", None), ("select interval '@ 1 day' from tiv", None), ("select interval '1 day,2 hours' from tiv", None), ("select interval '- 1 day' from tiv", None),
+    ("select interval '1.5 days' from tiv", None), ("select interval '1.5 ms' from tiv", None), ("select interval '1 decade' from tiv", None), ("select interval '1 century' from tiv", None),
+    ("select interval '1 millennium' from tiv", None), ("select interval '1 microsecondsxyz' from tiv", None), ("select interval '1 day ago 2 hours' from tiv", None),
+    ("select interval '1:02.5' from tiv", None), ("select interval '1 01:00' from tiv", None), ("select interval '1 qtr' from tiv", "22007"), ("select interval '1 day hours' from tiv", None),
+    ("select interval '01:02:03.1234567' from tiv", None), ("select interval 'infinity' from tiv", "22007"), ("select interval 'foo' from tiv", "22007"),
+    ("select interval '1 day 1 day' from tiv", "22007"), ("select k from tiw where k > 1000 and n::interval = 'foo'", "22007"), ("select interval '1 day' + interval '2147483647 days' from tiv", "22008"),
+    ("select t + '1 day' from tiv", None), ("select t - '1 day' from tiv", "22007"), ("select interval '1 mon' / 2 from tiv", None), ("select interval '1 day' / 0 from tiv", "22012"),
+    ("select interval '1 day' * 1.5 from tiv", None), ("select t + interval '10000 years' from tiv", None), ("select t - interval '3000 years' from tiv", None),
+    ("select interval '1 microsecond' * 9223372036854775807 from tiv", "22008"), ("select k, interval '1 microsecond' * b from tiv where k = 1", None),
+    ("select k from tiv order by n::interval", None), ("select n::interval from tiv order by 1", None), ("select k, interval '100:00:00' * i from tiv where k = 4", None),
+    ("select t + interval '1 hour' at time zone 'utc' from tiv", "42883"), ("select distinct n::interval from tiv", None), ("select max(n::interval) from tiv", None),
+    ("select sum(n::interval) from tiv", None), ("select n::interval, count(*) from tiv group by n::interval", None),
+    ("select k, n::interval from tiv union select 1, interval '2 days' from tiv", None), ("create table tix (k integer primary key, d interval)", None),
+    ("create table tix (k integer primary key, t timestamp, s text generated always as (to_char(t, 'YYYY')) stored)", "42P17"),
+    ("create table tix (k integer primary key, a timestamp, b timestamp, s text generated always as ((a - b)::text) stored)", "42P17"),
+    ("select z at time zone 'Universal' from tiv", "22023"), ("select z at time zone 'Europe/Madrid' from tiv", None), ("select z at time zone '+02' from tiv", None),
+    ("select z at time zone 'UTC+2' from tiv", None), ("select z at time zone 'Etc/UCT' from tiv", None), ("select z at time zone 'Etc/Zulu' from tiv", None),
+    ("select z at time zone 'EST' from tiv", None), ("select z at time zone 'foo' from tiv", "22023"), ("select z at time zone ' UTC' from tiv", "22023"),
+    ("select z at time zone '' from tiv", "22023"), ("select '2026-01-01' at time zone 'utc' from tiv", None), ("select z at time zone interval '0' from tiv", None),
+] + [("select to_char(t, %s) from tiv" % q(x), None) for x in ["Q", "WW", "IYYY", "J", "D", "CC", "RM", "SSSS", "SSSSS", "TZH", "TZM", "FX YYYY", "YYYYth", "DDSP", "TMMonth",
+                                                               "Y,YYY", "AD", "BC", "IW", "W", "FF3", "ID", "I", "IY", "ww", "j", "d", "atmosphere", "date"]] + [
+    ("select to_char(5, '999') from tiv", None), ("select to_char(interval '1 day', 'HH24') from tiv", None), ("select to_char('2026-01-01', 'YYYY') from tiv", "42725"),
+    ("select to_char(n, 'x') from tiv", "42883"), ("select to_char(i, 'x') from tiv", None), ("select to_char(t, 'a.d') from tiv", None),
+    ("select k, (select n::interval from tiv where k = 1) from tiw where k = 1", None), ("select k from tiv where n::interval = (select n::interval from tiv where k = 3)", None),
+]
+
+
 def order_dependent(pg):
     notes = []
     with tempfile.TemporaryDirectory() as d:
@@ -3267,6 +3425,38 @@ def order_dependent(pg):
     pg.query("drop table ft")
     pg.query("drop sequence fzs")
     return notes
+
+
+
+def interval_refusals(pg):
+    """INTUNSUP (docs/m3-engine.md 6di): each refused with a tag, and PostgreSQL 16's answer the one written beside it."""
+    notes = []
+    with tempfile.TemporaryDirectory() as d:
+        eng = run_engine(os.path.join(d, "iunsup.db"), lines(x[0] for x in INTFIXED[:4]) + lines(x[0] for x in INTUNSUP))
+    for (sql, want), ans in zip(INTUNSUP, eng[4:]):
+        pg.query("begin")
+        err, _, _, _ = pg.query(sql)
+        pg.query("rollback")
+        if ans[:1] not in (["refused engine-unsupported"], ["refused unknown-construct"]):
+            raise SystemExit("engine_check: %s: the engine says %s, and this is one it does not answer" % (sql, ans))
+        if err != want:
+            if PGMAJOR[0] == 16:
+                raise SystemExit("engine_check: %s: PostgreSQL says %s, expected %s" % (sql, err, want))
+            notes.append("%s: %s, where PostgreSQL 16 says %s" % (sql, err, want))
+    return notes
+
+
+def intervals(pg):
+    """INTFIXED, none refused and each answer PostgreSQL's; then INTUNSUP."""
+    with tempfile.TemporaryDirectory() as d:
+        ieng = run_engine(os.path.join(d, "interval.db"), lines(t[0] for t in INTFIXED))
+    icounts, ifails, _, _ = compare(pg, [(sql, how, "tiw" if " tiw" in str(sql) else "tiv") for sql, how in INTFIXED], ieng, True)
+    print("engine_check: %d statements of intervals, at time zone and to_char, none refused: %s" % (len(INTFIXED), ", ".join("%s=%d" % kv for kv in sorted(icounts.items()))))
+    notes = interval_refusals(pg)
+    print("engine_check: %d of them refused on purpose, each beside PostgreSQL's answer" % len(INTUNSUP))
+    pg.query("drop table tiv")
+    pg.query("drop table tiw")
+    return ifails, notes
 
 
 def history(seed):
@@ -3499,6 +3689,34 @@ def clocked(pg):
         theirs = [["-" if v is None else v.decode() for v in r] for r in rows]
         if err is not None or not ans[0].startswith("ok ") or mine != theirs or (types and types[0] != oids):
             raise SystemExit("engine_check: now(), %s: the engine says %r, PostgreSQL %r %r %r" % (sql, ans, err, oids, theirs))
+    # intervals beside the clock (docs/m3-engine.md 6di): a window back from now() in a WHERE, a time ahead of it in a VALUES list and an insert's SELECT, a number
+    # of minutes by a parameter; held to what the clock says
+    script = [make, "!clock %d" % t1, "insert into fn1 (k, at) values (1, '2026-11-26 09:00:00+00'), (2, '2026-11-26 11:00:00+00'), (3, '2026-11-27 09:55:00+00')",
+              "select k from fn1 where at > now() - interval '24 hours' order by k", "insert into fn1 (k, at) values (4, now() + interval '30 days')",
+              "insert into fn1 (k, at) select 5, now() + interval '30 days'", "insert into fn1 (k, at, d) values (6, now() - interval '1 hour', now() at time zone 'utc' + interval '1 mon')",
+              "!params %s" % b"6".hex(), "select k from fn1 where at >= now() - ($1::int * interval '1 minute') order by k",
+              "!params %s" % b"5".hex(), "select k from fn1 where at >= now() - ($1::int * interval '1 minute') order by k",
+              "update fn1 set d = now() - interval '1 day' where k = 1", "select k, at - now(), to_char(at, 'YYYY-MM-DD HH24:MI:SS.MS'), d from fn1 where k in (1, 4, 6) order by k",
+              "select k from fn1 where at < now() - interval '1 day 59 minutes' order by k", "!clock %d" % t2, "select k from fn1 where at > now() - interval '24 hours' order by k"]
+    rc, got = run(script)
+    want = [["ok CREATE 0"], ["ok INSERT 3"], ["ok SELECT 2", "T 23", "R 2", "R 3"], ["ok INSERT 1"], ["ok INSERT 1"], ["ok INSERT 1"],
+            ["ok SELECT 3", "T 23", "R 3", "R 4", "R 5"], ["ok SELECT 2", "T 23", "R 4", "R 5"], ["ok UPDATE 1"],
+            ["ok SELECT 3", "T 23 1186 25 1114", "R 1 -1 days -01:00:00.123 2026-11-26 09:00:00.000 2026-11-26 10:00:00.123", "R 4 30 days 2026-12-27 10:00:00.123 2026-11-27 10:00:00.123",
+             "R 6 -01:00:00 2026-11-27 09:00:00.123 2026-12-27 10:00:00.123"], ["ok SELECT 1", "T 23", "R 1"], ["ok SELECT 5", "T 23", "R 2", "R 3", "R 4", "R 5", "R 6"]]
+    if rc != 0 or got != want:
+        diff = [(i, g, w2) for i, (g, w2) in enumerate(zip(got, want)) if g != w2][:2]
+        raise SystemExit("engine_check: intervals beside now(): %r (%d answers for %d)" % (diff, len(got), len(want)))
+    # and what no clock changes, PostgreSQL's
+    same = [make, "insert into fn1 (k) values (1)", "select k, now() - interval '1 day' < now(), now() + interval '1 mon' > now(), now() - now(), (now() at time zone 'utc') at time zone 'utc' = now() from fn1",
+            "select count(*) from fn1 where at > now() - interval '1 second' and at < now() + interval '1 second'", "drop table fn1"]
+    rc, got = run(["!clock %d" % t1] + same)
+    for sql, ans in zip(same, got):
+        err, oids, rows, tag = pg.query(sql)
+        mine = [l[2:].split(" ") for l in ans if l.startswith("R ")]
+        types = [[int(x) for x in l[2:].split()] for l in ans if l.startswith("T ")]
+        theirs = [["-" if v is None else v.decode() for v in r] for r in rows]
+        if err is not None or not ans[0].startswith("ok ") or mine != theirs or (types and types[0] != oids):
+            raise SystemExit("engine_check: intervals and now(), %s: the engine says %r, PostgreSQL %r %r %r" % (sql, ans, err, oids, theirs))
 
 
 def erasure():
@@ -3664,6 +3882,16 @@ def main():
     pg = Pg(DB)
     version = pg.query("show server_version")[2][0][0].decode().split()[0]
     PGMAJOR[0] = int(version.split(".")[0])
+    if os.environ.get("ENGINE_CHECK_ONLY") == "interval":
+        # (the intervals' part alone, which their mutants are judged by: tests/mutants.py)
+        ifails, notes = intervals(pg)
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        clocked(pg)
+        if ifails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (ifails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
     stmts = generate(random.Random(SEED), N)
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "engine.db")
@@ -3704,6 +3932,8 @@ def main():
     tcounts, tfails, _, _ = compare(pg, [(sql, how, "ft3" if " ft3" in str(sql) else "ft2" if " ft2" in str(sql) else "ft1") for sql, how in TIMEFIXED], teng, True)
     fails += tfails
     print("engine_check: %d statements on tables with times, none refused: %s" % (len(TIMEFIXED), ", ".join("%s=%d" % kv for kv in sorted(tcounts.items()))))
+    ifails, inotes = intervals(pg)
+    fails += ifails
     with tempfile.TemporaryDirectory() as d:
         ueng = run_engine(os.path.join(d, "uniq.db"), lines(u[0] for u in UNIQFIXED))
     ucounts, ufails, _, _ = compare(pg, [(sql, how, "fubr" if " fubr" in sql else "fub" if " fub" in sql else "fuh" if " fuh" in sql else "fui" if " fui" in sql else "fua") for sql, how in UNIQFIXED], ueng, True)
@@ -3714,7 +3944,7 @@ def main():
     print("engine_check: %d statements read by an index and %d beside them that may not be, each with PostgreSQL's answer" % (wanted, sum(1 for v in VIAFIXED if v[1] in ("set", "order") and not v[2])))
     print("engine_check: %d fixed statements, none refused: %s" % (len(FIXED), ", ".join("%s=%d" % kv for kv in sorted(fcounts.items()))))
     fails += ffails
-    notes = order_dependent(pg)
+    notes = order_dependent(pg) + inotes
     print("engine_check: %d statements whose outcome depends on PostgreSQL's order are refused as such, and %d that are refused on purpose" % (len(DEP), len(UNSUP)))
     for note in notes:
         print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))

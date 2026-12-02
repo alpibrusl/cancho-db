@@ -772,7 +772,12 @@ def clocked(work):
     path = str(work / "clock")
     out = run(path, WHO + ["!clock 849088800123000", "create table ev (k integer primary key, at timestamptz not null default now(), n text)",
                            "insert into ev (k, n) values (1, 'a'), (2, 'b')", "begin", "insert into ev (k) values (3)", "update ev set at = now(), n = 'now' where k = 1",
-                           "delete from ev where at = now() and k = 2", "commit", "!clock 849088899000000", "insert into ev (k) values (4)", "select k from ev where at < now()", "!commit"])
+                           "delete from ev where at = now() and k = 2", "commit", "!clock 849088899000000", "insert into ev (k) values (4)", "select k from ev where at < now()",
+                           # intervals, at time zone and to_char (6di): the statements hold them, the rows the times they made
+                           "insert into ev (k, at) values (5, now() + interval '30 days')", "insert into ev (k, at) select 6, now() - interval '1 day'",
+                           "!params %s" % b"35".hex(), "insert into ev (k, at) values (7, now() - ($1::int * interval '1 minute'))",
+                           "update ev set n = to_char(at at time zone 'utc', 'YYYY-MM-DD HH24:MI') where at > now() - interval '24 hours'",
+                           "delete from ev where at at time zone 'UTC' < '2026-11-01'", "!commit"])
     said = [l for l in out if l.startswith(("refused", "err"))]
     (work / "c.log").write_bytes(export(path, "log")[1])
     (work / "c.tok").write_bytes(export(path, "tokens")[1])
@@ -780,7 +785,7 @@ def clocked(work):
     for cmd in L2:
         r = subprocess.run(cmd.split() + [str(work / "c.log"), "--root", ROOT_KEY, "--tokens", str(work / "c.tok"), "--stmts", str(work / "c.st")], capture_output=True, text=True, cwd=ROOT)
         v = (r.stdout + r.stderr).strip()
-        check("%s: commits whose statements asked for now(), and rows that took it by default: level=2+ir" % cmd, not said and v.startswith("ok commits=") and v.endswith("level=2+ir"), (said, v))
+        check("%s: commits whose statements asked for now(), and rows that took it by default, or moved by an interval: level=2+ir" % cmd, not said and v.startswith("ok commits=") and v.endswith("level=2+ir"), (said, v))
 
 
 def main():

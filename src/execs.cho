@@ -9,6 +9,7 @@ import cdb.btree;
 import cdb.exec;
 import cdb.build;
 import cdb.via;
+import cdb.interval;
 
 // SELECT of the engine (docs/m3-engine.md 6g to 6i) over one table: the rows the WHERE lets through, their items, ORDER BY, DISTINCT, LIMIT and OFFSET; and, grouped, aggregates, GROUP BY and HAVING.
 
@@ -501,6 +502,19 @@ fn rows_next[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
 // Three counts kept in `pos` while a grouped query is prepared: the aggregates, the slots, and 1 if a column is named outside every aggregate and every GROUP BY expression.
 fn p_marks() -> [] int {
     return 3000;
+}
+
+// Whether item `k` is one the rows are sorted by (one of the `no` ORDER BY values). An interval that is (docs/m3-engine.md 6di) stays one, and `exec.enc` refuses
+// it: written as its text, it would sort as a text does.
+fn sorted_by[&q](w: &!q exec.Work, k: int, no: int) -> [] bool {
+    var j = 0;
+    while j < no {
+        if contents(w.pos)[exec.p_oval() + j] == k {
+            return true;
+        }
+        j = j + 1;
+    }
+    return false;
 }
 
 // Whether a function is called between `from` and `to` (the nodes of an expression follow one another).
@@ -1258,6 +1272,10 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
                     // a literal alone; and a sum of bigint, which PostgreSQL answers as a numeric
                     return exec.unsupported();
                 }
+                if ty == row.t_interval() {
+                    // sum, min and max of intervals are PostgreSQL's, by their own rules (6di): not here
+                    return exec.unsupported();
+                }
                 if kind == 2 && (ty == 5 || ty == 6) {
                     contents(w.pos)[ab + 4] = 1;
                 } else if kind >= 3 && (ty == 1 || ty == 5 || ty == 6 || ty == 3 || row.is_time(ty)) {
@@ -1837,6 +1855,9 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
                         exec.note(w, contents(w.ws)[b + 2] - 1);
                         bad = true;
                     } else if !bad {
+                        if contents(w.ws)[b] == row.t_interval() && k < ni && !distinct && !sorted_by(w, k, no) && interval.to_text(contents(w.ws), b, contents(w.ar), contents(w.info)) < 0 {
+                            return exec.unsupported();
+                        }
                         fill = exec.enc(contents(w.rows), fill, contents(w.ws), b, contents(w.ar));
                         if fill == 0 - 1 {
                             return exec.too_big();

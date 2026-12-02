@@ -1308,7 +1308,14 @@ fn union_run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w:
                             var c = 0;
                             while c < ni {
                                 types[c] = exec.type_of(w, c);
+                                if types[c] == row.t_interval() {
+                                    // (an interval is answered as its text, which a UNION would compare as a text: docs/m3-engine.md 6di)
+                                    go = false;
+                                }
                                 c = c + 1;
+                            }
+                            if !go {
+                                done(hw, o_refused(), exec.unsupported());
                             }
                             nl = lower.output_names(sql, toks, contents(m.nb), contents(m.kb), top, contents(m.schema)[0..sl], contents(m.sc), names);
                         } else if go {

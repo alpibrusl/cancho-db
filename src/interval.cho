@@ -1,0 +1,1149 @@
+edition 9;
+module cdb.interval;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// Intervals (docs/m3-engine.md 6di): PostgreSQL's triple of months (32 bits), days (32 bits) and microseconds (64 bits), and what is done with one in a session whose
+// zone is UTC: read from a text (PostgreSQL 16's `DecodeInterval`, for the forms 6di names), written as `IntervalStyle = postgres` writes it (`EncodeInterval`),
+// compared (`interval_cmp_value`), and added to a time (`timestamp_pl_interval`), to another, multiplied and divided by an integer. Each follows PostgreSQL's own
+// code, step by step, so that what it answers and which error it raises are PostgreSQL's; where PostgreSQL computes in floating point and the answer is not exact,
+// or reads a form this file does not, the answer is `unread()`: refused, never guessed.
+//
+// A value of the evaluator (src/eval.cho) is six ints, [type, state, a, b, constant, spare]: an interval is type 15 (`row.t_interval`) with its microseconds in `a`
+// and its months and days in `b` (`pack`). A time (types 7 and 8) is its microseconds since 2000-01-01 in `a` (6bp). The functions on values below answer as
+// `eval.step` does: 0, `unread()` (-1, `eval.unsupported`) or `no_operator()` (-5, PostgreSQL's 42883); an error of a value is its state 2 with eval's code: 2
+// division by zero (22012), 21 out of range (22008), 25 not an interval (22007), 26 a field out of range (22015).
+
+pub fn unread() -> [] int {
+    return 0 - 1;
+}
+
+fn no_operator() -> [] int {
+    return 0 - 5;
+}
+
+fn e_zero() -> [] int {
+    return 2;
+}
+
+fn e_range() -> [] int {
+    return 21;
+}
+
+fn e_format() -> [] int {
+    return 25;
+}
+
+fn e_field() -> [] int {
+    return 26;
+}
+
+fn day_us() -> [] int {
+    return 86400000000;
+}
+
+fn two32() -> [] int {
+    return 4294967296;
+}
+
+fn i32max() -> [] int {
+    return 2147483647;
+}
+
+fn i32min() -> [] int {
+    return 0 - 2147483647 - 1;
+}
+
+fn i64max() -> [] int {
+    return 9223372036854775807;
+}
+
+fn i64min() -> [] int {
+    return 0 - 9223372036854775807 - 1;
+}
+
+// 2^53: below it a double holds every integer, so PostgreSQL's arithmetic in floating point is exact.
+fn exact() -> [] int {
+    return 9007199254740992;
+}
+
+fn fits32(v: int) -> [] bool {
+    return v >= i32min() && v <= i32max();
+}
+
+// a + b, or (false, 0) past 64 bits.
+fn add64(a: int, b: int) -> [] (bool, int) {
+    if b > 0 && a > i64max() - b || b < 0 && a < i64min() - b {
+        return (false, 0);
+    }
+    return (true, a + b);
+}
+
+// a * b, or (false, 0) past 64 bits (checked before it is computed: an overflow stops the program).
+fn mul64(a: int, b: int) -> [] (bool, int) {
+    if a == 0 || b == 0 {
+        return (true, 0);
+    }
+    if a == 1 {
+        return (true, b);
+    }
+    if b == 1 {
+        return (true, a);
+    }
+    if a == i64min() || b == i64min() || abs(a) > i64max() / abs(b) {
+        return (false, 0);
+    }
+    return (true, a * b);
+}
+
+fn abs(v: int) -> [] int {
+    if v < 0 {
+        return 0 - v;
+    }
+    return v;
+}
+
+// The months and days of an interval together in one int: months × 2^32 + days + 2^31 (each 32 bits, so every pair has one value).
+pub fn pack(months: int, days: int) -> [] int {
+    return months * two32() + days + 2147483648;
+}
+
+fn low32(b: int) -> [] int {
+    var r = b % two32();
+    if r < 0 {
+        r = r + two32();
+    }
+    return r;
+}
+
+pub fn months_of(b: int) -> [] int {
+    return (b - low32(b)) / two32();
+}
+
+pub fn days_of(b: int) -> [] int {
+    return low32(b) - 2147483648;
+}
+
+// ---- reading (PostgreSQL 16, src/backend/utils/adt/datetime.c: ParseDateTime and DecodeInterval)
+
+// The unit a word names: 1 microseconds, 2 milliseconds, 3 seconds, 4 minutes, 5 hours, 6 days, 7 weeks, 8 months, 9 years; 0 none of these.
+fn unit_of[&s](s: &s [byte], a: int, n: int) -> [] int {
+    if is(s, a, n, "microsecond") || is(s, a, n, "microseconds") || is(s, a, n, "us") || is(s, a, n, "usec") || is(s, a, n, "usecs") || is(s, a, n, "usecond") || is(s, a, n, "useconds") {
+        return 1;
+    }
+    if is(s, a, n, "millisecond") || is(s, a, n, "milliseconds") || is(s, a, n, "ms") || is(s, a, n, "msec") || is(s, a, n, "msecs") || is(s, a, n, "msecond") || is(s, a, n, "mseconds") {
+        return 2;
+    }
+    if is(s, a, n, "second") || is(s, a, n, "seconds") || is(s, a, n, "sec") || is(s, a, n, "secs") || is(s, a, n, "s") {
+        return 3;
+    }
+    if is(s, a, n, "minute") || is(s, a, n, "minutes") || is(s, a, n, "min") || is(s, a, n, "mins") || is(s, a, n, "m") {
+        return 4;
+    }
+    if is(s, a, n, "hour") || is(s, a, n, "hours") || is(s, a, n, "hr") || is(s, a, n, "hrs") || is(s, a, n, "h") {
+        return 5;
+    }
+    if is(s, a, n, "day") || is(s, a, n, "days") || is(s, a, n, "d") {
+        return 6;
+    }
+    if is(s, a, n, "week") || is(s, a, n, "weeks") || is(s, a, n, "w") {
+        return 7;
+    }
+    if is(s, a, n, "month") || is(s, a, n, "months") || is(s, a, n, "mon") || is(s, a, n, "mons") {
+        return 8;
+    }
+    if is(s, a, n, "year") || is(s, a, n, "years") || is(s, a, n, "yr") || is(s, a, n, "yrs") || is(s, a, n, "y") {
+        return 9;
+    }
+    return 0;
+}
+
+// Words PostgreSQL's tables know (`deltatktbl`, `datetktbl`), which it reads as something other than an error, or as an error that may differ by version: a text
+// with one of them where no unit of `unit_of` is is refused, not answered `22007`. A word of ten letters or more is compared by its first ten, as PostgreSQL does.
+fn known_words() -> [] &static [byte] {
+    return "ago at on c cent centuries century dec decade decades decs mil millennia millennium mils qtr quarter timezone ad allballs am apr april aug august bc dow doy dst epoch feb february fri friday infinity isodow isoyear j jan january jd jul julian july jun june mar march may mm monday nov november now oct october pm sat saturday sep sept september sun sunday t thu thur thurs thursday today tomorrow tue tues tuesday wed wednesday weds yesterday";
+}
+
+fn low(c: int) -> [] int {
+    if c >= 'A' && c <= 'Z' {
+        return c + 32;
+    }
+    return c;
+}
+
+fn is[&s](s: &s [byte], a: int, n: int, word: &static [byte]) -> [] bool {
+    if n != len(word) {
+        return false;
+    }
+    var i = 0;
+    while i < n {
+        if low(int_of(s[a + i])) != int_of(word[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn known[&s](s: &s [byte], a: int, n: int) -> [] bool {
+    if n >= 10 {
+        // `microsecon`, `millisecon`, `millennium`, `timezone_h`: PostgreSQL compares ten letters, so a longer word is one of them
+        return true;
+    }
+    let words = known_words();
+    var i = 0;
+    var ws = 0;
+    while i <= len(words) {
+        if i == len(words) || int_of(words[i]) == ' ' {
+            if i - ws == n {
+                var same = true;
+                var k = 0;
+                while same && k < n {
+                    same = low(int_of(s[a + k])) == int_of(words[ws + k]);
+                    k = k + 1;
+                }
+                if same {
+                    return true;
+                }
+            }
+            ws = i + 1;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn letter(c: int) -> [] bool {
+    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z';
+}
+
+fn digit(c: int) -> [] bool {
+    return c >= '0' && c <= '9';
+}
+
+// The digits from `at` (before `end`) as a number of 64 bits, signed as `neg`: (where they end, the value, whether it overflowed), as `strtoi64` reads them.
+fn digits[&s](s: &s [byte], at0: int, end: int, neg: bool) -> [] (int, int, bool) {
+    var at = at0;
+    var v = 0;
+    var over = false;
+    while at < end && digit(int_of(s[at])) {
+        let d = int_of(s[at]) - '0';
+        // on the negative side, which holds one more value
+        if v < (i64min() + d) / 10 {
+            over = true;
+        } else {
+            v = v * 10 - d;
+        }
+        at = at + 1;
+    }
+    if !neg {
+        if v == i64min() {
+            over = true;
+        } else {
+            v = 0 - v;
+        }
+    }
+    return (at, v, over);
+}
+
+// The most fields a text is read in, and the longest text read: PostgreSQL has its own limits (MAXDATEFIELDS, a work buffer), and past these a text is refused.
+fn max_items() -> [] int {
+    return 16;
+}
+
+// Read the text `s[a..a + n]` as an interval: 0, with months, days and microseconds in `out[0..3]`; or `unread()`; or eval's code of PostgreSQL's error (25
+// `22007`, 26 `22015`, 21 `22008`). `items` holds the fields, 6 ints each: kind (1 a number and its unit, 2 a time, 3 a word that is no unit), value (the
+// number; the time's microseconds), the unit, the microseconds of a fraction of seconds, whether the number overflowed (1) or the time is out of range (2), and
+// its sign (0 none, 1 `+`, 2 `-`).
+pub fn parse[&s, &o](s: &s [byte], a: int, n: int, out: &!o [int]) -> [] int {
+    var rc = 0;
+    region g {
+        let items = alloc_slice[g](6 * max_items(), 0);
+        rc = parse_in(s, a, n, out, items);
+    }
+    return rc;
+}
+
+fn parse_in[&s, &o, &t](s: &s [byte], a: int, n: int, out: &!o [int], items: &!t [int]) -> [] int {
+    if n > 128 || n < 0 {
+        return unread();
+    }
+    var at = a;
+    let end = a + n;
+    if at < end && int_of(s[at]) == 'P' {
+        // ISO 8601 (`P1D`), which PostgreSQL tries when the rest fails
+        return unread();
+    }
+    var count = 0;
+    var ago = false;
+    while at < end {
+        let c = int_of(s[at]);
+        if c == ' ' {
+            at = at + 1;
+        } else if ago || count >= max_items() {
+            return unread();
+        } else if letter(c) {
+            var w = at;
+            while w < end && letter(int_of(s[w])) {
+                w = w + 1;
+            }
+            if w < end && int_of(s[w]) != ' ' {
+                return unread();
+            }
+            if is(s, at, w - at, "ago") && count > 0 {
+                var rest = w;
+                while rest < end && int_of(s[rest]) == ' ' {
+                    rest = rest + 1;
+                }
+                if rest != end {
+                    // `ago` before another field: PostgreSQL 16 reads it, a later version refuses it
+                    return unread();
+                }
+                ago = true;
+            } else if unit_of(s, at, w - at) != 0 || known(s, at, w - at) {
+                return unread();
+            } else {
+                items[6 * count] = 3;
+                count = count + 1;
+            }
+            at = w;
+        } else if digit(c) || c == '+' || c == '-' {
+            let signed = c == '+' || c == '-';
+            var p = at;
+            if signed {
+                p = p + 1;
+                if p >= end || !digit(int_of(s[p])) {
+                    return unread();
+                }
+            }
+            let (q, v, over) = digits(s, p, end, c == '-');
+            let i = 6 * count;
+            items[i + 5] = 0;
+            if c == '+' {
+                items[i + 5] = 1;
+            } else if c == '-' {
+                items[i + 5] = 2;
+            }
+            if q < end && int_of(s[q]) == ':' {
+                // a time, hh:mm[:ss[.ffffff]] (DecodeTimeCommon): hours of any size, minutes to 59, seconds to 60
+                if q - p > 18 {
+                    return unread();
+                }
+                let (q2, mi, o2) = digits(s, q + 1, end, false);
+                if q2 == q + 1 || q2 - q - 1 > 9 {
+                    return unread();
+                }
+                var r = q2;
+                var sec = 0;
+                var frac = 0;
+                if r < end && int_of(s[r]) == ':' {
+                    let (q3, sv, o3) = digits(s, r + 1, end, false);
+                    if q3 == r + 1 || q3 - r - 1 > 9 {
+                        return unread();
+                    }
+                    sec = sv;
+                    r = q3;
+                    if r < end && int_of(s[r]) == '.' {
+                        let (q4, fv, o4) = digits(s, r + 1, end, false);
+                        if q4 == r + 1 || q4 - r - 1 > 6 {
+                            return unread();
+                        }
+                        frac = fv;
+                        var k = q4 - r - 1;
+                        while k < 6 {
+                            frac = frac * 10;
+                            k = k + 1;
+                        }
+                        r = q4;
+                    }
+                }
+                if r < end && int_of(s[r]) != ' ' {
+                    return unread();
+                }
+                items[i] = 2;
+                items[i + 4] = 0;
+                var h = v;
+                if h < 0 {
+                    h = 0 - h;
+                }
+                if mi > 59 || sec > 60 {
+                    items[i + 4] = 2;
+                } else {
+                    let (ok1, t1) = mul64(h, 3600000000);
+                    let (ok2, t2) = add64(t1, mi * 60000000 + sec * 1000000 + frac);
+                    if !ok1 || !ok2 {
+                        items[i + 4] = 2;
+                    } else {
+                        items[i + 1] = t2;
+                    }
+                }
+                at = r;
+            } else {
+                // a number, perhaps a fraction, and its unit after spaces or none
+                var r = q;
+                var frac = 0;
+                var places = 0;
+                if r < end && int_of(s[r]) == '.' {
+                    let (q4, fv, o4) = digits(s, r + 1, end, false);
+                    places = q4 - r - 1;
+                    if places < 1 || places > 6 {
+                        return unread();
+                    }
+                    frac = fv;
+                    var k = places;
+                    while k < 6 {
+                        frac = frac * 10;
+                        k = k + 1;
+                    }
+                    if c == '-' {
+                        frac = 0 - frac;
+                    }
+                    r = q4;
+                }
+                while r < end && int_of(s[r]) == ' ' {
+                    r = r + 1;
+                }
+                var w = r;
+                while w < end && letter(int_of(s[w])) {
+                    w = w + 1;
+                }
+                if w < end && int_of(s[w]) != ' ' {
+                    return unread();
+                }
+                let u = unit_of(s, r, w - r);
+                if u == 0 {
+                    // no unit (`'1'` is a second to PostgreSQL), or one this does not read (`decade`)
+                    return unread();
+                }
+                if places > 0 && u != 3 {
+                    // a fraction of a unit but seconds: PostgreSQL carries it to the units below in floating point
+                    return unread();
+                }
+                items[i] = 1;
+                items[i + 1] = v;
+                items[i + 2] = u;
+                items[i + 3] = frac;
+                items[i + 4] = 0;
+                if over {
+                    items[i + 4] = 1;
+                }
+                at = w;
+            }
+            count = count + 1;
+        } else {
+            // a comma, an `@`, a tab: PostgreSQL reads them, as delimiters or as more
+            return unread();
+        }
+    }
+    if count == 0 {
+        return e_format();
+    }
+    // the fields right to left, as DecodeInterval reads them: the first fault it meets is the error
+    var year = 0;
+    var mon = 0;
+    var mday = 0;
+    var usec = 0;
+    var fmask = 0;
+    var j = count - 1;
+    while j >= 0 {
+        let i = 6 * j;
+        let kind = items[i];
+        var tmask = 0;
+        if kind == 3 {
+            return e_format();
+        }
+        if kind == 2 {
+            if items[i + 4] != 0 {
+                if items[i + 5] != 0 {
+                    // a signed time PostgreSQL cannot read falls to its reading of a number, which stops at the colon
+                    return e_format();
+                }
+                return e_field();
+            }
+            var t = items[i + 1];
+            if items[i + 5] == 2 {
+                t = 0 - t;
+            }
+            usec = t;
+            tmask = 1 + 2 + 4 + 8 + 16;
+        } else {
+            if items[i + 4] == 1 {
+                return e_field();
+            }
+            let v = items[i + 1];
+            let u = items[i + 2];
+            if u <= 5 {
+                var scale = 1;
+                if u == 2 {
+                    scale = 1000;
+                } else if u == 3 {
+                    scale = 1000000;
+                } else if u == 4 {
+                    scale = 60000000;
+                } else if u == 5 {
+                    scale = 3600000000;
+                }
+                let (ok1, p) = mul64(v, scale);
+                if !ok1 {
+                    return e_field();
+                }
+                let (ok2, s2) = add64(usec, p);
+                if !ok2 {
+                    return e_field();
+                }
+                let (ok3, s3) = add64(s2, items[i + 3]);
+                if !ok3 {
+                    return e_field();
+                }
+                usec = s3;
+                // the bits of DTK_M: microsecond 1, millisecond 2, second 4, minute 8, hour 16, day 32, week 64, month 128, year 256
+                if u == 1 {
+                    tmask = 1;
+                } else if u == 2 {
+                    tmask = 2;
+                } else if u == 3 && items[i + 3] != 0 {
+                    tmask = 1 + 2 + 4;
+                } else if u == 3 {
+                    tmask = 4;
+                } else if u == 4 {
+                    tmask = 8;
+                } else {
+                    tmask = 16;
+                }
+            } else {
+                if !fits32(v) {
+                    return e_field();
+                }
+                if u == 6 || u == 7 {
+                    var days = v;
+                    if u == 7 {
+                        days = v * 7;
+                    }
+                    if !fits32(days) || !fits32(mday + days) {
+                        return e_field();
+                    }
+                    mday = mday + days;
+                    tmask = 32;
+                    if u == 7 {
+                        tmask = 64;
+                    }
+                } else if u == 8 {
+                    if !fits32(mon + v) {
+                        return e_field();
+                    }
+                    mon = mon + v;
+                    tmask = 128;
+                } else {
+                    if !fits32(year + v) {
+                        return e_field();
+                    }
+                    year = year + v;
+                    tmask = 256;
+                }
+            }
+        }
+        if shares(fmask, tmask) {
+            return e_format();
+        }
+        fmask = fmask + tmask;
+        j = j - 1;
+    }
+    if ago {
+        if usec == i64min() || mday == i32min() || mon == i32min() || year == i32min() {
+            return e_field();
+        }
+        usec = 0 - usec;
+        mday = 0 - mday;
+        mon = 0 - mon;
+        year = 0 - year;
+    }
+    let months = year * 12 + mon;
+    if !fits32(months) {
+        return e_range();
+    }
+    out[0] = months;
+    out[1] = mday;
+    out[2] = usec;
+    return 0;
+}
+
+// Whether two masks of DTK_M bits (sums of distinct powers of two under 512) share a bit: a unit given twice.
+fn shares(fmask: int, tmask: int) -> [] bool {
+    var b = 1;
+    while b <= 256 {
+        if fmask / b % 2 == 1 && tmask / b % 2 == 1 {
+            return true;
+        }
+        b = b * 2;
+    }
+    return false;
+}
+
+// ---- writing (EncodeInterval, IntervalStyle postgres)
+
+fn put[&o](out: &!o [byte], at: int, c: int) -> [] int {
+    if at < 0 || at >= len(out) {
+        return 0 - 1;
+    }
+    out[at] = byte_of(c);
+    return at + 1;
+}
+
+fn put_text[&o](out: &!o [byte], at0: int, text: &static [byte]) -> [] int {
+    var at = at0;
+    var i = 0;
+    while i < len(text) {
+        at = put(out, at, int_of(text[i]));
+        i = i + 1;
+    }
+    return at;
+}
+
+// `v` (not negative) in decimal, at least `width` digits.
+fn put_num[&o](out: &!o [byte], at0: int, v: int, width: int) -> [] int {
+    var n = 1;
+    var div = 1;
+    while v / div >= 10 {
+        div = div * 10;
+        n = n + 1;
+    }
+    var at = at0;
+    var pad = width - n;
+    while pad > 0 {
+        at = put(out, at, '0');
+        pad = pad - 1;
+    }
+    while div > 0 {
+        at = put(out, at, '0' + v / div % 10);
+        div = div / 10;
+    }
+    return at;
+}
+
+// One part, `1 year`, `-2 mons`, `+3 days` (AddPostgresIntPart): `st[0]` is 1 while nothing is written, `st[1]` 1 if the part before was negative.
+fn part[&o, &t](out: &!o [byte], at0: int, v: int, unit: &static [byte], st: &!t [int]) -> [] int {
+    if v == 0 {
+        return at0;
+    }
+    var at = at0;
+    if st[0] == 0 {
+        at = put(out, at, ' ');
+    }
+    if st[1] == 1 && v > 0 {
+        at = put(out, at, '+');
+    }
+    if v < 0 {
+        at = put(out, at, '-');
+    }
+    at = put_num(out, at, abs(v), 1);
+    at = put(out, at, ' ');
+    at = put_text(out, at, unit);
+    if v != 1 {
+        at = put(out, at, 's');
+    }
+    st[1] = 0;
+    if v < 0 {
+        st[1] = 1;
+    }
+    st[0] = 0;
+    return at;
+}
+
+// Write the interval into `out` from `at`: where it ends, or -1 if `out` is too small.
+pub fn format[&o](months: int, days: int, usec: int, out: &!o [byte], at0: int) -> [] int {
+    var end = 0;
+    region g {
+        let st = alloc_slice[g](2, 0);
+        st[0] = 1;
+        end = format_in(months, days, usec, out, at0, st);
+    }
+    return end;
+}
+
+fn format_in[&o, &t](months: int, days: int, usec: int, out: &!o [byte], at0: int, st: &!t [int]) -> [] int {
+    var at = part(out, at0, months / 12, "year", st);
+    at = part(out, at, months % 12, "mon", st);
+    at = part(out, at, days, "day", st);
+    let hour = usec / 3600000000;
+    var rest = usec - hour * 3600000000;
+    let min = rest / 60000000;
+    rest = rest - min * 60000000;
+    let sec = rest / 1000000;
+    let fsec = rest - sec * 1000000;
+    if st[0] == 1 || hour != 0 || min != 0 || sec != 0 || fsec != 0 {
+        let minus = hour < 0 || min < 0 || sec < 0 || fsec < 0;
+        if st[0] == 0 {
+            at = put(out, at, ' ');
+        }
+        if minus {
+            at = put(out, at, '-');
+        } else if st[1] == 1 {
+            at = put(out, at, '+');
+        }
+        at = put_num(out, at, abs(hour), 2);
+        at = put(out, at, ':');
+        at = put_num(out, at, abs(min), 2);
+        at = put(out, at, ':');
+        at = put_num(out, at, abs(sec), 2);
+        if fsec != 0 {
+            // (AppendSeconds: six places, the trailing zeros dropped)
+            var f = abs(fsec);
+            var places = 6;
+            while f % 10 == 0 {
+                f = f / 10;
+                places = places - 1;
+            }
+            at = put(out, at, '.');
+            at = put_num(out, at, f, places);
+        }
+    }
+    return at;
+}
+
+// ---- comparing (interval_cmp_value: a month of 30 days, a day of 24 hours, without overflow)
+
+// -1, 0 or 1. The value is (days + 30 × months) × a day + microseconds, too large for 64 bits: kept as whole days and the microseconds of the last one.
+pub fn cmp(ua: int, ba: int, ub: int, bb: int) -> [] int {
+    var qa = ua / day_us();
+    var ra = ua - qa * day_us();
+    if ra < 0 {
+        qa = qa - 1;
+        ra = ra + day_us();
+    }
+    var qb = ub / day_us();
+    var rb = ub - qb * day_us();
+    if rb < 0 {
+        qb = qb - 1;
+        rb = rb + day_us();
+    }
+    let da = days_of(ba) + 30 * months_of(ba) + qa;
+    let db = days_of(bb) + 30 * months_of(bb) + qb;
+    if da != db {
+        if da < db {
+            return 0 - 1;
+        }
+        return 1;
+    }
+    if ra < rb {
+        return 0 - 1;
+    }
+    if ra > rb {
+        return 1;
+    }
+    return 0;
+}
+
+// ---- the calendar (proleptic Gregorian, as PostgreSQL's date2j and j2date), for a year of 1 or more
+
+fn leap(y: int) -> [] bool {
+    return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+}
+
+fn days_in(y: int, m: int) -> [] int {
+    if m == 2 {
+        if leap(y) {
+            return 29;
+        }
+        return 28;
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 {
+        return 30;
+    }
+    return 31;
+}
+
+// The days from 2000-01-01 to `y`-`m`-`d` (a year of 1 or more).
+pub fn day_number(y0: int, m: int, d: int) -> [] int {
+    var y = y0;
+    var mp = m - 3;
+    if m <= 2 {
+        y = y - 1;
+        mp = m + 9;
+    }
+    let era = y / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 306 - 730119;
+}
+
+// The date of the time `v` (microseconds since 2000-01-01, of a year of 1 or more) into `out`: year, month, day, hour, minute, second, microsecond, the day of
+// the week (0 Sunday) and of the year (1 for 1 January).
+pub fn civil[&o](v: int, out: &!o [int]) -> [] int {
+    var days = v / day_us();
+    var tod = v - days * day_us();
+    if tod < 0 {
+        days = days - 1;
+        tod = tod + day_us();
+    }
+    // the days since 0000-03-01, in eras of 400 years
+    let z = days + 730119 + 306;
+    let era = z / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    var m = mp + 3;
+    var y = yoe + era * 400;
+    if mp >= 10 {
+        m = mp - 9;
+        y = y + 1;
+    }
+    out[0] = y;
+    out[1] = m;
+    out[2] = d;
+    let secs = tod / 1000000;
+    out[3] = secs / 3600;
+    out[4] = secs / 60 % 60;
+    out[5] = secs % 60;
+    out[6] = tod - secs * 1000000;
+    // 2000-01-01 was a Saturday
+    var wd = (days + 6) % 7;
+    if wd < 0 {
+        wd = wd + 7;
+    }
+    out[7] = wd;
+    out[8] = days - day_number(y, 1, 1) + 1;
+    return 0;
+}
+
+// The first day PostgreSQL holds (4714-11-24 BC) and the first it does not (294277-01-01), counted from 2000-01-01; the days of years 1 and 10000.
+fn pg_first() -> [] int {
+    return 0 - 2451545;
+}
+
+fn pg_end() -> [] int {
+    return 106751983;
+}
+
+fn first_day() -> [] int {
+    return 0 - 730119;
+}
+
+fn end_day() -> [] int {
+    return 2921940;
+}
+
+// The time `v` plus the interval, as timestamp_pl_interval does it: the months by the calendar (the day cut to the month's last), then the days, then the
+// microseconds, each step on the one before. 0 and the time in `out[0]`, `unread()` (a step PostgreSQL holds and the engine does not, or one whose result it
+// does not compute as here), or 21 (22008: past PostgreSQL's range).
+pub fn add_time[&o](v: int, months: int, days: int, usec: int, out: &!o [int]) -> [] int {
+    var t = v;
+    if months != 0 {
+        var f0 = 0;
+        var f1 = 0;
+        var f2 = 0;
+        var tod = 0;
+        region g {
+            let f = alloc_slice[g](9, 0);
+            civil(t, f);
+            f0 = f[0];
+            f1 = f[1];
+            f2 = f[2];
+            tod = ((f[3] * 60 + f[4]) * 60 + f[5]) * 1000000 + f[6];
+        }
+        var mon = f1 + months;
+        if mon > i32max() {
+            return e_range();
+        }
+        var year = f0;
+        if mon > 12 {
+            year = year + (mon - 1) / 12;
+            mon = (mon - 1) % 12 + 1;
+        } else if mon < 1 {
+            year = year + mon / 12 - 1;
+            mon = mon % 12 + 12;
+        }
+        if year >= 294277 || year < 0 - 4713 {
+            return e_range();
+        }
+        if year < 1 {
+            return unread();
+        }
+        var d = f2;
+        if d > days_in(year, mon) {
+            d = days_in(year, mon);
+        }
+        t = day_number(year, mon, d) * day_us() + tod;
+    }
+    if days != 0 {
+        var whole = t / day_us();
+        var tod = t - whole * day_us();
+        if tod < 0 {
+            whole = whole - 1;
+            tod = tod + day_us();
+        }
+        if days > 2100000000 {
+            // (the Julian day, an int, would pass 2^31 in PostgreSQL)
+            return unread();
+        }
+        let nd = whole + days;
+        if nd >= pg_end() {
+            return e_range();
+        }
+        if nd < pg_first() {
+            return unread();
+        }
+        t = nd * day_us() + tod;
+    }
+    let (ok, r) = add64(t, usec);
+    if !ok || r < pg_first() * day_us() || r >= pg_end() * day_us() {
+        return e_range();
+    }
+    if r < first_day() * day_us() || r >= end_day() * day_us() {
+        return unread();
+    }
+    out[0] = r;
+    return 0;
+}
+
+// ---- values of the evaluator
+
+fn set[&w](ws: &!w [int], v: int, ty: int, state: int, a: int, b: int, constant: int) -> [] int {
+    ws[v] = ty;
+    ws[v + 1] = state;
+    ws[v + 2] = a;
+    ws[v + 3] = b;
+    ws[v + 4] = constant;
+    ws[v + 5] = 0;
+    return 0;
+}
+
+fn is_time(ty: int) -> [] bool {
+    return ty == 7 || ty == 8;
+}
+
+fn is_int(ty: int) -> [] bool {
+    return ty == 1 || ty == 5 || ty == 6;
+}
+
+// The text at `ar[a..a + n]` read as an interval into the value at `v`: 0, `unread()`, or the code of an error (the value is not changed).
+pub fn read[&a, &w](ar: &a [byte], a: int, n: int, ws: &!w [int], v: int) -> [] int {
+    var rc = 0;
+    region g {
+        let f = alloc_slice[g](3, 0);
+        rc = parse(ar, a, n, f);
+        if rc == 0 {
+            ws[v] = 15;
+            ws[v + 2] = f[2];
+            ws[v + 3] = pack(f[0], f[1]);
+        }
+    }
+    return rc;
+}
+
+// The interval at `v` made its text, in the arena from `info[0]`: 0, or `unread()` if the arena is full.
+pub fn to_text[&w, &a, &i](ws: &!w [int], v: int, ar: &!a [byte], info: &!i [int]) -> [] int {
+    let start = info[0];
+    let end = format(months_of(ws[v + 3]), days_of(ws[v + 3]), ws[v + 2], ar, start);
+    if end < 0 {
+        return unread();
+    }
+    info[0] = end;
+    ws[v] = 3;
+    ws[v + 2] = start;
+    ws[v + 3] = end - start;
+    return 0;
+}
+
+// The two intervals `x` and `y` added (`sign` 1) or the second subtracted (-1): 0 and the sum into `r[0..3]`, or 21 (22008).
+fn sum[&w, &r](ws: &w [int], x: int, y: int, sign: int, r: &!r [int]) -> [] int {
+    let m = months_of(ws[x + 3]) + sign * months_of(ws[y + 3]);
+    let d = days_of(ws[x + 3]) + sign * days_of(ws[y + 3]);
+    var yu = ws[y + 2];
+    if sign < 0 {
+        if yu == i64min() {
+            if ws[x + 2] >= 0 {
+                return e_range();
+            }
+            yu = 0 - (yu + 1);
+            let (ok0, u0) = add64(ws[x + 2], yu);
+            if !ok0 || !fits32(m) || !fits32(d) {
+                return e_range();
+            }
+            let (ok1, u1) = add64(u0, 1);
+            r[0] = m;
+            r[1] = d;
+            r[2] = u1;
+            return 0;
+        }
+        yu = 0 - yu;
+    }
+    let (ok, u) = add64(ws[x + 2], yu);
+    if !ok || !fits32(m) || !fits32(d) {
+        return e_range();
+    }
+    r[0] = m;
+    r[1] = d;
+    r[2] = u;
+    return 0;
+}
+
+// The interval at `x` times the integer `n` (interval_mul, through a double): 0 and the product into `r[0..3]`, 21 (22008), or `unread()` where a double
+// would round.
+fn times[&w, &r](ws: &w [int], x: int, n: int, r: &!r [int]) -> [] int {
+    let m = months_of(ws[x + 3]);
+    let d = days_of(ws[x + 3]);
+    let u = ws[x + 2];
+    if n > exact() || n < 0 - exact() {
+        if m == 0 && d == 0 && u == 0 {
+            r[0] = 0;
+            r[1] = 0;
+            r[2] = 0;
+            return 0;
+        }
+        if m != 0 || d != 0 {
+            return e_range();
+        }
+        return unread();
+    }
+    if m != 0 && abs(n) > i32max() || d != 0 && abs(n) > i32max() {
+        return e_range();
+    }
+    if !fits32(m * n) || !fits32(d * n) {
+        return e_range();
+    }
+    if u > exact() || u < 0 - exact() || u != 0 && abs(n) > exact() / abs(u) {
+        return unread();
+    }
+    r[0] = m * n;
+    r[1] = d * n;
+    r[2] = u * n;
+    return 0;
+}
+
+// `x op y` (op 8 `+`, 9 `-`, 10 `*`, 11 `/`, 17 `%`), at least one a time or an interval, into `out`, as eval's arithmetic answers.
+pub fn op[&w](op: int, x: int, y: int, out: int, all_const: int, ws: &!w [int]) -> [] int {
+    var rc = 0;
+    region g {
+        let r = alloc_slice[g](3, 0);
+        rc = op_in(op, x, y, out, all_const, ws, r);
+    }
+    return rc;
+}
+
+fn op_in[&w, &r](op: int, x: int, y: int, out: int, all_const: int, ws: &!w [int], r: &!r [int]) -> [] int {
+    let tx = ws[x];
+    let ty = ws[y];
+    if tx == 0 || ty == 0 {
+        // a literal of no type: PostgreSQL chooses the operator by the other side (`timestamp - unknown` is a difference of times)
+        return unread();
+    }
+    // the type of the result, or -1: there is no such operator
+    var t = 0 - 1;
+    if op == 8 && is_time(tx) && ty == 15 || op == 9 && is_time(tx) && ty == 15 {
+        t = tx;
+    } else if op == 8 && tx == 15 && is_time(ty) {
+        t = ty;
+    } else if op == 9 && is_time(tx) && is_time(ty) || (op == 8 || op == 9) && tx == 15 && ty == 15 || op == 10 && (tx == 15 && is_int(ty) || is_int(tx) && ty == 15) || op == 11 && tx == 15 && is_int(ty) {
+        t = 15;
+    }
+    if t < 0 {
+        return no_operator();
+    }
+    if ws[x + 1] == 1 && ws[x + 4] == 1 || ws[y + 1] == 1 && ws[y + 4] == 1 {
+        return set(ws, out, t, 1, 0, 0, 1);
+    }
+    if ws[x + 1] == 2 {
+        let code = ws[x + 2];
+        return set(ws, out, t, 2, code, 0, 0);
+    }
+    if ws[y + 1] == 2 {
+        let code = ws[y + 2];
+        return set(ws, out, t, 2, code, 0, 0);
+    }
+    if ws[x + 1] == 1 || ws[y + 1] == 1 {
+        return set(ws, out, t, 1, 0, 0, all_const);
+    }
+    var rc = 0;
+    if is_time(t) {
+        var i = y;
+        var tv = ws[x + 2];
+        if tx == 15 {
+            i = x;
+            tv = ws[y + 2];
+        }
+        var m = months_of(ws[i + 3]);
+        var d = days_of(ws[i + 3]);
+        var u = ws[i + 2];
+        if op == 9 {
+            // timestamp_mi_interval negates each field as C does, the least value staying itself
+            if m != i32min() {
+                m = 0 - m;
+            }
+            if d != i32min() {
+                d = 0 - d;
+            }
+            if u != i64min() {
+                u = 0 - u;
+            }
+        }
+        rc = add_time(tv, m, d, u, r);
+        if rc == 0 {
+            return set(ws, out, t, 0, r[0], 0, all_const);
+        }
+    } else if is_time(tx) {
+        // a difference of times: days and microseconds of one sign (justify_hours)
+        let diff = ws[x + 2] - ws[y + 2];
+        let whole = diff / day_us();
+        return set(ws, out, 15, 0, diff - whole * day_us(), pack(0, whole), all_const);
+    } else if op == 8 || op == 9 {
+        var sign = 1;
+        if op == 9 {
+            sign = 0 - 1;
+        }
+        rc = sum(ws, x, y, sign, r);
+    } else if op == 10 {
+        if tx == 15 {
+            rc = times(ws, x, ws[y + 2], r);
+        } else {
+            rc = times(ws, y, ws[x + 2], r);
+        }
+    } else {
+        let n = ws[y + 2];
+        let m = months_of(ws[x + 3]);
+        let d = days_of(ws[x + 3]);
+        let u = ws[x + 2];
+        if n == 0 {
+            rc = e_zero();
+        } else if m % n != 0 || d % n != 0 || u % n != 0 || u > exact() || u < 0 - exact() || !fits32(m / n) || !fits32(d / n) {
+            // a fraction PostgreSQL carries down in floating point (`interval '1 mon' / 2` is 15 days)
+            return unread();
+        } else {
+            r[0] = m / n;
+            r[1] = d / n;
+            r[2] = u / n;
+        }
+    }
+    if rc == unread() {
+        return rc;
+    }
+    if rc != 0 {
+        if all_const == 1 {
+            // an error of constants alone, which PostgreSQL raises when it plans (6bp)
+            return unread();
+        }
+        return set(ws, out, t, 2, rc, 0, 0);
+    }
+    return set(ws, out, 15, 0, r[2], pack(r[0], r[1]), all_const);
+}
+
+// `-x` of the interval at `x` (interval_um: the least value of a field is 22008).
+pub fn neg[&w](x: int, out: int, all_const: int, ws: &!w [int]) -> [] int {
+    if ws[x + 1] != 0 {
+        let st = ws[x + 1];
+        let code = ws[x + 2];
+        return set(ws, out, 15, st, code, 0, all_const);
+    }
+    let m = months_of(ws[x + 3]);
+    let d = days_of(ws[x + 3]);
+    let u = ws[x + 2];
+    if m == i32min() || d == i32min() || u == i64min() {
+        if all_const == 1 {
+            return unread();
+        }
+        return set(ws, out, 15, 2, e_range(), 0, 0);
+    }
+    return set(ws, out, 15, 0, 0 - u, pack(0 - m, 0 - d), all_const);
+}
