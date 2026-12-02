@@ -5726,6 +5726,170 @@ pure functions on bytes and ints, each in every build list that has `src/eval.ch
   of a number or an interval and the patterns not listed in 5; a parameter declared `interval` by `Parse` (refused `parameter-types`, as before) and
   `$1::interval` described as `text`, not `interval`, in a `ParameterDescription` (6da's rule).
 
+## 6dj. Subqueries: in `from`, within each other, and a scalar one with `order by ... limit` (design, written before the code)
+
+**Why.** 6df's third item. The engine computes a subquery before its statement and puts what it gave in its place in the text: a value
+(6ac), a boolean (6cf), a list (6ck, 6cy), or a keyed `case` or `coalesce` where it names the statement around it (6ci, 6cl, 6cr). What it
+refuses today, measured with `build/enginecheck` at 61af615: a subquery in `from`, a *derived table* (`subquery`, the parser's); a subquery
+inside another (`subquery`: the inner text is run as a SELECT and does not parse); `distinct on` (`reserved-word`); and a scalar subquery
+that gives more than one row (`subquery`), where PostgreSQL says `21000`. A client writes all four: the latest row of each key, a count over
+a `union`, a subquery that reads another's answer.
+
+**What the engine has to work with** (read: `src/drive.cho`, `src/subq.cho`, `src/exec.cho`, `src/execs.cho`, `src/via.cho`, `src/ptype.cho`,
+`src/lower.cho`, `src/tables.cho`, `docs/spec/ir.md`).
+
+- `drive.prepare` reads the statement's tokens once, left to right, and for each `(select` where a value, an `exists` or an `in` stands runs
+  the subquery's text alone (`subq.scalar`: lex, parse, lower, `execs.select`) and writes the statement again in `Sub.text`; the server
+  (`src/serve.cho`) and the test program (`proxy/enginecheck.cho`) then run that text, or the statement as it was when `prepare` answers
+  -1 (nothing to do) or -2 (refused: the parser then refuses the statement, `subquery`). It runs only outside a transaction's AS OF (mode 0).
+- Every SELECT run for a subquery is kept (`Sub.rd`, 6co): `drive.run` holds each to the token and records it after the statement. So the
+  record of a commit already names what its subqueries read, as statements of their own, and the IR has no subquery (`docs/spec/ir.md` 1,
+  6): **a subquery needs no IR**, and neither does a UNION, whose SELECTs are recorded one by one and put together by the engine (6ct).
+- The executor finds a table by its name in the tree (`exec.bind_table`, `exec.bind_join`, `tables.find`) and reads its rows from the tree
+  (`exec.scan_next`, `execs.join_load`); a RETURNING's SELECT is already fed rows the statement kept in memory (`exec.scan_next`, `w.ret == 2`).
+  An index is used only through `w.nix` and a key (`via`); a definition with no key and no index is read whole.
+- The lowering resolves every name through the schema as a text, a line `name: col col ...` a table (`lower.find_table`, `nth_column`), which
+  `exec.schema` makes from the tree; `exec.schema` is called by `src/drive.cho` and `src/subq.cho` only. `*` is expanded from that line.
+- An answer's rows are stored values (`exec.enc`: a tag, then the value), the layout of a stored row, inline, at most 16 MiB and 262,144 rows
+  (`exec.rows_size`, `max_rows`); a row bound for the evaluator is resolved into a slot of 64 KiB (`large.resolve`, `large.max_row`).
+- A scalar subquery is **not** computed with `distinct` (6di says so, and is corrected here): the one that names nothing of the statement
+  around it is `subq.scalar` of its own text, and the keyed one runs `sub_run_by` with `distinct` false. What refuses an interval there is
+  the list of types a value is bound as, `bigint`, `integer`, `smallint`, `boolean` and `text`, which refuses a time too.
+- `src/exec.cho` is at 1,955 lines, `src/lower.cho` 1,987, `src/parse.cho` 1,969, `src/execs.cho` 1,890, `src/drive.cho` 1,843: the new
+  code goes in new files, and room in `exec.cho` is made by a move.
+
+*Measured on PostgreSQL 16.15 here* (each is a statement of the gate below):
+
+- **A derived table needs no alias in PostgreSQL 16** (16 made it optional): `select * from (select k, g from t)` is answered. The brief
+  this slice was written from says 16 requires one; that is not so, and the engine answers it too. `select d.k from (select k from t)` is
+  `42P01`.
+- The columns are named as the SELECT's items are named (`k::text` is `k`, `'x'` and `k + 1` are `?column?`, `count(*)` is `count`); a
+  column list renames the first ones (`d(g)` over two columns gives `g, g`); more names than columns is `42P10`. Two columns of one name are
+  answered by `*` and are `42702` where a name refers to them.
+- A UNION's columns are named by its first SELECT; `select * from t, lateral (select k) d` is answered.
+- A scalar subquery of two rows is `21000` only where PostgreSQL computes it: among the items, for a statement that gives a row (an
+  aggregate's one row over an empty table included); not over no row, not under `limit 0`, not in a `where` whose other condition no row
+  meets first.
+- `distinct on (g) ... order by k, g` and `distinct on (g + 0) ... order by g, k` are `42P10`; `distinct on (g, k) ... order by k, g`,
+  `order by g` alone, `order by g, g`, `order by t.g, k` and `order by 2, 1` (positions) are answered; with no ORDER BY the first row of each
+  group is whichever the plan meets first.
+
+**1. What is answered (choice: PostgreSQL 16's semantics).**
+
+- *A derived table*, `(select ...) [as] alias [(c1, ...)]`, or with no alias, after `from`, `join` (any of the engine's join forms) or a
+  comma of a FROM, at any depth. The outer query reads it as it reads a table: WHERE, joins with tables and with other derived tables,
+  GROUP BY, aggregates, ORDER BY, LIMIT, OFFSET, `*` and `d.*`. Its columns are named as PostgreSQL names them (the lowering's
+  `output_names`, which 6ct already holds to PostgreSQL), the first ones renamed by a column list; their types are the SELECT's answer's.
+- *Inside a derived table*: anything the engine answers in a SELECT, a UNION or UNION ALL of SELECTs (6ct's rules: the first SELECT's
+  names, integer widths widened, an ORDER BY or a LIMIT at the UNION's own depth refused), `distinct on` (5), its own subqueries (3).
+- *Refused, each with a tag, each where PostgreSQL answers or raises*: `lateral` (`engine-unsupported`; correlated derived tables are not
+  built); a derived table that names a column of the statement around it (it does not lower alone: `engine-unsupported`; PostgreSQL's
+  `42P01`); a column list longer than the columns (PostgreSQL's `42P10`; `engine-unsupported`); two columns of one name where any token of
+  the statement spells that name (PostgreSQL's `42702` if it names them, an answer if not: `engine-unsupported`, which never answers
+  differently); a column name with a space, a colon or a line end in it (the schema's text cannot hold it); a column of a type no table
+  has (an interval, `void`); a statement that spells a quoted name beginning with `#`, the derived tables' own (below).
+
+**2. Evaluation (choice).**
+
+- *Computed once, before the statement, into a bounded room*: each derived table's SELECT is run by the driver as a subquery is, and its
+  rows copied into the statement's room for derived tables, two new buffers of `exec.Work`: `vt`, 16 MiB of rows (an answer's size), and
+  `vti`, where each row starts (262,144 rows in all, an answer's) and, for each of at most 16 derived tables, its name, its definition (as a
+  table's, at most 800 bytes and 64 columns) and its rows. A statement whose derived tables do not fit is refused **`engine-too-big`, never
+  cut short**. The buffers are allocated zeroed, so they cost memory only when a statement uses them.
+- *Read as a table*: the name of the derived table in the text it is written into is `"#dN"` (N from 1), and `exec.schema` adds a line
+  for each to the schema the lowering reads. `exec.bind_table` and `exec.bind_join` find a derived table's name before the tree's and bind
+  its definition, with no index and no key (so `via` reads it whole); `exec.scan_next` reads its rows in the order they were made;
+  `execs.join_load` copies them as a joined table's; `ptype` finds a column's type in it. Each derived table is a table of its own to a join,
+  so a derived table over `t` may be joined with `t` (6cy's rule that a table meets itself only once is about tables of the tree).
+- *The statement's, and nobody else's*: `prepare` empties the room before it starts; `drive.run` empties it when the text is not one
+  `prepare` wrote, and after every statement. A quoted name beginning with `#` in the statement is refused, so no text names one but the
+  driver's.
+- *An error raised computing a derived table refuses the statement* (`engine-order-dependent`): PostgreSQL computes it as part of the plan
+  and pushes the outer conditions into it (`select * from (select k, 10 / g from t) d where k = 1` reads one row), so whether it meets the
+  row that raises is its plan's. A refusal inside it refuses the statement with that refusal's tag.
+- *Not quadratic*: a derived row is copied once into the room and once per read of it; measured (6, below) against the same SELECT on the
+  table, at 10,000 and 20,000 rows.
+- *Correlated subqueries keep what the engine does* (6ci, 6cl, 6cr: computed once by their keys, a LIMIT refused), now wherever they
+  stand, inside a derived table or another subquery too, as the keyed forms are written in the text at their place; `lateral` is refused.
+
+**3. Nesting (choice).** The subqueries are computed innermost first: a *pass* runs every subquery whose text has no `(select` in it,
+wherever it stands, and writes the statement again with each in its place; the next pass finds their parents with nothing inside them, and
+so on. The depth of a subquery is how many `(select` hold it, the statement's own subqueries at 1: **a subquery may stand at depth 4**, so a
+statement takes at most four passes, and one with a subquery at depth 5 is refused `engine-too-big` before any of them runs (the depth is
+counted on the tokens first). Each pass reads the previous pass's text from a buffer of its own (16 KiB, the text's limit since 6ac).
+What a pass writes for a subquery is what 6ac to 6cy write, now also inside a derived table or another subquery: a subquery that is a whole
+item of any SELECT's list is given the name PostgreSQL gives it (` as "max"`), so that the column of the derived table, or the item of the
+subquery around it, is named as PostgreSQL names it.
+
+**4. A scalar subquery with `order by ... limit` (choice).** One that names nothing around it is run as it is written, so its ORDER BY,
+LIMIT and OFFSET are its SELECT's (they are answered today, measured). No row is null, one row its value, as before. **Two or more rows are
+PostgreSQL's `21000` where the engine can know that PostgreSQL computes it**: among the items of a SELECT that is the statement, whose value
+decides no row's presence. There the statement is run with a null in its place: if it gives a row, its answer is the error `21000`; if it
+gives none, that answer is PostgreSQL's (which never computed the subquery); if it raises an error, it is refused `engine-order-dependent`
+(PostgreSQL's projection may raise either first). Anywhere else two rows are refused as today (`subquery`). A correlated one with a LIMIT is
+refused as 6cl refuses it. The value is bound as `bigint`, `integer`, `smallint`, `boolean`, `text`, and now also `timestamp`,
+`timestamptz` and `interval`, whose texts the engine writes as PostgreSQL does and reads back (6bp, 6di); `bytea` stays refused.
+
+**5. `distinct on` (choice).** Read by the driver, not the parser (which refuses it as before, so the proxy does too):
+`select distinct on (e1, ..., em) items from ... [order by o1, ...] [limit L] [offset F]` is run as `select items, e1, ..., em from ...
+order by o1, ..., e1, ..., em` with no LIMIT or OFFSET; of its rows, sorted, the first of each run of rows whose `e`s are equal (as
+DISTINCT has them: by stored value, nulls equal) is kept, then F are skipped and L kept, and the `e` columns dropped. *Its errors,
+PostgreSQL's* (`transformDistinctOnClause`): an ORDER BY expression that is one of the `e`s after one that is not, or an `e` that is in no
+ORDER BY expression while one of them is not an `e`, is `42P10`, answered as an error (PostgreSQL raises it when it plans, whatever the
+rows); an expression is an `e` when its IR is an `e`'s (so `t.g` is `g`), and a position (`order by 2`) is its item. *Ties*: where a row
+ties the first of its group on every ORDER BY expression and differs from it in an item, which row PostgreSQL gives is its plan's, and the
+statement is refused `engine-order-dependent` (with no ORDER BY, every group of more than one different row). L and F are integer
+literals, or the statement is refused. Inside a derived table, its rows are the derived table's; **at the top level**, the SELECT is run
+as a derived table and the statement becomes `select * from "#dN"`, which reads its rows in the order they were kept, the ORDER BY's.
+
+**6. The IR and the effects (choice: no IR change, no verifier change).**
+
+- Each SELECT run for a derived table, for each SELECT of a UNION inside one, and for each subquery at any depth, is a statement the
+  engine ran: it is held to the token and recorded with the statement (6co), with the effects inference gives it, `read t` for each table
+  and `read t.c` for each column it names.
+- A statement that reads a derived table is lowered over `"#dN"`, which is no table: its IR would record `read #d1` and ask the token for
+  it. What is held to the token and recorded for it instead is **its reading of the stored tables**: an IR `Select2` (`docs/spec/ir.md` 6)
+  whose items are the columns of the tree's tables it names anywhere (items, WHERE, ON, GROUP BY, HAVING, ORDER BY), whose FROM is those
+  tables (commas, no ON), with no other clause; if it reads only derived tables, nothing, as 6cn's SELECT of constants is nothing. Its
+  inferred effects are exactly the statement's own less the derived tables'. The same is done for a subquery that reads a derived table.
+  This is a choice of the kind 6ct made: the putting together of what was read is the engine's, and the record says what was read.
+- So a commit's effects are what PostgreSQL's reading implies: `read t` and `read t.c` of each table and column a derived table, a
+  subquery or the statement names, and nothing of the derived tables. `docs/spec/ir.md` and the three verifiers are unchanged, and
+  `tests/authority.sh` holds what each program reaches as before (no new capability).
+
+**7. Writes (choice).** `update ... from (select ...)` is refused `engine-unsupported` before the subquery runs (`update ... from` is
+refused, `syntax`, by the parser), and `delete ... using` as before (`unknown-construct`); a derived table inside a subquery of a write
+(`delete from t where k in (select k from (select ...) d)`) is computed as any subquery is.
+
+**8. How a refusal of these gets out (choice).** `prepare` answers -1 and -2 as before, and now -3: the statement is refused with a tag, or
+raises an error PostgreSQL raises when it plans (`42P10`), kept in `Sub`. The server and the test program then call `drive.refuse`, which
+puts it in the `Run` as `run` would; after `run` of a text `prepare` wrote they call `drive.settle`, which applies 4's `21000`. New
+SQLSTATEs: `21000` and `42P10`.
+
+**9. Room (choice: a move by concern, unchanged).** `sqlstate` and `refusal_name` (codes to names) from `src/exec.cho` to `src/codes.cho`.
+New files: `src/vtab.cho` (the room for derived tables, pure functions on its buffers: a table's place, its name, definition and rows, its
+line in the schema, and the reading of the stored tables an IR names) and `src/derived.cho` (the driver's part: a derived table found in
+the text, its alias and columns, run, a UNION inside it, `distinct on`, 21000), each in every build list that has `src/exec.cho`.
+
+**Gate, written before the code.**
+
+1. *The differential* (`tests/engine_check.py`, a fixed list `SUBFIXED` on tables with nulls, an empty table and duplicates, held to
+   PostgreSQL 16, none refused): derived tables with WHERE, joins (with a table, with each other, a left join, a comma), GROUP BY,
+   aggregates, ORDER BY, LIMIT and OFFSET inside and outside; `union` and `union all` inside; `distinct on` with ties broken, nulls, several
+   expressions, positions, `t.g`, LIMIT and OFFSET, at the top level and inside; nested derived tables and subqueries at depths 1 to 4;
+   scalar subqueries with ORDER BY and LIMIT giving 0, 1 and 2 rows (the 21000 among the items, and its 0-row answer); no alias, a column
+   list, the names PostgreSQL gives; a time and an interval through a scalar subquery; parameters inside. And `SUBUNSUP`, refused on
+   purpose, each beside PostgreSQL 16's answer (lateral, depth 5, a column list too long, duplicate names named, a tie in `distinct on`, an
+   error inside a derived table, 21000 in a WHERE, `update ... from`).
+2. *Random histories*: the generator's SELECTs are now and then wrapped as a derived table, or a scalar subquery put in a derived table
+   (from a stream of their own, so the histories are otherwise the ones they were); seeds 1 to 3.
+3. *Through the server*, by the extended protocol with a parameter inside a derived table and inside a nested subquery
+   (`tests/engine_wire.py`); a token for one table refused a derived table over another, and the commit's record names its reads.
+4. *The log*: commits made by `insert ... values ((select ... from (select ...) d))` and an update whose WHERE has a nested subquery verify
+   with the three verifiers (`tests/engine_log.py`).
+5. *Mutants* of `src/vtab.cho`, `src/derived.cho` and the glue, labelled `subquery:`, routed to `ENGINE_CHECK_ONLY=subquery`, all killed.
+6. *Measured*: a SELECT of a derived table over 10,000 rows (and 20,000) against the same SELECT on the table.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
