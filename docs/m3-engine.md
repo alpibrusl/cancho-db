@@ -5366,7 +5366,10 @@ values. Refused: 8 `subquery`, 8 `engine-unsupported`, 6 `syntax`, 6 `reserved-w
 1 `unknown-table`, 1 `nondeterministic`; 7 of the refused are strings it completes at run time, which a static measure cannot judge. *(Measured again with 6di built, the same
 client commit: 49 of 49 migration statements, **96 of 134 queries**, 12 more stopped only by a placeholder's constraint; refused: 8 `subquery`,
 8 `engine-unsupported`, 2 `syntax`, 2 `reserved-word`, 2 `insert-select`, 2 `unsupported-statement`, 1 `unknown-table`, 1
-`nondeterministic`. The end-to-end check: 1,599 of 1,599, as after 6dh.)*
+`nondeterministic`. The end-to-end check: 1,599 of 1,599, as after 6dh.)* *(And with 6dj built: **98 of 134**, 12 stopped by a placeholder's constraint; refused: 12
+`engine-unsupported`, 3 `subquery`, 2 `syntax`, 2 `insert-select`, 2 `unsupported-statement`, 1 `reserved-word`, 1 `unknown-table`, 1
+`nondeterministic`: most of the statements no longer refused `subquery` are now refused for something further in them. The end-to-end check:
+1,599 of 1,599.)*
 (b) **Its own end-to-end check, with its database on the engine's server** (new, and the measure that counts): **1,592 of 1,599** checks
 pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`. *(Measured again with 6dh built, the engine at
 the commit that builds it: **1,599 of 1,599**.)*
