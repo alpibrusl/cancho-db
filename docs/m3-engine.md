@@ -5339,7 +5339,8 @@ the sidecar, `proxy/sidecar.cho` (`build/sidecar LISTEN_PORT SERVER_HOST SERVER_
   with `ed25519.sign`, which derives the public key at each signature, and now derives it once, as the engine does since 6db.)* The difference
   is three signature operations of `std.ed25519` for each commit: the sidecar verifies the record (4.1 ms) and signs it (2.0 ms), and the server
   verifies the attestation (4.1 ms) (200 of each, timed by a small cancho program over `std.ed25519` alone: 392 ms to sign, 816 ms to
-  verify); then a second sync of the page file. A faster `std.ed25519` is the compiler's work, not this repository's; writing the attestations
+  verify); then a second sync of the page file. A faster `std.ed25519` is the compiler's work, not this repository's *(and it was done,
+  cancho#943: through the sidecar 3.63 to 4.16 ms against 1.84 to 2.29 with the password, 6dg)*; writing the attestations
   with the next commit would save the sync.
 - *Mutants:* 11 on the server's rules (`MUTANT_ONLY="attest: " python3 tests/mutants.py wire`), 1 on the export, and 12 on the
   sidecar's checks (`python3 tests/mutants.py sidecar`), all killed.
@@ -5362,7 +5363,7 @@ pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail 
 **The engine's work, in this order (choice)**, each a section of its own, held to PostgreSQL by the differential, with its mutants, and
 measured again by both measures:
 
-1. **Large values** (6dg): a value that does not fit a row (800 bytes, the tree's limit) is stored out of line, in pages of its own,
+1. **Large values** (6dh): a value that does not fit a row (800 bytes, the tree's limit) is stored out of line, in pages of its own,
    written copy-on-write with the row, freed with it, wiped by an erase, and carried whole in the commit's record (whose limit is 16 MiB,
    `docs/spec/commit.md`). First, because it is what the end-to-end check is refused on.
 2. **Time**: `interval` (literals, a time plus or minus one, a number times one), `at time zone`, `to_char` with a format.
@@ -5376,6 +5377,21 @@ measured again by both measures:
 
 **Done is:** the end-to-end check passes on the engine as it does on PostgreSQL, and every statement of measure (a) runs, the partial
 ones as the client completes them.
+
+## 6dg. A faster `std.ed25519`, measured here
+
+The compiler moved from cancho 1d3ec24 to 1506cec (cancho#943: `std.ed25519` on the 51-bit field, and `verify` as one double-scalar
+multiplication: in its own bench, `sign_with_public` 1.8 to 0.14 ms and `verify` 3.9 to 0.11 ms). Since cancho's Rust was removed, CI
+builds the compiler from its seed with clang (`scripts/build-standalone.sh`), not with `cargo`; one file was reformatted by the newer
+`cancho fmt`, and nothing else changed in this repository's sources.
+
+- *Measured* (`python3 scripts/measure_commit.py ENGINE 300`, the engine built by each compiler, alternating, three runs each, one machine
+  the same hour, load about 1): a commit with the log **2.10 to 2.36 ms** (the old compiler's engine: 4.15 to 4.77 ms); without the log
+  1.41 to 1.48 ms against 1.32 to 1.71, the same, which says the difference is the signature. Through the sidecar (6de), one run of the
+  new engine: **3.63 to 4.16 ms** a commit against 1.84 to 2.29 ms with the password (13.26 to 14.06 against 3.13 to 3.30 before, on the
+  machine before a restart, which runs this measure about a third slower now: the old compiler's engine gave 2.60 to 2.77 ms with the log
+  then and 4.15 to 4.77 now).
+- `sh scripts/check.sh checks`: all green with the new compiler.
 
 ## 7. Taking over, safely
 

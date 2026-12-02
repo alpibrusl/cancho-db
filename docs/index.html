@@ -227,7 +227,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; justify-conten
   <ul class="small">
     <li><strong>A SQL subset.</strong> No subqueries in <code>from</code>, CTEs, <code>intersect</code>, <code>except</code> or window functions; <code>on conflict do update</code> only by the key. A statement outside the subset is refused with a rule tag, never run some other way.</li>
     <li><strong>Not a way to move a database off PostgreSQL yet.</strong> The engine serves a database it was given from the start; the shadow run that would take one over from PostgreSQL is designed and not built. A merge does not carry a schema change.</li>
-    <li><strong>Not fast.</strong> Every commit is signed: on the test disk a commit's file writes cost about 0.6 ms and its signature 1.6 ms, about 2.7 ms in all.</li>
+    <li><strong>Not fast.</strong> Every commit is signed and recorded: about 2.1 to 2.4 ms a commit on the test machine, against 1.4 to 1.5 ms without the log, and about 4 ms through the sidecar that attests it.</li>
     <li><strong>Values bound by a client are not recorded</strong> (L3b is not built), snapshots are not built, and reads are not recorded.</li>
     <li><strong>Erasure has edges.</strong> It is by table and key; a copy made outside the system, or a backup, is not wiped.</li>
     <li><strong>A working name.</strong> The claims page lists every claim and what each one leaves out.</li>
