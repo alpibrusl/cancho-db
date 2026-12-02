@@ -6237,6 +6237,142 @@ untouched, and `tests/authority.sh` passes as before.
   refused before this slice and still are. *Open, for an IR change:* none needed; the record of *which* rows an `insert ... select` wrote is in the facts, as 4
   says, and an `Insert` whose rows are a SELECT (a v4 tag) is not proposed.
 
+## 6dl. Functions and aggregates: a table joined with itself, `md5`, `left` and `right`, `count(distinct ...)` (design, written before the code)
+
+**Why.** 6df's fifth item. What a client writes and the engine refuses, measured with `build/enginecheck` at 8727ea9 on generic tables (`t (k bigint primary key,
+g integer, v text)`, `u (x bigint primary key, series integer, parent bigint)`):
+
+- *A table joined with itself*: `select b.k from t a join t b on a.g = b.g where a.k = 1`, the same with a third table joined, and inside a derived table, are
+  `engine-unsupported`; `select (select count(*) from t a join t b on a.g = b.g)` is `subquery`; `where exists (select 1 from t a join t b on a.g = b.g where
+  a.k <> b.k)` is `reserved-word`. (An `in (select b.k from t a join t b ...)` is answered already, by 6cy's two steps.) The largest blocker by count.
+- `md5(v)`: `engine-unsupported` (no such function in the evaluator; the compiler's `std` has `sha256` and no MD5, read: `std/crypto.cho` at the pinned revision).
+- `left(v, 1)`, `right(...)`: `reserved-word` (`left` and `right` are the join's words, and the parser refuses a reserved word where an operand stands).
+- `count(distinct g)`: `reserved-word` (`distinct` after a call's parenthesis).
+- Answered already, to be pinned: `string_agg(v, ',' order by k)` (6cj), `split_part` (6cq).
+- *Stretch*: `select x, (select count(*) from t f where f.g in (select series from u s where s.series = (select series from u where x = o.parent))) from u o`,
+  `subquery` (6dk 6, open).
+
+**What the engine has to work with** (read: `src/lower.cho` `wname_scope`, `scope_add`, `lower_plain`; `src/exec.cho` `bind_table`, `bind_join`; `src/eval.cho`
+`find_col`, `scalar_fn`, `bytes_fn`; `src/execs.cho` `cover`, `grouped`, `accumulate`, `set_slots`; `src/parse.cho` (a call's frame, the reserved words);
+`src/drive.cho` `run`; `src/subq.cho` `scalar`; `docs/spec/ir.md` 1, 2, 6).
+
+- *The IR names a column by its table's name* (`Col(table, column)`; ir.md 1: "aliases replaced by base tables"). The lowering already lowers a self-join:
+  `select b.k from t a join t b on a.g = b.g where a.k = 1` is a `Select2` whose FROM is `t, t` and whose columns are `Col(t, ...)` (measured with
+  `build/lowercheck`). What refuses it is the executor: the evaluator finds a column by its table's name among the bound tables (`eval.find_col`), so two
+  tables of one name cannot be told apart, and `exec.bind_join` refuses a table already bound (`tid == w.tid`). The IR the token is held to and the record told is
+  right as it is; the IR the executor runs cannot be.
+- Every name of a table the lowering writes goes through one function, `wname_scope`, which already writes another name than the table's own for a table read
+  `AS OF` a commit (`t@<id>`, 6be), and `lower_plain` already lowers a statement a second time, for the executor only, under other names (6be: "the IR that is
+  kept, shown to a token and recorded, is `lower`'s").
+- A stored table's name is an identifier (`execc.name_ok`: letters, digits and `_`), so a name with `#` in it is no stored table's; a derived table's begins
+  with `#` (6dj).
+- *Aggregates* (6i, 6cj): `cover` makes each aggregate an entry of `pos` (its kind: 1 count, 2 sum, 3 min, 4 max, 5 string_agg); each row's GROUP BY values and
+  aggregate arguments are a record of `chg`; with GROUP BY the records are sorted by group, and with none the aggregates are accumulated row by row.
+  `string_agg`'s ORDER BY is lowered as two more arguments of the `Call` (6cj: "a call's name being free").
+- *The parser* refuses `left` and `right` as operands because they are reserved (`lex.is_reserved`), with an exception already for `coalesce`, `greatest`,
+  `least` and `nullif` followed by `(`; and `distinct` after `(`, as any reserved word.
+- Sizes: `src/lower.cho` 1,987 lines, `src/parse.cho` 1,969, `src/eval.cho` 1,942, `src/exec.cho` 1,932, `src/execs.cho` 1,906, `src/drive.cho` 1,727.
+
+*Measured on PostgreSQL 16.15 here* (each is a statement of the gate below, in a UTF8 database):
+
+- `select * from t join t on true` and `select * from t a join t a on true` are `42712`, and so is `select * from t a join u a on true` (two tables of one alias),
+  which **the engine answers today** (a divergence found while measuring: its lowering takes the first of two entries of one name). An unqualified column of a
+  self-join is `42702`.
+- `md5('abc')` is `900150983cd24fb0d6963f7d28e17f72`, `md5('')` `d41d8cd98f00b204e9800998ecf8427e`, `md5('é')` `66ddcd97cfdeabb2f6fb8a999b4bc76f` (the bytes
+  of the text), `md5(null)` null, `md5('abc'::bytea)` the same as of the text; `md5(1)` and `md5(k)` of a bigint are `42883`. Texts of 55, 56, 64 and 1,000
+  bytes (the padding's edges) are in the gate.
+- `left('abcdef', 2)` `ab`, `left('abcdef', -2)` `abcd`, `left('abcdef', 10)` `abcdef`, `left('abcdef', -10)` empty, `left('héllo', 2)` `hé` (characters,
+  not bytes), `right('abcdef', 2)` `ef`, `right('abcdef', -2)` `cdef`, `right('héllo', 4)` `éllo`, a null either side null; `left('abc', 2::bigint)` and
+  `left(5, 1)` `42883`; `left('abc', 2::smallint)` and `left('abc', '2')` answered; `left('abc', -2147483648)` empty and `right('abc', -2147483648)` `abc`.
+- `count(distinct g)`, `count(distinct v)`, `sum(distinct g)`, `min(distinct g)`, `max(distinct v)` over `t` are 2, 4, 3, 1, `d`; a null is not counted;
+  over no row `count(distinct g)` is 0; with GROUP BY, in a HAVING, a scalar subquery and a derived table, answered; `sum(distinct g)` of an `integer` is a
+  `bigint`. `count(distinct *)` is `42601`, `count(distinct g, k)` `42883`, `upper(distinct v)` `42809`, `string_agg(distinct v, ',' order by k)` `42P10`,
+  `count(distinct v) over ()` `0A000`.
+- `string_agg` over no row is null, over only nulls null, a null value left out (6cj, measured again).
+- The stretch statement answers `(1, 2), (2, 2), (3, 1)`.
+
+**1. A table joined with itself (choice).**
+
+- *What is answered*: a table named more than once in one SELECT's FROM under different aliases (`t a join t b`, `t a, t b`, `t a left join t b`, three
+  times), wherever a SELECT stands: the statement, a derived table, a scalar subquery, an `exists`, an `in`, a UNION's part, the SELECT of an `insert ...
+  select` or of a CTE. Each alias is a table of its own to the join, read whole (no index for a joined table, as for any second table, 6cy); the first
+  occurrence keeps its index and its key (`via`).
+- *Two names, one IR*: the statement is lowered by `lower` as today, and **that IR is what the token is held to and the record is told**: a `Select2` whose
+  FROM names `t` twice and whose columns are `Col(t, c)`; its inferred effects are `read t` and `read t.c` of each column named through either alias, exactly
+  what PostgreSQL reads. **For the executor only**, it is lowered a second time by `lower_apart`, a third mode of `wname_scope` beside `lower_plain`'s: an
+  entry of the scope whose table an earlier entry already names is written `t#N` (N its place in the FROM, 1 to 9), in the FROM and in every `Col` of it. The
+  executor binds `t#N` to the stored table `t` (`bind_join` finds the table by the part before `#`, and allows it when the names differ), and the evaluator
+  tells the two apart by their names. The second lowering is done only when the first IR names a table twice. 6be's `lower_plain` (a table read `AS OF` a
+  commit) is unchanged: a self-join of tables read as of a commit stays refused.
+- *Where*: `drive.run` (the statement and a UNION's parts) and `subq.scalar` (every subquery, derived table and CTE body) lower apart before `execs.select`;
+  the IR kept for the record is the first one.
+- *Errors*: two entries of one visible name (an alias, or a table's name with no alias) are PostgreSQL's `42712`, which the engine has no code for: refused
+  (`cannot-lower`), in the lowering's scope, **for two different tables too** (today's wrong answer above). An unqualified column of a self-join is `42702`, as
+  today (`ambiguous-column`).
+
+**2. `md5` (choice).** A function of the evaluator, `md5(text)` and `md5(bytea)`, giving a `text` of 32 lowercase hexadecimal digits of the MD5 (RFC 1321) of
+the value's bytes; a literal of no type is a text; another type `42883`; a null null. MD5 is written in cancho in `src/bytefn.cho` beside `sha256` (no `std`
+has one, and a function earns its way into `std` by a second program asking for it). PostgreSQL's `md5` is immutable, so a generated column may use it, as
+the engine's evaluator then lets it.
+
+**3. `left` and `right` (choice).** The parser reads `left` and `right` followed by `(` as calls, as it reads `coalesce` (nowhere else: `t left join u` is
+the join as before). Each is a function of the evaluator, `(text, integer)`, counting characters (UTF-8, as `length` does, 6by): `left(s, n)` the first `n`,
+or all but the last `-n` if `n` is negative; `right(s, n)` the last `n`, or all but the first `-n`. The integer is an `integer` or a `smallint`, or a literal of
+no type read as one; a `bigint` is `42883`, as `split_part`'s position is (6cq). The result is a part of the text, so nothing is copied.
+
+**4. `count(distinct ...)` and `sum`, `min`, `max` (choice).**
+
+- *Parsed*: `distinct` after a call's `(` is kept on the call (the call node's star field, 2: distinct) and rendered back.
+- *Lowered* (no IR change): `count(distinct x)` is the `Call` `count` of one argument, a `Cast` to the type name `distinct` of `x`. A `Cast`'s type name is free
+  and adds no effect (ir.md 6), so the effects are `call count` and the reads of `x`, as `count(x)`'s; no text a client writes lowers to it (a cast's name is
+  one of the parser's types). The same for `sum`, `min`, `max`.
+- *Computed*: `min(distinct x)` and `max(distinct x)` are `min(x)` and `max(x)`. `count(distinct x)` and `sum(distinct x)` keep every row's record (with no
+  GROUP BY too, then one group), and when a group is complete the non-null values of the argument are sorted (a merge sort of their places in the records, in
+  the statement's own buffers, `gix` and `jix`, free by then) and counted, or summed, once for each run of equal values. Equal is equal as stored, as GROUP BY's
+  groups are (6i). `sum(distinct x)` of an `integer` or a `smallint` is a `bigint`, as `sum`'s; of a `bigint` refused (PostgreSQL's `numeric`, as `sum`'s).
+- *Refused, each with a tag*: `distinct` in `string_agg` (PostgreSQL's `42P10` unless the ORDER BY is the value, and an order of equal values the engine cannot
+  promise) and in any call that is not one of the four (PostgreSQL's `42809`), an interval's distinct values (`'1 day'` equals `'24 hours'` to PostgreSQL and
+  is not stored alike), `count(distinct *)` (PostgreSQL's `42601`, the parser's syntax error), two arguments (`42883`), and anything past the bounds a grouped
+  query has today (262,144 rows, 16 MiB of records: `engine-too-big`).
+
+**5. Pinned, already answered (choice: tests only).** `string_agg(x, sep order by y)` with nulls among the values, over no row (null), with GROUP BY;
+`split_part`; and the composition `coalesce(left(md5(string_agg(a::text || ':' || b, ',' order by a)), 14), '')` over a derived table that joins two tables.
+
+**6. A correlated scalar subquery with subqueries inside it (stretch: built only if 1 to 5 are done and green).** 6dk 6 left it open: 6cl computes a correlated
+scalar subquery once, keyed by one equality, and refuses one whose body has a subquery of its own. Computing such a body once for each outer row would need a
+bound on the work and is not designed here; if it is not built, it stays refused `subquery` and is written below as open.
+
+**7. The IR and the effects (choice: no IR change, no verifier change).** A self-join is a read of one table: recorded as the `Select2` `lower` gives (1), held to
+the token as it is, so a token that may read `t.g` and `t.k` and not `t.v` is refused a self-join that names `b.v` and answered one that does not. A distinct
+aggregate is its function's `call` (4). `md5`, `left` and `right` are `call md5`, `call left`, `call right`, as every function is. `docs/spec/ir.md` and the three
+verifiers are unchanged; `tests/authority.sh` holds what each program reaches as before.
+
+**8. Room (choice: moves by concern, unchanged).** `lower.output_names` (the names of a SELECT's columns, which the lowering's callers ask for after it) moves
+from `src/lower.cho` to `src/outnames.cho`, the helpers it reads made public, so that `lower_apart`, the `42712` and the distinct marker fit. New files:
+`src/apart.cho` (1's glue: whether an IR names a table twice, the second lowering, the SELECT run over it) and `src/aggd.cho` (4's distinct aggregates: the
+values of a group sorted and counted). `md5`, `left` and `right` go in `src/bytefn.cho`, which `src/eval.cho` already reads. Each new file in every build list
+that needs it.
+
+**Gate, written before the code.**
+
+1. *The differential* (`tests/engine_check.py`, `FUNCFIXED` on tables with nulls, an empty table, repeated values and multi-byte texts, held to PostgreSQL 16,
+   none refused): self-joins (inner, left, comma, three times, with a third table, by the key and not, with `$1`, `count(*)`, GROUP BY, ORDER BY, LIMIT, `*`
+   and `a.*`), inside a derived table, an `exists`, an `in`, a scalar subquery, a UNION, an `insert ... select` and a CTE; `md5` of texts of 0 to 1,000 bytes,
+   multi-byte, null, bytea, a parameter, in a WHERE and a GROUP BY; `left` and `right` at every edge above; `count(distinct ...)` with and without GROUP BY,
+   nulls, over no row, in HAVING, a scalar subquery and a derived table, `sum`, `min`, `max` distinct; and 5's pinned statements. `FUNCUNSUP`, refused on
+   purpose, each beside PostgreSQL 16's answer (`42712` three ways, `count(distinct *)`, `upper(distinct v)`, `string_agg(distinct ...)`, `count(distinct g, k)`,
+   a distinct interval, `md5(1)`, `left(5, 1)`, `left(v, 2::bigint)`, the stretch statement if not built). `ENGINE_CHECK_ONLY=functions` runs them alone.
+2. *Random histories*: now and then a SELECT of the history is replaced by a self-join of one of its tables, or one with `md5`, `left`, `right` or
+   `count(distinct ...)`, drawn from a stream of their own, so the histories are otherwise the ones they were; seeds 1 to 3.
+3. *Through the server* (`tests/engine_wire.py`), by the extended protocol: a self-join with a parameter, `md5` and `left` of a parameter, `count(distinct
+   ...)`; and a token that may read `t.k` and `t.g` and not `t.v` answered a self-join over `k` and `g` and refused one that names `b.v`.
+4. *The log* (`tests/engine_log.py`): a commit whose statements are a self-join read in a transaction and a write, and one with a distinct aggregate in an
+   `insert ... select`: their effects exactly the ones written in the test, by the three verifiers at L2 and L3a.
+5. *Mutants*, one per change, labelled `functions:`, judged by `ENGINE_CHECK_ONLY=functions`; the log's `log:`, the server's in `wire`; equivalent ones written
+   down as not written.
+6. *Measured* (`python3 scripts/measure_key.py build/engine functions`): a self-join over 10,000 rows beside the same join of two tables of the same rows;
+   `md5` and `left` over 10,000 rows beside the plain SELECT; `count(distinct ...)` beside `count(...)`; `string_agg` in groups over 10,000 rows.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
