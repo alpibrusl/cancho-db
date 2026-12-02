@@ -15,6 +15,7 @@ import cdb.eval;
 //     vti[1]   where the next row goes in `vt` (from `rows_at()`)
 //     vti[2]   how many rows there are in all (at most `max_rows()`)
 //     vti[3]   the next row of the derived table a scan reads (`exec.scan_next`)
+//     vti[4] to vti[7], vti[160 ...]   an INSERT's row source (`set_source`)
 //     vti[8 + 8 * k]      table k's first row, its rows, the length of its definition, of its name
 //     vti[head() + r]     where row r starts in `vt`; a table's rows are one after another, and a row ends where the next starts (the last, at `vti[1]`)
 //     vt[slot() * k]      table k's name, and from 64 its definition (src/row.cho, as a table's: at most 800 bytes)
@@ -71,7 +72,45 @@ pub fn clear[&i](vi: &!i [int]) -> [] int {
     vi[1] = rows_at();
     vi[2] = 0;
     vi[3] = 0;
+    vi[4] = 0;
     return 0;
+}
+
+// The row source of an `insert ... select ... from` (docs/m3-engine.md 6dk 1, src/insel.cho): derived table `k` gives the INSERT its rows, its columns bound to the
+// `np` parameters from number `p0` (counted from 0), the parameters' text from `pend` of the arena; which column each is, from `source_cols()`.
+//     vti[4]   the derived table and 1, or 0 for none; vti[5] p0; vti[6] np; vti[7] pend
+pub fn set_source[&i](vi: &!i [int], k: int, p0: int, np: int, pend: int) -> [] int {
+    vi[4] = k + 1;
+    vi[5] = p0;
+    vi[6] = np;
+    vi[7] = pend;
+    return 0;
+}
+
+pub fn source[&i](vi: &i [int]) -> [] int {
+    return vi[4] - 1;
+}
+
+pub fn source_p0[&i](vi: &i [int]) -> [] int {
+    return vi[5];
+}
+
+pub fn source_np[&i](vi: &i [int]) -> [] int {
+    return vi[6];
+}
+
+pub fn source_pend[&i](vi: &i [int]) -> [] int {
+    return vi[7];
+}
+
+// Where in `vti` row `r` (of all the rows) starts.
+pub fn index_at(r: int) -> [] int {
+    return head() + r;
+}
+
+// Where the derived column of each parameter is in `vti` (after the tables' slots, before the rows' index).
+pub fn source_cols() -> [] int {
+    return 160;
 }
 
 pub fn count[&i](vi: &i [int]) -> [] int {

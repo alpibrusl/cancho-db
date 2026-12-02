@@ -1039,7 +1039,7 @@ def compare(pg, stmts, eng, must):
         if rowsddl:
             how = "write"
             tname = re.match(r"(?:(?:alter|drop) table (?:if exists )?|truncate (?:table )?)(\w+)", sql).group(1)
-        before = snapshots(tname) if how == "write" and pre != "E" else None
+        before = snapshots(tname) if how in ("write", "with") and pre != "E" else None
         err, oids, rows, tag = pg.query(sql)
         if err is None:
             answered += 1
@@ -1073,8 +1073,17 @@ def compare(pg, stmts, eng, must):
                 fail(i, "the columns are named %s, PostgreSQL: %s" % (names, pg.names))
                 continue
             # the values are the text a client is sent
-            erows = [[None if v == "-" else unhex(v) for v in line.split()[1:]] for line in body[3:]]
-            if how == "count":
+            erows = [[None if v == "-" else unhex(v) for v in line.split()[1:]] for line in body[3:] if line.startswith("R ") or line == "R"]
+            if how == "with":
+                # a `with` that writes (6dk 3): its rows, in no order that is promised, and then its changes as a write's
+                key = lambda r: [(x is None, x or b"") for x in r]
+                if oids == types and sorted(erows, key=key) == sorted(rows, key=key):
+                    count("agree-rows")
+                    how = "write"
+                else:
+                    fail(i, "rows differ (with)", "postgres: %s %s" % (oids, rows[:14]))
+                    continue
+            elif how == "count":
                 ok = len(erows) == len(rows)
             else:
                 ok = oids == types
@@ -1083,11 +1092,12 @@ def compare(pg, stmts, eng, must):
                     ok = ok and sorted(erows, key=key) == sorted(rows, key=key)
                 else:
                     ok = ok and erows == rows
-            if ok:
-                count("agree-rows")
-            else:
-                fail(i, "rows differ (%s)" % how, "postgres: %s %s" % (oids, rows[:14]))
-            continue
+            if how != "write":
+                if ok:
+                    count("agree-rows")
+                else:
+                    fail(i, "rows differ (%s)" % how, "postgres: %s %s" % (oids, rows[:14]))
+                continue
         returned = [line for line in body[1:] if line[:2] in ("N ", "T ", "R ") or line in ("N", "T")]
         if returned or oids:
             # RETURNING: the rows the statement wrote, in no order that is promised
@@ -2455,6 +2465,13 @@ FIXED += [
     ("select a, b, v from fc56 order by a, b", "order"),
     ("select b, a from fc57 order by b, a", "order"),
     ("select k from fc50 o where exists (select 1 from fc51 i where i.k = o.k and (i.c = o.b or i.c = 2)) order by k", "order"),     # as 6ci refused
+    # a SELECT with no FROM of subqueries, a WHERE, a parameter (refused by 6cn, answered by 6dk 2)
+    ("select (select 1)", "order"),
+    ("select (select count(*) from fc50)", "order"),
+    ("select exists (select 1 from fc50)", "order"),
+    ("select exists (select 1 from fc50 where k = 1), 2", "order"),
+    ("select 1 where false", "order"),
+    (P("select 1 + $1", "2"), "order"),
 ]
 
 UNSUP = [
@@ -2479,20 +2496,15 @@ UNSUP = [
     ("select chr(0) from fz", "54000"),
     ("select chr(55296) from fz", "54000"),
     ("select chr(57344) from fz", None),
-    # a SELECT with no FROM (6cn): an error of constants alone (PostgreSQL raises it when it plans), a call, a subquery, a clause, a number that is no integer
+    # a SELECT with no FROM (6cn): an error of constants alone (PostgreSQL raises it when it plans), a call, a clause, a number that is no integer (its subqueries, its
+    # WHERE and its parameters are answered since 6dk: in FIXED)
     ("select 1 / 0", "22012"),
     ("select 2147483647 + 1", "22003"),
     ("select 'x' + 1", "22P02"),
     ("select lower('A')", None),
     ("select now()", None),
-    ("select (select 1)", None),
-    ("select (select count(*) from fz)", None),                              # computed first: what it read would be in no record
-    ("select exists (select 1 from fz)", None),                              # the same
-    ("select exists (select 1 from fz where k = 1), 2", None),
-    ("select 1 where false", None),
     ("select -32768::smallint", "22003"),
     ("select *", "42601"),
-    (P("select 1 + $1", "2"), None),
     ("select 1 order by 1", None),
     ("select 1 limit 1", None),
     ("select 1.5", None),
@@ -2722,7 +2734,6 @@ UNSUP = [
     ("select k from fz where cast((select 'x' from fz where k = 1) as integer) = 1 and k > 99", "22P02"),  # a condition with no column in it is computed once, before any row
     ("select cast((select count(*) from fz) as text) from fz", None),
     ("select k from fz where n = (select 1 / (k - 1) from fz where k = 1)", "22012"),
-    ("insert into fz select 9, 9 from fw", "23505"),
     ("insert into fz select 9, 9 where n > 0", "42703"),
     ("insert into fz select 9, 9 where 1 / 0 > 1", "22012"),
     ("insert into fz select 9, 9 where 7", "42804"),
@@ -3660,6 +3671,174 @@ def subqueries(pg):
     return sfails, notes
 
 
+# Statements (docs/m3-engine.md 6dk): `insert ... select ... from`, a SELECT with no FROM, `with`. Answered, each held to PostgreSQL 16; a writing `with` ("with")
+# by its rows and its changes. The tables: a composite key with nulls, an empty one, one with a check, a reference and a unique index.
+STMTFIXED = [
+    ("create table st1 (k bigint, n integer, v text, primary key (k, n))", "ddl"),
+    ("create table st2 (id bigint primary key, w integer, y text)", "ddl"),
+    ("insert into st2 values (1, 10, 'a'), (2, 20, 'b'), (3, null, 'c'), (4, 7, 'd'), (5, 7, null)", "write"),
+    ("create table st0 (id bigint primary key, w integer)", "ddl"),
+    ("create table st3 (id bigint primary key, q integer check (q > 0), r bigint references st2 (id), u text)", "ddl"),
+    ("create unique index st3u on st3 (u)", "ddl"),
+    # insert ... select: the next number of a key, the table read as it was
+    ("insert into st1 (k, n, v) select 1, coalesce(max(n), 0) + 1, 'z' from st1 where k = 1", "write"),
+    ("insert into st1 (k, n, v) select 1, coalesce(max(n), 0) + 1, 'z' from st1 where k = 1", "write"),
+    (P("insert into st1 (k, n, v) select $1, coalesce(max(n), 0) + 1, $2 from st1 where k = $1", "1", "w"), "write"),
+    (P("insert into st1 (k, n, v) select $1::bigint, coalesce(max(n), 0) + 1, $2::text from st1 where k = $1::bigint returning n::text, v", "2", "p"), "write"),
+    (P("insert into st1 (k, n, v) select $1, coalesce(max(n), 0) + 1, $2 from st1 where k = $1 returning k, n", "2", None), "write"),
+    ("insert into st1 select id, w, y from st2 where w is not null and id < 4", "write"),
+    ("insert into st1 select id, w, y from st2 where w is not null", "write"),
+    ("insert into st1 select id, w, y from st2 where w is not null on conflict do nothing", "write"),
+    ("insert into st1 select id, w, y from st2 on conflict (k, n) do nothing returning k", "write"),
+    ("insert into st1 select k + 10, n, v from st1 returning k, n::text, v", "write"),
+    ("insert into st1 (v, k, n) select y, id, 99 from st2 order by id desc limit 2 returning *", "write"),
+    ("insert into st1 (k, n) select id, 1 from st2 where false", "write"),
+    ("insert into st1 (k, n) select id, 1 from st0", "write"),
+    ("insert into st1 (k, n, v) select id, 1, 'a' from st2 where id = 9 returning k", "write"),
+    ("insert into st1 (k, n, v) select st2.id, st3.q, st2.y || st3.u from st2 join st3 on st3.r = st2.id", "write"),
+    ("insert into st1 (k, n, v) select w, count(*), 'g' from st2 group by w having w is not null and count(*) > 1", "write"),
+    ("insert into st1 (k, n, v) select 100, 1, 'a' union select 100, 2, 'b'", "write"),
+    ("insert into st1 (k, n, v) select 200, w, 'a' from st2 where w is not null union all select 200, w + 100, 'b' from st2 where w is not null", "write"),
+    ("insert into st1 (k, n, v) select distinct 300, 1, y from st2 where id < 2", "write"),
+    ("insert into st1 (k, n, v) select * from (select 400 as a, 1 as b, 'c' as c) d", "write"),
+    ("insert into st1 (k, n, v) select id + 500, w, (select y from st2 where id = 1) from st2 where id = 2", "write"),
+    ("insert into st1 (k, n, v) select id + 600, 1, null from st2", "write"),
+    ("insert into st1 (k, n, v) select id + 700, 5000000000::bigint / 1000000000, '5' from st2 where id = 1", "write"),
+    # a key met again on the first row comes before an integer out of range on the second: the rows before the one that raises are stored first
+    ("insert into st1 (k, n, v) select case when id = 1 then 1 else id + 3000 end, case when id = 1 then 1 else 5000000000 end, 'e' from st2 order by id", "write"),
+    ("insert into st1 (k, n, v) select id + 800, 1, w from st2 where id < 3", "write"),
+    ("insert into st1 (k, n) select id + 900, (select count(*) from st2 where w > 5) from st2 where id in (select id from st2 where y is null)", "write"),
+    ("insert into st1 (k, n, v) select 1000, 1, 'q' where (select count(*) from st2) > 2", "write"),
+    ("insert into st1 (k, n, v) select 1001, 1, 'q' where (select count(*) from st2) > 200", "write"),
+    # its errors, PostgreSQL's, in its order: a key met again, a null, a check, a reference, a unique index, a value out of range (of a row; of a constant, with no row), a type
+    ("insert into st1 select id, w, y from st2 where id = 1", "write"),
+    ("insert into st1 select id, w, y from st2 where id = 3", "write"),
+    ("insert into st3 (id, q, r, u) select id, w, id, y from st2 where w is not null and id < 3", "write"),
+    ("insert into st3 (id, q, r, u) select id + 10, w - 15, id, y || '!' from st2 where w is not null order by id", "write"),
+    ("insert into st3 (id, q, r) select id + 20, 1, id + 2 from st2 order by id", "write"),
+    ("insert into st3 (id, q, u) select id + 30, 1, 'a' from st2 where id = 4", "write"),
+    ("insert into st3 (id, q, u) select id + 40, 1, 'k' from st2", "write"),
+    ("insert into st1 (k, n, v) select id + 1100, w::bigint * 1000000000, 'a' from st2 where w is not null", "write"),
+    ("insert into st1 (k, n) select id + 1200, 5000000000::bigint from st2 where false", "write"),
+    ("insert into st1 (k, n, v) select id::text, 1, 'a' from st2", "write"),
+    ("insert into st1 (k, n, v) select id, 1, true from st2", "write"),
+    ("select count(*), sum(n) from st1", "order"),
+    ("select count(*) from st3", "order"),
+    # a SELECT with no FROM: constants, parameters, expressions, scalar subqueries, exists, casts; a WHERE true, false, null; the names PostgreSQL gives
+    ("select 1", "order"),
+    ("select 1 as a, 'w', null, 2 + 3 where true", "order"),
+    ("select 1 where false", "order"),
+    ("select 1 where null", "order"),
+    ("select 1 where 1", "order"),
+    ("select coalesce((select w from st2 order by id desc limit 1), -1)", "order"),
+    ("select coalesce((select w from st2 where id = 99), -1)", "order"),
+    ("select (select count(*) from st2)", "order"),
+    ("select (select count(*) from st0), (select max(w) from st0)", "order"),
+    ("select exists (select 1 from st2)", "order"),
+    ("select exists (select 1 from st2 where id = 99) as e, not exists (select 1 from st0)", "order"),
+    ("select 1 where exists (select 1 from st2 where w > 15)", "order"),
+    ("select 1 where exists (select 1 from st0)", "order"),
+    (P("select $1::bigint + 1", "5"), "order"),
+    (P("select $1::text || 'w', $2::integer * 2", "a", "21"), "order"),
+    (P("select 1 where (select count(*) from st2) < $1::bigint", "9"), "order"),
+    (P("select 1 where (select count(*) from st2) < $1::bigint", "2"), "order"),
+    ("select length('abc'), 'a' || 'b' where 2 > 1", "order"),
+    ("select (select y from st2 where id = 1), cast(2 as bigint), (select w from st2 where id = 3) is null", "order"),
+    ("select (select w from st2) where false", "order"),
+    ("select (select w from st2)", "order"),
+    ("select distinct 1, 2", "order"),
+    # as a derived table, and in an `in`
+    (P("select * from (select $1::bigint as k) p", "7"), "order"),
+    (P("select st2.y from st2, (select $1::bigint as k) p where st2.id = p.k", "2"), "order"),
+    ("select * from (select 1 as a, 'w' as b where true) d", "order"),
+    ("select * from (select 1 as a where false) d", "order"),
+    ("select id from st2 where id in (select 2)", "set"),
+    ("select id from st2 where id in (select 2 where false)", "set"),
+    ("select id from st2 where w in (select 7) order by id", "order"),
+    # `with`: read-only (once, twice, a column list, one reading another)
+    ("with a as (select id, w from st2 where w > 5) select * from a order by id", "order"),
+    ("with a as (select id, w from st2 where w > 5) select p.id, q.w from a p join a q on p.id = q.id order by 1", "order"),
+    ("with a (i, v) as (select id, w from st2) select i, v from a where v is null", "set"),
+    ("with a as (select id from st2), b as (select id from a where id > 2) select count(*) from b", "order"),
+    ("with a as materialized (select id from st2) select max(id) from a", "order"),
+    ("with a as (select id from st0) select count(*) from a", "order"),
+    # writing: update, delete, insert, each with RETURNING read by count(*), its columns, a WHERE, a join with the table it wrote (which shows the old rows)
+    ("with u as (update st2 set w = 99 where id = 1 returning id) select count(*) from u", "with"),
+    ("with u as (update st2 set w = 100 where id = 2 returning id, w) select st2.w, u.w from st2 join u on st2.id = u.id", "with"),
+    ("with u as (update st2 set w = w + 1 returning id) select count(*) from u where id > 1", "with"),
+    ("with u as (update st2 set w = 1 where id = 99 returning id) select count(*) from u", "with"),
+    ("with d as (delete from st2 where id = 5 returning *) select id, y from d", "with"),
+    ("with i as (insert into st0 values (1, 1), (2, 2) returning id) select count(*) from i", "with"),
+    ("with i as (insert into st0 values (3, 3) returning id, w) select * from i where id > 2", "with"),
+    ("with i (a, b) as (insert into st0 values (4, null) returning id, w) select b, a from i", "with"),
+    ("with d as (delete from st0 where id = 1) select 1", "with"),
+    ("with i as (insert into st0 values (1, 9) returning id) select count(*) from i", "with"),
+    ("with i as (insert into st0 values (5, 1) returning id) select (select count(*) from st0), count(*) from i", "with"),
+    ("with u as (update st0 set w = 0 where id = 2 returning id), r as (select id from st0 where id > 3) select (select count(*) from r), count(*) from u", "with"),
+    ("select * from st0 order by id", "order"),
+    ("select * from st2 order by id", "order"),
+]
+
+# Refused on purpose (docs/m3-engine.md 6dk), each beside PostgreSQL 16's answer.
+STMTUNSUP = [
+    ("with recursive a as (select 1 as n) select * from a", None),
+    ("with recursive as (select 1 as n) select * from recursive", None),        # a CTE named `recursive`, to PostgreSQL
+    ("with u as (update st2 set w = 0 returning id), v as (delete from st0 returning id) select 1", None),
+    ("with u as (update st2 set w = 0 returning id) select * from st2 where id in (select id from u)", None),
+    ("with d as (delete from st0 where id = 1) select count(*) from d", "0A000"),
+    ("with a as (select 1 as n), a as (select 2 as n) select * from a", "42712"),
+    ("with u as (update st2 set w = 5 where id = 1 returning id) update st0 set w = 1", None),
+    ("with i as (insert into st0 select id, w from st2 returning id) select count(*) from i", "23505"),
+    ("select $1", "42P02"),
+    (P("select coalesce($1, $1)", "a"), None),                                 # a parameter used twice with no cast, which no column types (6cg)
+    ("select upper('abc'), 1", None),
+    ("select now()", None),
+    ("select 1 / 0", "22012"),
+    ("insert into st1 (k, n) select id + 1300, 1 / 0 from st2 where false", "22012"),
+    ("select nextval('st9')", "42P01"),
+    ("insert into st1 (k, n, v) select k, n, v from st1 on conflict (k, n) do update set v = 'u'", None),
+    ("insert into st1 (k, n, v) select id, 1, 'a' from st2 order by id union select 9, 9, 'z'", "42601"),
+    ("insert into st1 (k, n, v) select id + 2000, 1 / (id - 3), 'a' from st2 order by id", "22012"),
+    # a name W returns twice (a derived table's `*` read the first twice, found by seed 2): refused after W ran, and the draws W made are given back
+    ("with w as (update st2 set w = w where id = 1 returning id, w as id) select * from w", None),
+]
+
+
+def statement_refusals(pg):
+    """STMTUNSUP (docs/m3-engine.md 6dk): each refused with a tag, and PostgreSQL 16's answer the one written beside it."""
+    notes = []
+    setup = [x[0] for x in STMTFIXED[:6]]
+    with tempfile.TemporaryDirectory() as d:
+        eng = run_engine(os.path.join(d, "stunsup.db"), lines(setup) + lines(x[0] for x in STMTUNSUP))
+    for (sql, want), ans in zip(STMTUNSUP, eng[len(setup):]):
+        pg.query("begin")
+        err, _, _, _ = pg.query(sql)
+        pg.query("rollback")
+        if not ans[:1] or not ans[0].startswith("refused ") or ans[0] == "refused effect-denied":
+            raise SystemExit("engine_check: %s: the engine says %s, and this is one it does not answer" % (sql, ans))
+        if err != want:
+            if PGMAJOR[0] == 16:
+                raise SystemExit("engine_check: %s: PostgreSQL says %s, expected %s" % (sql, err, want))
+            notes.append("%s: %s, where PostgreSQL 16 says %s" % (sql, err, want))
+    return notes
+
+
+def statements(pg):
+    """STMTFIXED, none refused and each answer PostgreSQL's; then STMTUNSUP."""
+    with tempfile.TemporaryDirectory() as d:
+        seng = run_engine(os.path.join(d, "statements.db"), lines(t[0] for t in STMTFIXED))
+    def table(sql):
+        m = re.match(r"(?:insert into|update|delete from|with \w+(?: \([^)]*\))? as \((?:insert into|update|delete from)) (st\w+)", sql)
+        return m.group(1) if m else "st1"
+    scounts, sfails, _, _ = compare(pg, [(sql, how, table(sql)) for sql, how in STMTFIXED], seng, True)
+    print("engine_check: %d statements of insert ... select, SELECTs with no FROM and with, none refused: %s" % (len(STMTFIXED), ", ".join("%s=%d" % kv for kv in sorted(scounts.items()))))
+    notes = statement_refusals(pg)
+    print("engine_check: %d of them refused on purpose, each beside PostgreSQL's answer" % len(STMTUNSUP))
+    for t in ("st3", "st1", "st0", "st2"):
+        pg.query("drop table " + t)
+    return sfails, notes
+
+
 def history(seed):
     """AS OF (docs/m3-engine.md 6n): what the tables held at a point of a random history of writes is what `!asof` reads there later: from another process after a commit, after a sweep and more writes,
     and on a fork that has gone its own way; and the branch that was forked from is as it was."""
@@ -4016,6 +4195,47 @@ def derive(rd, sql, how, name):
     return ("select * from (select * from (%s) a) b" % sql, h, name)
 
 
+def split_items(text):
+    """The items of a list at its own depth, as written (quotes and parentheses kept whole)."""
+    out, cur, depth, quote = [], "", 0, False
+    for ch in text:
+        if quote:
+            cur += ch
+            if ch == "'":
+                quote = False
+            continue
+        if ch == "'":
+            quote = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            out.append(cur.strip())
+            cur = ""
+            continue
+        cur += ch
+    out.append(cur.strip())
+    return out
+
+
+def restate(rs, sql, how, name, tables):
+    """A write of the history written again (docs/m3-engine.md 6dk), from a stream of its own: an insert of one row as `insert ... select ... from` another table
+    of the history (its numbers computed there now and then), a write with RETURNING as a writing `with` whose rows are counted or read."""
+    m = re.match(r"(insert into \w+(?: \([^)]*\))?) values \((.*)\)((?: on conflict do nothing)?(?: returning .*)?)$", sql)
+    r = rs.random()
+    if m and r < 0.15 and "), (" not in m.group(2):
+        items = [("coalesce(%s, %s)" % (x, x) if re.fullmatch(r"-?\d+", x) and rs.random() < 0.5 else x) for x in split_items(m.group(2))]
+        other = rs.choice(sorted(tables))
+        tail = rs.choice([" limit 1", "", " where false", " limit 2"])
+        return ("%s select %s from %s%s%s" % (m.group(1), ", ".join(items), other, tail, m.group(3)), how, name)
+    ret = re.search(r" returning (.*)$", sql)
+    if ret and r > 0.7 and not sql.startswith("insert into %s select" % name) and " select " not in sql:
+        main = rs.choice(["select count(*) from w", "select count(*) from w", "select * from w"])
+        return ("with w as (%s) %s" % (sql, main), "with", name)
+    return (sql, how, name)
+
+
 def generate(rng, n, params=True):
     """A random history of `n` statements, as (sql, how it is compared, the table it is about); `params`: some go with parameters, by the extended protocol."""
     g = Gen(rng)
@@ -4027,6 +4247,7 @@ def generate(rng, n, params=True):
     spare = 0
     added = [0]
     open_txn = False
+    rs = random.Random(SEED * 733 + 5)
     while len(stmts) < n:
         # a transaction now and then: a few statements, then a commit or a rollback (and, rarely, one of those out of place)
         rt = rng.random()
@@ -4079,6 +4300,8 @@ def generate(rng, n, params=True):
             stmts.append((sql, how, g.t.name))
         if stmts[-1][1] in ("set", "order", "count") and str(stmts[-1][0]).startswith("select ") and g.rd.random() < 0.15:
             stmts[-1] = derive(g.rd, *stmts[-1])
+        if stmts[-1][1] == "write" and str(stmts[-1][0]).startswith(("insert ", "update ", "delete ")):
+            stmts[-1] = restate(rs, stmts[-1][0], stmts[-1][1], stmts[-1][2], tables)
         if params and stmts[-1][1] != "ddl" and rng.random() < 0.3:
             stmts[-1] = (parametrise(rng, stmts[-1][0]),) + stmts[-1][1:]
     if open_txn:
@@ -4103,6 +4326,15 @@ def main():
             print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
         if sfails:
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (sfails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
+    if os.environ.get("ENGINE_CHECK_ONLY") == "statements":
+        # (the statements' part alone, which their mutants are judged by: tests/mutants.py)
+        tfails, notes = statements(pg)
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if tfails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (tfails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
     if os.environ.get("ENGINE_CHECK_ONLY") == "interval":
@@ -4160,6 +4392,9 @@ def main():
     sfails, snotes = subqueries(pg)
     fails += sfails
     inotes += snotes
+    tfails, tnotes = statements(pg)
+    fails += tfails
+    inotes += tnotes
     with tempfile.TemporaryDirectory() as d:
         ueng = run_engine(os.path.join(d, "uniq.db"), lines(u[0] for u in UNIQFIXED))
     ucounts, ufails, _, _ = compare(pg, [(sql, how, "fubr" if " fubr" in sql else "fub" if " fub" in sql else "fuh" if " fuh" in sql else "fui" if " fui" in sql else "fua") for sql, how in UNIQFIXED], ueng, True)

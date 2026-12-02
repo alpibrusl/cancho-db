@@ -46,11 +46,14 @@ HISTORY = [
     ["drop table t2",
      "create table t3 (k smallint primary key, b boolean)",
      "insert into t3 values (1, true), (2, false), (3, null)",
+     # an `insert ... select` (docs/m3-engine.md 6dk): the rows of a derived table, each inserted with its parameters bound again
+     "insert into t3 select k + 10, a > 3 from t1 where k < 20",
      "!sweep"],
     ["delete from t1",
      "insert into t1 values (7, 7, 'seven')"],
     ["insert into t1 (k, a) values " + rows(100, 140, lambda k: str(k)),
-     "update t3 set b = not b",
+     "with u as (update t3 set b = not b returning k) select count(*) from u",
+     "insert into t1 (k, a, s) select k + 200, a, 'copy' from t1 where a > 130",
      "delete from t1 where a > 120",
      "!sweep"],
 ]

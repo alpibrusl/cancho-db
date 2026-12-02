@@ -28,6 +28,9 @@ import cdb.codes;
 import cdb.vtab;
 import cdb.derived;
 import cdb.pass;
+import cdb.nofrom;
+import cdb.cte;
+import cdb.insel;
 
 // What the engine does with a statement's text before it parses it (docs/m3-engine.md 6ac, 6ad, 6ae) is src/pass.cho since 6dj: a subquery that stands where a value does is
 // run first and a parameter takes its place; so does the value a `nextval` will draw. Here, running the text it wrote (its mutants are in tests/mutants.py, group `engine`).
@@ -1115,20 +1118,231 @@ fn widest(a: int, b: int) -> [] int {
     return row.t_int2();
 }
 
-// Whether the SELECT at `top` (of `count` nodes) is one of items alone, with no FROM and no other clause, that call nothing (6cn): a call with no FROM is the IR's
-// statement `Call` (the engine's own functions), or an effect a token must grant. (A DISTINCT of its one row is that row; a subquery is refused when its item is lowered.)
-fn bare[&n, &k](nodes: &n [int], kids: &k [int], top: int, count: int) -> [] bool {
-    if nodes[6 * top + 3] != 1 || nodes[6 * kids[nodes[6 * top + 2]]] != parse.n_items() {
-        return false;
-    }
-    var j = 0;
-    while j < count {
-        if j != top && nodes[6 * j] == parse.n_call() {
+// Whether the token `tk` allows every effect of each statement of `list` (each a u32 length and the bytes, as `subq.reads` keeps them).
+fn each_permitted[&h, &k, &l](heap: &!h Heap, tk: &k [byte], list: &l [byte]) -> [heap] bool {
+    var at = 0;
+    while at + 4 <= len(list) {
+        let l = commit.be(list, at, 4);
+        if !permitted(heap, tk, list[at + 4..at + 4 + l]) {
             return false;
         }
-        j = j + 1;
+        at = at + 4 + l;
     }
     return true;
+}
+
+// Each statement of `list` (as `each_permitted` reads it) kept for the log: false if there is no room.
+fn keep_each[&q, &l](w: &!q exec.Work, list: &l [byte]) -> [] bool {
+    var at = 0;
+    while at + 4 <= len(list) {
+        let l = commit.be(list, at, 4);
+        if !exec.stmt_add(w, list[at + 4..at + 4 + l]) {
+            return false;
+        }
+        at = at + 4 + l;
+    }
+    return true;
+}
+
+// `with u [(columns)] as (W) S` (docs/m3-engine.md 6dk 3), as `prepare` leaves a `with` that writes: W runs first, as the statement it is (its token, its RETURNING,
+// its changes); the rows it returns become a derived table that S reads where it names `u` in a FROM; S then runs over the tree as it was before W (PostgreSQL's
+// snapshot), and W's counts and changes are kept across it. The answer is S's, the tree W's, and the record W's statements then S's (and the subqueries').
+fn with_run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &!q exec.Work, m: &!m Run, sql: &s [byte], root: int, mode: int, tk: &k [byte], reads: &r [byte]) -> [heap, file_read, file_write] int {
+    if mode == 3 {
+        done(contents(m.how), o_error(), exec.e_aborted());
+        return root;
+    }
+    var out = root;
+    var rc = 0;
+    // W's statements and then S's, put together for the record (each kept at most at `exec.stmt_add`'s bound)
+    var sv = box_slice(heap, 220000, byte_of(0));
+    var tv = box_slice(heap, 4 * (len(sql) + 4), 0);
+    borrow mut sv as &!svw in {
+        borrow mut tv as &!tvw in {
+            region g {
+                let saved = contents(svw);
+                let toks = contents(tvw);
+                let p = alloc_slice[g](12, 0);
+                let text = alloc_slice[g](16384, byte_of(0));
+                let def = alloc_slice[g](1024, byte_of(0));
+                let nb = alloc_slice[g](256, byte_of(0));
+                // the draws noted before W: a statement refused after W ran draws nothing (as one refused before it)
+                let sqv = alloc_slice[g](exec.seq_room(), 0);
+                exec.seq_take(w, sqv);
+                exec.seq_give(w, sqv);
+                let n = lex.tokenize(sql, toks);
+                if mode != 0 || n < 0 || !cte.parts(sql, toks, n, p) || !parse.kw(sql, toks, p[5], n, "select") {
+                    // (a main statement that is not a SELECT, a tree read AS OF: 6dk 3)
+                    rc = exec.unsupported();
+                }
+                var cnt0 = 0;
+                if rc == 0 {
+                    // what S reads of `u`, before anything runs: one in a subquery, or one of a W that returns nothing (PostgreSQL's 0A000), is refused
+                    let (ql, cnt) = cte.refs(sql, toks, n, p[0], p[5], "#d", text);
+                    cnt0 = cnt;
+                    if ql < 0 {
+                        rc = ql;
+                    } else if cnt > 0 && p[6] == 0 {
+                        rc = exec.unsupported();
+                    }
+                }
+                var r1 = root;
+                if rc == 0 {
+                    let wa = subq.raw_at(toks, p[3], n, len(sql));
+                    let wz = subq.raw_at(toks, p[4], n, len(sql));
+                    r1 = run(heap, pg, w, m, sql[wa..wz], root, 0, true, tk, sql[0..0]);
+                    if contents(m.how)[0] != o_ok() {
+                        // W's error or refusal is the statement's
+                        rc = 1;
+                    }
+                }
+                var sl = 0;
+                var nchg = 0;
+                var cfill = 0;
+                if rc == 0 {
+                    sl = exec.copy(exec.stmts_of(w), 0, len(exec.stmts_of(w)), saved, 0);
+                    nchg = exec.changes_of(w);
+                    cfill = exec.changes_len(w);
+                    if cnt0 > 0 {
+                        rc = returned_table(w, m, sql, toks, n, p, def, nb);
+                    }
+                }
+                if rc == 0 {
+                    // (no reference: the name is no matter)
+                    var nl = 0;
+                    let k = vtab.count(contents(w.vti)) - 1;
+                    if cnt0 > 0 {
+                        nl = exec.copy(vtab.name(contents(w.vti), contents(w.vt), k), 0, len(vtab.name(contents(w.vti), contents(w.vt), k)), nb, 0);
+                    }
+                    let (ql, cnt) = cte.refs(sql, toks, n, p[0], p[5], nb[0..nl], text);
+                    if ql < 0 {
+                        rc = ql;
+                    } else {
+                        // S, over the tree as it was; W's changes kept aside meanwhile (an aggregate of S's works in their buffer)
+                        var cv = box_slice(heap, cfill + 1, byte_of(0));
+                        borrow mut cv as &!cvw in {
+                            exec.copy(contents(w.chg), 0, cfill, contents(cvw), 0);
+                            run(heap, pg, w, m, text[0..ql], root, 0, true, tk, reads);
+                            exec.copy(contents(cvw), 0, cfill, contents(w.chg), 0);
+                        }
+                        unbox_slice(heap, cv);
+                        if contents(m.how)[0] == o_ok() {
+                            let s2 = exec.copy(exec.stmts_of(w), 0, len(exec.stmts_of(w)), saved, sl);
+                            exec.stmts_clear(w);
+                            if !keep_each(w, saved[0..sl]) || !keep_each(w, saved[sl..s2]) {
+                                rc = exec.too_big();
+                            } else {
+                                exec.changes_set(w, nchg, cfill);
+                                out = r1;
+                            }
+                        } else if contents(m.how)[0] == o_refused() {
+                            exec.seq_give(w, sqv);
+                        }
+                    }
+                }
+                if rc < 0 {
+                    exec.seq_give(w, sqv);
+                }
+            }
+        }
+    }
+    unbox_slice(heap, sv);
+    unbox_slice(heap, tv);
+    if rc < 0 {
+        exec.stmts_clear(w);
+        done(contents(m.how), o_refused(), rc);
+        return root;
+    }
+    return out;
+}
+
+// Whether a column of the definition `def[0..at]` is named `nm`.
+fn named[&d, &n](def: &d [byte], at: int, nm: &n [byte]) -> [] bool {
+    var i = 2;
+    while i + 4 <= at {
+        let l = commit.be(def, i + 2, 2);
+        if l == len(nm) && i + 4 + l <= at {
+            var j = 0;
+            while j < l && def[i + 4 + j] == nm[j] {
+                j = j + 1;
+            }
+            if j == l {
+                return true;
+            }
+        }
+        i = i + 4 + l;
+    }
+    return false;
+}
+
+// The rows W returned (the answer `run` left in `w`, its names in `m`), as a new derived table, its columns named by the CTE's column list (tokens `p[1]` to
+// `p[2]` of `sql`) or as W's RETURNING names them. 0 or a refusal.
+fn returned_table[&q, &m, &s, &t, &p, &d, &b](w: &!q exec.Work, m: &m Run, sql: &s [byte], toks: &t [int], n: int, p: &p [int], def: &!d [byte], nb: &!b [byte]) -> [] int {
+    var ni = 0;
+    if contents(m.how)[3] == 1 {
+        ni = exec.columns_of(w);
+    }
+    if ni > row.max_columns() {
+        return exec.unsupported();
+    }
+    let names = contents(m.ir)[0..contents(m.how)[4]];
+    build.put_be(def, 0, ni, 2);
+    var at = 2;
+    var na = 0;
+    var ct = p[1] + 1;
+    var c = 0;
+    while c < ni {
+        var l = 0 - 1;
+        if p[1] >= 0 && ct < p[2] - 1 {
+            if toks[4 * ct] == lex.t_ident() || toks[4 * ct] == lex.t_quoted() {
+                l = lower.name_text(sql, toks, ct, nb, 0);
+            }
+            ct = ct + 2;
+        } else if na + 2 <= len(names) {
+            l = commit.be(names, na, 2);
+            if na + 2 + l > len(names) || l > 255 {
+                l = 0 - 1;
+            } else {
+                exec.copy(names, na + 2, l, nb, 0);
+            }
+        }
+        if na + 2 <= len(names) {
+            na = na + 2 + commit.be(names, na, 2);
+        }
+        let ty = exec.type_of(w, c);
+        if l < 1 || l > 63 || at + 4 + l > 800 || ty < 1 || ty > 8 || named(def, at, nb[0..l]) {
+            // a name twice is refused, as a derived table's is (its `*` would read the first twice)
+            return exec.unsupported();
+        }
+        def[at] = byte_of(ty);
+        def[at + 1] = byte_of(0);
+        build.put_be(def, at + 2, l, 2);
+        exec.copy(nb, 0, l, def, at + 4);
+        at = at + 4 + l;
+        c = c + 1;
+    }
+    if p[1] >= 0 && ct < p[2] - 1 || ni == 0 {
+        // more names than columns (PostgreSQL's 42P10), or no column
+        return exec.unsupported();
+    }
+    if vtab.begin(contents(w.vti), contents(w.vt), def[0..at]) < 0 {
+        return exec.too_big();
+    }
+    var r = 0;
+    while r < exec.count_of(w) {
+        let a = exec.row_at(w, r);
+        var e = a;
+        var j = 0;
+        while j < ni {
+            e = answer.skip(exec.rows_of(w), e);
+            j = j + 1;
+        }
+        if !vtab.add(contents(w.vti), contents(w.vt), exec.rows_of(w)[a..e]) {
+            return exec.too_big();
+        }
+        r = r + 1;
+    }
+    return 0;
 }
 
 // `reads`: the IR of each SELECT `prepare` ran for the statement's subqueries (`subq.reads`; empty for a text it did not write): each is held to the token as the statement is,
@@ -1158,6 +1372,15 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
     }
     if !ptype.params_fit(w, sql, contents(m.tb), n, part) {
         done(hw, o_refused(), exec.unsupported());
+        return root;
+    }
+    if parse.kw(sql, contents(m.tb), 0, n, "with") {
+        // a `with` that writes, as `prepare` leaves it (6dk 3)
+        return with_run(heap, pg, w, m, sql, root, mode, tk, reads);
+    }
+    if mode == 3 && insel.spot(sql, contents(m.tb), n) >= 0 {
+        // an `insert ... select ... from` in a failed transaction, which `prepare` did not see: 25P02, as any statement the engine answers (6dk 1)
+        done(hw, o_error(), exec.e_aborted());
         return root;
     }
     if union_at(sql, contents(m.tb), 0, n) < n {
@@ -1235,13 +1458,24 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
             rc = execd.rename_table(pg, w, root, sql, contents(m.tb), contents(m.nb), top);
         }
         kind = answer.k_alter_table();
-    } else if head == parse.n_select() && bare(contents(m.nb), contents(m.kb), top, contents(m.st)[0]) {
-        // a SELECT of constants with no FROM (6cn): one row, computed as a column's default is. It reads nothing, so it is in no record, and nothing is asked of the token
-        if exec.params_bound(w) > 0 || part {
-            // (a text `prepare` wrote: what its subqueries read is in no record of this statement, so it is not answered as reading nothing)
+    } else if head == parse.n_select() && nofrom.shape(contents(m.nb), contents(m.kb), top) && !nofrom.engine_call(sql, contents(m.tb), contents(m.nb), contents(m.kb), top) {
+        // a SELECT with no FROM (6cn, 6dk 2): one row or none, computed over nothing. It reads nothing; its calls, each the statement `Call` it is, and what its
+        // subqueries read (6co) are what the token is asked for and the record is told, in `m.ir`
+        let cl = nofrom.calls(w, sql, contents(m.tb), contents(m.nb), contents(m.kb), top, contents(m.ir));
+        if cl < 0 {
+            done(hw, o_refused(), cl);
+            return root;
+        }
+        hw[5] = cl;
+        if !each_permitted(heap, tk, contents(m.ir)[0..cl]) || !each_permitted(heap, tk, reads) {
+            done(hw, o_denied(), 6);
+            return root;
+        }
+        if ptype.any(w) {
+            // (a parameter used twice with no cast meets no column here, 6cg)
             rc = exec.unsupported();
         } else {
-            rc = execd.constant_row(w, sql, contents(m.tb), contents(m.nb), contents(m.kb), top, root);
+            rc = nofrom.row(w, sql, contents(m.tb), contents(m.nb), contents(m.kb), top, root);
         }
         kind = 6;
         constant = true;
@@ -1444,7 +1678,9 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
         kept = keep_named(w, sql, contents(m.tb), contents(m.nb)[6 * top + 1], 4, 1) && keep_named(w, sql, contents(m.tb), contents(m.nb)[6 * top + 4], 4, 1);
     } else if head == parse.n_create_seq() {
         kept = keep_named(w, sql, contents(m.tb), contents(m.nb)[6 * top + 1], 4, 0);
-    } else if mode != 2 && mode != 4 && !constant {
+    } else if constant {
+        kept = keep_each(w, contents(m.ir)[0..hw[5]]) && keep_each(w, reads);
+    } else if mode != 2 && mode != 4 {
         kept = keep_stmt(w, contents(m.ir)[0..hw[5]]);
         // and the SELECTs its subqueries were computed by (6co), after it
         var rb = 0;

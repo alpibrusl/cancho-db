@@ -34,7 +34,10 @@ transaction):
   records who wrote and which statements ran.
 - **SQL**, each statement answered as PostgreSQL answers it (16 here, 18 in CI) or refused with a rule tag:
   - `create table`, `insert`, `update`, `delete`, `select` with joins, aggregates, `group by`, `having`, `order by`,
-    `limit`, `distinct`, `case`, `cast`, `like`, `union` and `union all`, and a `select` of constants with no `from`;
+    `limit`, `distinct`, `case`, `cast`, `like`, `union` and `union all`, and a `select` with no `from` (a `where`, parameters, calls and
+    subqueries in it);
+  - `insert ... select ... from` (the tables read as they were, each row assigned as a `values` row is), and `with`: CTEs that read, and one
+    that writes, its returned rows read by the `select` after it;
   - subqueries in `in`, `exists` and as a scalar, correlated by equality or not, a scalar one with `order by ... limit` (`21000` where PostgreSQL
     raises it); subqueries in `from`, with or without an alias, with `union` or `distinct on` inside; subqueries within subqueries, four deep;
     `distinct on`;
@@ -84,8 +87,8 @@ private):
   PostgreSQL 16 (1,592 before large values, 6dh).
 
 **What the engine does not do yet:**
-- a correlated subquery in `from` (`lateral`), CTEs, `intersect` and `except`, window functions;
-- `on conflict do update` by a unique index other than the key, a statement with `with` that writes;
+- a correlated subquery in `from` (`lateral`), `with recursive`, two CTEs that write, `intersect` and `except`, window functions;
+- `on conflict do update` by a unique index other than the key, or in an `insert ... select`;
 - a reference of several columns, `on update` actions;
 - a merge that carries a schema change, or merges counters;
 - a record of what was read (reads make no commit);

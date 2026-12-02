@@ -1,0 +1,347 @@
+edition 9;
+module cdb.cte;
+
+import cdb.lex;
+import cdb.parse;
+import cdb.lower;
+import cdb.exec;
+import cdb.subq;
+import cdb.derived;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// `with` (docs/m3-engine.md 6dk 3), on the statement's text. A read-only CTE is written in place of each reference to it in a FROM as the derived table it is
+// (`inline`), so the text pass computes it as 6dj computes one; a writing CTE is left as `with u [(columns)] as (W) S`, which `drive.run` runs as two statements
+// (`parts`, `refs`). Its mutants are in tests/mutants.py, labelled `statements:`.
+
+fn is[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, c: int) -> [] bool {
+    return subq.tok_is(sql, toks, i, n, c);
+}
+
+fn kw[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, word: &static [byte]) -> [] bool {
+    return i >= 0 && i < n && parse.kw(sql, toks, i, n, word);
+}
+
+fn is_name[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+    if i < 0 || i >= n {
+        return false;
+    }
+    if toks[4 * i] == lex.t_quoted() {
+        return true;
+    }
+    return toks[4 * i] == lex.t_ident() && !parse.is_reserved(sql, toks[4 * i + 1], toks[4 * i + 2]);
+}
+
+// Whether tokens `i` and `j` of `sql` are one name, folded as a name is.
+fn same_name[&s, &t](sql: &s [byte], toks: &t [int], i: int, j: int) -> [] bool {
+    var same = false;
+    region g {
+        let x = alloc_slice[g](256, byte_of(0));
+        let y = alloc_slice[g](256, byte_of(0));
+        if parse.tlen(toks, i) < 250 && parse.tlen(toks, j) < 250 {
+            let a = lower.name_text(sql, toks, i, x, 0);
+            let b = lower.name_text(sql, toks, j, y, 0);
+            same = a > 0 && a == b && exec.same(x, 0, a, y, 0, b);
+        }
+    }
+    return same;
+}
+
+// The CTEs of the statement `sql` (tokens `toks`, `n`), read into `d`: for each, 6 ints (its name's token, its column list's `(` or -1, the token after the
+// list, its body's first token, the body's `)`, whether it writes). How many there are, and the first token of the statement they are for, as `(count, main)`;
+// (-1, 0) if the statement is no `with`; (a refusal, 0).
+pub fn read[&s, &t, &d](sql: &s [byte], toks: &t [int], n: int, d: &!d [int]) -> [] (int, int) {
+    if !kw(sql, toks, 0, n, "with") {
+        return (0 - 1, 0);
+    }
+    if kw(sql, toks, 1, n, "recursive") {
+        // (not here: 6dk 3)
+        return (exec.unsupported(), 0);
+    }
+    var k = 0;
+    var i = 1;
+    var more = true;
+    var writes = 0;
+    while more {
+        if k >= 8 || 6 * k + 6 > len(d) || !is_name(sql, toks, i, n) {
+            return (exec.unsupported(), 0);
+        }
+        var j = 0;
+        while j < k {
+            if same_name(sql, toks, d[6 * j], i) {
+                // a name spelled twice (PostgreSQL's 42712)
+                return (exec.unsupported(), 0);
+            }
+            j = j + 1;
+        }
+        d[6 * k] = i;
+        d[6 * k + 1] = 0 - 1;
+        i = i + 1;
+        if is(sql, toks, i, n, '(') {
+            let z = subq.after_close(sql, toks, i, n);
+            if z < 0 {
+                return (exec.unsupported(), 0);
+            }
+            d[6 * k + 1] = i;
+            i = z;
+        }
+        d[6 * k + 2] = i;
+        if !kw(sql, toks, i, n, "as") {
+            return (exec.unsupported(), 0);
+        }
+        i = i + 1;
+        if kw(sql, toks, i, n, "not") {
+            i = i + 1;
+        }
+        if kw(sql, toks, i, n, "materialized") {
+            i = i + 1;
+        }
+        if !is(sql, toks, i, n, '(') {
+            return (exec.unsupported(), 0);
+        }
+        let z = subq.after_close(sql, toks, i, n);
+        if z < 0 {
+            return (exec.unsupported(), 0);
+        }
+        d[6 * k + 3] = i + 1;
+        d[6 * k + 4] = z - 1;
+        let w = kw(sql, toks, i + 1, n, "insert") || kw(sql, toks, i + 1, n, "update") || kw(sql, toks, i + 1, n, "delete");
+        if w {
+            d[6 * k + 5] = 1;
+            writes = writes + 1;
+        } else if kw(sql, toks, i + 1, n, "select") {
+            d[6 * k + 5] = 0;
+        } else {
+            return (exec.unsupported(), 0);
+        }
+        i = z;
+        k = k + 1;
+        more = is(sql, toks, i, n, ',');
+        if more {
+            i = i + 1;
+        }
+    }
+    if writes > 1 {
+        // (PostgreSQL answers two; one is answered here: 6dk 3)
+        return (exec.unsupported(), 0);
+    }
+    if i >= n {
+        return (exec.unsupported(), 0);
+    }
+    return (k, i);
+}
+
+// The statement `sql` with its read-only CTEs written in place of each reference to them in a FROM, into `out`: its length; -1 if it is no `with`; or a refusal.
+// What is left is the statement alone, or `with u [(columns)] as (W) S` for one that writes.
+// `bodies` holds the bodies written out so far (each CTE's, with the earlier ones in it).
+pub fn inline[&s, &t, &o, &y](sql: &s [byte], toks: &t [int], n: int, out: &!o [byte], bodies: &!y [byte]) -> [] int {
+    var r = 0;
+    region g {
+        let d = alloc_slice[g](48, 0);
+        // where each body starts and ends in `bodies`
+        let at = alloc_slice[g](18, 0);
+        let (k, main) = read(sql, toks, n, d);
+        if k < 0 {
+            r = k;
+        } else {
+            var fill = 0;
+            var c = 0;
+            while c < k && r >= 0 {
+                at[2 * c] = fill;
+                if d[6 * c + 5] == 0 {
+                    fill = expand(sql, toks, n, d, c, bodies, at, d[6 * c + 3], d[6 * c + 4], bodies, fill);
+                    if fill < 0 {
+                        r = fill;
+                    }
+                }
+                at[2 * c + 1] = fill;
+                c = c + 1;
+            }
+            var o = 0;
+            c = 0;
+            while c < k && r >= 0 {
+                if d[6 * c + 5] == 1 {
+                    // the writing CTE, its own reads of the others written in
+                    o = put(out, o, "with ");
+                    o = subq.put_range(sql, subq.raw_at(toks, d[6 * c], n, len(sql)), subq.raw_at(toks, d[6 * c + 2], n, len(sql)), out, o);
+                    o = put(out, o, " as (");
+                    if o < 0 {
+                        r = exec.too_big();
+                    } else {
+                        o = expand(sql, toks, n, d, c, bodies, at, d[6 * c + 3], d[6 * c + 4], out, o);
+                        o = put(out, o, ") ");
+                        if o < 0 {
+                            r = exec.too_big();
+                        }
+                    }
+                }
+                c = c + 1;
+            }
+            if r >= 0 {
+                o = expand(sql, toks, n, d, k, bodies, at, main, n, out, o);
+                if o < 0 {
+                    r = o;
+                } else {
+                    r = o;
+                }
+            }
+        }
+    }
+    return r;
+}
+
+// Tokens `a` to `z` of `sql` into `out` from `o`, each reference in a FROM to a read-only CTE before the `upto`th written as `(body) as alias [(columns)]`: where
+// it ends, or a refusal.
+fn expand[&s, &t, &d, &b, &x, &o](sql: &s [byte], toks: &t [int], n: int, d: &d [int], upto: int, bodies: &b [byte], at: &x [int], a: int, z: int, out: &!o [byte], o: int) -> [] int {
+    var q = o;
+    var from = subq.raw_at(toks, a, n, len(sql));
+    let end = subq.raw_at(toks, z, n, len(sql));
+    var i = a;
+    while i < z {
+        var c = 0 - 1;
+        if (toks[4 * i] == lex.t_ident() || toks[4 * i] == lex.t_quoted()) && derived.place(sql, toks, i, n) > 0 && !is(sql, toks, i + 1, n, '.') && !is(sql, toks, i + 1, n, '(') {
+            var j = 0;
+            while j < upto && c < 0 {
+                if d[6 * j + 5] == 0 && same_name(sql, toks, d[6 * j], i) {
+                    c = j;
+                }
+                j = j + 1;
+            }
+        }
+        if c >= 0 {
+            q = subq.put_range(sql, from, subq.raw_at(toks, i, n, len(sql)), out, q);
+            q = put(out, q, "(");
+            if q < 0 || q + at[2 * c + 1] - at[2 * c] > len(out) {
+                return exec.too_big();
+            }
+            q = exec.copy(bodies, at[2 * c], at[2 * c + 1] - at[2 * c], out, q);
+            q = put(out, q, ") as ");
+            // its alias, or its name
+            var nx = i + 1;
+            var al = i;
+            if kw(sql, toks, nx, n, "as") && is_name(sql, toks, nx + 1, n) {
+                al = nx + 1;
+                nx = nx + 2;
+            } else if is_name(sql, toks, nx, n) {
+                al = nx;
+                nx = nx + 1;
+            }
+            q = subq.put_range(sql, subq.raw_at(toks, al, n, len(sql)), subq.raw_at(toks, al + 1, n, len(sql)), out, q);
+            if d[6 * c + 1] >= 0 {
+                if is(sql, toks, nx, n, '(') {
+                    // two column lists: the reference's is not taken here
+                    return exec.unsupported();
+                }
+                q = put(out, q, " ");
+                q = subq.put_range(sql, subq.raw_at(toks, d[6 * c + 1], n, len(sql)), subq.raw_at(toks, d[6 * c + 2], n, len(sql)), out, q);
+            }
+            q = put(out, q, " ");
+            if q < 0 {
+                return exec.too_big();
+            }
+            from = subq.raw_at(toks, nx, n, len(sql));
+            i = nx;
+        } else {
+            i = i + 1;
+        }
+    }
+    q = subq.put_range(sql, from, end, out, q);
+    if q < 0 {
+        return exec.too_big();
+    }
+    return q;
+}
+
+fn put[&o](out: &!o [byte], at: int, text: &static [byte]) -> [] int {
+    if at < 0 || at + len(text) > len(out) {
+        return 0 - 1;
+    }
+    return subq.put_text(out, at, text);
+}
+
+// The parts of `with u [(columns)] as (W) S`, as `inline` leaves one that writes, into `p`: its name's token, its column list's `(` or -1, the token after the
+// list, W's first token, W's `)`, S's first token, and whether W has a RETURNING at its own depth. False if the text is not that.
+pub fn parts[&s, &t, &p](sql: &s [byte], toks: &t [int], n: int, p: &!p [int]) -> [] bool {
+    let (k, main) = read(sql, toks, n, p);
+    if k != 1 || p[5] != 1 {
+        return false;
+    }
+    let w0 = p[3];
+    let w1 = p[4];
+    p[3] = w0;
+    p[4] = w1;
+    p[5] = main;
+    var ret = 0;
+    var d = 0;
+    var i = w0;
+    while i < w1 {
+        if is(sql, toks, i, n, '(') {
+            d = d + 1;
+        } else if is(sql, toks, i, n, ')') {
+            d = d - 1;
+        } else if d == 0 && kw(sql, toks, i, n, "returning") {
+            ret = 1;
+        }
+        i = i + 1;
+    }
+    p[6] = ret;
+    return true;
+}
+
+// S, tokens `m0` to `n` of `sql`, into `out` with each reference in a FROM to the writing CTE (the name at token `u`) written as the derived table `dname` with
+// its alias, or its name. (where it ends, how many references), or (a refusal, 0): one inside parentheses (a subquery's, a derived table's) is refused (6dk 3).
+pub fn refs[&s, &t, &x, &o](sql: &s [byte], toks: &t [int], n: int, u: int, m0: int, dname: &x [byte], out: &!o [byte]) -> [] (int, int) {
+    var q = 0;
+    var count = 0;
+    var from = subq.raw_at(toks, m0, n, len(sql));
+    var depth = 0;
+    var i = m0;
+    while i < n {
+        if is(sql, toks, i, n, '(') {
+            depth = depth + 1;
+        } else if is(sql, toks, i, n, ')') {
+            depth = depth - 1;
+        }
+        var hit = false;
+        if (toks[4 * i] == lex.t_ident() || toks[4 * i] == lex.t_quoted()) && same_name(sql, toks, u, i) && !is(sql, toks, i + 1, n, '.') {
+            if derived.place(sql, toks, i, n) != 1 || depth > 0 {
+                // read in a subquery, or anywhere but a FROM of S's own
+                return (exec.unsupported(), 0);
+            }
+            hit = true;
+        }
+        if hit {
+            q = subq.put_range(sql, from, subq.raw_at(toks, i, n, len(sql)), out, q);
+            q = put(out, q, "\"");
+            if q < 0 || q + len(dname) + 8 > len(out) {
+                return (exec.too_big(), 0);
+            }
+            q = exec.copy(dname, 0, len(dname), out, q);
+            q = put(out, q, "\" as ");
+            var nx = i + 1;
+            var al = i;
+            if kw(sql, toks, nx, n, "as") && is_name(sql, toks, nx + 1, n) {
+                al = nx + 1;
+                nx = nx + 2;
+            } else if is_name(sql, toks, nx, n) {
+                al = nx;
+                nx = nx + 1;
+            }
+            q = subq.put_range(sql, subq.raw_at(toks, al, n, len(sql)), subq.raw_at(toks, al + 1, n, len(sql)), out, q);
+            q = put(out, q, " ");
+            if q < 0 {
+                return (exec.too_big(), 0);
+            }
+            from = subq.raw_at(toks, nx, n, len(sql));
+            count = count + 1;
+            i = nx;
+        } else {
+            i = i + 1;
+        }
+    }
+    q = subq.put_range(sql, from, len(sql), out, q);
+    if q < 0 {
+        return (exec.too_big(), 0);
+    }
+    return (q, count);
+}

@@ -17,6 +17,11 @@ with `at time zone`, and a count by a window back from now(), each beside the sa
 The same, for docs/m3-engine.md 6dj: tables `kd` of 10,000 rows and `ke` of 20,000, and SELECTs of a derived table over each (whole, counted with a condition,
 grouped, sorted with a LIMIT, nested two deep, DISTINCT ON), each beside the same select on the table: what the room for derived tables costs, and whether it grows
 with the rows as the table's own reading does.
+
+    python3 scripts/measure_key.py build/engine statements
+
+The same, for docs/m3-engine.md 6dk: a table `si` of 10,000 rows copied into an empty table by one `insert ... select`, against the same rows inserted one
+statement each in one transaction (a round trip a statement, as a client that reads and writes would), three times each, the table emptied between.
 """
 import os
 import socket
@@ -78,6 +83,20 @@ def main():
                             for _ in range(20):
                                 q(sql)
                             print("%7.2f ms  %s" % ((time.time() - t) / 20 * 1000, sql))
+                return
+            if sys.argv[2:] == ["statements"]:
+                q("create table si (k integer primary key, g integer, s text)")
+                for b in range(50):
+                    q("insert into si values " + ",".join("(%d, %d, 's%d')" % (b * 200 + i, (b * 200 + i) % 97, i) for i in range(200)))
+                q("create table so (k integer primary key, g integer, s text)")
+                for _ in range(3):
+                    for label, sqls in (("one insert ... select", ["insert into so select k, g, s from si"]),
+                                        ("10,000 inserts in a transaction", ["begin"] + ["insert into so values (%d, %d, 's%d')" % (k, k % 97, k % 200) for k in range(10000)] + ["commit"])):
+                        t = time.time()
+                        for sql in sqls:
+                            q(sql)
+                        print("%9.1f ms  %s" % ((time.time() - t) * 1000, label))
+                        q("delete from so")
                 return
             if sys.argv[2:] == ["times"]:
                 q("create table kt (k integer primary key, t timestamptz not null)")
