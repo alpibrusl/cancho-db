@@ -12,6 +12,7 @@ import cdb.execs;
 import cdb.execw;
 import cdb.execc;
 import cdb.ptype;
+import cdb.largex;
 import cdb.execd;
 import cdb.session;
 import cdb.facts;
@@ -126,7 +127,7 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
     if !any {
         return 0 - 1;
     }
-    if !exec.params_fit(w, sql, contents(b.t2), n, false) {
+    if !ptype.params_fit(w, sql, contents(b.t2), n, false) {
         return 0 - 2;
     }
     var o = 0;
@@ -666,7 +667,8 @@ pub fn erase_text[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b 
     }
     let ta = parse.tstart(contents(b.t2), 3);
     let tl = parse.tlen(contents(b.t2), 3);
-    if !execc.name_ok(sql, ta, tl) {
+    if !execc.name_ok(sql, ta, tl) || parse.tlen(contents(b.t2), 5) > 4096 {
+        // (a key is at most 184 bytes: a string of more than 4,096 names none, and would not fit the room it is read into, docs/m3-engine.md 6dh)
         return erase_malformed();
     }
     var at = 0 - 1;
@@ -1483,6 +1485,7 @@ fn bare[&n, &k](nodes: &n [int], kids: &k [int], top: int, count: int) -> [] boo
 pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &!q exec.Work, m: &!m Run, sql: &s [byte], root: int, mode: int, part: bool, tk: &k [byte], reads: &r [byte]) -> [heap, file_read, file_write] int {
     let hw = contents(m.how);
     exec.stmts_clear(w);
+    largex.begin(w);
     done(hw, o_ok(), 0);
     hw[2] = 0 - 1;
     hw[3] = 0;
@@ -1498,7 +1501,7 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
         done(hw, o_lex(), 0 - n);
         return root;
     }
-    if !exec.params_fit(w, sql, contents(m.tb), n, part) {
+    if !ptype.params_fit(w, sql, contents(m.tb), n, part) {
         done(hw, o_refused(), exec.unsupported());
         return root;
     }
@@ -1823,5 +1826,11 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
         hw[3] = 1;
         hw[4] = lower.output_names(sql, contents(m.tb), contents(m.nb), contents(m.kb), top2, contents(m.schema)[0..sl], contents(m.sc), contents(m.ir));
     }
-    return exec.root_of(w);
+    // the parts of the large values no version names any more (docs/m3-engine.md 6dh)
+    let st = largex.settle(pg, w, exec.root_of(w));
+    if st < 0 {
+        done(hw, o_refused(), st);
+        return root;
+    }
+    return st;
 }

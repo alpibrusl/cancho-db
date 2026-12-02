@@ -3681,7 +3681,11 @@ a match of them may end. An atom that may come `lo` to `hi` times moves a place 
 `hi`, or to as far as the characters it takes run: a stretch, so all the places are moved in one pass over the text. The cost is
 atoms by characters whatever the pattern; there is no step limit to run out and no pattern that is slow. *(Corrected in place: the
 first matcher written for this section tried and gave back, with a memo; a text of 500 `a` and `^a*a*a*a*b$` ran out of its four
-million steps and was refused. It was replaced before it was merged; the measure that found it is the one below.)*
+million steps and was refused. It was replaced before it was merged; the measure that found it is the one below.)* *(Corrected
+when large values were built, 6dh: it kept four arrays of integers a character, in a region of the program, which holds 64 KiB; a text of
+more than about 2,000 characters stopped the program. It keeps two bytes a character now, each array in a region of its own, and refuses
+a text of more than 65,535 characters, `engine-unsupported`; the moving on is the same, in one pass for an atom. The cost measured again
+the same way, on another day: 66 and 61 microseconds a statement.)*
 
 **Where it is in the pipeline.** The parser has two operators more, at the level of `||` (PostgreSQL's "any other operator"); the
 IR's operator codes are a closed list (0 to 17, which the verifiers hold it to), so the lowering writes them as calls,
@@ -5358,14 +5362,16 @@ migration statements run, and 89 of 134 queries (78 at 6cl); 11 more are stopped
 values. Refused: 8 `subquery`, 8 `engine-unsupported`, 6 `syntax`, 6 `reserved-word`, 2 `insert-select`, 2 `unsupported-statement`,
 1 `unknown-table`, 1 `nondeterministic`; 7 of the refused are strings it completes at run time, which a static measure cannot judge.
 (b) **Its own end-to-end check, with its database on the engine's server** (new, and the measure that counts): **1,592 of 1,599** checks
-pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`.
+pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`. *(Measured again with 6dh built, the engine at
+the commit that builds it: **1,599 of 1,599**.)*
 
 **The engine's work, in this order (choice)**, each a section of its own, held to PostgreSQL by the differential, with its mutants, and
 measured again by both measures:
 
 1. **Large values** (6dh): a value that does not fit a row (800 bytes, the tree's limit) is stored out of line, in pages of its own,
    written copy-on-write with the row, freed with it, wiped by an erase, and carried whole in the commit's record (whose limit is 16 MiB,
-   `docs/spec/commit.md`). First, because it is what the end-to-end check is refused on.
+   `docs/spec/commit.md`). *(Corrected by 6dh: the record carries the hashes of the row images, never the images (6as); a large value is
+   in the image a verifier hashes, not in the record.)* First, because it is what the end-to-end check is refused on.
 2. **Time**: `interval` (literals, a time plus or minus one, a number times one), `at time zone`, `to_char` with a format.
 3. **Subqueries**: in `from` (with a set operation or `distinct on` inside), a subquery within a subquery, a scalar subquery with
    `order by ... limit`.
@@ -5392,6 +5398,139 @@ builds the compiler from its seed with clang (`scripts/build-standalone.sh`), no
   machine before a restart, which runs this measure about a third slower now: the old compiler's engine gave 2.60 to 2.77 ms with the log
   then and 4.15 to 4.77 now).
 - `sh scripts/check.sh checks`: all green with the new compiler.
+
+## 6dh. Large values (design, written before the code)
+
+**Why.** A stored row is at most 748 bytes (6n: the tree's 800, less the 32 bytes of salts and the history entry's flag), and a longer
+one is refused `engine-too-big`, never cut. It is the one refusal between the engine and the client of 6df's end-to-end check, and
+PostgreSQL takes a text value of a gigabyte.
+
+**What the engine has to work with** (read: `src/btree.cho`, `src/exec.cho`, `src/pstore.cho`, `src/facts.cho`, `src/erase.cho` paths
+named below). A tree entry is a key of at most 200 bytes and a value under 1024 (`next_after` answers `klen * 1024 + vlen`); the sweep
+(6c) and `purge` (6bh) know two page types, leaf and internal, and treat any other as damage; history entries copy the old value whole
+(6n); an erase finds what to remove through the by-key entries and leaves the zeroing of old pages to the sweep (6bf); a commit's facts
+carry the hashes of row images, not the images (6as), and the verifiers get images from the exported dumps; a message is at most 1 MiB
+(`layout.in_size()`), and a stored text value carries a 16-bit length (`src/row.cho`).
+
+**The choice: out-of-line values are tree entries, not pages of a new type.** A value is cut into parts of 768 bytes stored under the
+key `0xFFFFFFFD` + table (4) + value id (8) + part (2), in the same tree as the row. *(Corrected while built: the key has no table, `0xFFFFFFFD` + id (8)
++ part (2). A table renamed writes its rows again (6ar), and an id is a key's anyway, below; `src/large.cho` `part_key`.)* Pages of a new type (PostgreSQL's TOAST is a table,
+not a page type either) would need the sweep, `purge`, the page checker and the crash tests taught a third kind of page; entries ride on
+what the tree already guarantees: copy-on-write, a fork's sharing, the sweep's reach, the crash tests. The record's 700-byte parts (6as)
+are the same pattern, already built.
+
+- **In the row**, a value longer than **512 bytes** (choice) is a reference: a new column tag, the value's length in bytes (4), its
+  length in characters (4, for `length`), and its id (8). A row then holds any number of large values in 17 bytes each. *(As built: tag 10 a
+  text, 11 a bytea; a value a statement has made and not yet stored is held the same way with tag 12 or 13 and, for the id, where it is in the
+  statement's staging, `Work.big`, 16 MiB; such a row is never in the tree. The characters are checked against the parts when a value is read whole.
+  The row's other values stay as they were: a row of two texts of 500 bytes is still more than 748 bytes and refused `engine-too-big`.)*
+- **The id** comes from a counter entry of the tree (`0xFFFFFFFD` + table + `0xFF...`), so a rollback takes it back with everything else,
+  and ids are unique within a tree, which is all a key needs. *(Corrected while built: `0xFFFFFFFD` and eight bytes `0xFF`, no table. Two trees
+  that forked, and a transaction's tree beside the branch's (6bw), give the next id each to a value of its own: a row is never moved between trees
+  with its references, below.)*
+- **Each row version owns its parts** (choice): an insert or an update writes new parts for every large value of the new row, even one
+  the update did not change. Sharing parts between versions would save the copy and need a count of owners; the copy is measured, and
+  sharing is the next step if it matters. *(Corrected before it was built, at the owner's review: **versions of a key share parts by id**, with
+  no count. New parts are written only for a value that is new: an insert, an update that sets the column to another value (set to the same
+  value, it keeps the reference, `largex.place_kept`), a row taken by a merge from another branch or put by a transaction on a branch that moved
+  (`large.detach`, `largex.carry`), and a row an update moves to another key, so that no id is named under two keys. Every other version of the
+  row names what the one before it named. An update of another column of a row with a 50 kB value writes 17 bytes of it, measured below.)*
+- **The parts live as long as the version**: a delete moves the row to history (6n) and its parts stay, so `AS OF` and a merge read
+  them; `cancho_history_trim` deletes the parts of each version it trims; dropping or truncating a table deletes its parts with its rows;
+  **an erase deletes the parts of every version it removes**, through the same by-key entries it walks now, and the sweep zeroes the
+  pages, as for any entry (6bf). *(Corrected with the sharing: the parts live as long as **a version of their key names them**. A version goes
+  out of the tree without a record in three ways, and each notes the values it names (`exec.lose_row`, into `Work.lfree`): written over or
+  removed in the transaction that wrote it (`exec.remember` finds the key's first record of the transaction there, and the version is not it),
+  trimmed (6bb), erased (6bf). When the statement ends, `largex.settle` takes out the parts of each value noted that neither the row at its key
+  nor any history entry of the key (found by its key, 6bi) names; until then nothing is taken out, so every row a statement holds can still
+  be read whole. Dropping and truncating a table delete its rows as a delete does, into the history (6ai, 6ao): their parts stay with it and go
+  with its trim. In a transaction of one statement a version is always recorded, so the common write costs no look.)*
+- **A value's limit** is 1,000,000 bytes (choice: under the 1 MiB message, so a statement that carries one fits); longer is
+  `engine-too-big`, as now. A key column, an indexed column and a unique column keep the in-row limit: a large value there is
+  `engine-too-big`. *(Corrected while built: **in this part a value is at most 65,535 bytes, and a row's values together, whole, at most
+  65,536** (the evaluator's slot for a bound row, `exec.row_slot`, and the `u16` length of an inline value); a statement is at most 65,536 bytes
+  once lowered (`drive.Run.ir`, as before), so one row's large value a statement. Longer is `engine-too-big` (or the lowering's `too-big`),
+  never a value cut and never a stop. 1,000,000 bytes stays the aim, for a part that streams a value rather than holding it whole. A key, an
+  indexed and a unique column: `row.stored_key` and `row.index_part` refuse a reference, `engine-too-big`.)*
+
+**Reading.** A row is decoded as now; a reference is resolved when the value is needed whole: as an item of a `select` or `returning`
+(the answer is built from the parts; a row of answers over the 1 MiB output buffer is `engine-too-big`), in the image of a fact (the
+change buffer is 16 MiB, and a commit's images must fit it), and in an export. What is answered without the parts: `is null`,
+`length`, `octet_length` (from the reference), and `coalesce` and `case` that pass the value through. **Any other expression over a
+large value** (`=`, `like`, `~`, `||`, a cast) **is refused `engine-large-value`** in this part: each is a resolution into the
+evaluator's buffers, which are sized for in-row values, and is built when a client asks for it. A `check` that reads a large value with
+`length` works; one with `~` is refused when the row is written. *(Corrected while built, at the owner's choice: **inside a statement a value is
+whole.** A statement's values already pass through the evaluator's arena (256 KiB) and the row staging (64 KiB); out of line is only how the tree
+holds them. So a row bound for the evaluator is resolved into its slot (`exec.bind_at`: a scan, the row an update or a delete reads, a join's
+rows, the row a check or a generated column reads, the rows RETURNING reads), and **every expression works on a large value** as on any:
+`=`, `like`, `~`, `||`, `coalesce`, `length`, a check. There is no `engine-large-value`. What overflows a buffer is refused: a value over
+65,535 bytes made by `||` is `engine-too-big` where it is stored or answered; an expression whose values fill the arena is
+`engine-unsupported`, as any was before. Images are made of the rows resolved (`exec.change_def`), and so are the export's and the test
+program's dumps. The pattern matcher kept four arrays of integers a character in a region of 64 KiB, so a text of more than about 2,000
+characters stopped the program; it now keeps two bytes a character, each array in a region of its own, and refuses a text of more than 65,535
+characters (`regex.matches`). The test program printed a value of at most 4,096 bytes; it prints 65,536.)*
+
+**Merge (6dd) and fork (6dc).** A fork shares the tree, parts included. A merge writes the rows it takes as new versions, so it writes
+their parts (the copy above). *(As built: the merge reads a large value of the source in the source's tree and writes it under an id of the
+target's (`merge.take`); whether a row changed is asked of the values whole, so a row both sides set to one large value, under an id each, is no
+conflict (`largex.same_rows`). A transaction beside the others put on a branch that moved (6bw) carries its rows the same way (`largex.carry`).
+`AS OF` replays the history onto a tree that shares every page of the real one, its parts among them: a reference of the past is read there.)*
+
+**Gate, written before the code.**
+
+- The differential (`tests/engine_check.py`'s random histories, against PostgreSQL) with text and bytea values of 0 to 200,000 bytes,
+  around 512 and the 768-byte part, through insert, update of the large column and of another, delete, `returning`, a rollback, and a
+  `select` of them; `length`, `octet_length`, `is null`, `coalesce`, and a `check` with `length`. *(Corrected: texts of 0 to 60,000 bytes,
+  the limit above, with `=`, `like`, `~` and `||` too. The engine has no `bytea` column (6cz: "neither as a column nor as a cast"); the tags of
+  a bytea are written by the same code as a text's and are not tested until there is one.)*
+- Refused, with PostgreSQL's answer beside each: a large value compared, matched, concatenated, cast; in a key, an index, a unique
+  column; over 1,000,000 bytes. *(Corrected: in a key, an index, a unique column; over 65,535 bytes. Compared, matched and concatenated are
+  answered.)*
+- `AS OF` before and after an update of a large value; a fork and a write on each side; a merge that takes a large value.
+- **An erase leaves no byte of the value in the file**: the test that holds an erase to that (6bf) with a value of 100 kB, every
+  version of it, after the sweep and after a restart. *(Corrected: 50 kB, the limit above.)*
+- **Crash**: the crash test of gate 2 (6m) with large values, a kill at every durable step; the failing-`fsync` test.
+- **The log**: the three verifiers at L3a over a log with large values (the images hashed whole).
+- *Measured:* a commit that writes a 50 kB value, and one that updates another column of its row; the file's growth for 1,000 such
+  updates; and the client's end-to-end check (6df), which must then pass.
+- Mutants on the cut, the reference, the counter, each deletion of parts (trim, drop, erase) and the refusals.
+
+**As built** (2 Dec 2026).
+
+- *Code.* `src/large.cho` (new): the parts and their keys, the counter, `resolve` (a row whole), `store` (its staged values written out of
+  line), `stage`, `detach` (a row's references read and staged, for another tree or another key). `src/largex.cho` (new): the executor's
+  side: `place` and `place_kept` (a value into the row a statement makes), `bind_row`, `same_rows`, `carry`, and `settle`. `src/row.cho`:
+  tags 10 to 13, `row_ok_as`; `stored_key`, `index_part` and an image refuse a reference. `src/exec.cho`: the `Work`'s staging (`big`, 16
+  MiB), notes (`lfree`, 1 MiB) and room for two rows whole (`lx`); a bound row's slot (`row_slot`, 64 KiB each, `ctx` 16 KiB and eight
+  slots); `bind_at`; `change_def`, `row_put`, `remember` and `lose_row` as above. `params_fit` moved from `src/exec.cho` (1,997 lines) to
+  `src/ptype.cho`. And their callers: `execw` (insert, update, a row moved, the erase), `facts.trim`, `merge` (`take`, `same_image`,
+  `onto`), `branches.merge_into`, `drive.run` (a statement begins and is settled), `checks` and `gencol` (a row bound with the pager), `via`
+  and `execs` (a row bound in its slot), `regex.matches`; the two exporters (`usage` says `large` too), and the test program.
+- *Tests.* `tests/engine_large.py` (new, `scripts/check.sh` at 400 statements, seeds 1 and 2), as its first section says: at seed 1, 400
+  statements, 143 of them writing a value over 512 bytes, 178 changes, 97 commits' facts, 38 RETURNINGs, 76 selects and 93 errors
+  PostgreSQL's, 17 refused `engine-too-big` (all of them ones that may be); every value no version names out of the page file after two
+  commits and a sweep, and after a restart; an erase of a row with five versions of 50 kB values; a trim; a dropped table; AS OF; a fork.
+  `tests/engine_crash.py`: the same crash test with a second history of large values (174 steps, 348 crashes, each state found).
+  `tests/engine_log.py`: a table of large values in its fixed history (written, shared, written over in a transaction, moved, renamed
+  twice, deleted), the log verified by the three L3a verifiers on seeds 1 to 3. `tests/engine_merge.py`: a merge of large values, AS OF
+  before it, a conflict of two, a restart. `tests/engine_sidebyside.py`: two transactions at repeatable read that write large values
+  both commit with every value whole, and the log verifies. The rest of the gate's engine tests unchanged and passing.
+- *Mutants.* 25 in `tests/mutants.py engine` labelled `large:` (judged by `tests/engine_large.py`, seeds 1 and 2), 2 `merge: large values`
+  and 1 `side: large values` in `wire`: all 28 killed (`MUTANT_ONLY="large:" python3 tests/mutants.py engine $(which cancho)`). One more
+  was written and dropped as equivalent: the characters counted wrongly both when a value is staged and when it is read back. The 38
+  mutants whose text moved (the callers above, `params_fit`, the matcher, `merge`) were rewritten to the new text and are killed.
+- *Measured* (`python3 scripts/measure_large.py build/engine 100 1000`, three runs, one machine, a server with the log, one client): a
+  commit that inserts a row with a 50 kB text, **5.4 to 5.9 ms**, against 2.1 to 2.8 ms with one of 100 bytes; one that updates another
+  column of such a row, **3.1 to 3.8 ms**, against 2.4 to 2.9 ms (the two images are made of the rows whole: 66 parts read twice); 1,000
+  more such updates write **no part**: 6,601 parts and 5,092,420 bytes before and after, the history 404 to 1,404 entries, 32,072 to 124,072
+  bytes (`usage`). The page file grew 10.9 to 11.2 MiB over them, as it does for any 1,000 commits before their pages are swept: a copy of
+  the value each would have been 48 MiB.
+- *Not yet.* A value over 65,535 bytes and a row's values over 64 KiB together (a part that streams a value); a row of several texts of
+  500 bytes (each stays in the row, and the row is over 748 bytes); a `bytea` column; a statement over 64 KiB once lowered, so one large
+  value a statement; the staging of one statement (16 MiB) and its facts' images (16 MiB: about 160 rows of 50 kB changed in one
+  statement); a generated column's value of more than about 28 KiB (`tmp`); a parameter's values together 64 KiB, as before; a version
+  let go in a transaction of several statements is noted in 1 MiB (about 35,000 a statement); an expression that fills the arena is
+  `engine-unsupported`, not `engine-too-big`.
 
 ## 7. Taking over, safely
 

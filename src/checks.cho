@@ -12,6 +12,7 @@ import cdb.parse;
 import cdb.stmt;
 import cdb.lower;
 import cdb.exec;
+import cdb.largex;
 
 // A check that is an expression (docs/m3-engine.md 6bz). When a table is made, its checks are read from the parser's tree in the order they were written, lowered,
 // typed and named as PostgreSQL names them (`prepare`), and kept under the catalog by the table's number and their names (`store`). A statement that writes rows of
@@ -88,7 +89,7 @@ pub fn prepare[&q, &s, &t, &n, &k, &m](w: &!q exec.Work, sql: &s [byte], toks: &
     contents(w.cx)[1] = nl;
     contents(w.cx)[2] = 64;
     contents(w.cx)[3] = dl;
-    contents(w.cx)[4] = 1024;
+    contents(w.cx)[4] = exec.row_slot(0);
     contents(w.cx)[5] = 0 - 1;
     var status = 0;
     region g {
@@ -407,22 +408,23 @@ pub fn load[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_re
     return n;
 }
 
-// Bind `r` as the row of the statement's table: what its expressions read.
-pub fn bind_row[&q, &r](w: &!q exec.Work, r: &r [byte]) -> [] int {
-    exec.copy(r, 0, len(r), contents(w.ctx), 1024);
-    contents(w.cx)[5] = len(r);
-    return 0;
+// Bind `r` as the row of the statement's table: what its expressions read, its large values whole (docs/m3-engine.md 6dh). 0, or a refusal.
+pub fn bind_row[&q, &z, &r](p: &!z pager.Pager, w: &!q exec.Work, r: &r [byte]) -> [file_read] int {
+    return largex.bind_row(p, w, r);
 }
 
 // Hold the row `r` to the checks loaded, in the order of their names: 0 if it passes them all (each is true or null), the error of the first that does not (23514, or
 // what its expression raised), or a refusal. The row is left bound.
-pub fn hold[&q, &r](w: &!q exec.Work, r: &r [byte]) -> [] int {
+pub fn hold[&q, &z, &r](p: &!z pager.Pager, w: &!q exec.Work, r: &r [byte]) -> [file_read] int {
     let n = contents(w.cki)[k_count()];
     if n == 0 {
         return 0;
     }
     let b = eval.max_nodes();
-    bind_row(w, r);
+    let br = bind_row(p, w, r);
+    if br < 0 {
+        return br;
+    }
     var i = 0;
     while i < n {
         let a = contents(w.cki)[k_count() + 1 + 2 * i];
@@ -454,8 +456,8 @@ pub fn hold[&q, &r](w: &!q exec.Work, r: &r [byte]) -> [] int {
 
 // What a row is refused for, after its nulls and before its key: 0, an error, or a refusal. `ranged`: it is outside a range (6x), which is 23514 too but has no
 // place among the names, so another error beside it is one of two the engine cannot order.
-pub fn verdict[&q, &r](w: &!q exec.Work, r: &r [byte], ranged: bool) -> [] int {
-    let h = hold(w, r);
+pub fn verdict[&q, &z, &r](p: &!z pager.Pager, w: &!q exec.Work, r: &r [byte], ranged: bool) -> [file_read] int {
+    let h = hold(p, w, r);
     if h < 0 || !ranged {
         return h;
     }

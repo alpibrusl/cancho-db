@@ -64,12 +64,39 @@ def run(path, lines, crash=None):
     return r.returncode, r.stdout[len("seeded\n"):] if r.stdout.startswith("seeded\n") else r.stdout
 
 
-def dump(path):
-    rc, out = run(path, DUMP)
+def large(i, n):
+    """A text of `n` bytes, the `i`th of its kind."""
+    return "".join("value %d part %d; " % (i, j) for j in range(n // 8 + 1))[:n]
+
+
+# The same with large values (docs/m3-engine.md 6dh): their parts are entries of the tree, written with the rows, taken out with the versions that let them go
+LARGE = [
+    ["create table tl (k integer primary key, v text, n integer)",
+     "insert into tl values (1, '%s', 0)" % large(1, 5000),
+     "insert into tl values (2, '%s', 0)" % large(2, 40000)],
+    ["update tl set n = 1 where k = 1",
+     "update tl set v = '%s' where k = 2" % large(3, 2000),
+     "!sweep"],
+    ["begin", "update tl set v = '%s' where k = 1" % large(4, 9000), "update tl set v = '%s' where k = 1" % large(5, 800), "commit",
+     "update tl set k = 3 where k = 2"],
+    ["select cancho_history_trim()", "!sweep"],
+    ["delete from tl where k = 1",
+     "insert into tl values (4, '%s', 4)" % large(6, 30000)],
+]
+LDUMP = ["select * from tl order by 1"]
+
+
+def dump(path, what=None):
+    rc, out = run(path, what or DUMP)
     return rc, out
 
 
 def main():
+    crashes(HISTORY, DUMP, 1200, "")
+    crashes(LARGE, LDUMP, 4000, "with large values ")
+
+
+def crashes(HISTORY, DUMP, limit, said):
     with tempfile.TemporaryDirectory() as d:
         base = os.path.join(d, "base.db")
         rc, out = run(base, [])
@@ -98,7 +125,7 @@ def main():
         if len(states) != len(HISTORY) + 1 or len(ends) != len(HISTORY):
             raise SystemExit("engine_crash: could not read the whole run (%d states, %d commits)" % (len(states), len(ends)))
         total = ends[-1]
-        if total > 1200:
+        if total > limit:
             # 928 when this was written; 1,762 before a statement wrote its own pages again in place (docs/m3-engine.md 6p)
             raise SystemExit("engine_crash: the history takes %d steps: a statement is no longer writing its own pages in place" % total)
         runs = 0
@@ -116,7 +143,7 @@ def main():
                 want = sum(1 for e in ends if e - 1 < n)
                 # a superblock is a few bytes at the head of a page of zeros: a write of it torn after those bytes is the whole write, and then the commit is there
                 allowed = [want, want + 1] if torn > 0 and any(e - 1 == n for e in ends) else [want]
-                rc, got = dump(path)
+                rc, got = dump(path, DUMP)
                 if rc != 0:
                     raise SystemExit("engine_crash: step %d torn %d: the file does not open after the crash (status %d): %s" % (n, torn, rc, got[:200]))
                 got = [line for line in got.split("\n")]
@@ -156,8 +183,8 @@ def main():
                     refused += 1
                 else:
                     raise SystemExit("engine_crash: a new file stopped at step %d: status %d %s" % (n, rc, out[:200]))
-        print("engine_crash: %d steps, %d crashes; after each the tables are those of the last commit whose superblock was written (found after a crash: %s times for the states 0 to %d);"
-              % (total, runs, seen, len(HISTORY)))
+        print("engine_crash: %s%d steps, %d crashes; after each the tables are those of the last commit whose superblock was written (found after a crash: %s times for the states 0 to %d);"
+              % (said, total, runs, seen, len(HISTORY)))
         print("engine_crash: every file was written to again after its restart; a new file stopped while it was first written is empty or refused (%d of 8 refused)" % refused)
         print("engine_crash: ok")
 

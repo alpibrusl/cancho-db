@@ -40,6 +40,8 @@ transaction):
   - indexes, unique ones too, used by `select`, `update` and `delete`;
   - identity columns, `serial` and sequences;
   - `timestamp`, `timestamptz` and `now()`;
+  - texts of up to 65,535 bytes: a text longer than 512 bytes is stored out of line, as parts of the tree that the
+    versions of its row share, and every expression reads it whole;
   - advisory locks by key, `pg_advisory_xact_lock` for a transaction and `pg_advisory_lock` and `pg_advisory_unlock` for a
     connection, with their waits and deadlocks;
   - `check` constraints of any expression it computes, including `~`, `!~` and `length`;
@@ -82,6 +84,8 @@ Running its own test suite against the engine is the next measure.
 - a reference of several columns, `on update` actions;
 - a merge that carries a schema change, or merges counters;
 - a record of what was read (reads make no commit);
+- a text longer than 65,535 bytes, a row whose values are more than 64 KiB together, a row of several texts of 500 bytes
+  (each is refused `engine-too-big`), and `bytea` columns;
 - taking over a database PostgreSQL holds (the shadow run, M3j).
 
 It is not a speed project: a commit costs about 2.1 to 2.4 ms with its log signed and recorded, 1.4 to 1.5 ms without, on the test

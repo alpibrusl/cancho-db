@@ -325,8 +325,60 @@ def fixed(d):
     check("and the log verifies again (three verifiers, L2)", all(o.startswith("ok commits=") and "level=2" in o for o in out), out)
 
 
+def big(i, n):
+    """A text of `n` bytes, the `i`th of its kind."""
+    return "".join("merged value %d, %d; " % (i, j) for j in range(n // 10 + 1))[:n]
+
+
+def large(d):
+    """Large values through a fork and a merge (docs/m3-engine.md 6dh). The two branches share the tree they forked from, parts and the counter of ids with it:
+    each then gives the next id to a value of its own, so a merge that took the source's references as they are would read the target's values under them. A
+    merge writes what it takes under ids of the target's; a row both sides set to one large value, each under an id of its own, is no conflict."""
+    path = os.path.join(d, "large.db")
+    srv = Server(path, login=True)
+    m = client(srv, "main")
+    m.query("create table big (k integer primary key, v text, n integer)")
+    for k, n in ((1, 3000), (2, 900), (3, 20000)):
+        m.query("insert into big values (%d, '%s', 0)" % (k, big(k, n)))
+    fork_at = last(m)
+    m.query("select cancho_fork('lside')")
+    f = client(srv, "lside")
+    m.query("update big set v = '%s' where k = 2" % big(20, 5000))
+    f.query("update big set v = '%s' where k = 1" % big(10, 6000))
+    f.query("insert into big values (4, '%s', 4)" % big(40, 40000))
+    f.query("update big set n = 9 where k = 3")
+    m.query("insert into big values (5, '%s', 5)" % big(50, 2000))
+    f.query("insert into big values (5, '%s', 5)" % big(50, 2000))
+    before = last(m)
+    side = rows(f, "select k, v, n from big order by k")
+    r = m.query("select cancho_merge('lside')")
+    want = [[b"1", big(10, 6000).encode(), b"0"], [b"2", big(20, 5000).encode(), b"0"], [b"3", big(3, 20000).encode(), b"9"], [b"4", big(40, 40000).encode(), b"4"],
+            [b"5", big(50, 2000).encode(), b"5"]]
+    got = rows(m, "select k, v, n from big order by k")
+    check("a merge of large values: the source's taken whole under ids of the target's, the target's own kept, one value set alike on both sides no conflict",
+          r[0] is None and r[4] == [[b"3"]] and got == want and rows(f, "select k, v, n from big order by k") == side, (r[:5], [[x[:20] for x in g] for g in got]))
+    old = rows(m, "select k, v from big as of '%s' order by k" % before[1].decode())
+    base = rows(m, "select k, v from big as of '%s' order by k" % fork_at[1].decode())
+    check("AS OF before the merge and at the fork, main reads the values it had then",
+          old == [[b"1", big(1, 3000).encode()], [b"2", big(20, 5000).encode()], [b"3", big(3, 20000).encode()], [b"5", big(50, 2000).encode()]]
+          and base == [[b"1", big(1, 3000).encode()], [b"2", big(2, 900).encode()], [b"3", big(3, 20000).encode()]], ([x[0] for x in old], [x[0] for x in base]))
+    # both sides change one row to two large values: a conflict, and nothing taken
+    m.query("update big set v = '%s' where k = 4" % big(41, 7000))
+    f.query("update big set v = '%s' where k = 4" % big(42, 7000))
+    r = m.query("select cancho_merge('lside')")
+    check("both sides set a row to two large values: a conflict, the target as it was", r[0] is not None and rows(m, "select v from big where k = 4") == [[big(41, 7000).encode()]], r[:3])
+    srv.stop()
+    srv = Server(path, login=True)
+    m, f = client(srv, "main"), client(srv, "lside")
+    check("after a restart both branches read their values whole",
+          rows(m, "select k, v, n from big order by k")[:4] == want[:3] + [[b"4", big(41, 7000).encode(), b"4"]] and rows(f, "select v from big where k = 4") == [[big(42, 7000).encode()]],
+          "")
+    srv.stop()
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
+        large(d)
         fixed(d)
         oracle(d)
     if ew.FAILED:

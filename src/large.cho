@@ -1,0 +1,388 @@
+edition 9;
+module cdb.large;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+import cdb.commit;
+import cdb.build;
+import cdb.btree;
+import cdb.pager;
+import cdb.row;
+
+// Large values (docs/m3-engine.md 6dh): how the tree holds a text or a bytea longer than `threshold()` bytes. Its bytes are cut into parts of `part_size()`, each an
+// entry of the branch's own tree under `0xFFFFFFFD`, the value's id (8 bytes) and the part's number (2 bytes); the row holds a reference to it (src/row.cho: the tag,
+// the length in bytes and in characters, the id). Ids come from a counter in the same tree, under `0xFFFFFFFD` and eight bytes 0xFF, so a statement or a transaction
+// that is not kept takes its ids back with its parts. The id is not the table's: a table renamed keeps its rows' keys and their parts (6ar).
+//
+// Inside a statement a value is whole (6dh, corrected while built): a row bound for the evaluator is resolved, its references replaced by the bytes; a value a
+// statement makes and has not stored is staged (the tag + 2, and where it is in the staging buffer for the id). This file is those conversions, on buffers it is
+// given; src/largex.cho is the executor's side.
+
+// The number no table has, under which the parts and the counter are.
+pub fn space() -> [] int {
+    return 4294967293;
+}
+
+// A value longer than this is stored out of line.
+pub fn threshold() -> [] int {
+    return 512;
+}
+
+// The bytes of a value in each part (a value of the tree is under 1024, `btree.next_after`).
+pub fn part_size() -> [] int {
+    return 768;
+}
+
+// The longest value: what a resolved row's `u16` length can say.
+pub fn max_value() -> [] int {
+    return 65535;
+}
+
+// The room a resolved row has (a bound row's slot, src/exec.cho `row_slot`): every value of one row, whole.
+pub fn max_row() -> [] int {
+    return 65536;
+}
+
+// A reference's length in a row, its tag included.
+pub fn ref_len() -> [] int {
+    return 17;
+}
+
+// The key of part `part` of the value `id`, into `out` (14 bytes): its length.
+pub fn part_key[&o](id: int, part: int, out: &!o [byte]) -> [] int {
+    build.put_be(out, 0, space(), 4);
+    build.put_be(out, 4, id, 8);
+    build.put_be(out, 12, part, 2);
+    return 14;
+}
+
+// The key of the counter ids are given from, into `out` (12 bytes): its length.
+pub fn counter_key[&o](out: &!o [byte]) -> [] int {
+    build.put_be(out, 0, space(), 4);
+    var i = 4;
+    while i < 12 {
+        out[i] = byte_of(255);
+        i = i + 1;
+    }
+    return 12;
+}
+
+// How many parts a value of `n` bytes has.
+pub fn parts_of(n: int) -> [] int {
+    return (n + part_size() - 1) / part_size();
+}
+
+// The characters of the text `t[at..at + n]` (UTF-8, as `exec.text_ok` holds it): the bytes that do not continue one.
+pub fn chars[&t](t: &t [byte], at: int, n: int) -> [] int {
+    var c = 0;
+    var i = 0;
+    while i < n {
+        if int_of(t[at + i]) / 64 != 2 {
+            c = c + 1;
+        }
+        i = i + 1;
+    }
+    return c;
+}
+
+// A new id from the counter of the tree `root`: (the tree with the counter one on, the id), or (an error of the tree, 0). `sc` is the tree's scratch.
+pub fn new_id[&q, &s](p: &!q pager.Pager, sc: &!s [byte], root: int) -> [file_read, file_write] (int, int) {
+    var out = 0;
+    var id = 1;
+    region g {
+        let key = alloc_slice[g](12, byte_of(0));
+        let v = alloc_slice[g](16, byte_of(0));
+        let kl = counter_key(key);
+        var r = 0;
+        if root != 0 {
+            r = btree.get(p, sc, root, key[0..kl], v);
+        } else {
+            r = btree.not_found();
+        }
+        if r == 8 {
+            id = commit.be(v, 0, 8);
+        } else if r >= 0 {
+            out = btree.err_bad();
+        } else if r != btree.not_found() {
+            out = r;
+        }
+        if out == 0 {
+            build.put_be(v, 0, id + 1, 8);
+            out = btree.put(p, sc, root, key[0..kl], v[0..8]);
+        }
+    }
+    return (out, id);
+}
+
+// The bytes `src[at..at + n]` written as the parts of the value `id` into the tree `root`: the new tree, or an error of the tree.
+pub fn write_parts[&q, &s, &b](p: &!q pager.Pager, sc: &!s [byte], root: int, id: int, src: &b [byte], at: int, n: int) -> [file_read, file_write] int {
+    var out = root;
+    region g {
+        let key = alloc_slice[g](14, byte_of(0));
+        var k = 0;
+        while k < parts_of(n) && out >= 0 {
+            var e = at + (k + 1) * part_size();
+            if e > at + n {
+                e = at + n;
+            }
+            let kl = part_key(id, k, key);
+            out = btree.put(p, sc, out, key[0..kl], src[at + k * part_size()..e]);
+            k = k + 1;
+        }
+    }
+    return out;
+}
+
+// The parts of the value `id` (`n` bytes) taken out of the tree `root`: the new tree, or an error of the tree. A part that is not there is no error (two versions
+// that let a value go may both name it).
+pub fn drop_parts[&q, &s](p: &!q pager.Pager, sc: &!s [byte], root: int, id: int, n: int) -> [file_read, file_write] int {
+    var out = root;
+    region g {
+        let key = alloc_slice[g](14, byte_of(0));
+        var k = 0;
+        while k < parts_of(n) && out > 0 {
+            let kl = part_key(id, k, key);
+            let d = btree.del(p, sc, out, key[0..kl]);
+            if d >= 0 || d != btree.not_found() {
+                out = d;
+            }
+            k = k + 1;
+        }
+    }
+    return out;
+}
+
+// The value `id` (`n` bytes) read out of the tree `root` into `out` from `at`: where it ends, or an error of the tree (a part missing or of the wrong length is
+// a damaged tree, `btree.err_bad()`).
+pub fn read_parts[&q, &s, &o](p: &!q pager.Pager, sc: &!s [byte], root: int, id: int, n: int, out: &!o [byte], at: int) -> [file_read] int {
+    if at + n > len(out) {
+        return btree.err_big();
+    }
+    var w = at;
+    region g {
+        let key = alloc_slice[g](14, byte_of(0));
+        let v = alloc_slice[g](1024, byte_of(0));
+        var k = 0;
+        while k < parts_of(n) && w >= 0 {
+            var want = part_size();
+            if (k + 1) * part_size() > n {
+                want = n - k * part_size();
+            }
+            let kl = part_key(id, k, key);
+            let r = btree.get(p, sc, root, key[0..kl], v);
+            if r == btree.not_found() || r >= 0 && r != want {
+                w = btree.err_bad();
+            } else if r < 0 {
+                w = r;
+            } else {
+                var i = 0;
+                while i < r {
+                    out[w + i] = v[i];
+                    i = i + 1;
+                }
+                w = w + r;
+            }
+            k = k + 1;
+        }
+    }
+    return w;
+}
+
+// The id (or, staged, the place) a reference at `at` of `r` names, and its lengths.
+pub fn ref_bytes[&r](r: &r [byte], at: int) -> [] int {
+    return commit.be(r, at + 1, 4);
+}
+
+pub fn ref_chars[&r](r: &r [byte], at: int) -> [] int {
+    return commit.be(r, at + 5, 4);
+}
+
+pub fn ref_id[&r](r: &r [byte], at: int) -> [] int {
+    return commit.be(r, at + 9, 8);
+}
+
+// A reference (or a staged value: `tag`) to `n` bytes of `c` characters at `id`, written at `at` of `out`: where it ends, or -1 if `out` is too small.
+pub fn put_ref[&o](out: &!o [byte], at: int, tag: int, n: int, c: int, id: int) -> [] int {
+    if at + ref_len() > len(out) {
+        return 0 - 1;
+    }
+    out[at] = byte_of(tag);
+    build.put_be(out, at + 1, n, 4);
+    build.put_be(out, at + 5, c, 4);
+    build.put_be(out, at + 9, id, 8);
+    return at + ref_len();
+}
+
+// The row `r` resolved into `out` from 0: every reference replaced by its value read from the tree `root`, every staged value by its bytes in `big`, as an inline
+// value (src/row.cho: the tag, a `u16` length, the bytes). Its length, `btree.err_big()` if it is longer than `out`, or another error of the tree. A row with
+// nothing out of line is copied as it is.
+pub fn resolve[&q, &s, &b, &r, &o](p: &!q pager.Pager, sc: &!s [byte], root: int, big: &b [byte], r: &r [byte], out: &!o [byte]) -> [file_read] int {
+    var at = 0;
+    var w = 0;
+    while at < len(r) && w >= 0 {
+        let n = row.value_len(r, at);
+        let tag = int_of(r[at]);
+        if n < 0 {
+            w = btree.err_bad();
+        } else if row.is_ref(tag) || row.is_staged(tag) {
+            let vn = ref_bytes(r, at);
+            if vn > max_value() {
+                w = btree.err_bad();
+            } else if w + 3 + vn > len(out) {
+                w = btree.err_big();
+            } else {
+                out[w] = byte_of(row.inline_tag(tag));
+                build.put_be(out, w + 1, vn, 2);
+                if row.is_ref(tag) {
+                    w = read_parts(p, sc, root, ref_id(r, at), vn, out, w + 3);
+                } else {
+                    let from = ref_id(r, at);
+                    if from + vn > len(big) {
+                        w = btree.err_bad();
+                    } else {
+                        var i = 0;
+                        while i < vn {
+                            out[w + 3 + i] = big[from + i];
+                            i = i + 1;
+                        }
+                        w = w + 3 + vn;
+                    }
+                }
+                if w >= 0 && tag % 2 == 0 && chars(out, w - vn, vn) != ref_chars(r, at) {
+                    // (the reference says how many characters its text has: parts that are not that text are a damaged tree)
+                    w = btree.err_bad();
+                }
+            }
+        } else if w + n > len(out) {
+            w = btree.err_big();
+        } else {
+            var i = 0;
+            while i < n {
+                out[w + i] = r[at + i];
+                i = i + 1;
+            }
+            w = w + n;
+        }
+        at = at + n;
+    }
+    return w;
+}
+
+// Whether the row `r` has a reference or a staged value.
+pub fn any_out[&r](r: &r [byte]) -> [] bool {
+    var at = 0;
+    while at < len(r) {
+        let n = row.value_len(r, at);
+        if n < 0 {
+            return false;
+        }
+        if int_of(r[at]) >= 10 {
+            return true;
+        }
+        at = at + n;
+    }
+    return false;
+}
+
+// The row `r` as the tree stores it, into `out` from `at`: each staged value written as parts under a new id of the tree `root` and replaced by its reference;
+// references and inline values as they are. (the new tree, where the row ends in `out`), or (an error of the tree, 0); `btree.err_big()` if `out` is too small.
+pub fn store[&q, &s, &b, &r, &o](p: &!q pager.Pager, sc: &!s [byte], root: int, big: &b [byte], r: &r [byte], out: &!o [byte], at0: int) -> [file_read, file_write] (int, int) {
+    var nroot = root;
+    var at = 0;
+    var w = at0;
+    while at < len(r) && nroot >= 0 {
+        let n = row.value_len(r, at);
+        let tag = int_of(r[at]);
+        if n < 0 {
+            nroot = btree.err_bad();
+        } else if w + n > len(out) {
+            nroot = btree.err_big();
+        } else if row.is_staged(tag) {
+            let vn = ref_bytes(r, at);
+            let from = ref_id(r, at);
+            if from + vn > len(big) {
+                nroot = btree.err_bad();
+            } else {
+                let (t1, id) = new_id(p, sc, nroot);
+                nroot = t1;
+                if nroot >= 0 {
+                    nroot = write_parts(p, sc, nroot, id, big, from, vn);
+                }
+                put_ref(out, w, tag - 2, vn, ref_chars(r, at), id);
+            }
+            w = w + n;
+        } else {
+            var i = 0;
+            while i < n {
+                out[w + i] = r[at + i];
+                i = i + 1;
+            }
+            w = w + n;
+        }
+        at = at + n;
+    }
+    if nroot < 0 {
+        return (nroot, 0);
+    }
+    return (nroot, w);
+}
+
+// The value `src[at..at + n]` (tag `tag`: 3 a text, 4 a bytea) staged at the end of `big` (`fill[0]` bytes are taken), its reference into `out` at `w`: where it
+// ends in `out`, or -1 if `big` or `out` has no room.
+pub fn stage[&s, &b, &f, &o](src: &s [byte], at: int, n: int, tag: int, big: &!b [byte], fill: &!f [int], out: &!o [byte], w: int) -> [] int {
+    let from = fill[0];
+    if from + n > len(big) || w + ref_len() > len(out) {
+        return 0 - 1;
+    }
+    var i = 0;
+    while i < n {
+        big[from + i] = src[at + i];
+        i = i + 1;
+    }
+    fill[0] = from + n;
+    var c = n;
+    if tag == 3 {
+        c = chars(src, at, n);
+    }
+    return put_ref(out, w, tag + 9, n, c, from);
+}
+
+// The row `r` with each of its references to the tree `root` read into `big` and replaced by a staged value: what a row needs to be written to another tree
+// (a branch merged, 6dd; a transaction put on a branch that moved, 6bw) or under another key (an update that moves it), where no id of it may be shared. Into
+// `out` from 0: its length, `btree.err_big()` if there is no room, or another error of the tree.
+pub fn detach[&q, &s, &r, &b, &f, &o](p: &!q pager.Pager, sc: &!s [byte], root: int, r: &r [byte], big: &!b [byte], fill: &!f [int], out: &!o [byte]) -> [file_read] int {
+    var at = 0;
+    var w = 0;
+    while at < len(r) && w >= 0 {
+        let n = row.value_len(r, at);
+        let tag = int_of(r[at]);
+        if n < 0 {
+            w = btree.err_bad();
+        } else if w + n > len(out) {
+            w = btree.err_big();
+        } else if row.is_ref(tag) {
+            let vn = ref_bytes(r, at);
+            let from = fill[0];
+            if vn > max_value() {
+                w = btree.err_bad();
+            } else {
+                let e = read_parts(p, sc, root, ref_id(r, at), vn, big, from);
+                if e < 0 {
+                    w = e;
+                } else {
+                    fill[0] = e;
+                    w = put_ref(out, w, tag + 2, vn, ref_chars(r, at), from);
+                }
+            }
+        } else {
+            var i = 0;
+            while i < n {
+                out[w + i] = r[at + i];
+                i = i + 1;
+            }
+            w = w + n;
+        }
+        at = at + n;
+    }
+    return w;
+}

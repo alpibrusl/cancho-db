@@ -501,6 +501,20 @@ def rows(d):
     took = time.time() - t0
     count, probe = c.query("select count(*) from big")[4], c.query("select k from big where v = 'row-02718'")[4]
     check("a transaction of 3,000 rows put on a branch that moved commits whole (%.0f ms), and its index answers" % (took * 1000), done[5] == "COMMIT" and done[0] is None and count == [[b"3000"]] and probe == [[b"2718"]], (done[:2], count, probe))
+    # large values (docs/m3-engine.md 6dh): each transaction's tree gives the next id to a value of its own, so the one put on a branch the other moved writes its
+    # values again under ids of the branch's; one that shares a value with the row before keeps it
+    def text(i, n):
+        return "".join("side value %d, %d; " % (i, j) for j in range(n // 10 + 1))[:n]
+    c.query("create table lt (k integer primary key, v text, n integer)")
+    c.query("insert into lt values (1, '%s', 0)" % text(1, 4000))
+    a.query(rr), b.query(rr)
+    a.query("insert into lt values (2, '%s', 0)" % text(2, 9000))
+    b.query("insert into lt values (3, '%s', 0)" % text(3, 9000)), b.query("update lt set n = 1 where k = 1"), b.query("insert into lt values (4, '%s', 4)" % text(4, 700))
+    l1, l2 = a.query("commit"), b.query("commit")
+    lts = c.query("select k, v, n from lt order by k")[4]
+    check("two at repeatable read that write rows with large values both commit, and every value is whole: the second's were written again under the branch's ids",
+          l1[5] == "COMMIT" and l2[5] == "COMMIT" and l2[0] is None and lts == [[b"1", text(1, 4000).encode(), b"1"], [b"2", text(2, 9000).encode(), b"0"], [b"3", text(3, 9000).encode(), b"0"],
+                                                                                [b"4", text(4, 700).encode(), b"4"]], (l1[:2], l2[:2], [r[0] for r in lts]))
     final = c.query("select * from t order by k")[4]
     for x in (a, b, c):
         x.close()
@@ -508,7 +522,7 @@ def rows(d):
     dump = ec.run_engine(path, ["select * from t order by k", "select count(*) from big"])
     mine = [[v for v in r] for r in final]
     check("and the page file, read by the test program, holds what the server answered (%d rows)" % len(final), dump[0][0] == "ok SELECT %d" % len(final) and dump[1][0] == "ok SELECT 1", [b[:2] for b in dump])
-    ew.verified(d, path, ["create table t (k integer)", "create table other (k integer)", "create table big (k integer)", "create table mine2 (k integer)", "create table par (k integer)", "create table kid (k integer)"], "rows put on a branch that moved")
+    ew.verified(d, path, ["create table t (k integer)", "create table other (k integer)", "create table big (k integer)", "create table mine2 (k integer)", "create table par (k integer)", "create table kid (k integer)", "create table lt (k integer)"], "rows put on a branch that moved")
 
 
 def pages(d):

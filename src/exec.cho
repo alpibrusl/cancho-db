@@ -9,7 +9,7 @@ import cdb.btree;
 import cdb.pager;
 import cdb.tables;
 import cdb.index;
-import cdb.lex;
+import cdb.large;
 import std.crypto;
 
 // The executor of the engine (docs/m3-engine.md 6g): what the statements share. SELECT is in src/execs.cho, the statements that write in src/execw.cho.
@@ -545,6 +545,14 @@ pub res struct Work {
     uv: Box[[byte]],
     // the types the uses of a statement's parameters meet (src/ptype.cho, docs/m3-engine.md 6cg)
     pty: Box[[int]],
+    // large values (docs/m3-engine.md 6dh, src/large.cho): the statement's staging of the values it made (`lin[0]` bytes taken); the versions it let go that may
+    // have taken their parts with them (`lin[1]` bytes of `lfree`, src/largex.cho `settle`); room for two rows resolved (a fact's images); the tree a bound row's
+    // references are read from
+    big: Box[[byte]],
+    lin: Box[[int]],
+    lfree: Box[[byte]],
+    lx: Box[[byte]],
+    lroot: int,
 }
 
 pub fn rows_size() -> [] int {
@@ -555,12 +563,27 @@ pub fn max_rows() -> [] int {
     return 262144;
 }
 
+// Where the row bound for table `j` of a statement is in `ctx` (its name is at `2048 * j`, its definition at `2048 * j + 64`): after the eight tables' names and
+// definitions, each row the room of one resolved (docs/m3-engine.md 6dh).
+pub fn row_slot(j: int) -> [] int {
+    return 16384 + j * large.max_row();
+}
+
+// The room for the versions a statement lets go (`lfree`, src/largex.cho).
+pub fn free_size() -> [] int {
+    return 1048576;
+}
+
 pub fn new_work[&h](heap: &!h Heap) -> [heap] Work {
-    return Work { sc: box_slice(heap, btree.scratch_size(), byte_of(0)), ws: box_slice(heap, eval.ws_size(), 0), ar: box_slice(heap, 262144, byte_of(0)), ctx: box_slice(heap, 16384, byte_of(0)), cx: box_slice(heap, 1024, 0), info: box_slice(heap, 4, 0), ent: box_slice(heap, 1024, byte_of(0)), key: box_slice(heap, 256, byte_of(0)), key2: box_slice(heap, 256, byte_of(0)), cur: box_slice(heap, 1024, byte_of(0)), nrow: box_slice(heap, 2048, byte_of(0)), tmp: box_slice(heap, 131072, byte_of(0)), pos: box_slice(heap, 4096, 0), rows: box_slice(heap, rows_size(), byte_of(0)), idx: box_slice(heap, max_rows(), 0), idx2: box_slice(heap, max_rows(), 0), gix: box_slice(heap, max_rows(), 0), jbuf: box_slice(heap, rows_size(), byte_of(0)), jix: box_slice(heap, max_rows(), 0), ukey: box_slice(heap, 256, byte_of(0)), uval: box_slice(heap, 1024, byte_of(0)), leaf: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 5, 0), chg: box_slice(heap, rows_size(), byte_of(0)), lit: box_slice(heap, 4096, byte_of(0)), lsc: box_slice(heap, 1024, 0), lrs: box_slice(heap, 512, 0), lo: box_slice(heap, 256, byte_of(0)), hi: box_slice(heap, 256, byte_of(0)), ck: box_slice(heap, 32768, byte_of(0)), cki: box_slice(heap, 2048, 0), root: 0, count: 0, first: 0, code: 0, multi: false, orderdep: false, nitems: 0, norder: 0, nconj: 0, rfill: 0, nchg: 0, cfill: 0, tid: 0, nlen: 0, dlen: 0, elen: 0, klen: 0, lon: 0 - 1, hin: 0 - 1, fresh: false, ntab: 1, txn: 0, once: true, pend: 0, sq: box_slice(heap, 64, 0), nsq: 0, wroot: 0 - 1, frow: 0, ret: 0, retn: 0, retfill: 0, retcur: 0, glen: 0, did: 0, dval: 0, salts: box_slice(heap, 32, byte_of(0)), nsalts: box_slice(heap, 32, byte_of(0)), full: box_slice(heap, 1024, byte_of(0)), ofull: box_slice(heap, 1024, byte_of(0)), seed: box_slice(heap, 40, byte_of(0)), seeded: false, scount: 0, said: box_slice(heap, 110000, byte_of(0)), nsaid: 0, lsaid: 0, ix: box_slice(heap, 256, byte_of(0)), ixa: box_slice(heap, 256, byte_of(0)), ixb: box_slice(heap, 256, byte_of(0)), nix: 0, via: box_slice(heap, 512, byte_of(0)), vian: 0 - 1, vial: 0, viak: 0, viar: 0, viaf: 0, quiet: false, past: false, viac: 0, ua: box_slice(heap, 256, byte_of(0)), ub: box_slice(heap, 256, byte_of(0)), uv: box_slice(heap, 1100, byte_of(0)), pty: box_slice(heap, 512, 0) };
+    return Work { sc: box_slice(heap, btree.scratch_size(), byte_of(0)), ws: box_slice(heap, eval.ws_size(), 0), ar: box_slice(heap, 262144, byte_of(0)), ctx: box_slice(heap, row_slot(max_tables()), byte_of(0)), cx: box_slice(heap, 1024, 0), info: box_slice(heap, 4, 0), ent: box_slice(heap, 1024, byte_of(0)), key: box_slice(heap, 256, byte_of(0)), key2: box_slice(heap, 256, byte_of(0)), cur: box_slice(heap, 1024, byte_of(0)), nrow: box_slice(heap, 2048, byte_of(0)), tmp: box_slice(heap, 131072, byte_of(0)), pos: box_slice(heap, 4096, 0), rows: box_slice(heap, rows_size(), byte_of(0)), idx: box_slice(heap, max_rows(), 0), idx2: box_slice(heap, max_rows(), 0), gix: box_slice(heap, max_rows(), 0), jbuf: box_slice(heap, rows_size(), byte_of(0)), jix: box_slice(heap, max_rows(), 0), ukey: box_slice(heap, 256, byte_of(0)), uval: box_slice(heap, 1024, byte_of(0)), leaf: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 5, 0), chg: box_slice(heap, rows_size(), byte_of(0)), lit: box_slice(heap, 4096, byte_of(0)), lsc: box_slice(heap, 1024, 0), lrs: box_slice(heap, 512, 0), lo: box_slice(heap, 256, byte_of(0)), hi: box_slice(heap, 256, byte_of(0)), ck: box_slice(heap, 32768, byte_of(0)), cki: box_slice(heap, 2048, 0), root: 0, count: 0, first: 0, code: 0, multi: false, orderdep: false, nitems: 0, norder: 0, nconj: 0, rfill: 0, nchg: 0, cfill: 0, tid: 0, nlen: 0, dlen: 0, elen: 0, klen: 0, lon: 0 - 1, hin: 0 - 1, fresh: false, ntab: 1, txn: 0, once: true, pend: 0, sq: box_slice(heap, 64, 0), nsq: 0, wroot: 0 - 1, frow: 0, ret: 0, retn: 0, retfill: 0, retcur: 0, glen: 0, did: 0, dval: 0, salts: box_slice(heap, 32, byte_of(0)), nsalts: box_slice(heap, 32, byte_of(0)), full: box_slice(heap, 1024, byte_of(0)), ofull: box_slice(heap, 1024, byte_of(0)), seed: box_slice(heap, 40, byte_of(0)), seeded: false, scount: 0, said: box_slice(heap, 110000, byte_of(0)), nsaid: 0, lsaid: 0, ix: box_slice(heap, 256, byte_of(0)), ixa: box_slice(heap, 256, byte_of(0)), ixb: box_slice(heap, 256, byte_of(0)), nix: 0, via: box_slice(heap, 512, byte_of(0)), vian: 0 - 1, vial: 0, viak: 0, viar: 0, viaf: 0, quiet: false, past: false, viac: 0, ua: box_slice(heap, 256, byte_of(0)), ub: box_slice(heap, 256, byte_of(0)), uv: box_slice(heap, 1100, byte_of(0)), pty: box_slice(heap, 512, 0), big: box_slice(heap, rows_size(), byte_of(0)), lin: box_slice(heap, 4, 0), lfree: box_slice(heap, free_size(), byte_of(0)), lx: box_slice(heap, 2 * large.max_row(), byte_of(0)), lroot: 0 };
 }
 
 pub fn drop_work[&h](heap: &!h Heap, w: Work) -> [heap] int {
-    let Work { sc, ws, ar, ctx, cx, info, ent, key, key2, cur, nrow, tmp, pos, rows, idx, idx2, gix, jbuf, jix, ukey, uval, leaf, lst, chg, lit, lsc, lrs, lo, hi, ck, cki, root, count, first, code, multi, orderdep, nitems, norder, nconj, rfill, nchg, cfill, tid, nlen, dlen, elen, klen, lon, hin, fresh, ntab, txn, once, pend, sq, nsq, wroot, frow, ret, retn, retfill, retcur, glen, did, dval, salts, nsalts, full, ofull, seed, seeded, scount, said, nsaid, lsaid, ix, ixa, ixb, nix, via, vian, vial, viak, viar, viaf, quiet, past, viac, ua, ub, uv, pty } = w;
+    let Work { sc, ws, ar, ctx, cx, info, ent, key, key2, cur, nrow, tmp, pos, rows, idx, idx2, gix, jbuf, jix, ukey, uval, leaf, lst, chg, lit, lsc, lrs, lo, hi, ck, cki, root, count, first, code, multi, orderdep, nitems, norder, nconj, rfill, nchg, cfill, tid, nlen, dlen, elen, klen, lon, hin, fresh, ntab, txn, once, pend, sq, nsq, wroot, frow, ret, retn, retfill, retcur, glen, did, dval, salts, nsalts, full, ofull, seed, seeded, scount, said, nsaid, lsaid, ix, ixa, ixb, nix, via, vian, vial, viak, viar, viaf, quiet, past, viac, ua, ub, uv, pty, big, lin, lfree, lx, lroot } = w;
+    unbox_slice(heap, big);
+    unbox_slice(heap, lin);
+    unbox_slice(heap, lfree);
+    unbox_slice(heap, lx);
     unbox_slice(heap, ck);
     unbox_slice(heap, cki);
     unbox_slice(heap, ua);
@@ -756,6 +779,8 @@ pub fn tree_err(r: int) -> [] int {
 
 pub fn start[&q](w: &!q Work, root: int) -> [] int {
     w.root = root;
+    // a bound row's references are read from the tree the statement reads (6dh: within a statement no part is taken out, `largex.settle`)
+    w.lroot = root;
     w.first = 0;
     w.code = 0;
     w.multi = false;
@@ -816,133 +841,6 @@ pub fn param_add[&q, &v](w: &!q Work, text: &v [byte], null: bool) -> [] bool {
     }
     contents(w.cx)[eval.params_at()] = n + 1;
     return true;
-}
-
-fn low(c: int) -> [] int {
-    if c >= 'A' && c <= 'Z' {
-        return c + 32;
-    }
-    return c;
-}
-
-// Whether the tokens at `a` and `b` are the same word, whatever its case.
-fn same_word[&s, &t](sql: &s [byte], toks: &t [int], a: int, b: int) -> [] bool {
-    if toks[4 * a] != lex.t_ident() || toks[4 * b] != lex.t_ident() || toks[4 * a + 2] != toks[4 * b + 2] {
-        return false;
-    }
-    var i = 0;
-    while i < toks[4 * a + 2] {
-        if low(int_of(sql[toks[4 * a + 1] + i])) != low(int_of(sql[toks[4 * b + 1] + i])) {
-            return false;
-        }
-        i = i + 1;
-    }
-    return true;
-}
-
-// Whether the token at `a` is the word `word` (given in lower case), whatever its case.
-fn is_word[&s, &t](sql: &s [byte], toks: &t [int], a: int, word: &static [byte]) -> [] bool {
-    if toks[4 * a] != lex.t_ident() || toks[4 * a + 2] != len(word) {
-        return false;
-    }
-    var i = 0;
-    while i < len(word) {
-        if low(int_of(sql[toks[4 * a + 1] + i])) != int_of(word[i]) {
-            return false;
-        }
-        i = i + 1;
-    }
-    return true;
-}
-
-// The number a parameter token names.
-fn param_number[&s, &t](sql: &s [byte], toks: &t [int], i: int) -> [] int {
-    var v = 0;
-    var j = 1;
-    while j < toks[4 * i + 2] {
-        v = v * 10 + int_of(sql[toks[4 * i + 1] + j]) - '0';
-        j = j + 1;
-    }
-    return v;
-}
-
-// Whether the statement's parameters are ones the engine reads as PostgreSQL does (docs/m3-engine.md 6w): the statement names every one that was bound and no other, and one it names more than once
-// is each time written with the same cast (`$1::bigint`). PostgreSQL gives a parameter the type of its first use and reads the later ones as that type; the evaluator reads each use as a literal on
-// its own, which is the same only where every use says its type.
-pub fn params_fit[&q, &s, &t](w: &!q Work, sql: &s [byte], toks: &t [int], n: int, part: bool) -> [] bool {
-    let count = contents(w.cx)[eval.params_at()];
-    if !part {
-        // a statement, tested whole: what src/ptype.cho knows of its parameters starts again (6cg)
-        var z = 0;
-        while z < 500 {
-            contents(w.pty)[z] = 0;
-            z = z + 1;
-        }
-    }
-    var seen = 0;
-    var i = 0;
-    while i < n {
-        if toks[4 * i] == lex.t_param() {
-            let v = param_number(sql, toks, i);
-            if v > count {
-                return false;
-            }
-            // the first use of this parameter, and every use is to be cast as it is
-            var first = 0;
-            while first < i && (toks[4 * first] != lex.t_param() || param_number(sql, toks, first) != v) {
-                first = first + 1;
-            }
-            if first == i {
-                seen = seen + 1;
-                var later = false;
-                var j = i + 1;
-                while j < n {
-                    if toks[4 * j] == lex.t_param() && param_number(sql, toks, j) == v {
-                        later = true;
-                    }
-                    j = j + 1;
-                }
-                if !later {
-                    // `$1 between a and b` is `$1 >= a and $1 <= b`: two uses
-                    var k = i + 1;
-                    while k < n && toks[4 * k] == lex.t_punct() && int_of(sql[toks[4 * k + 1]]) == ')' {
-                        k = k + 1;
-                    }
-                    if k < n && is_word(sql, toks, k, "not") {
-                        k = k + 1;
-                    }
-                    later = k < n && is_word(sql, toks, k, "between");
-                }
-                let bare = i + 1 >= n || toks[4 * (i + 1)] != lex.t_cast();
-                if later && bare {
-                    // every use bare: answered if each meets one type from a column, which src/ptype.cho decides once the statement is lowered (6cg). The uses are
-                    // counted when the statement is tested whole; a part of it (a subquery, what is left around one) is a part of those
-                    if v > 99 {
-                        return false;
-                    }
-                    contents(w.pty)[200 + v] = 1;
-                    if !part {
-                        contents(w.pty)[400 + v] = contents(w.pty)[400 + v] + 1;
-                    }
-                } else if later && (i + 2 >= n || toks[4 * (i + 2)] != lex.t_ident()) {
-                    return false;
-                }
-            } else if toks[4 * (first + 1)] != lex.t_cast() {
-                // a later use of one whose first is bare: bare too
-                if i + 1 < n && toks[4 * (i + 1)] == lex.t_cast() {
-                    return false;
-                }
-                if !part {
-                    contents(w.pty)[400 + v] = contents(w.pty)[400 + v] + 1;
-                }
-            } else if i + 2 >= n || toks[4 * (i + 1)] != lex.t_cast() || !same_word(sql, toks, first + 2, i + 2) {
-                return false;
-            }
-        }
-        i = i + 1;
-    }
-    // (`part`: the text is a part of a statement that was tested whole, a subquery or what is left around one)
-    return part || seen == count;
 }
 
 // Where the evaluator's arena starts for an expression: after the parameters' text.
@@ -1202,7 +1100,7 @@ pub fn bind_table[&q, &z, &x](p: &!z pager.Pager, w: &!q Work, root: int, e: &x 
     x[1] = nl;
     x[2] = 64;
     x[3] = dl;
-    x[4] = 1024;
+    x[4] = row_slot(0);
     x[5] = 0 - 1;
     return 0;
 }
@@ -1278,7 +1176,7 @@ pub fn bind_join[&q, &z, &x](p: &!z pager.Pager, w: &!q Work, root: int, e: &x [
     x[6 * j + 1] = nl;
     x[6 * j + 2] = 2048 * j + 64;
     x[6 * j + 3] = dl;
-    x[6 * j + 4] = 2048 * j + 1024;
+    x[6 * j + 4] = row_slot(j);
     x[6 * j + 5] = 0 - 1;
     contents(w.pos)[t] = tid;
     contents(w.pos)[t + 1] = 0;
@@ -1320,11 +1218,13 @@ pub fn scan_next[&q, &z](p: &!z pager.Pager, w: &!q Work, root: int) -> [file_re
         w.retcur = w.retcur + 1;
         let dl = w.dlen;
         copy(contents(w.jbuf), off + 2, nv, contents(w.cur), 0);
-        if !row.row_ok(contents(w.ctx)[64..64 + dl], contents(w.cur)[0..nv]) {
+        if !row.row_ok_as(contents(w.ctx)[64..64 + dl], contents(w.cur)[0..nv], true) {
             return damaged();
         }
-        copy(contents(w.cur), 0, nv, contents(w.ctx), 1024);
-        contents(w.cx)[5] = nv;
+        let b = bind_at(p, w, root, 0, contents(w.cur)[0..nv]);
+        if b < 0 {
+            return b;
+        }
         return nv;
     }
     let kl = w.klen;
@@ -1362,9 +1262,23 @@ pub fn scan_next[&q, &z](p: &!z pager.Pager, w: &!q Work, root: int) -> [file_re
     }
     copy(contents(w.key2), 0, nk, contents(w.key), 0);
     w.klen = nk;
-    copy(contents(w.cur), 0, nv, contents(w.ctx), 1024);
-    contents(w.cx)[5] = nv;
+    let b = bind_at(p, w, root, 0, contents(w.cur)[0..nv]);
+    if b < 0 {
+        return b;
+    }
     return nv;
+}
+
+// Bind the row `r`, as a statement holds it, as the row of its table `j`: resolved into the table's slot of `ctx` (docs/m3-engine.md 6dh), what a reference names
+// read from the tree `root` and what is staged from `big`. 0, or a refusal (`too_big()`: the row's values are more than a slot holds).
+pub fn bind_at[&q, &z, &r](p: &!z pager.Pager, w: &!q Work, root: int, j: int, r: &r [byte]) -> [file_read] int {
+    let s = row_slot(j);
+    let n = large.resolve(p, contents(w.sc), root, contents(w.big), r, contents(w.ctx)[s..s + large.max_row()]);
+    if n < 0 {
+        return tree_err(n);
+    }
+    contents(w.cx)[6 * j + 5] = n;
+    return 0;
 }
 
 // Move the `n` bytes of `buf` from `by` to its start.
@@ -1494,7 +1408,6 @@ pub fn row_put[&q, &z, &k, &v, &o](p: &!z pager.Pager, w: &!q Work, root: int, k
         copy(contents(w.salts), 0, 16, contents(w.nsalts), 0);
         salt(w, 16);
     }
-    let n = salted(w, v);
     var on = 0;
     if how != 0 {
         copy(contents(w.salts), 0, 32, contents(w.ofull), 0);
@@ -1504,7 +1417,16 @@ pub fn row_put[&q, &z, &k, &v, &o](p: &!z pager.Pager, w: &!q Work, root: int, k
     if r < 0 {
         return r;
     }
-    let nw = btree.put(p, contents(w.sc), r, k[0..kn], contents(w.full)[0..n]);
+    // the row as the tree holds it: each value it staged written out of line (docs/m3-engine.md 6dh)
+    copy(contents(w.nsalts), 0, 32, contents(w.full), 0);
+    let (r2, n) = large.store(p, contents(w.sc), r, contents(w.big), v, contents(w.full), 32);
+    if r2 < 0 {
+        return tree_err(r2);
+    }
+    if n - 32 > max_stored_row() {
+        return too_big();
+    }
+    let nw = btree.put(p, contents(w.sc), r2, k[0..kn], contents(w.full)[0..n]);
     if nw < 0 {
         return tree_err(nw);
     }
@@ -1689,12 +1611,36 @@ pub fn passes[&q, &x, &k](w: &!q Work, e: &x [byte], kinds: &k [int], wpos: int)
 }
 
 // Record a change of the bound table: the row `old` (if `has_old`) became the row `new` (if `has_new`). 0, or `too_big()`.
-pub fn change[&q, &o, &n](w: &!q Work, old: &o [byte], has_old: bool, new: &n [byte], has_new: bool) -> [] int {
-    return change_def(w, old, has_old, new, has_new, 0);
+pub fn change[&q, &z, &o, &n](p: &!z pager.Pager, w: &!q Work, old: &o [byte], has_old: bool, new: &n [byte], has_new: bool) -> [file_read] int {
+    return change_def(p, w, old, has_old, new, has_new, 0);
 }
 
 // The same, where the table's definition changes with the row (docs/m3-engine.md 6ai): `new` is a row of the definition of `ndl` bytes in `ent` (0: of the bound table's, as `old` is).
-pub fn change_def[&q, &o, &n](w: &!q Work, old: &o [byte], has_old: bool, new: &n [byte], has_new: bool, ndl: int) -> [] int {
+pub fn change_def[&q, &z, &o, &n](p: &!z pager.Pager, w: &!q Work, old: &o [byte], has_old: bool, new: &n [byte], has_new: bool, ndl: int) -> [file_read] int {
+    // the images are of the values whole (docs/m3-engine.md 6dh): the two rows resolved, the old in `lx` from 0 and the new from `large.max_row()`
+    let m = large.max_row();
+    var ol = 0;
+    var nl2 = 0;
+    if has_old {
+        ol = large.resolve(p, contents(w.sc), w.lroot, contents(w.big), old, contents(w.lx)[0..m]);
+    }
+    if has_new && ol >= 0 {
+        nl2 = large.resolve(p, contents(w.sc), w.lroot, contents(w.big), new, contents(w.lx)[m..2 * m]);
+    }
+    if ol < 0 {
+        return tree_err(ol);
+    }
+    if nl2 < 0 {
+        return tree_err(nl2);
+    }
+    return change_whole(w, ol, has_old, nl2, has_new, ndl);
+}
+
+// `change_def` of the two rows resolved in `lx` (`ol` and `nl2` bytes).
+fn change_whole[&q](w: &!q Work, ol: int, has_old: bool, nl2: int, has_new: bool, ndl: int) -> [] int {
+    let m = large.max_row();
+    let old = contents(w.lx)[0..ol];
+    let new = contents(w.lx)[m..m + nl2];
     var at = w.cfill;
     let nl = w.nlen;
     let dl = w.dlen;
@@ -1845,7 +1791,7 @@ pub fn remember[&q, &z, &k](p: &!z pager.Pager, w: &!q Work, root: int, k: &k [b
         return nt;
     }
     if w.txn == 0 {
-        return root;
+        return lose(p, w, root, k, kn);
     }
     if kn > 188 {
         return too_big();
@@ -1853,7 +1799,8 @@ pub fn remember[&q, &z, &k](p: &!z pager.Pager, w: &!q Work, root: int, k: &k [b
     let ul = undo_key(w.txn, k, kn, contents(w.ukey));
     let g = btree.get(p, contents(w.sc), root, contents(w.ukey)[0..ul], contents(w.uval));
     if g >= 0 {
-        return root;
+        // the key's first record in this transaction is there: what it holds now is let go with no record (docs/m3-engine.md 6dh)
+        return lose(p, w, root, k, kn);
     }
     if g != btree.not_found() {
         return tree_err(g);
@@ -1876,6 +1823,53 @@ pub fn remember[&q, &z, &k](p: &!z pager.Pager, w: &!q Work, root: int, k: &k [b
         return tree_err(nw);
     }
     return by_key(p, w, nw, k, kn);
+}
+
+// The row at the key `k` of the tree `root`, about to be written over or removed with no record of it kept: its large values are noted, so that `largex.settle`
+// takes out the parts no version of the key names any more. The tree, or a refusal. (A key that is no table's row is not looked at.)
+fn lose[&q, &z, &k](p: &!z pager.Pager, w: &!q Work, root: int, k: &k [byte], kn: int) -> [file_read] int {
+    if kn < 5 || commit.be(k, 0, 4) == 0 || commit.be(k, 0, 4) >= large.space() {
+        return root;
+    }
+    var out = root;
+    region g {
+        let v = alloc_slice[g](1024, byte_of(0));
+        let r = btree.get(p, contents(w.sc), root, k[0..kn], v);
+        if r >= 32 {
+            let e = lose_row(w, k, kn, v[0..r], 32);
+            if e < 0 {
+                out = e;
+            }
+        } else if r < 0 && r != btree.not_found() {
+            out = tree_err(r);
+        }
+    }
+    return out;
+}
+
+// The references of the stored row `v[from..]` of the key `k`, noted in `lfree` (the key's length, the key, the value's id and its length in bytes): 0, or
+// `too_big()` if there is no room.
+pub fn lose_row[&q, &k, &v](w: &!q Work, k: &k [byte], kn: int, v: &v [byte], from: int) -> [] int {
+    var at = from;
+    while at < len(v) {
+        let n = row.value_len(v, at);
+        if n < 0 {
+            return 0;
+        }
+        if row.is_ref(int_of(v[at])) {
+            let f = contents(w.lin)[1];
+            if f + 13 + kn > free_size() {
+                return too_big();
+            }
+            contents(w.lfree)[f] = byte_of(kn);
+            copy(k, 0, kn, contents(w.lfree), f + 1);
+            build.put_be(contents(w.lfree), f + 1 + kn, large.ref_id(v, at), 8);
+            build.put_be(contents(w.lfree), f + 9 + kn, large.ref_bytes(v, at), 4);
+            contents(w.lin)[1] = f + 13 + kn;
+        }
+        at = at + n;
+    }
+    return 0;
 }
 
 // Whether the transaction is one statement (the default): then no key is written twice in it, and a writer that knows what a key held need not look (`put_known`, `del_known`).

@@ -23,6 +23,7 @@ import cdb.tables;
 import cdb.index;
 import cdb.build;
 import cdb.row;
+import cdb.large;
 
 // `enginecheck PAGEFILE [CRASH TORN]`: the engine's statements (src/exec.cho, src/execw.cho) over a page file, for tests/engine_check.py. PAGEFILE is made if it is missing; the branch is slot 0 of its catalog. Standard
 // input, a line each:
@@ -128,7 +129,8 @@ fn put_rows[&i, &q](io: &!i Io, w: &!q exec.Work) -> [io_write] int {
     }
     putchar(io, '\n');
     region r {
-        let buf = alloc_slice[r](4096, byte_of(0));
+        // (a region's all: a text of a large value, 65,535 bytes, is printed whole, docs/m3-engine.md 6dh)
+        let buf = alloc_slice[r](65536, byte_of(0));
         var k = 0;
         while k < exec.count_of(w) {
             var at = exec.row_at(w, k);
@@ -413,7 +415,6 @@ fn put_table[&i, &z, &q, &n](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, 
     var n = 0;
     var more = true;
     region g {
-        let text = alloc_slice[g](16384, byte_of(0));
         while more {
             let r = btree.next_after(pg, contents(w.sc), root, contents(w.key)[0..kl], false, contents(w.key2), contents(w.cur));
             if r < 0 || r / 1024 < 4 || commit.be(contents(w.key2), 0, 4) != id {
@@ -423,8 +424,12 @@ fn put_table[&i, &z, &q, &n](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, 
                 var pl = 0 - 1;
                 var il = 0 - 1;
                 if nv >= 32 {
-                    pl = row.plain_key(contents(w.nrow)[6..6 + dl], contents(w.cur)[32..nv], text[0..8192]);
-                    il = row.image(contents(w.nrow)[6..6 + dl], contents(w.cur)[32..nv], text[8192..16384]);
+                    // (the row resolved, its large values whole (docs/m3-engine.md 6dh), into `lx`; the key and the image into `jbuf`: a byte may take six in JSON)
+                    let rn = large.resolve(pg, contents(w.sc), root, contents(w.big), contents(w.cur)[32..nv], contents(w.lx)[0..large.max_row()]);
+                    if rn >= 0 {
+                        pl = row.plain_key(contents(w.nrow)[6..6 + dl], contents(w.lx)[0..rn], contents(w.jbuf)[0..8192]);
+                        il = row.image(contents(w.nrow)[6..6 + dl], contents(w.lx)[0..rn], contents(w.jbuf)[8192..8192 + 6 * large.max_row() + 64]);
+                    }
                 }
                 if pl < 0 || il < 0 {
                     more = false;
@@ -450,7 +455,7 @@ fn put_table[&i, &z, &q, &n](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, 
                         }
                         while a < b {
                             if part % 2 == 0 {
-                                hex_byte(io, int_of(text[a]));
+                                hex_byte(io, int_of(contents(w.jbuf)[a]));
                             } else {
                                 hex_byte(io, int_of(contents(w.cur)[a]));
                             }
@@ -1116,7 +1121,8 @@ fn indexes_ok[&i, &z, &q](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, roo
                 more = false;
             } else if r < 0 {
                 status = r;
-            } else if r / 1024 < 4 || commit.be(ck2, 0, 4) >= tables.log_space() {
+            } else if r / 1024 < 4 || commit.be(ck2, 0, 4) >= large.space() {
+                // (above every table: the parts of large values (6dh), the log, the history)
                 more = false;
             } else {
                 let id = commit.be(ck2, 0, 4);

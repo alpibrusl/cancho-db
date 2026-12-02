@@ -18,6 +18,8 @@ import cdb.gencol;
 import cdb.upsert;
 import cdb.via;
 import cdb.uniq;
+import cdb.large;
+import cdb.largex;
 
 // The statements of the engine that write rows (docs/m3-engine.md 6g): INSERT, UPDATE, DELETE (the ones that define are in src/execc.cho). Each reads the tree it is given and answers as src/exec.cho says; on 0 the new root is
 // `exec.root_of`, the number of rows `exec.count_of`, and the changes are recorded. Nothing of the tree it was given is overwritten, so a statement that fails has changed nothing.
@@ -274,11 +276,11 @@ pub fn insert[&q, &z, &x, &k, &s, &t, &n, &d](p: &!z pager.Pager, w: &!q exec.Wo
                     exec.put_i64(contents(w.nrow), ra + 1, last + r);
                     ra = ra + 9;
                 } else if from >= 0 {
-                    let l = tables.stored_len(contents(w.tmp), from);
-                    if ra + l > exec.max_stored_row() {
-                        return exec.too_big();
+                    // (a large value staged, docs/m3-engine.md 6dh)
+                    ra = largex.place(w, contents(w.tmp), from, contents(w.nrow), ra);
+                    if ra < 0 {
+                        return ra;
                     }
-                    ra = exec.copy(contents(w.tmp), from, l, contents(w.nrow), ra);
                 } else {
                     let el = w.elen;
                     let da = tables.default_at(contents(w.ent)[0..el], c);
@@ -408,7 +410,7 @@ fn store_rows[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, nr: int) 
         ra = ra + 2 + rl0;
         exec.set_failed_row(w, r);
         // its generated columns' values (6cc), after its defaults and before its nulls
-        let rl = gencol.fill(w, contents(w.nrow)[0..rl0], contents(w.cur));
+        let rl = gencol.fill(p, w, contents(w.nrow)[0..rl0], contents(w.cur));
         if gencol.code_of(rl) != 0 {
             return gencol.code_of(rl);
         }
@@ -418,7 +420,7 @@ fn store_rows[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, nr: int) 
         if null_in(w, contents(w.cur)[0..rl]) {
             return exec.e_not_null();
         }
-        let cv = checks.verdict(w, contents(w.cur)[0..rl], range_out(w, contents(w.cur)[0..rl]));
+        let cv = checks.verdict(p, w, contents(w.cur)[0..rl], range_out(w, contents(w.cur)[0..rl]));
         if cv != 0 {
             return cv;
         }
@@ -474,7 +476,7 @@ fn store_rows[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, nr: int) 
             if rs < 0 {
                 return rs;
             }
-            let cr = exec.change(w, contents(w.cur)[0..0], false, contents(w.cur)[0..rl], true);
+            let cr = exec.change(p, w, contents(w.cur)[0..0], false, contents(w.cur)[0..rl], true);
             if cr < 0 {
                 return cr;
             }
@@ -508,7 +510,7 @@ fn met[&q, &z, &r](p: &!z pager.Pager, w: &!q exec.Work, root: int, r: &r [byte]
         return nl;
     }
     // its generated columns again, then its nulls, ranges and checks, and the other unique indexes
-    let gl = gencol.fill(w, contents(w.nrow)[0..nl], contents(w.cur));
+    let gl = gencol.fill(p, w, contents(w.nrow)[0..nl], contents(w.cur));
     if gencol.code_of(gl) != 0 {
         return gencol.code_of(gl);
     }
@@ -518,7 +520,7 @@ fn met[&q, &z, &r](p: &!z pager.Pager, w: &!q exec.Work, root: int, r: &r [byte]
     if null_in(w, contents(w.cur)[0..gl]) {
         return exec.e_not_null();
     }
-    let cv = checks.verdict(w, contents(w.cur)[0..gl], range_out(w, contents(w.cur)[0..gl]));
+    let cv = checks.verdict(p, w, contents(w.cur)[0..gl], range_out(w, contents(w.cur)[0..gl]));
     if cv != 0 {
         return cv;
     }
@@ -539,7 +541,7 @@ fn met[&q, &z, &r](p: &!z pager.Pager, w: &!q exec.Work, root: int, r: &r [byte]
     if rs < 0 {
         return rs;
     }
-    let cr = exec.change(w, contents(w.tmp)[112000..112000 + ol], true, contents(w.cur)[0..gl], true);
+    let cr = exec.change(p, w, contents(w.tmp)[112000..112000 + ol], true, contents(w.cur)[0..gl], true);
     if cr < 0 {
         return cr;
     }
@@ -713,11 +715,11 @@ pub fn update[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
                             i = i + 1;
                         }
                         if from >= 0 {
-                            let l = tables.stored_len(contents(w.tmp), from);
-                            if ra + l > exec.max_stored_row() {
-                                return exec.too_big();
+                            // (a large value the same as the one there keeps its parts, 6dh)
+                            ra = largex.place_kept(w, contents(w.tmp), from, contents(w.cur)[0..rl], oa, ol, c, contents(w.nrow), ra);
+                            if ra < 0 {
+                                return ra;
                             }
-                            ra = exec.copy(contents(w.tmp), from, l, contents(w.nrow), ra);
                         } else {
                             if ra + ol > exec.max_stored_row() {
                                 return exec.too_big();
@@ -729,7 +731,7 @@ pub fn update[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
                     }
                     if !bad {
                         // its generated columns' values (6cc), from the row as the update leaves it, before its nulls
-                        let gl = gencol.fill(w, contents(w.nrow)[0..ra], contents(w.tmp)[126976..131072]);
+                        let gl = gencol.fill(p, w, contents(w.nrow)[0..ra], contents(w.tmp)[126976..131072]);
                         if gencol.code_of(gl) != 0 {
                             exec.note(w, gencol.code_of(gl));
                             bad = true;
@@ -746,7 +748,7 @@ pub fn update[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
                         bad = true;
                     } else {
                         // its range and its checks (the row bound is then the new one: nothing reads the old one's after this)
-                        let cv = checks.verdict(w, contents(w.nrow)[0..ra], range_out(w, contents(w.nrow)[0..ra]));
+                        let cv = checks.verdict(p, w, contents(w.nrow)[0..ra], range_out(w, contents(w.nrow)[0..ra]));
                         if cv < 0 {
                             return cv;
                         }
@@ -803,7 +805,7 @@ pub fn update[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
                             return nw;
                         }
                         nroot = nw;
-                        let cr = exec.change(w, contents(w.cur)[0..rl], true, contents(w.nrow)[0..ra], true);
+                        let cr = exec.change(p, w, contents(w.cur)[0..rl], true, contents(w.nrow)[0..ra], true);
                         if cr < 0 {
                             return cr;
                         }
@@ -822,7 +824,12 @@ pub fn update[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
                             if ns < 0 {
                                 return ns;
                             }
-                            let fl2 = exec.salted(w, contents(w.nrow)[0..ra]);
+                            // (under another key its large values are its own: read now and staged, 6dh)
+                            let dn = largex.detach(p, w, root, contents(w.nrow)[0..ra], contents(w.tmp)[126976..131072]);
+                            if dn < 0 {
+                                return dn;
+                            }
+                            let fl2 = exec.salted(w, contents(w.tmp)[126976..126976 + dn]);
                             let s1 = btree.put(p, contents(w.sc), side, contents(w.tmp)[65536..65536 + sl], contents(w.full)[0..fl2]);
                             if s1 < 0 {
                                 return exec.tree_err(s1);
@@ -836,11 +843,11 @@ pub fn update[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
                             return exec.tree_err(s2);
                         }
                         side = s2;
-                        var cr = exec.change(w, contents(w.cur)[0..rl], true, contents(w.cur)[0..0], false);
+                        var cr = exec.change(p, w, contents(w.cur)[0..rl], true, contents(w.cur)[0..0], false);
                         if cr < 0 {
                             return cr;
                         }
-                        cr = exec.change(w, contents(w.cur)[0..0], false, contents(w.nrow)[0..ra], true);
+                        cr = exec.change(p, w, contents(w.cur)[0..0], false, contents(w.nrow)[0..ra], true);
                         if cr < 0 {
                             return cr;
                         }
@@ -956,7 +963,13 @@ fn settle[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, nroot: int, s
                         nw = exec.indexed(p, w, nw, contents(w.tmp)[65536..65539 + nk], 3 + nk, contents(w.full)[32..og], false, contents(w.full)[32..og], true);
                     }
                 } else {
-                    nw = exec.put_key(p, w, out, contents(w.tmp)[65536..65539 + nk], 3 + nk, contents(w.cur)[0..nv]);
+                    // (its staged values written out of line first, 6dh)
+                    exec.copy(contents(w.cur), 0, 32, contents(w.full), 0);
+                    let (t1, fl) = large.store(p, contents(w.sc), out, contents(w.big), contents(w.cur)[32..nv], contents(w.full), 32);
+                    if t1 < 0 {
+                        return exec.tree_err(t1);
+                    }
+                    nw = exec.put_key(p, w, t1, contents(w.tmp)[65536..65539 + nk], 3 + nk, contents(w.full)[0..fl]);
                     if nw >= 0 && nv > 32 {
                         nw = exec.indexed(p, w, nw, contents(w.tmp)[65536..65539 + nk], 3 + nk, contents(w.cur)[32..nv], true, contents(w.cur)[32..nv], false);
                     }
@@ -1029,7 +1042,7 @@ pub fn delete[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
                     return nw;
                 }
                 nroot = nw;
-                let cr = exec.change(w, contents(w.cur)[0..rl], true, contents(w.cur)[0..0], false);
+                let cr = exec.change(p, w, contents(w.cur)[0..rl], true, contents(w.cur)[0..0], false);
                 if cr < 0 {
                     return cr;
                 }
@@ -1142,6 +1155,11 @@ pub fn erase[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
         if nroot < 0 {
             return nroot;
         }
+        // its large values go with it, when the statement ends (docs/m3-engine.md 6dh: `largex.settle`)
+        let lr = exec.lose_row(w, contents(w.tmp)[65536..65540 + kn], 4 + kn, contents(w.full)[0..g0], 32);
+        if lr < 0 {
+            return lr;
+        }
     }
     // and no internal page of the tree keeps the key as the bound of a child (6bc), whether the row was there or went before
     let sr = btree.scrub(p, contents(w.sc), nroot, contents(w.tmp)[65536..65540 + kn]);
@@ -1182,6 +1200,10 @@ pub fn erase[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
                         nroot = unindexed(p, w, nroot, 33, hg, kn, false);
                         if nroot < 0 {
                             return nroot;
+                        }
+                        let lr = exec.lose_row(w, contents(w.tmp)[65536..65540 + kn], 4 + kn, contents(w.full)[0..hg], 33);
+                        if lr < 0 {
+                            return lr;
                         }
                     }
                     let hd = btree.del(p, contents(w.sc), nroot, contents(w.ukey)[0..hl]);
@@ -1235,6 +1257,10 @@ pub fn erase[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
                     nroot = unindexed(p, w, nroot, 33, nv, kn, false);
                     if nroot < 0 {
                         return nroot;
+                    }
+                    let lr = exec.lose_row(w, contents(w.tmp)[65536..65540 + kn], 4 + kn, contents(w.full)[0..nv], 33);
+                    if lr < 0 {
+                        return lr;
                     }
                 }
                 let nw = btree.del(p, contents(w.sc), nroot, contents(w.key2)[0..nk]);

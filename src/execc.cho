@@ -658,7 +658,7 @@ pub fn drop_table[&q, &z, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
             }
             nroot = nw;
             // each row that goes with the table is a row deleted, and a fact of the commit (6ai)
-            let cr = exec.change(w, contents(w.cur)[0..rl], true, contents(w.cur)[0..0], false);
+            let cr = exec.change(p, w, contents(w.cur)[0..rl], true, contents(w.cur)[0..0], false);
             if cr < 0 {
                 return cr;
             }
@@ -828,7 +828,7 @@ fn constraint[&q, &z, &x, &s, &t, &n, &k](p: &!z pager.Pager, w: &!q exec.Work, 
         } else if rl < 0 {
             return rl;
         } else {
-            let h = checks.hold(w, contents(w.cur)[0..rl]);
+            let h = checks.hold(p, w, contents(w.cur)[0..rl]);
             if h < 0 {
                 return h;
             }
@@ -978,7 +978,7 @@ pub fn alter_add[&q, &z, &x, &s, &t, &n, &k](p: &!z pager.Pager, w: &!q exec.Wor
                 return nw;
             }
             nroot = nw;
-            let cr = exec.change_def(w, contents(w.cur)[0..rl], true, contents(w.nrow)[0..ra], true, da - 6);
+            let cr = exec.change_def(p, w, contents(w.cur)[0..rl], true, contents(w.nrow)[0..ra], true, da - 6);
             if cr < 0 {
                 return cr;
             }

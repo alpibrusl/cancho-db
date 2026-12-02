@@ -457,8 +457,11 @@ fn rows_next[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
                 // the next row of this table, and its ON over the rows bound so far
                 let off = contents(w.jix)[contents(w.pos)[t + 1] + cur];
                 let nv = int_of(contents(w.jbuf)[off]) * 256 + int_of(contents(w.jbuf)[off + 1]);
-                exec.copy(contents(w.jbuf), off + 2, nv, contents(w.ctx), 2048 * level + 1024);
-                contents(w.cx)[6 * level + 5] = nv;
+                // (resolved, its large values whole: docs/m3-engine.md 6dh)
+                let br = exec.bind_at(p, w, root, level, contents(w.jbuf)[off + 2..off + 2 + nv]);
+                if br < 0 {
+                    return br;
+                }
                 contents(w.pos)[t + 3] = cur + 1;
                 bound = true;
                 let onpos = contents(w.pos)[t + 5];

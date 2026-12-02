@@ -9,6 +9,8 @@ import cdb.build;
 import cdb.commit;
 import cdb.row;
 import cdb.refs;
+import cdb.large;
+import cdb.largex;
 
 // A transaction beside the others, put on a branch that has moved since it began (docs/m3-engine.md 6bw): whether a row it wrote, or a counter it drew from, was
 // written by someone else meanwhile, and its rows copied to the branch's tree as it is now.
@@ -70,7 +72,9 @@ pub fn onto[&q, &z, &d](p: &!z pager.Pager, w: &!q exec.Work, base: int, mine: i
         let one = alloc_slice[g](8, byte_of(0));
         let old = alloc_slice[g](1024, byte_of(0));
         let new = alloc_slice[g](1024, byte_of(0));
+        let carried = alloc_slice[g](1024, byte_of(0));
         let bind = alloc_slice[g](80, byte_of(0));
+        largex.begin(w);
         // first every key is held to the rule; only then is anything written
         var pass = 0;
         while pass < 2 && out >= 0 {
@@ -130,7 +134,12 @@ pub fn onto[&q, &z, &d](p: &!z pager.Pager, w: &!q exec.Work, base: int, mine: i
                                 } else if taken == 1 {
                                     out = conflict();
                                 } else {
-                                    out = exec.put_known(p, w, out, k, len(k), new[0..nn], old[0..0], false);
+                                    // (its large values are the transaction's tree's: written again under ids of the branch's, docs/m3-engine.md 6dh)
+                                    let (t1, cn) = largex.carry(p, w, mine, out, new[0..nn], carried);
+                                    out = t1;
+                                    if out >= 0 {
+                                        out = exec.put_known(p, w, out, k, len(k), carried[0..cn], old[0..0], false);
+                                    }
                                     if out >= 0 {
                                         out = exec.indexed(p, w, out, k, len(k), new[32..nn], true, new[32..nn], false);
                                     }
@@ -142,6 +151,9 @@ pub fn onto[&q, &z, &d](p: &!z pager.Pager, w: &!q exec.Work, base: int, mine: i
             }
             pass = pass + 1;
         }
+    }
+    if out >= 0 {
+        out = largex.settle(p, w, out);
     }
     return out;
 }
@@ -158,12 +170,19 @@ pub fn reference_broken() -> [] int {
     return 0 - 3;
 }
 
-// Whether two stored values hold the same image (6dd: the row after its two salts, 6ag; `n` below 0: no row), so a row changed to what it was is unchanged.
-fn same_image[&a, &b](a: &a [byte], na: int, b: &b [byte], nb: int) -> [] bool {
+// Whether two stored values, of the trees `ra` and `rb`, hold the same image (6dd: the row after its two salts, 6ag; `n` below 0: no row), so a row changed to what
+// it was is unchanged: 1, 0, or a refusal. Large values are compared whole (docs/m3-engine.md 6dh: two versions may hold one value under two ids).
+fn same_image[&q, &z, &a, &b](p: &!z pager.Pager, w: &!q exec.Work, ra: int, a: &a [byte], na: int, rb: int, b: &b [byte], nb: int) -> [file_read] int {
     if na < 0 || nb < 0 {
-        return na < 0 && nb < 0;
+        if na < 0 && nb < 0 {
+            return 1;
+        }
+        return 0;
     }
-    return na == nb && na >= 32 && exec.same(a, 32, na - 32, b, 32, nb - 32);
+    if na < 32 || nb < 32 {
+        return 0;
+    }
+    return largex.same_rows(p, w, ra, a[32..na], rb, b[32..nb]);
 }
 
 // The value at `k` of the tree `root` into `out`: its length, -1 if there is none, or a refusal.
@@ -258,8 +277,13 @@ fn differ[&q, &z, &n](p: &!z pager.Pager, w: &!q exec.Work, a: int, b: int, id: 
                     out = nb;
                 } else if both && nb >= 0 {
                     // (both have it: the walk of `a` judges it)
-                } else if !same_image(va, r % 1024, vb, nb) {
-                    out = note_key(p, w, out, name, key[0..kl]);
+                } else {
+                    let si = same_image(p, w, a, va, r % 1024, b, vb, nb);
+                    if si < 0 {
+                        out = si;
+                    } else if si == 0 {
+                        out = note_key(p, w, out, name, key[0..kl]);
+                    }
                 }
             }
         }
@@ -338,39 +362,51 @@ pub fn branch[&q, &z, &t, &m](p: &!z pager.Pager, w: &!q exec.Work, base: int, s
                         } else if nt < 0 - 1 {
                             out = nt;
                         }
-                    } else if same_image(vt, nt, vb, nb) {
-                        // the target did not change it: the source's row is taken
-                        if pass == 1 {
-                            if exec.bind_table(p, w, out, bind[0..2 + nl], 0) != 0 {
-                                out = exec.damaged();
-                            } else {
-                                out = take(p, w, out, k, vt, nt, vs, ns);
-                                told[2] = told[2] + 1;
-                            }
+                    } else {
+                        // did the target change it (`s1` 0), and to what the source has (`s2` 1)?
+                        let s1 = same_image(p, w, out, vt, nt, base, vb, nb);
+                        var s2 = 1;
+                        if s1 == 0 && pass == 0 {
+                            s2 = same_image(p, w, out, vt, nt, src, vs, ns);
                         }
-                    } else if !same_image(vt, nt, vs, ns) && pass == 0 {
-                        // both changed it, to different images: a conflict, named with its table
-                        told[0] = told[0] + 1;
-                        if told[0] <= 10 && exec.bind_table(p, w, out, bind[0..2 + nl], 0) == 0 {
-                            var at = told[1];
-                            if at > 0 && at + 2 < len(named) {
-                                at = exec.copy(", ", 0, 2, named, at);
-                            }
-                            if at + nl + 1 < len(named) {
-                                at = exec.copy(tk, 1, nl, named, at);
-                                named[at] = byte_of(' ');
-                                // the key as the proxy names it, `[1]`, from whichever side still has the row
-                                var pk = 0;
-                                if nt >= 0 {
-                                    pk = row.plain_key(contents(w.ctx)[64..64 + w.dlen], vt[32..nt], named[at + 1..len(named)]);
+                        if s1 < 0 {
+                            out = s1;
+                        } else if s2 < 0 {
+                            out = s2;
+                        } else if s1 == 1 {
+                            // the target did not change it: the source's row is taken
+                            if pass == 1 {
+                                if exec.bind_table(p, w, out, bind[0..2 + nl], 0) != 0 {
+                                    out = exec.damaged();
                                 } else {
-                                    pk = row.plain_key(contents(w.ctx)[64..64 + w.dlen], vs[32..ns], named[at + 1..len(named)]);
-                                }
-                                if pk > 0 {
-                                    at = at + 1 + pk;
+                                    out = take(p, w, src, out, k, vt, nt, vs, ns);
+                                    told[2] = told[2] + 1;
                                 }
                             }
-                            told[1] = at;
+                        } else if s2 == 0 {
+                            // both changed it, to different images: a conflict, named with its table
+                            told[0] = told[0] + 1;
+                            if told[0] <= 10 && exec.bind_table(p, w, out, bind[0..2 + nl], 0) == 0 {
+                                var at = told[1];
+                                if at > 0 && at + 2 < len(named) {
+                                    at = exec.copy(", ", 0, 2, named, at);
+                                }
+                                if at + nl + 1 < len(named) {
+                                    at = exec.copy(tk, 1, nl, named, at);
+                                    named[at] = byte_of(' ');
+                                    // the key as the proxy names it, `[1]`, from whichever side still has the row
+                                    var pk = 0;
+                                    if nt >= 0 {
+                                        pk = row.plain_key(contents(w.ctx)[64..64 + w.dlen], vt[32..nt], named[at + 1..len(named)]);
+                                    } else {
+                                        pk = row.plain_key(contents(w.ctx)[64..64 + w.dlen], vs[32..ns], named[at + 1..len(named)]);
+                                    }
+                                    if pk > 0 {
+                                        at = at + 1 + pk;
+                                    }
+                                }
+                                told[1] = at;
+                            }
                         }
                     }
                 }
@@ -386,7 +422,7 @@ pub fn branch[&q, &z, &t, &m](p: &!z pager.Pager, w: &!q exec.Work, base: int, s
 
 // One key of the bound table made what the source holds (`vs[0..ns]`; below 0: nothing) where the target holds `vt[0..nt]`, as a statement writes it: the
 // record of what it held, its indexes, its fact; the key's salt kept, a new salt for the row (6ag). The tree, `unique_taken()`, or a refusal.
-fn take[&q, &z, &k, &t, &s](p: &!z pager.Pager, w: &!q exec.Work, root: int, k: &k [byte], vt: &t [byte], nt: int, vs: &s [byte], ns: int) -> [file_read, file_write] int {
+fn take[&q, &z, &k, &t, &s](p: &!z pager.Pager, w: &!q exec.Work, src: int, root: int, k: &k [byte], vt: &t [byte], nt: int, vs: &s [byte], ns: int) -> [file_read, file_write] int {
     if nt >= 0 {
         exec.copy(vt, 0, 32, contents(w.salts), 0);
     }
@@ -402,21 +438,30 @@ fn take[&q, &z, &k, &t, &s](p: &!z pager.Pager, w: &!q exec.Work, root: int, k: 
         if nt >= 0 {
             how = 1;
         }
-        let nw = exec.row_put(p, w, root, k, len(k), vs[32..ns], vt[32..max(nt, 32)], how);
-        if nw < 0 {
-            return nw;
+        var out = 0;
+        region g {
+            // the source's large values are the source tree's: read and staged, written under ids of the target's (docs/m3-engine.md 6dh)
+            let d = alloc_slice[g](1024, byte_of(0));
+            let dn = largex.detach(p, w, src, vs[32..ns], d);
+            if dn < 0 {
+                out = dn;
+            } else {
+                out = exec.row_put(p, w, root, k, len(k), d[0..dn], vt[32..max(nt, 32)], how);
+                if out >= 0 {
+                    let cr = exec.change(p, w, vt[32..max(nt, 32)], nt >= 0, d[0..dn], true);
+                    if cr < 0 {
+                        out = cr;
+                    }
+                }
+            }
         }
-        let cr = exec.change(w, vt[32..max(nt, 32)], nt >= 0, vs[32..ns], true);
-        if cr < 0 {
-            return cr;
-        }
-        return nw;
+        return out;
     }
     let nw = exec.row_del(p, w, root, k, len(k), vt[32..nt]);
     if nw < 0 {
         return nw;
     }
-    let cr = exec.change(w, vt[32..nt], true, vs[0..0], false);
+    let cr = exec.change(p, w, vt[32..nt], true, vs[0..0], false);
     if cr < 0 {
         return cr;
     }

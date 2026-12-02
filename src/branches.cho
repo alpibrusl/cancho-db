@@ -10,6 +10,7 @@ import cdb.tables;
 import cdb.exec;
 import cdb.facts;
 import cdb.merge;
+import cdb.largex;
 import cdb.session;
 import cdb.drive;
 import cdb.wire;
@@ -451,6 +452,7 @@ pub fn merge_into[&h, &z, &q, &s, &t, &r, &x, &m](heap: &!h Heap, p: &!z pager.P
     told[2] = 0;
     exec.start(w, troot);
     exec.stmts_clear(w);
+    largex.begin(w);
     var out = troot;
     region g {
         let at = alloc_slice[g](2, 0);
@@ -529,7 +531,8 @@ pub fn merge_into[&h, &z, &q, &s, &t, &r, &x, &m](heap: &!h Heap, p: &!z pager.P
             return exec.too_big();
         }
     }
-    return out;
+    // (the parts no version names any more, docs/m3-engine.md 6dh)
+    return largex.settle(p, w, out);
 }
 
 // The call `cancho_merge('<name>')` as the log is told it (docs/spec/ir.md section 2: `Call` of one string, as the erase's, `drive.erase_text`), into `out`:

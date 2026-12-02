@@ -1,0 +1,230 @@
+edition 9;
+module cdb.largex;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+import cdb.commit;
+import cdb.build;
+import cdb.row;
+import cdb.btree;
+import cdb.pager;
+import cdb.tables;
+import cdb.large;
+import cdb.exec;
+
+// Large values, the executor's side (docs/m3-engine.md 6dh). A statement holds its rows as the tree does, a large value as a reference, and a value it made and has
+// not stored as staged (src/large.cho); a row is resolved when it is bound for the evaluator (`exec.bind_at`) and when its image is made (`exec.change_def`), and its
+// staged values are written out of line when it is stored (`exec.row_put`). Versions of a key share the parts of a value they all have; the parts of a value go when
+// no version of its key names it any more: a version let go with no record (`exec.lose`), a trimmed one (6bb) or an erased one (6bf) is noted, and `settle` looks.
+
+// Before a statement: nothing staged, nothing let go.
+pub fn begin[&q](w: &!q exec.Work) -> [] int {
+    contents(w.lin)[0] = 0;
+    contents(w.lin)[1] = 0;
+    return 0;
+}
+
+// The value staged at `from` of `src` (inline, as `exec.enc` writes it) put in the row being made, `out` from `ra`: inline, or, a text or a bytea longer than
+// `large.threshold()`, staged (out of line once stored). Where it ends in `out`, or `exec.too_big()`: the row is longer than the tree takes, or the staging is full.
+pub fn place[&q, &s, &o](w: &!q exec.Work, src: &s [byte], from: int, out: &!o [byte], ra: int) -> [] int {
+    let l = tables.stored_len(src, from);
+    if l < 0 {
+        return exec.damaged();
+    }
+    let tag = int_of(src[from]);
+    if (tag == 3 || tag == 4) && l - 3 > large.threshold() {
+        if ra + large.ref_len() > exec.max_stored_row() {
+            return exec.too_big();
+        }
+        let e = large.stage(src, from + 3, l - 3, tag, contents(w.big), contents(w.lin), out, ra);
+        if e < 0 {
+            return exec.too_big();
+        }
+        return e;
+    }
+    if ra + l > exec.max_stored_row() {
+        return exec.too_big();
+    }
+    return exec.copy(src, from, l, out, ra);
+}
+
+// As `place`, for a column an UPDATE assigns (`c`, whose value in the row before is `old[oa..oa + ol]`, and that row is the one bound): a large value the same as
+// the one there keeps its reference, so the two versions share its parts and an assignment of what was there changes nothing.
+pub fn place_kept[&q, &s, &v, &o](w: &!q exec.Work, src: &s [byte], from: int, old: &v [byte], oa: int, ol: int, c: int, out: &!o [byte], ra: int) -> [] int {
+    let l = tables.stored_len(src, from);
+    if l > 3 + large.threshold() && row.is_ref(int_of(old[oa])) && large.ref_bytes(old, oa) == l - 3 && row.inline_tag(int_of(old[oa])) == int_of(src[from]) && contents(w.cx)[5] >= 0 {
+        let s = exec.row_slot(0);
+        let dl = w.dlen;
+        let va = row.value_at(contents(w.ctx)[64..64 + dl], contents(w.ctx)[s..s + contents(w.cx)[5]], c);
+        if va >= 0 && exec.same(contents(w.ctx), s + va + 3, l - 3, src, from + 3, l - 3) {
+            if ra + ol > exec.max_stored_row() {
+                return exec.too_big();
+            }
+            return exec.copy(old, oa, ol, out, ra);
+        }
+    }
+    return place(w, src, from, out, ra);
+}
+
+// Bind `r` as the row of the statement's table, resolved (`exec.bind_at`) from the tree the statement reads: 0, or a refusal.
+pub fn bind_row[&q, &z, &r](p: &!z pager.Pager, w: &!q exec.Work, r: &r [byte]) -> [file_read] int {
+    let root = w.lroot;
+    return exec.bind_at(p, w, root, 0, r);
+}
+
+// The row `r` (a row of the tree `root`) with each reference made a staged value, into `out` from 0 (`large.detach`): its length, or a refusal.
+pub fn detach[&q, &z, &r, &o](p: &!z pager.Pager, w: &!q exec.Work, root: int, r: &r [byte], out: &!o [byte]) -> [file_read] int {
+    let n = large.detach(p, contents(w.sc), root, r, contents(w.big), contents(w.lin), out);
+    if n < 0 {
+        return exec.tree_err(n);
+    }
+    return n;
+}
+
+// Whether the row `a` of the tree `ra` and the row `b` of the tree `rb` hold the same values (their images are the same): 1, 0, or a refusal. Rows of the same
+// bytes do; rows with large values that differ in their references are read whole.
+pub fn same_rows[&q, &z, &a, &b](p: &!z pager.Pager, w: &!q exec.Work, ra: int, a: &a [byte], rb: int, b: &b [byte]) -> [file_read] int {
+    if exec.same(a, 0, len(a), b, 0, len(b)) {
+        return 1;
+    }
+    if !large.any_out(a) && !large.any_out(b) {
+        return 0;
+    }
+    let m = large.max_row();
+    let na = large.resolve(p, contents(w.sc), ra, contents(w.big), a, contents(w.lx)[0..m]);
+    if na < 0 {
+        return exec.tree_err(na);
+    }
+    let nb = large.resolve(p, contents(w.sc), rb, contents(w.big), b, contents(w.lx)[m..2 * m]);
+    if nb < 0 {
+        return exec.tree_err(nb);
+    }
+    if na == nb && exec.same(contents(w.lx), 0, na, contents(w.lx), m, nb) {
+        return 1;
+    }
+    return 0;
+}
+
+// Whether the stored row `v[from..]` has a reference to the value `id`.
+fn names[&v](v: &v [byte], from: int, id: int) -> [] bool {
+    var at = from;
+    while at < len(v) {
+        let n = row.value_len(v, at);
+        if n < 0 {
+            return false;
+        }
+        if row.is_ref(int_of(v[at])) && large.ref_id(v, at) == id {
+            return true;
+        }
+        at = at + n;
+    }
+    return false;
+}
+
+// Whether a version of the key `k` in the tree `root` names the value `id`: the row there, or a history entry of the key (found by its key, 6bi: an entry that can
+// name a value was written with one). 1, 0, or a refusal.
+fn named[&q, &z, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, k: &k [byte], id: int) -> [file_read] int {
+    var out = 0;
+    region g {
+        let v = alloc_slice[g](1024, byte_of(0));
+        let pre = alloc_slice[g](256, byte_of(0));
+        let at = alloc_slice[g](256, byte_of(0));
+        let next = alloc_slice[g](256, byte_of(0));
+        let hk = alloc_slice[g](256, byte_of(0));
+        let r = btree.get(p, contents(w.sc), root, k, v);
+        if r >= 32 && names(v[0..r], 32, id) {
+            out = 1;
+        } else if r < 0 && r != btree.not_found() {
+            out = exec.tree_err(r);
+        }
+        let pl = tables.past_prefix(k, len(k), pre);
+        var kl = exec.copy(pre, 0, pl, at, 0);
+        var more = out == 0;
+        while more {
+            let e = btree.next_after(p, contents(w.sc), root, at[0..kl], false, next, v);
+            if e == btree.not_found() {
+                more = false;
+            } else if e < 0 {
+                out = exec.tree_err(e);
+                more = false;
+            } else if e / 1024 < pl || !exec.same(next, 0, pl, pre, 0, pl) {
+                more = false;
+            } else {
+                let nk = e / 1024;
+                if nk == pl + 8 {
+                    build.put_be(hk, 0, 4294967295, 4);
+                    exec.copy(next, pl, 8, hk, 4);
+                    let hl = exec.copy(k, 0, len(k), hk, 12);
+                    let h = btree.get(p, contents(w.sc), root, hk[0..hl], v);
+                    if h > 33 && int_of(v[0]) == 1 && names(v[0..h], 33, id) {
+                        out = 1;
+                        more = false;
+                    } else if h < 0 && h != btree.not_found() {
+                        out = exec.tree_err(h);
+                        more = false;
+                    }
+                }
+                kl = exec.copy(next, 0, nk, at, 0);
+            }
+        }
+    }
+    return out;
+}
+
+// After a statement, on the tree `root` it leaves: the parts of each value a version let go named (`exec.lose_row`) that no version of its key names any more are
+// taken out. The tree, or a refusal. The notes are forgotten either way.
+pub fn settle[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_read, file_write] int {
+    var out = root;
+    var at = 0;
+    let end = contents(w.lin)[1];
+    contents(w.lin)[1] = 0;
+    region g {
+        let k = alloc_slice[g](256, byte_of(0));
+        while at < end && out >= 0 {
+            let kn = int_of(contents(w.lfree)[at]);
+            exec.copy(contents(w.lfree), at + 1, kn, k, 0);
+            let id = commit.be(contents(w.lfree), at + 1 + kn, 8);
+            let n = commit.be(contents(w.lfree), at + 9 + kn, 4);
+            at = at + 13 + kn;
+            let s = named(p, w, out, k[0..kn], id);
+            if s < 0 {
+                out = s;
+            } else if s == 0 {
+                let d = large.drop_parts(p, contents(w.sc), out, id, n);
+                if d < 0 {
+                    out = exec.tree_err(d);
+                } else {
+                    out = d;
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// The stored value `v` (its two salts and a row of the tree `from`) made a value of the tree `to`: each large value read and written again under an id of `to`,
+// into `out`. (the tree `to` with the parts, the length), or (a refusal, 0).
+pub fn carry[&q, &z, &v, &o](p: &!z pager.Pager, w: &!q exec.Work, from: int, to: int, v: &v [byte], out: &!o [byte]) -> [file_read, file_write] (int, int) {
+    if len(v) < 32 {
+        return (exec.damaged(), 0);
+    }
+    var t = 0;
+    var n = 0;
+    region g {
+        let d = alloc_slice[g](1024, byte_of(0));
+        let dn = large.detach(p, contents(w.sc), from, v[32..len(v)], contents(w.big), contents(w.lin), d);
+        if dn < 0 {
+            t = exec.tree_err(dn);
+        } else {
+            exec.copy(v, 0, 32, out, 0);
+            let (t1, e) = large.store(p, contents(w.sc), to, contents(w.big), d[0..dn], out, 32);
+            if t1 < 0 {
+                t = exec.tree_err(t1);
+            } else {
+                t = t1;
+                n = e;
+            }
+        }
+    }
+    return (t, n);
+}

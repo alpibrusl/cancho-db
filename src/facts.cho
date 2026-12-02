@@ -936,6 +936,13 @@ pub fn trim[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_re
                 more = false;
             } else {
                 let nk = r / 1024;
+                // what the version names out of line goes too, if no other version of its key names it (docs/m3-engine.md 6dh: `largex.settle`)
+                if r % 1024 > 33 && int_of(contents(w.cur)[0]) == 1 {
+                    let lr = exec.lose_row(w, contents(w.key2)[12..nk], nk - 12, contents(w.cur)[0..r % 1024], 33);
+                    if lr < 0 {
+                        return lr;
+                    }
+                }
                 var d = btree.del(p, contents(w.sc), nw, contents(w.key2)[0..nk]);
                 if d >= 0 {
                     // the entry's key holds a row's, and an internal page may keep it as the bound of a child: it goes from there too. An erase of that row

@@ -595,7 +595,7 @@ fn child_pass[&q, &z, &m](p: &!z pager.Pager, w: &!q exec.Work, name: &m [byte])
                         status = nw;
                     } else {
                         out = nw;
-                        status = exec.change(w, contents(w.cur)[0..rl], true, contents(w.cur)[0..0], false);
+                        status = exec.change(p, w, contents(w.cur)[0..rl], true, contents(w.cur)[0..0], false);
                         went = went + 1;
                     }
                 } else if status == 0 && nulls > 0 {
@@ -620,7 +620,7 @@ fn child_pass[&q, &z, &m](p: &!z pager.Pager, w: &!q exec.Work, name: &m [byte])
                         c = c + 1;
                     }
                     if status == 0 {
-                        status = checks.hold(w, contents(w.nrow)[0..ra]);
+                        status = checks.hold(p, w, contents(w.nrow)[0..ra]);
                     }
                     if status == 0 {
                         let nw = exec.row_put(p, w, out, contents(w.key), kl, contents(w.nrow)[0..ra], contents(w.cur)[0..rl], 1);
@@ -628,7 +628,7 @@ fn child_pass[&q, &z, &m](p: &!z pager.Pager, w: &!q exec.Work, name: &m [byte])
                             status = nw;
                         } else {
                             out = nw;
-                            status = exec.change(w, contents(w.cur)[0..rl], true, contents(w.nrow)[0..ra], true);
+                            status = exec.change(p, w, contents(w.cur)[0..rl], true, contents(w.nrow)[0..ra], true);
                         }
                     }
                 }
