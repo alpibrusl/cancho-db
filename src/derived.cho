@@ -1,0 +1,867 @@
+edition 9;
+module cdb.derived;
+
+import cdb.lex;
+import cdb.build;
+import cdb.parse;
+import cdb.lower;
+import cdb.pager;
+import cdb.exec;
+import cdb.execs;
+import cdb.answer;
+import cdb.row;
+import cdb.subq;
+import cdb.vtab;
+import cdb.codes;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// The driver's part of docs/m3-engine.md 6dj: a subquery in a FROM (a derived table) found in the statement's text, computed into the statement's room for
+// derived tables (src/vtab.cho) and its place written `"#dN" as alias`; a UNION and DISTINCT ON inside one; how deep subqueries may stand; and what `prepare`
+// (src/drive.cho) keeps in `Sub.dx` for after the statement: a scalar subquery's 21000, a refusal.
+
+// How deep a subquery may stand: the statement's own are at 1 (6dj, 3).
+pub fn max_depth() -> [] int {
+    return 4;
+}
+
+// The statement's state is none: nothing refused, no 21000 waiting.
+pub fn reset[&b](b: &!b subq.Sub) -> [] int {
+    contents(b.dx)[0] = 0;
+    contents(b.dx)[1] = 0;
+    return 0;
+}
+
+// `prepare` answers -3: the statement is refused with `code` (below 0), or raises the error `code` (above 0) when it is planned.
+pub fn refuse[&b](b: &!b subq.Sub, code: int) -> [] int {
+    contents(b.dx)[1] = code;
+    return 0 - 3;
+}
+
+pub fn why[&b](b: &b subq.Sub) -> [] int {
+    return contents(b.dx)[1];
+}
+
+// A scalar subquery among the items of the statement gave more than one row; a null was bound in its place (6dj, 4).
+pub fn wait_more_rows[&b](b: &!b subq.Sub) -> [] int {
+    contents(b.dx)[0] = 1;
+    return 0;
+}
+
+pub fn more_rows[&b](b: &b subq.Sub) -> [] bool {
+    return contents(b.dx)[0] == 1;
+}
+
+fn is[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, c: int) -> [] bool {
+    return subq.tok_is(sql, toks, i, n, c);
+}
+
+fn kw[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, word: &static [byte]) -> [] bool {
+    return i >= 0 && parse.kw(sql, toks, i, n, word);
+}
+
+// How deep the deepest subquery of the `n` tokens stands: each `(` that `select` follows is one more (a parenthesis nested past 256 deep is counted as too deep).
+pub fn depth[&s, &t](sql: &s [byte], toks: &t [int], n: int) -> [] int {
+    var most = 0;
+    region r {
+        let st = alloc_slice[r](256, 0);
+        var pd = 0;
+        var sd = 0;
+        var i = 0;
+        while i < n {
+            if is(sql, toks, i, n, '(') {
+                if pd >= 256 {
+                    most = max_depth() + 1;
+                    i = n;
+                } else {
+                    st[pd] = 0;
+                    if kw(sql, toks, i + 1, n, "select") {
+                        st[pd] = 1;
+                    }
+                    sd = sd + st[pd];
+                    pd = pd + 1;
+                    if sd > most {
+                        most = sd;
+                    }
+                }
+            } else if is(sql, toks, i, n, ')') && pd > 0 {
+                pd = pd - 1;
+                sd = sd - st[pd];
+            }
+            i = i + 1;
+        }
+    }
+    return most;
+}
+
+// Whether the statement spells a quoted name that begins with `#`: the derived tables' names are the driver's alone.
+pub fn spells_derived[&s, &t](sql: &s [byte], toks: &t [int], n: int) -> [] bool {
+    var i = 0;
+    while i < n {
+        if toks[4 * i] == lex.t_quoted() && toks[4 * i + 2] > 0 && int_of(sql[toks[4 * i + 1]]) == '#' {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Whether the subquery whose `(` is token `i` (a leaf: nothing inside it) has no `(select` in it.
+pub fn leaf[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+    var d = 0;
+    var j = i;
+    while j < n {
+        if is(sql, toks, j, n, '(') {
+            if j > i && kw(sql, toks, j + 1, n, "select") {
+                return false;
+            }
+            d = d + 1;
+        } else if is(sql, toks, j, n, ')') {
+            d = d - 1;
+            if d == 0 {
+                return true;
+            }
+        }
+        j = j + 1;
+    }
+    return true;
+}
+
+// Where the `(` of token `i`, which `select` follows, stands: 1 a derived table (after FROM, JOIN, or a comma of a FROM), 2 after LATERAL, 3 in the FROM of an
+// UPDATE, 0 none of these.
+pub fn place[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] int {
+    if i < 1 {
+        return 0;
+    }
+    if kw(sql, toks, i - 1, n, "lateral") {
+        return 2;
+    }
+    var at = 0 - 1;
+    if kw(sql, toks, i - 1, n, "from") || kw(sql, toks, i - 1, n, "join") {
+        at = i - 1;
+    } else if is(sql, toks, i - 1, n, ',') {
+        // back over the FROM's other items, at this depth, to the word that began it
+        var d = 0;
+        var j = i - 2;
+        while j >= 0 && at < 0 {
+            if is(sql, toks, j, n, ')') {
+                d = d + 1;
+            } else if is(sql, toks, j, n, '(') {
+                if d == 0 {
+                    return 0;
+                }
+                d = d - 1;
+            } else if d == 0 && (kw(sql, toks, j, n, "from") || kw(sql, toks, j, n, "join")) {
+                at = j;
+            } else if d == 0 && toks[4 * j] == lex.t_ident() && parse.is_reserved(sql, toks[4 * j + 1], toks[4 * j + 2]) {
+                // another clause, or the items of a SELECT
+                return 0;
+            }
+            j = j - 1;
+        }
+    }
+    if at < 0 {
+        return 0;
+    }
+    // an UPDATE's FROM: its FROM is at the statement's own depth
+    var d0 = 0;
+    var k = 0;
+    while k < at {
+        if is(sql, toks, k, n, '(') {
+            d0 = d0 + 1;
+        } else if is(sql, toks, k, n, ')') {
+            d0 = d0 - 1;
+        }
+        k = k + 1;
+    }
+    if d0 == 0 && kw(sql, toks, 0, n, "update") {
+        return 3;
+    }
+    return 1;
+}
+
+// Whether token `j` can be a derived table's alias: a name that is no reserved word, or a quoted one.
+fn alias_at[&s, &t](sql: &s [byte], toks: &t [int], j: int, n: int) -> [] bool {
+    if j >= n {
+        return false;
+    }
+    if toks[4 * j] == lex.t_quoted() {
+        return true;
+    }
+    return toks[4 * j] == lex.t_ident() && !parse.is_reserved(sql, toks[4 * j + 1], toks[4 * j + 2]);
+}
+
+// The derived table whose `(` is token `i` of the statement `sql`: computed into the statement's room (`compute`), and `"#dN"`, with its alias, written into `out`
+// from `o` in place of `(select ...) [as] alias [(columns)]`. (where `out` ends, the token after what it replaced), or (a code, -1): a refusal (below 0), an error
+// (above 0).
+pub fn table[&z, &q, &b, &s, &t, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], toks: &t [int], n: int, i: int, root: int, out: &!o [byte], o: int) -> [file_read] (int, int) {
+    let after = subq.after_close(sql, toks, i, n);
+    if after < 0 {
+        return (exec.unsupported(), 0 - 1);
+    }
+    let close = after - 1;
+    var j = after;
+    var al = 0 - 1;
+    if kw(sql, toks, j, n, "as") {
+        if !alias_at(sql, toks, j + 1, n) {
+            return (exec.unsupported(), 0 - 1);
+        }
+        al = j + 1;
+        j = j + 2;
+    } else if alias_at(sql, toks, j, n) {
+        al = j;
+        j = j + 1;
+    }
+    // a column list, the alias's
+    var c0 = 0 - 1;
+    var c1 = 0 - 1;
+    if al >= 0 && is(sql, toks, j, n, '(') {
+        let ca = subq.after_close(sql, toks, j, n);
+        if ca < 0 {
+            return (exec.unsupported(), 0 - 1);
+        }
+        c0 = j + 1;
+        c1 = ca - 1;
+        j = ca;
+    }
+    let a = toks[4 * (i + 1) + 1];
+    let z = toks[4 * close + 1];
+    let rc = compute(pg, w, b, sql[a..z], root, sql, toks, n, c0, c1);
+    if rc != 0 {
+        return (rc, 0 - 1);
+    }
+    // two columns of one name: answered only where no token of the statement spells it (PostgreSQL's 42702 where one refers to them) and no `*` among the items
+    // reads them, for a column is read by its name
+    let k = vtab.count(contents(w.vti)) - 1;
+    let d = vtab.def(contents(w.vti), contents(w.vt), k);
+    let nc = row.columns(d);
+    var c = 0;
+    while c < nc {
+        var c2 = c + 1;
+        while c2 < nc {
+            let x = row.col_name(d, c);
+            let y = row.col_name(d, c2);
+            if exec.same(x, 0, len(x), y, 0, len(y)) && (spelled(sql, toks, n, i, close, x) || star(sql, toks, n, i, close)) {
+                return (exec.unsupported(), 0 - 1);
+            }
+            c2 = c2 + 1;
+        }
+        c = c + 1;
+    }
+    let nm = vtab.name(contents(w.vti), contents(w.vt), k);
+    if o + len(nm) + 8 > len(out) {
+        return (exec.too_big(), 0 - 1);
+    }
+    var q = subq.put_text(out, o, "\"");
+    q = build.put_bytes(out, q, nm);
+    q = subq.put_text(out, q, "\"");
+    if al >= 0 {
+        q = subq.put_text(out, q, " as ");
+        q = subq.put_range(sql, subq.raw_at(toks, al, n, len(sql)), subq.raw_at(toks, al + 1, n, len(sql)), out, q);
+    }
+    if q < 0 || q + 2 > len(out) {
+        return (exec.too_big(), 0 - 1);
+    }
+    q = subq.put_text(out, q, " ");
+    return (q, j);
+}
+
+// Whether the statement has a `*` among the items of a SELECT, outside tokens `i` to `close` (`select *`, `, *`, `d.*`; not `count(*)` nor a product).
+fn star[&s, &t](sql: &s [byte], toks: &t [int], n: int, i: int, close: int) -> [] bool {
+    var j = 1;
+    while j < n {
+        if (j < i || j > close) && toks[4 * j] == lex.t_operator() && toks[4 * j + 2] == 1 && int_of(sql[toks[4 * j + 1]]) == '*' {
+            if kw(sql, toks, j - 1, n, "select") || kw(sql, toks, j - 1, n, "distinct") || kw(sql, toks, j - 1, n, "all") || is(sql, toks, j - 1, n, ',') || is(sql, toks, j - 1, n, '.') {
+                return true;
+            }
+        }
+        j = j + 1;
+    }
+    return false;
+}
+
+// Whether a token of the statement outside tokens `i` to `close` names `x` (a name folded, a quoted one as it is).
+fn spelled[&s, &t, &x](sql: &s [byte], toks: &t [int], n: int, i: int, close: int, x: &x [byte]) -> [] bool {
+    var found = false;
+    region r {
+        let nb = alloc_slice[r](256, byte_of(0));
+        var j = 0;
+        while j < n && !found {
+            if (j < i || j > close) && (toks[4 * j] == lex.t_ident() || toks[4 * j] == lex.t_quoted()) {
+                let l = lower.name_text(sql, toks, j, nb, 0);
+                found = l == len(x) && exec.same(nb, 0, l, x, 0, l);
+            }
+            j = j + 1;
+        }
+    }
+    return found;
+}
+
+// Run the SELECT `text` (a derived table's, or the statement's when it has a DISTINCT ON: 6dj) into a new derived table, the last of the room: its SELECTs joined by
+// UNION each run as a subquery is (`subq.scalar`, which keeps what it read for the token and the record), their rows put together as 6ct puts a UNION's, DISTINCT ON
+// applied. The columns are named as the first SELECT names them, the first ones as the column list (tokens `c0` to `c1` of `sql`, the statement's) says. 0, a
+// refusal or an error (an error of a row is refused: whether PostgreSQL meets that row is its plan's).
+pub fn compute[&z, &q, &b, &x, &s, &t](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, text: &x [byte], root: int, sql: &s [byte], toks: &t [int], n: int, c0: int, c1: int) -> [file_read] int {
+    if 4 * (len(text) + 4) > len(contents(b.dt)) {
+        return exec.too_big();
+    }
+    let nt = lex.tokenize(text, contents(b.dt));
+    if nt < 0 {
+        return exec.unsupported();
+    }
+    var a = 0;
+    var first = true;
+    var distinct = false;
+    let any = union_at(text, contents(b.dt), 0, nt) < nt;
+    while a < nt {
+        let u = union_at(text, contents(b.dt), a, nt);
+        if any && clause_at(text, contents(b.dt), a, u, nt) {
+            // an ORDER BY, a LIMIT or an OFFSET of a UNION's: refused, as 6ct refuses it
+            return exec.unsupported();
+        }
+        let rc = part(pg, w, b, text, a, u, nt, root, first, sql, toks, n, c0, c1);
+        if rc != 0 {
+            return rc;
+        }
+        if distinct {
+            // after a UNION, one of each of the rows so far
+            let dr = one_of_each(w);
+            if dr != 0 {
+                return dr;
+            }
+        }
+        first = false;
+        if u < nt {
+            let all = kw(text, contents(b.dt), u + 1, nt, "all");
+            distinct = !all;
+            a = u + 1;
+            if all {
+                a = u + 2;
+            }
+        } else {
+            a = nt;
+        }
+    }
+    return 0;
+}
+
+// The first UNION at depth 0 among tokens `a` to `n`: its index, or `n`.
+pub fn union_at[&s, &t](sql: &s [byte], toks: &t [int], a: int, n: int) -> [] int {
+    var d = 0;
+    var i = a;
+    while i < n {
+        if is(sql, toks, i, n, '(') {
+            d = d + 1;
+        } else if is(sql, toks, i, n, ')') {
+            d = d - 1;
+        } else if d == 0 && kw(sql, toks, i, n, "union") {
+            return i;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+// Whether tokens `a` to `u` have an ORDER BY, a LIMIT or an OFFSET at depth 0.
+fn clause_at[&s, &t](sql: &s [byte], toks: &t [int], a: int, u: int, n: int) -> [] bool {
+    var d = 0;
+    var i = a;
+    while i < u {
+        if is(sql, toks, i, n, '(') {
+            d = d + 1;
+        } else if is(sql, toks, i, n, ')') {
+            d = d - 1;
+        } else if d == 0 && (kw(sql, toks, i, n, "order") || kw(sql, toks, i, n, "limit") || kw(sql, toks, i, n, "offset")) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// The first token among `a` to `u` at depth 0 that is `word`, or `u`.
+fn word_at[&s, &t](sql: &s [byte], toks: &t [int], a: int, u: int, n: int, word: &static [byte]) -> [] int {
+    var d = 0;
+    var i = a;
+    while i < u {
+        if is(sql, toks, i, n, '(') {
+            d = d + 1;
+        } else if is(sql, toks, i, n, ')') {
+            d = d - 1;
+        } else if d == 0 && kw(sql, toks, i, n, word) {
+            return i;
+        }
+        i = i + 1;
+    }
+    return u;
+}
+
+// Where token `i` of `text` begins (its raw text, a quote included), or the text's end.
+fn at_tok[&t](toks: &t [int], i: int, n: int, size: int) -> [] int {
+    return subq.raw_at(toks, i, n, size);
+}
+
+// One SELECT of a derived table, tokens `a` to `u` of `text` (in `b.dt`): run, and its rows added to the derived table it begins (`first`) or to the last one.
+fn part[&z, &q, &b, &x, &s, &t](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, text: &x [byte], a: int, u: int, nt: int, root: int, first: bool, sql: &s [byte], toks: &t [int], n: int, c0: int, c1: int) -> [file_read] int {
+    let pa = at_tok(contents(b.dt), a, nt, len(text));
+    let pz = at_tok(contents(b.dt), u, nt, len(text));
+    var m = 0;
+    var lim = 0 - 1;
+    var off = 0;
+    var rc = 0;
+    var ran = 0;
+    if kw(text, contents(b.dt), a, nt, "select") && kw(text, contents(b.dt), a + 1, nt, "distinct") && kw(text, contents(b.dt), a + 2, nt, "on") && is(text, contents(b.dt), a + 3, nt, '(') {
+        // DISTINCT ON (6dj, 5): written again in `b.dq` with its expressions among the items and at the end of its ORDER BY, and no LIMIT or OFFSET
+        let (ql, dm, dl, dof) = distinct_on(text, contents(b.dt), a, u, nt, contents(b.dq));
+        if ql < 0 {
+            return ql;
+        }
+        m = dm;
+        lim = dl;
+        off = dof;
+        rc = subq.scalar(pg, w, b, contents(b.dq)[0..ql], root);
+        ran = ql;
+    } else {
+        rc = subq.scalar(pg, w, b, text[pa..pz], root);
+    }
+    if rc > 0 {
+        return exec.order_dependent();
+    }
+    if rc < 0 {
+        return rc;
+    }
+    let ni = exec.columns_of(w);
+    let ni0 = ni - m;
+    if ni0 < 1 || ni > row.max_columns() + 16 {
+        return exec.unsupported();
+    }
+    var c = 0;
+    while c < ni0 {
+        let ty = exec.type_of(w, c);
+        if ty < 1 || ty > 8 {
+            // an interval, `void`: no table has a column of it
+            return exec.unsupported();
+        }
+        c = c + 1;
+    }
+    if first {
+        var dr = 0;
+        region g {
+            let names = alloc_slice[g](8192, byte_of(0));
+            var nl = 0;
+            if m > 0 {
+                nl = lower.output_names(contents(b.dq)[0..ran], contents(b.tb), contents(b.nb), contents(b.kb), contents(b.st)[2], contents(b.schema)[0..subq.schema_len(b)], contents(b.sc), names);
+            } else {
+                nl = lower.output_names(text[pa..pz], contents(b.tb), contents(b.nb), contents(b.kb), contents(b.st)[2], contents(b.schema)[0..subq.schema_len(b)], contents(b.sc), names);
+            }
+            if nl < 0 {
+                dr = exec.unsupported();
+            } else {
+                dr = begin(w, names[0..nl], ni0, sql, toks, n, c0, c1);
+            }
+        }
+        if dr != 0 {
+            return dr;
+        }
+    } else {
+        // a UNION's: as many columns, of one type or of integers
+        let k = vtab.count(contents(w.vti)) - 1;
+        if ni0 != row.columns(vtab.def(contents(w.vti), contents(w.vt), k)) {
+            return exec.unsupported();
+        }
+        c = 0;
+        while c < ni0 {
+            let was = row.col_type(vtab.def(contents(w.vti), contents(w.vt), k), c);
+            let t = exec.type_of(w, c);
+            if t != was {
+                if is_integer(t) && is_integer(was) {
+                    vtab.set_type(contents(w.vti), contents(w.vt), c, widest(t, was));
+                } else {
+                    return exec.unsupported();
+                }
+            }
+            c = c + 1;
+        }
+    }
+    if m > 0 {
+        return keep_first(w, contents(b.ir), ni0, ni, lim, off);
+    }
+    var r = 0;
+    while r < exec.count_of(w) {
+        let at = exec.row_at(w, r);
+        let end = values_end(exec.rows_of(w), at, ni);
+        if !vtab.add(contents(w.vti), contents(w.vt), exec.rows_of(w)[at..end]) {
+            return exec.too_big();
+        }
+        r = r + 1;
+    }
+    return 0;
+}
+
+fn is_integer(t: int) -> [] bool {
+    return t == row.t_int() || t == row.t_int4() || t == row.t_int2();
+}
+
+fn widest(a: int, b: int) -> [] int {
+    if a == row.t_int() || b == row.t_int() {
+        return row.t_int();
+    }
+    if a == row.t_int4() || b == row.t_int4() {
+        return row.t_int4();
+    }
+    return row.t_int2();
+}
+
+// Where the `k` values of the answer's row at `at` end.
+fn values_end[&r](rows: &r [byte], at: int, k: int) -> [] int {
+    var p = at;
+    var i = 0;
+    while i < k {
+        p = answer.skip(rows, p);
+        i = i + 1;
+    }
+    return p;
+}
+
+// Begin the derived table of the SELECT just run: its `ni` columns named by `names` (each a `u16` length and the bytes, as `lower.output_names` writes them), the
+// first ones by the column list, typed as the answer's. 0 or a refusal.
+fn begin[&q, &x, &s, &t](w: &!q exec.Work, names: &x [byte], ni: int, sql: &s [byte], toks: &t [int], n: int, c0: int, c1: int) -> [] int {
+    var ok = 0;
+    region g {
+        let def = alloc_slice[g](1024, byte_of(0));
+        let nb = alloc_slice[g](256, byte_of(0));
+        build.put_be(def, 0, ni, 2);
+        var at = 2;
+        var na = 0;
+        // the column list's names, one after another, each folded as a name is
+        var ct = c0;
+        var c = 0;
+        while c < ni && ok == 0 {
+            var l = 0 - 1;
+            if c0 >= 0 && ct < c1 {
+                if toks[4 * ct] == lex.t_ident() || toks[4 * ct] == lex.t_quoted() {
+                    l = lower.name_text(sql, toks, ct, nb, 0);
+                }
+                ct = ct + 1;
+                if ct < c1 && !is(sql, toks, ct, n, ',') {
+                    ok = exec.unsupported();
+                }
+                ct = ct + 1;
+            } else if na + 2 <= len(names) {
+                l = commit_len(names, na);
+                if na + 2 + l > len(names) || l > 255 {
+                    l = 0 - 1;
+                } else {
+                    exec.copy(names, na + 2, l, nb, 0);
+                }
+            }
+            if na + 2 <= len(names) {
+                na = na + 2 + commit_len(names, na);
+            }
+            if l < 1 || l > 63 || at + 4 + l > 800 || !plain(nb, l) {
+                // a name the schema's text cannot hold (a space, a colon, a line end), or one too long
+                if ok == 0 {
+                    ok = exec.unsupported();
+                }
+            } else if ok == 0 {
+                def[at] = byte_of(exec.type_of(w, c));
+                def[at + 1] = byte_of(0);
+                build.put_be(def, at + 2, l, 2);
+                exec.copy(nb, 0, l, def, at + 4);
+                at = at + 4 + l;
+            }
+            c = c + 1;
+        }
+        if ok == 0 && c0 >= 0 && ct < c1 {
+            // more names than columns (PostgreSQL's 42P10)
+            ok = exec.unsupported();
+        }
+        if ok == 0 && vtab.begin(contents(w.vti), contents(w.vt), def[0..at]) < 0 {
+            ok = exec.too_big();
+        }
+    }
+    return ok;
+}
+
+fn commit_len[&x](names: &x [byte], at: int) -> [] int {
+    return int_of(names[at]) * 256 + int_of(names[at + 1]);
+}
+
+fn plain[&x](nb: &x [byte], l: int) -> [] bool {
+    var i = 0;
+    while i < l {
+        let ch = int_of(nb[i]);
+        if ch == ' ' || ch == ':' || ch == '\n' || ch == '\r' || ch == '\t' {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// After a UNION, one of each row of the last derived table (nulls equal, as DISTINCT has them): its rows through the answer's DISTINCT and back.
+fn one_of_each[&q](w: &!q exec.Work) -> [] int {
+    let k = vtab.count(contents(w.vti)) - 1;
+    let f = vtab.first(contents(w.vti), k);
+    let nr = vtab.rows(contents(w.vti), k);
+    let ni = row.columns(vtab.def(contents(w.vti), contents(w.vt), k));
+    var fill = 0;
+    var r = 0;
+    while r < nr {
+        let one = vtab.row(contents(w.vti), contents(w.vt), f + r);
+        if fill + len(one) > len(contents(w.rows)) || r >= len(contents(w.idx)) {
+            return exec.too_big();
+        }
+        contents(w.idx)[r] = fill;
+        fill = exec.copy(one, 0, len(one), contents(w.rows), fill);
+        r = r + 1;
+    }
+    w.rfill = fill;
+    w.nitems = ni;
+    w.first = 0;
+    let kept = execs.distinct_rows(w, nr);
+    vtab.empty_last(contents(w.vti));
+    r = 0;
+    while r < kept {
+        let at = exec.row_at(w, r);
+        let end = values_end(exec.rows_of(w), at, ni);
+        if !vtab.add(contents(w.vti), contents(w.vt), exec.rows_of(w)[at..end]) {
+            return exec.too_big();
+        }
+        r = r + 1;
+    }
+    return 0;
+}
+
+// DISTINCT ON (6dj, 5) of the SELECT whose tokens are `a` to `u` of `text`: written into `out` as `select <items>, e1, ... from ... order by <its ORDER BY>, e1, ...`.
+// (its length, how many expressions, the LIMIT (-1: none), the OFFSET), or (a refusal, 0, 0, 0).
+fn distinct_on[&x, &t, &o](text: &x [byte], toks: &t [int], a: int, u: int, nt: int, out: &!o [byte]) -> [] (int, int, int, int) {
+    let oa = subq.after_close(text, toks, a + 3, nt);
+    if oa < 0 || oa > u {
+        return (exec.unsupported(), 0, 0, 0);
+    }
+    let oc = oa - 1;
+    let fi = word_at(text, toks, oa, u, nt, "from");
+    if fi >= u || fi == oa {
+        return (exec.unsupported(), 0, 0, 0);
+    }
+    let ob = word_at(text, toks, fi, u, nt, "order");
+    let li = word_at(text, toks, fi, u, nt, "limit");
+    let of = word_at(text, toks, fi, u, nt, "offset");
+    var rest = ob;
+    if li < rest {
+        rest = li;
+    }
+    if of < rest {
+        rest = of;
+    }
+    if ob < u && (!kw(text, toks, ob + 1, nt, "by") || li < ob || of < ob) {
+        return (exec.unsupported(), 0, 0, 0);
+    }
+    // LIMIT and OFFSET, integer literals, and nothing after them
+    var lim = 0 - 1;
+    var off = 0;
+    var tail = ob;
+    if li < u {
+        lim = number_at(text, toks, li + 1, nt);
+        if lim < 0 {
+            return (exec.unsupported(), 0, 0, 0);
+        }
+    }
+    if of < u {
+        off = number_at(text, toks, of + 1, nt);
+        if off < 0 {
+            return (exec.unsupported(), 0, 0, 0);
+        }
+    }
+    var ends = 0;
+    if li < u {
+        ends = ends + 2;
+    }
+    if of < u {
+        ends = ends + 2;
+    }
+    var lo = li;
+    if of < lo {
+        lo = of;
+    }
+    if lo < u && lo + ends != u {
+        return (exec.unsupported(), 0, 0, 0);
+    }
+    if ob < u {
+        tail = lo;
+    }
+    let size = len(text);
+    var q = subq.put_text(out, 0, "select ");
+    q = subq.put_range(text, at_tok(toks, oa, nt, size), at_tok(toks, fi, nt, size), out, q);
+    // the expressions, after the items
+    var m = 0;
+    var e0 = a + 4;
+    var d = 0;
+    var j = a + 4;
+    while j <= oc && q >= 0 {
+        if j == oc || d == 0 && is(text, toks, j, nt, ',') {
+            if j == e0 || q + 2 > len(out) {
+                return (exec.unsupported(), 0, 0, 0);
+            }
+            q = subq.put_text(out, q, ", ");
+            q = subq.put_range(text, at_tok(toks, e0, nt, size), at_tok(toks, j, nt, size), out, q);
+            m = m + 1;
+            e0 = j + 1;
+        } else if is(text, toks, j, nt, '(') {
+            d = d + 1;
+        } else if is(text, toks, j, nt, ')') {
+            d = d - 1;
+        }
+        j = j + 1;
+    }
+    if q < 0 || m > 16 || q + 2 > len(out) {
+        return (exec.unsupported(), 0, 0, 0);
+    }
+    q = subq.put_text(out, q, " ");
+    q = subq.put_range(text, at_tok(toks, fi, nt, size), at_tok(toks, rest, nt, size), out, q);
+    if q < 0 || q + 12 > len(out) {
+        return (exec.too_big(), 0, 0, 0);
+    }
+    q = subq.put_text(out, q, " order by ");
+    if ob < u {
+        q = subq.put_range(text, at_tok(toks, ob + 2, nt, size), at_tok(toks, tail, nt, size), out, q);
+        if q < 0 || q + 2 > len(out) {
+            return (exec.too_big(), 0, 0, 0);
+        }
+        q = subq.put_text(out, q, ", ");
+    }
+    q = subq.put_range(text, at_tok(toks, a + 4, nt, size), at_tok(toks, oc, nt, size), out, q);
+    if q < 0 {
+        return (exec.too_big(), 0, 0, 0);
+    }
+    return (q, m, lim, off);
+}
+
+// The non-negative integer literal at token `i`, or -1.
+fn number_at[&x, &t](text: &x [byte], toks: &t [int], i: int, nt: int) -> [] int {
+    if i >= nt || toks[4 * i] != lex.t_number() {
+        return 0 - 1;
+    }
+    let s = toks[4 * i + 1];
+    let l = toks[4 * i + 2];
+    if l < 1 || l > 9 {
+        return 0 - 1;
+    }
+    var v = 0;
+    var k = 0;
+    while k < l {
+        let ch = int_of(text[s + k]);
+        if ch < '0' || ch > '9' {
+            return 0 - 1;
+        }
+        v = v * 10 + ch - '0';
+        k = k + 1;
+    }
+    return v;
+}
+
+// Of the rows of the SELECT just run for a DISTINCT ON (its first `ni0` items the statement's, the next `ni - ni0` its expressions), sorted: PostgreSQL's 42P10 if its
+// ORDER BY does not begin with the expressions; the first row of each run of rows whose expressions are equal, refused where a row ties it and differs; OFFSET and
+// LIMIT; their first `ni0` values into the derived table. 0, the error, or a refusal.
+fn keep_first[&q, &e](w: &!q exec.Work, ir: &e [byte], ni0: int, ni: int, lim: int, off: int) -> [] int {
+    let m = ni - ni0;
+    let no0 = w.norder - m;
+    if no0 < 0 {
+        return exec.unsupported();
+    }
+    // 42P10, by PostgreSQL's rule (transformDistinctOnClause): an ORDER BY expression that is one of DISTINCT ON's after one that is not; one of DISTINCT ON's in no ORDER
+    // BY expression while one of these is not one of them
+    var skipped = false;
+    var j = 0;
+    while j < no0 {
+        if is_on(w, ir, j, ni0, ni) {
+            if skipped {
+                return codes.e_distinct_on();
+            }
+        } else {
+            skipped = true;
+        }
+        j = j + 1;
+    }
+    if skipped {
+        var k = 0;
+        while k < m {
+            var found = false;
+            j = 0;
+            while j < no0 {
+                let s = contents(w.pos)[exec.p_oval() + j];
+                if s < ni && same_item(w, ir, s, ni0 + k) {
+                    found = true;
+                }
+                j = j + 1;
+            }
+            if !found {
+                return codes.e_distinct_on();
+            }
+            k = k + 1;
+        }
+    }
+    let cnt = exec.count_of(w);
+    var kept = 0;
+    var r = 0;
+    while r < cnt {
+        let at = exec.row_at(w, r);
+        let ve = values_end(exec.rows_of(w), at, ni0);
+        let we = values_end(exec.rows_of(w), ve, m);
+        // the rows after it with the same expressions: a group
+        var g = r + 1;
+        var more = true;
+        while g < cnt && more {
+            let bt = exec.row_at(w, g);
+            let bve = values_end(exec.rows_of(w), bt, ni0);
+            let bwe = values_end(exec.rows_of(w), bve, m);
+            if exec.same(exec.rows_of(w), ve, we - ve, exec.rows_of(w), bve, bwe - bve) {
+                if execs.order_cmp(w, at, bt) == 0 && !exec.same(exec.rows_of(w), at, ve - at, exec.rows_of(w), bt, bve - bt) {
+                    // a row that ties the first and differs from it: which PostgreSQL gives is its plan's
+                    return exec.order_dependent();
+                }
+                g = g + 1;
+            } else {
+                more = false;
+            }
+        }
+        if kept >= off && (lim < 0 || kept < off + lim) {
+            if !vtab.add(contents(w.vti), contents(w.vt), exec.rows_of(w)[at..ve]) {
+                return exec.too_big();
+            }
+        }
+        kept = kept + 1;
+        r = g;
+    }
+    return 0;
+}
+
+// Whether ORDER BY expression `j` is one of DISTINCT ON's (items `ni0` to `ni`): the same IR as one of them (a position is its item).
+fn is_on[&q, &e](w: &!q exec.Work, ir: &e [byte], j: int, ni0: int, ni: int) -> [] bool {
+    let s = contents(w.pos)[exec.p_oval() + j];
+    if s < 0 || s >= ni {
+        return false;
+    }
+    var k = ni0;
+    while k < ni {
+        if same_item(w, ir, s, k) {
+            return true;
+        }
+        k = k + 1;
+    }
+    return false;
+}
+
+// Whether items `x` and `y` of the SELECT just run are one expression (their IR, in the IR `subq.scalar` lowered, at `pos`).
+fn same_item[&q, &e](w: &!q exec.Work, ir: &e [byte], x: int, y: int) -> [] bool {
+    if x == y {
+        return true;
+    }
+    let p = contents(w.pos);
+    let xa = p[exec.p_item() + x];
+    let xe = p[exec.p_iend() + x];
+    let ya = p[exec.p_item() + y];
+    let ye = p[exec.p_iend() + y];
+    return xe - xa == ye - ya && xe > xa && xa >= 0 && ya >= 0 && xe <= len(ir) && ye <= len(ir) && exec.same(ir, xa, xe - xa, ir, ya, ye - ya);
+}

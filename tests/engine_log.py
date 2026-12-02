@@ -306,9 +306,10 @@ def verdict(cmd, work, log, store, live):
     return (r.stdout + r.stderr).strip()
 
 
-def read_back(path, extra=()):
+def read_back(path, extra=(), tables=None):
     """The log, the facts and the rows as a process that wrote none of them reads them out of the page file (6as): (log bytes, records, store lines, live dump, rows)."""
-    out = run(path, list(extra) + ["!mark", "!records", "!store", "!tokens", "!stmts", "!mark"] + ["!rows " + t for t in TABLES])
+    tables = tables or TABLES
+    out = run(path, list(extra) + ["!mark", "!records", "!store", "!tokens", "!stmts", "!mark"] + ["!rows " + t for t in tables])
     out = out[out.index("mark") + 1:]                             # what the process said while it ran `extra` is not the export
     cut = out.index("mark")
     recs = [bytes.fromhex(l.split()[1]) for l in out[:cut] if l.startswith("L ")]
@@ -322,7 +323,7 @@ def read_back(path, extra=()):
             # a line's number is its commit's and its place in the commit (6az), so that a part of the store is numbered as the whole
             within[int(f[1])] = within.get(int(f[1]), -1) + 1
             lines.append("\t".join([str(int(f[1]) * 10000000 + within[int(f[1])]), ids[int(f[1])].hex(), "public", f[2], f[3], "" if f[4] == "-" else f[4], "" if f[5] == "-" else f[5], "", "", "", "", "", ""]))
-    live, n = dump(out[cut:], TABLES)
+    live, n = dump(out[cut:], tables)
     KEPT[0] = [bytes.fromhex(l.split()[1]) for l in out[:cut] if l.startswith("K ")]
     KEPT[1] = [bytes.fromhex(l.split()[1]) for l in out[:cut] if l.startswith("Y ")]
     return b"".join(recs), recs[1:], lines, live, n, said
@@ -788,6 +789,47 @@ def clocked(work):
         check("%s: commits whose statements asked for now(), and rows that took it by default, or moved by an interval: level=2+ir" % cmd, not said and v.startswith("ok commits=") and v.endswith("level=2+ir"), (said, v))
 
 
+def subqueried(work):
+    """Commits made by statements that read through subqueries (docs/m3-engine.md 6dj): derived tables, nested ones, DISTINCT ON in one, a scalar subquery with
+    ORDER BY ... LIMIT. Each SELECT run for them that read a stored table is a statement of the commit, and one over derived tables alone is none; the effects are
+    exactly what the statements infer, at L2 with statements by the three verifiers of L2, and the changes and the rows by the three of L3a."""
+    path = str(work / "subq")
+    sys.path.insert(0, str(ROOT / "tools"))
+    import verify as l1  # noqa: E402
+    out = run(path, WHO + ["create table acct (id integer primary key, owner text not null, cents bigint not null)", "create table note (k text primary key, body text)",
+                           "create table pair (a integer, b text, v integer, primary key (a, b))", "insert into acct values (1, 'ana', 100), (2, 'bo', 250), (3, 'cy', 0)",
+                           "insert into note values ('first', 'hello'), ('', null), ('second', 'x')",
+                           "insert into acct values (12, (select owner from (select owner from acct where id = 2) d), (select max(cents) from (select cents from acct) d))",
+                           "update acct set cents = cents + 1 where id in (select id from (select id from acct where cents > (select min(cents) from acct)) d)",
+                           "begin", "insert into pair values (2, (select max(owner) from (select distinct on (owner) owner, id from acct order by owner, id) d), "
+                           "(select count(*) from (select * from (select id from acct) a) b))",
+                           "update note set body = (select owner from acct order by id limit 1) where k = 'second'",
+                           # a stored table joined with a derived one: what it read is told as a SELECT of the stored table's columns, the one only in the ON too
+                           "select acct.id from acct join (select k from note) d on d.k = acct.cents::text", "commit",
+                           "delete from pair where v > (select count(*) from (select k from note) d)",
+                           # and the one only in the WHERE
+                           "begin", "insert into note values ('third', 'z')", "select acct.id from acct, (select k from note) d where acct.cents > 1000", "commit", "!commit"])
+    said = [l for l in out if l.startswith(("refused", "err", "error"))]
+    log, recs, lines, live, n, _ = read_back(path, tables=["acct", "note", "pair"])
+    told = [l1.decode(r[4:4 + int.from_bytes(r[:4], "big")])[3] for r in recs[-5:]]
+    counts = [len(t[5]) for t in told]
+    effects = [sorted(t[3]) for t in told]
+    # the insert: itself, and the two derived tables (the scalar subqueries over them read no stored table); the update: itself, min(), the derived table; the
+    # transaction: the insert, the DISTINCT ON and the innermost derived table, the update and its subquery, the join's derived table and what it read of `acct`;
+    # the delete: itself and the derived table; the last: the insert, the derived table and what the SELECT read of `acct`
+    check("commits that read through subqueries name each SELECT that read a stored table, and none over derived tables alone (%s statements)" % counts,
+          not said and counts == [3, 3, 7, 2, 3] and not any(t.startswith(b"#") for e in effects for _, t in e)
+          and effects[0] == [(0, b"acct"), (0, b"acct.cents"), (0, b"acct.id"), (0, b"acct.owner"), (1, b"acct")]
+          and effects[2] == [(0, b"acct"), (0, b"acct.cents"), (0, b"acct.id"), (0, b"acct.owner"), (0, b"note"), (0, b"note.k"), (1, b"note"), (1, b"pair")]
+          and effects[3] == [(0, b"note"), (0, b"note.k"), (0, b"pair.v"), (1, b"pair")]
+          and effects[4] == [(0, b"acct"), (0, b"acct.cents"), (0, b"acct.id"), (0, b"note"), (0, b"note.k"), (1, b"note")], (said, counts, effects))
+    authority(work, log, KEPT[0], KEPT[1], "commits that read through subqueries")
+    store = ("\n".join(["CHODBDL2"] + lines) + "\n").encode()
+    for cmd in VERIFIERS:
+        v = verdict(cmd, work, log, store, live)
+        check("%s, commits that read through subqueries: ok, the rows at the end compared (%d rows)" % (cmd, n), v.startswith("ok commits=%d " % len(recs)) and v.endswith(" final"), v)
+
+
 def main():
     rng = random.Random(SEED)
     history = FIXED + random_history(rng, COUNT)
@@ -838,6 +880,7 @@ def main():
         definitions(work)
         as_of(work)
         clocked(work)
+        subqueried(work)
         print("commits %d, changes %d, rows at the end %d" % (len(files.records), len(files.deltas), nrows))
     if FAILED:
         print("FAIL engine log: %d failed" % len(FAILED))

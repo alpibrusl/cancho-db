@@ -9,6 +9,8 @@ import cdb.pager;
 import cdb.tables;
 import cdb.exec;
 import cdb.lex;
+import cdb.vtab;
+import cdb.build;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -89,7 +91,15 @@ fn col_type[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [
     region g {
         let key = alloc_slice[g](256, byte_of(0));
         let ent = alloc_slice[g](1024, byte_of(0));
-        let n = tables.find(p, contents(w.sc), root, e[at + 3..at + 3 + tn], key, ent);
+        var n = tables.find(p, contents(w.sc), root, e[at + 3..at + 3 + tn], key, ent);
+        // a derived table's column (docs/m3-engine.md 6dj): its definition, as an entry has it from 6
+        let vk = vtab.find(contents(w.vti), contents(w.vt), e[at + 3..at + 3 + tn]);
+        if vk >= 0 {
+            let vd = vtab.def(contents(w.vti), contents(w.vt), vk);
+            build.put_be(ent, 4, len(vd), 2);
+            exec.copy(vd, 0, len(vd), ent, 6);
+            n = 6 + len(vd);
+        }
         if n == btree.not_found() {
             ty = 0;
         } else if n < 0 {

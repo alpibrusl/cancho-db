@@ -35,7 +35,9 @@ transaction):
 - **SQL**, each statement answered as PostgreSQL answers it (16 here, 18 in CI) or refused with a rule tag:
   - `create table`, `insert`, `update`, `delete`, `select` with joins, aggregates, `group by`, `having`, `order by`,
     `limit`, `distinct`, `case`, `cast`, `like`, `union` and `union all`, and a `select` of constants with no `from`;
-  - subqueries in `in`, `exists` and as a scalar, correlated by equality or not;
+  - subqueries in `in`, `exists` and as a scalar, correlated by equality or not, a scalar one with `order by ... limit` (`21000` where PostgreSQL
+    raises it); subqueries in `from`, with or without an alias, with `union` or `distinct on` inside; subqueries within subqueries, four deep;
+    `distinct on`;
   - `returning`, `on conflict do nothing` and `do update` by the key, `truncate`, `alter table add column` and `rename`;
   - indexes, unique ones too, used by `select`, `update` and `delete`;
   - identity columns, `serial` and sequences;
@@ -76,13 +78,13 @@ private):
 
 - its 49 migration statements: all 49 run as written, and its own migration tool applies its 17 migrations to the
   server;
-- its 134 queries, one at a time: 96 run on that schema, and 12 more are stopped only by a constraint on the values the
+- its 134 queries, one at a time: 98 run on that schema, and 12 more are stopped only by a constraint on the values the
   measure binds; that says a statement was answered, not that its answer is right;
 - its own end-to-end check, with its database on the engine's server: all 1,599 checks pass, as they do against
   PostgreSQL 16 (1,592 before large values, 6dh).
 
 **What the engine does not do yet:**
-- subqueries in `from`, CTEs, `intersect` and `except`, window functions;
+- a correlated subquery in `from` (`lateral`), CTEs, `intersect` and `except`, window functions;
 - `on conflict do update` by a unique index other than the key, a statement with `with` that writes;
 - a reference of several columns, `on update` actions;
 - a merge that carries a schema change, or merges counters;

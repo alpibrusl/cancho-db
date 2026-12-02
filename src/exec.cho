@@ -11,12 +11,13 @@ import cdb.tables;
 import cdb.index;
 import cdb.large;
 import cdb.bytefn;
+import cdb.vtab;
 import std.crypto;
 
 // The executor of the engine (docs/m3-engine.md 6g): what the statements share. SELECT is in src/execs.cho, the statements that write in src/execw.cho.
 //
-// A statement answers 0 (done: `root`, `count` and the rows or the changes are in the `Work`), a number above 0 (an error of the statement, PostgreSQL's: `sqlstate` gives its code), or a number below 0 (a
-// refusal, with a rule tag: `refusal_name`). The rule of 6g: the engine finds every error a statement could raise; one SQLSTATE among them is the answer, several are `engine-ambiguous-error`, and where
+// A statement answers 0 (done: `root`, `count` and the rows or the changes are in the `Work`), a number above 0 (an error of the statement, PostgreSQL's: `codes.sqlstate` gives its code), or a number below 0 (a
+// refusal, with a rule tag: `codes.refusal_name`). The rule of 6g: the engine finds every error a statement could raise; one SQLSTATE among them is the answer, several are `engine-ambiguous-error`, and where
 // whether there is an error at all depends on the order PostgreSQL works in, the statement is refused (`engine-order-dependent`).
 
 pub fn unsupported() -> [] int {
@@ -65,40 +66,6 @@ pub fn as_of_unknown() -> [] int {
 // The tree as it was at a transaction whose history has been trimmed away (6bb).
 pub fn trimmed() -> [] int {
     return 0 - 21;
-}
-
-pub fn refusal_name(code: int) -> [] &static [byte] {
-    if code == order_dependent() {
-        return "engine-order-dependent";
-    }
-    if code == ambiguous() {
-        return "engine-ambiguous-error";
-    }
-    if code == too_big() {
-        return "engine-too-big";
-    }
-    if code == io_failed() {
-        return "engine-io";
-    }
-    if code == damaged() {
-        return "engine-damaged";
-    }
-    if code == malformed() {
-        return "engine-malformed";
-    }
-    if code == no_entropy() {
-        return "engine-no-entropy";
-    }
-    if code == archive_ahead() {
-        return "archive-ahead";
-    }
-    if code == trimmed() {
-        return "history-trimmed";
-    }
-    if code == as_of_unknown() {
-        return "asof-unknown-commit";
-    }
-    return "engine-unsupported";
 }
 
 // The errors of a statement. 1 to 4 are the evaluator's errors of a value less one, 5 to 7 its errors of types negated.
@@ -367,86 +334,6 @@ pub fn e_aborted() -> [] int {
     return 18;
 }
 
-pub fn sqlstate(code: int) -> [] &static [byte] {
-    if code == 1 {
-        return "22012";
-    }
-    if code == 2 {
-        return "22003";
-    }
-    if code == 3 {
-        return "22P02";
-    }
-    if code == 4 {
-        return "22025";
-    }
-    if code == 5 {
-        return "42883";
-    }
-    if code == 6 {
-        return "42804";
-    }
-    if code == 7 {
-        return "42846";
-    }
-    if code == 8 {
-        return "23505";
-    }
-    if code == 9 {
-        return "23502";
-    }
-    if code == 10 {
-        return "42P07";
-    }
-    if code == 11 {
-        return "42P01";
-    }
-    if code == 12 {
-        return "2201W";
-    }
-    if code == 13 {
-        return "2201X";
-    }
-    if code == 14 {
-        return "42P16";
-    }
-    if code == 15 {
-        return "42701";
-    }
-    if code == 16 {
-        return "42803";
-    }
-    if code == 17 {
-        return "42703";
-    }
-    if code == 19 {
-        return "23514";
-    }
-    if code == 18 {
-        return "25P02";
-    }
-    if code == 20 {
-        return "22008";
-    }
-    if code == 21 {
-        return "23503";
-    }
-    if code == 22 {
-        return "22023";
-    }
-    if code == 23 {
-        return "22011";
-    }
-    // a text that is no interval, and a field of one past its range (docs/m3-engine.md 6di)
-    if code == 24 {
-        return "22007";
-    }
-    if code == 25 {
-        return "22015";
-    }
-    return "XX000";
-}
-
 // What a statement works in: made once, used by one statement at a time.
 //
 // `ctx` is what the evaluator is bound to: the table's name from 0, its definition from 64, the row from 1024 (`cx` says how long each is). `pos` holds positions and marks of the statement's parts (the
@@ -561,6 +448,9 @@ pub res struct Work {
     lfree: Box[[byte]],
     lx: Box[[byte]],
     lroot: int,
+    // the statement's derived tables (docs/m3-engine.md 6dj, src/vtab.cho): their rows, and where each starts
+    vt: Box[[byte]],
+    vti: Box[[int]],
 }
 
 pub fn rows_size() -> [] int {
@@ -583,11 +473,13 @@ pub fn free_size() -> [] int {
 }
 
 pub fn new_work[&h](heap: &!h Heap) -> [heap] Work {
-    return Work { sc: box_slice(heap, btree.scratch_size(), byte_of(0)), ws: box_slice(heap, eval.ws_size(), 0), ar: box_slice(heap, 262144, byte_of(0)), ctx: box_slice(heap, row_slot(max_tables()), byte_of(0)), cx: box_slice(heap, 1024, 0), info: box_slice(heap, 4, 0), ent: box_slice(heap, 1024, byte_of(0)), key: box_slice(heap, 256, byte_of(0)), key2: box_slice(heap, 256, byte_of(0)), cur: box_slice(heap, 1024, byte_of(0)), nrow: box_slice(heap, 2048, byte_of(0)), tmp: box_slice(heap, 131072, byte_of(0)), pos: box_slice(heap, 4096, 0), rows: box_slice(heap, rows_size(), byte_of(0)), idx: box_slice(heap, max_rows(), 0), idx2: box_slice(heap, max_rows(), 0), gix: box_slice(heap, max_rows(), 0), jbuf: box_slice(heap, rows_size(), byte_of(0)), jix: box_slice(heap, max_rows(), 0), ukey: box_slice(heap, 256, byte_of(0)), uval: box_slice(heap, 1024, byte_of(0)), leaf: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 5, 0), chg: box_slice(heap, rows_size(), byte_of(0)), lit: box_slice(heap, 4096, byte_of(0)), lsc: box_slice(heap, 1024, 0), lrs: box_slice(heap, 512, 0), lo: box_slice(heap, 256, byte_of(0)), hi: box_slice(heap, 256, byte_of(0)), ck: box_slice(heap, 32768, byte_of(0)), cki: box_slice(heap, 2048, 0), root: 0, count: 0, first: 0, code: 0, multi: false, orderdep: false, nitems: 0, norder: 0, nconj: 0, rfill: 0, nchg: 0, cfill: 0, tid: 0, nlen: 0, dlen: 0, elen: 0, klen: 0, lon: 0 - 1, hin: 0 - 1, fresh: false, ntab: 1, txn: 0, once: true, pend: 0, sq: box_slice(heap, 64, 0), nsq: 0, wroot: 0 - 1, frow: 0, ret: 0, retn: 0, retfill: 0, retcur: 0, glen: 0, did: 0, dval: 0, salts: box_slice(heap, 32, byte_of(0)), nsalts: box_slice(heap, 32, byte_of(0)), full: box_slice(heap, 1024, byte_of(0)), ofull: box_slice(heap, 1024, byte_of(0)), seed: box_slice(heap, 40, byte_of(0)), seeded: false, scount: 0, said: box_slice(heap, 110000, byte_of(0)), nsaid: 0, lsaid: 0, ix: box_slice(heap, 256, byte_of(0)), ixa: box_slice(heap, 256, byte_of(0)), ixb: box_slice(heap, 256, byte_of(0)), nix: 0, via: box_slice(heap, 512, byte_of(0)), vian: 0 - 1, vial: 0, viak: 0, viar: 0, viaf: 0, quiet: false, past: false, viac: 0, ua: box_slice(heap, 256, byte_of(0)), ub: box_slice(heap, 256, byte_of(0)), uv: box_slice(heap, 1100, byte_of(0)), pty: box_slice(heap, 512, 0), big: box_slice(heap, rows_size(), byte_of(0)), lin: box_slice(heap, 4, 0), lfree: box_slice(heap, free_size(), byte_of(0)), lx: box_slice(heap, 2 * large.max_row(), byte_of(0)), lroot: 0 };
+    return Work { sc: box_slice(heap, btree.scratch_size(), byte_of(0)), ws: box_slice(heap, eval.ws_size(), 0), ar: box_slice(heap, 262144, byte_of(0)), ctx: box_slice(heap, row_slot(max_tables()), byte_of(0)), cx: box_slice(heap, 1024, 0), info: box_slice(heap, 4, 0), ent: box_slice(heap, 1024, byte_of(0)), key: box_slice(heap, 256, byte_of(0)), key2: box_slice(heap, 256, byte_of(0)), cur: box_slice(heap, 1024, byte_of(0)), nrow: box_slice(heap, 2048, byte_of(0)), tmp: box_slice(heap, 131072, byte_of(0)), pos: box_slice(heap, 4096, 0), rows: box_slice(heap, rows_size(), byte_of(0)), idx: box_slice(heap, max_rows(), 0), idx2: box_slice(heap, max_rows(), 0), gix: box_slice(heap, max_rows(), 0), jbuf: box_slice(heap, rows_size(), byte_of(0)), jix: box_slice(heap, max_rows(), 0), ukey: box_slice(heap, 256, byte_of(0)), uval: box_slice(heap, 1024, byte_of(0)), leaf: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 5, 0), chg: box_slice(heap, rows_size(), byte_of(0)), lit: box_slice(heap, 4096, byte_of(0)), lsc: box_slice(heap, 1024, 0), lrs: box_slice(heap, 512, 0), lo: box_slice(heap, 256, byte_of(0)), hi: box_slice(heap, 256, byte_of(0)), ck: box_slice(heap, 32768, byte_of(0)), cki: box_slice(heap, 2048, 0), root: 0, count: 0, first: 0, code: 0, multi: false, orderdep: false, nitems: 0, norder: 0, nconj: 0, rfill: 0, nchg: 0, cfill: 0, tid: 0, nlen: 0, dlen: 0, elen: 0, klen: 0, lon: 0 - 1, hin: 0 - 1, fresh: false, ntab: 1, txn: 0, once: true, pend: 0, sq: box_slice(heap, 64, 0), nsq: 0, wroot: 0 - 1, frow: 0, ret: 0, retn: 0, retfill: 0, retcur: 0, glen: 0, did: 0, dval: 0, salts: box_slice(heap, 32, byte_of(0)), nsalts: box_slice(heap, 32, byte_of(0)), full: box_slice(heap, 1024, byte_of(0)), ofull: box_slice(heap, 1024, byte_of(0)), seed: box_slice(heap, 40, byte_of(0)), seeded: false, scount: 0, said: box_slice(heap, 110000, byte_of(0)), nsaid: 0, lsaid: 0, ix: box_slice(heap, 256, byte_of(0)), ixa: box_slice(heap, 256, byte_of(0)), ixb: box_slice(heap, 256, byte_of(0)), nix: 0, via: box_slice(heap, 512, byte_of(0)), vian: 0 - 1, vial: 0, viak: 0, viar: 0, viaf: 0, quiet: false, past: false, viac: 0, ua: box_slice(heap, 256, byte_of(0)), ub: box_slice(heap, 256, byte_of(0)), uv: box_slice(heap, 1100, byte_of(0)), pty: box_slice(heap, 512, 0), big: box_slice(heap, rows_size(), byte_of(0)), lin: box_slice(heap, 4, 0), lfree: box_slice(heap, free_size(), byte_of(0)), lx: box_slice(heap, 2 * large.max_row(), byte_of(0)), lroot: 0, vt: box_slice(heap, vtab.bytes_size(), byte_of(0)), vti: box_slice(heap, vtab.index_size(), 0) };
 }
 
 pub fn drop_work[&h](heap: &!h Heap, w: Work) -> [heap] int {
-    let Work { sc, ws, ar, ctx, cx, info, ent, key, key2, cur, nrow, tmp, pos, rows, idx, idx2, gix, jbuf, jix, ukey, uval, leaf, lst, chg, lit, lsc, lrs, lo, hi, ck, cki, root, count, first, code, multi, orderdep, nitems, norder, nconj, rfill, nchg, cfill, tid, nlen, dlen, elen, klen, lon, hin, fresh, ntab, txn, once, pend, sq, nsq, wroot, frow, ret, retn, retfill, retcur, glen, did, dval, salts, nsalts, full, ofull, seed, seeded, scount, said, nsaid, lsaid, ix, ixa, ixb, nix, via, vian, vial, viak, viar, viaf, quiet, past, viac, ua, ub, uv, pty, big, lin, lfree, lx, lroot } = w;
+    let Work { sc, ws, ar, ctx, cx, info, ent, key, key2, cur, nrow, tmp, pos, rows, idx, idx2, gix, jbuf, jix, ukey, uval, leaf, lst, chg, lit, lsc, lrs, lo, hi, ck, cki, root, count, first, code, multi, orderdep, nitems, norder, nconj, rfill, nchg, cfill, tid, nlen, dlen, elen, klen, lon, hin, fresh, ntab, txn, once, pend, sq, nsq, wroot, frow, ret, retn, retfill, retcur, glen, did, dval, salts, nsalts, full, ofull, seed, seeded, scount, said, nsaid, lsaid, ix, ixa, ixb, nix, via, vian, vial, viak, viar, viaf, quiet, past, viac, ua, ub, uv, pty, big, lin, lfree, lx, lroot, vt, vti } = w;
+    unbox_slice(heap, vt);
+    unbox_slice(heap, vti);
     unbox_slice(heap, big);
     unbox_slice(heap, lin);
     unbox_slice(heap, lfree);
@@ -1030,6 +922,10 @@ pub fn bind_table[&q, &z, &x](p: &!z pager.Pager, w: &!q Work, root: int, e: &x 
         }
         i = i + 1;
     }
+    let vk = vtab.find(contents(w.vti), contents(w.vt), e[at + 2..at + 2 + nl]);
+    if vk >= 0 {
+        return bind_derived(w, vk, 0, 0, 0);
+    }
     let n = tables.find(p, contents(w.sc), root, e[at + 2..at + 2 + nl], contents(w.key), contents(w.ent));
     if n == btree.not_found() {
         return e_no_table();
@@ -1109,6 +1005,10 @@ pub fn bind_join[&q, &z, &x](p: &!z pager.Pager, w: &!q Work, root: int, e: &x [
         }
         i = i + 1;
     }
+    let vk = vtab.find(contents(w.vti), contents(w.vt), e[at + 2..at + 2 + nl]);
+    if vk >= 0 {
+        return bind_derived(w, vk, j, kind, onpos);
+    }
     // `lit` is scratch here: the first table's entry stays in `ent`
     let n = tables.find(p, contents(w.sc), root, e[at + 2..at + 2 + nl], contents(w.key), contents(w.lit));
     if n == btree.not_found() {
@@ -1154,8 +1054,56 @@ pub fn bind_join[&q, &z, &x](p: &!z pager.Pager, w: &!q Work, root: int, e: &x [
     return 0;
 }
 
+// Bind the derived table `k` (docs/m3-engine.md 6dj) as table `j` of the statement, as `bind_table` (`j` 0) or `bind_join` bind one of the tree: its name and definition
+// in `ctx`, no index, no key; `tid` its number of `vtab.tid`, which no table of the tree has, so that two derived tables, or one and a table of the tree, are two tables.
+fn bind_derived[&q](w: &!q Work, k: int, j: int, kind: int, onpos: int) -> [] int {
+    let nm = vtab.name(contents(w.vti), contents(w.vt), k);
+    let df = vtab.def(contents(w.vti), contents(w.vt), k);
+    let nl = len(nm);
+    let dl = len(df);
+    copy(nm, 0, nl, contents(w.ctx), 2048 * j);
+    copy(df, 0, dl, contents(w.ctx), 2048 * j + 64);
+    let x = contents(w.cx);
+    x[6 * j] = 2048 * j;
+    x[6 * j + 1] = nl;
+    x[6 * j + 2] = 2048 * j + 64;
+    x[6 * j + 3] = dl;
+    x[6 * j + 4] = row_slot(j);
+    x[6 * j + 5] = 0 - 1;
+    if j == 0 {
+        w.elen = 6 + dl;
+        w.dlen = dl;
+        w.nlen = nl;
+        w.tid = vtab.tid(k);
+        w.nix = 0;
+        return 0;
+    }
+    let t = p_tab() + 8 * j;
+    if w.tid == vtab.tid(k) {
+        return unsupported();
+    }
+    var i = 1;
+    while i < j {
+        if contents(w.pos)[p_tab() + 8 * i] == vtab.tid(k) {
+            return unsupported();
+        }
+        i = i + 1;
+    }
+    contents(w.pos)[t] = vtab.tid(k);
+    contents(w.pos)[t + 1] = 0;
+    contents(w.pos)[t + 2] = 0;
+    contents(w.pos)[t + 3] = 0;
+    contents(w.pos)[t + 4] = kind;
+    contents(w.pos)[t + 5] = onpos;
+    contents(w.pos)[t + 6] = 0;
+    contents(w.pos)[t + 7] = dl;
+    w.ntab = j + 1;
+    return 0;
+}
+
 // Begin reading the rows of the bound table.
 pub fn scan_start[&q](w: &!q Work) -> [] int {
+    contents(w.vti)[3] = 0;
     build.put_be(contents(w.key), 0, w.tid, 4);
     w.klen = 4;
     w.fresh = false;
@@ -1190,6 +1138,23 @@ pub fn scan_next[&q, &z](p: &!z pager.Pager, w: &!q Work, root: int) -> [file_re
             return b;
         }
         return nv;
+    }
+    if vtab.is_tid(w.tid) {
+        // a derived table's next row (6dj), from the statement's room for them
+        let k = vtab.table_of(w.tid);
+        let cur = contents(w.vti)[3];
+        if cur >= vtab.rows(contents(w.vti), k) {
+            return 0 - 1;
+        }
+        contents(w.vti)[3] = cur + 1;
+        let one = vtab.row(contents(w.vti), contents(w.vt), vtab.first(contents(w.vti), k) + cur);
+        let s = row_slot(0);
+        let n = large.resolve(p, contents(w.sc), root, contents(w.big), one, contents(w.ctx)[s..s + large.max_row()]);
+        if n < 0 {
+            return tree_err(n);
+        }
+        contents(w.cx)[5] = n;
+        return len(one);
     }
     let kl = w.klen;
     let at_it = w.fresh;
@@ -1946,7 +1911,12 @@ pub fn schema[&q, &z, &o](p: &!z pager.Pager, w: &!q Work, root: int, out: &!o [
     if n < 0 {
         return tree_err(n);
     }
-    return n;
+    // and a line for each of the statement's derived tables (docs/m3-engine.md 6dj)
+    let m = vtab.lines(contents(w.vti), contents(w.vt), out, n);
+    if m < 0 {
+        return too_big();
+    }
+    return m;
 }
 
 // The scratch of the tree, for a caller that commits or sweeps between statements.
