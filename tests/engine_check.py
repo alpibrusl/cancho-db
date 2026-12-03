@@ -4616,6 +4616,12 @@ CORRFIXED = [
     ("select * from cro o where exists (select 1 from crw w where w.j = o.y and w.z = 3) order by k", "order"),
     ("select o.*, p.* from cro o left join crq p on p.k = o.s where not exists (select 1 from crw w where w.j = o.y) order by o.k", "order"),
     ("select * from cra o left join crp e on e.k = o.k where exists (select 1 from crw w where w.j = o.k and w.z = 4) order by 1", "order"),
+    # (refused on purpose by 6do, a correlation two levels down: answered since 6dp 2, the inner EXISTS lifted into the one around it)
+    ("select count(*) from crd d where exists (select 1 from cra o where exists (select 1 from crw w where w.j = d.id))", "set"),
+    ("select count(*) from crd d where not exists (select 1 from cra o where exists (select 1 from crw w where w.j = d.id))", "set"),
+    # (a json_agg of two sort keys beside 8 scalar subqueries, refused by 6do for the keys (6dm): answered since 6dp 4)
+    ("select json_build_object('a', (select coalesce(json_agg(json_build_object('t', t) order by z, k), '[]'::json) from crw where j > 3)"
+     + "".join(", 'b%d', (select coalesce(json_agg(json_build_object('t', t, 'z', z) order by k), '[]'::json) from crw where z = %d)" % (i, i % 5) for i in range(8)) + ")", "set"),
 ]
 # What PostgreSQL answers or raises and the engine refuses on purpose (docs/m3-engine.md 6do), each beside what PostgreSQL 16 says (None: an answer).
 CORRUNSUP = [
@@ -4629,17 +4635,14 @@ CORRUNSUP = [
     ("select o.k from cro o where exists (select 1 from crw w where w.j is not distinct from o.y and w.z = 2)", None),
     ("update cro set b = 1 where exists (select 1 from crw w where w.j = cro.y)", None),
     ("select count(*) from cro o where not exists (select 1 from crw w join crw v on v.z = w.z where w.j > o.b and v.k > o.k)", None),
-    ("select count(*) from crd d where exists (select 1 from cra o where exists (select 1 from crw w where w.j = d.id))", None),
     ("select count(*) from cro o, crq q where q.k = o.s and exists (select 1 from crw w where w.j = o.y)", None),
     ("select o.k from cro o where exists (select 1 from crw w where w.j = o.y + 0)", None),
     ("select o.k from cro o where exists (select 1 from crw w join crd d on d.id = w.k and d.par = o.k)", None),
     ("select o.y, (select count(*) from crw w where w.j = o.y) from cro o group by o.y", None),
     ("select o.k from cro o where o.y = any (select j from crw)", None),
     ("select o.k from cro o where o.k in (select k from crw union select t from crw)", "42804"),
-    # (a json_agg of two sort keys, refused (6dm), beside 8 and 40 scalar subqueries: the rewrite reads it all, and a region of it trapped at 1,044 bytes; found after
-    # the build, 6do As built)
-    ("select json_build_object('a', (select coalesce(json_agg(json_build_object('t', t) order by z, k), '[]'::json) from crw where j > 3)"
-     + "".join(", 'b%d', (select coalesce(json_agg(json_build_object('t', t, 'z', z) order by k), '[]'::json) from crw where z = %d)" % (i, i % 5) for i in range(8)) + ")", None),
+    # (a json_agg of two sort keys beside 40 scalar subqueries: refused in 6do for the two keys (6dm); the keys are answered since 6dp 4, and this is refused
+    # now for its nesting. The one beside 8 is in CORRFIXED)
     ("select json_build_object('a', (select coalesce(json_agg(json_build_object('t', t) order by z, k), '[]'::json) from crw where j > 3)"
      + "".join(", 'b%d', (select coalesce(json_agg(json_build_object('t', t, 'z', z) order by k), '[]'::json) from crw where z = %d)" % (i, i % 5) for i in range(40)) + ")", None),
     ("select o.k, (select count(*) from crw w where w.j = o.y and w.z < o.s) from cro o", None),
@@ -4657,7 +4660,7 @@ def corr_long():
     two = "(select coalesce(json_agg(json_build_object('t', t) order by z, k), '[]'::json) from crw where j > %d)"
     out = []
     for n in (0, 1, 7, 8, 9, 16, 40, 100, 140):
-        # a json_agg of two sort keys (refused, 6dm) beside n others: the pass refuses it and the rewrite reads it all
+        # a json_agg of two sort keys (refused in 6dm, answered since 6dp 4) beside n others: answered, or refused with a tag past the room
         out.append("select json_build_object('a', " + two % 3 + "".join(", 'b%d', %s" % (i, agg % (i % 5)) for i in range(n)) + ")")
     for n in (1, 15, 16, 17, 40, 90):
         # correlated counts among the items, past the room's 16 tables and the 96 edits
