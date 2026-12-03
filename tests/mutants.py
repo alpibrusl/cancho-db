@@ -3833,6 +3833,10 @@ ENGINE = [
     # subquery's FROM or ON naming the frame taken (the room's SELECT is computed over the subquery's FROM alone, where the frame's names are none, and is refused);
     # a value's correlation beside its key taken (an aggregate cannot be grouped over it and is refused; a value of a unique key is PostgreSQL's, the same md5
     # over 300 rows; one of a key two rows have is refused by the duplicate). Each answers no statement otherwise than PostgreSQL; they guard refusals only.)
+    # (found after the build, 6do As built: the buffers that grow with the statement in a region of 64 KiB, as 7b34b66 had them, trap; each judged by the long
+    # statements of `corr_long`)
+    ("corr: a round's text, tokens and output are a region's", 'src/corr.cho', '        let n = lex.tokenize(contents(b.cx)[0..l], contents(b.ck));\n', '        region r {\n            let rt = alloc_slice[r](4 * (l + 8), 0);\n            let rx = alloc_slice[r](2 * 16384, byte_of(0));\n            lex.tokenize(rx[0..l], rt);\n        }\n        let n = lex.tokenize(contents(b.cx)[0..l], contents(b.ck));\n'),
+    ("corr: the statement's tokens are a region's", 'src/corr.cho', '    let nt = lex.tokenize(sql, contents(b.ck));\n', '    region h {\n        let ht = alloc_slice[h](4 * (len(sql) + 8), 0);\n        lex.tokenize(sql, ht);\n    }\n    let nt = lex.tokenize(sql, contents(b.ck));\n'),
     ("corr: the frame is any parenthesis", 'src/corr.cho', ' && is(sql, toks, fo, n, \'(\') && kw(sql, toks, fo + 1, n, "select")) {', ' && is(sql, toks, fo, n, \'(\')) {'),
     ("corr: a WHERE's subquery is not taken", 'src/corr.cho', '            place = 2;', '            place = 0;'),
     ("corr: an item's subquery is not taken", 'src/corr.cho', '        if i < fcl[0] {\n            place = 1;', '        if i < fcl[0] {\n            place = 0;'),

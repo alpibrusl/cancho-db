@@ -386,17 +386,15 @@ pub fn rewrite[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
     if len(sql) + 256 > 16384 || len(sql) < 6 {
         return 0 - 1;
     }
-    region h {
-        // a SELECT's, the only statement this file writes again
-        let tk = alloc_slice[h](4 * (len(sql) + 8), 0);
-        let nt = lex.tokenize(sql, tk);
-        if nt < 1 || !kw(sql, tk, 0, nt, "select") {
-            return 0 - 1;
-        }
-        // its parameters, tested whole: the texts written from it are parts of it
-        if !ptype.params_fit(w, sql, tk, nt, false) {
-            return 0 - 1;
-        }
+    // a SELECT's, the only statement this file writes again. Every buffer of this file that grows with the statement is one of `b`'s, on the heap: a region
+    // holds 64 KiB in all, and a text of 1,040 bytes, its tokens and two texts of 16 KiB beside them passed it (6do As built, found after the build)
+    let nt = lex.tokenize(sql, contents(b.ck));
+    if nt < 1 || !kw(sql, contents(b.ck), 0, nt, "select") {
+        return 0 - 1;
+    }
+    // its parameters, tested whole: the texts written from it are parts of it
+    if !ptype.params_fit(w, sql, contents(b.ck), nt, false) {
+        return 0 - 1;
     }
     let l0 = exec.copy(sql, 0, len(sql), contents(b.cr), 0);
     var l = l0;
@@ -405,21 +403,16 @@ pub fn rewrite[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
     while round < derived.max_depth() {
         var q = 0;
         var c = 0;
-        region r {
-            let text = alloc_slice[r](16384, byte_of(0));
-            exec.copy(contents(b.cr), 0, l, text, 0);
-            let toks = alloc_slice[r](4 * (l + 8), 0);
-            let n = lex.tokenize(text[0..l], toks);
-            if n < 0 {
-                return 0 - 1;
-            }
-            let out = alloc_slice[r](16384, byte_of(0));
-            let (q2, c2) = one_round(pg, w, b, text[0..l], toks, n, root, out);
-            q = q2;
-            c = c2;
-            if q >= 0 && c > 0 {
-                exec.copy(out, 0, q, contents(b.cr), 0);
-            }
+        exec.copy(contents(b.cr), 0, l, contents(b.cx), 0);
+        let n = lex.tokenize(contents(b.cx)[0..l], contents(b.ck));
+        if n < 0 {
+            return 0 - 1;
+        }
+        let (q2, c2) = one_round(pg, w, b, contents(b.cx)[0..l], contents(b.ck), n, root, contents(b.co), contents(b.ce));
+        q = q2;
+        c = c2;
+        if q >= 0 && c > 0 {
+            exec.copy(contents(b.co), 0, q, contents(b.cr), 0);
         }
         if q < 0 {
             return derived.refuse(b, q);
@@ -440,12 +433,12 @@ pub fn rewrite[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
 
 // One round: each subquery with nothing inside it that this file takes, its room computed and its edits made; the text written into `out`. (its length, or a
 // refusal; how many were taken).
-fn one_round[&z, &q, &b, &s, &t, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], toks: &t [int], n: int, root: int, out: &!o [byte]) -> [file_read] (int, int) {
+fn one_round[&z, &q, &b, &s, &t, &o, &e](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], toks: &t [int], n: int, root: int, out: &!o [byte], et: &!e [byte]) -> [file_read] (int, int) {
     var taken = 0;
     var q = 0;
     region g {
+        // the edits (at most 96, 3 KiB) and the state: of a fixed size, whatever the statement
         let ed = alloc_slice[g](4 * 96, 0);
-        let et = alloc_slice[g](16384, byte_of(0));
         let st = alloc_slice[g](40, 0);
         var i = 0;
         while i + 1 < n {

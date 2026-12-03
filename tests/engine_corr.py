@@ -7,6 +7,9 @@
     EXISTS whose WHERE is an OR of conjunctions with a parameter used twice, `in` with nulls on both sides, the latest value of a key by ORDER BY ... LIMIT 1,
     each past the text forms (200 rows, ~130 keys).
   * Refused with their tags: a join of the room past the rows it may visit (`engine-too-big`); a token that may not read the subquery's table, 42501.
+  * Long statements the pass refuses (`engine_check.corr_long`: many scalar subqueries, EXISTS, `in`s and items, long text, deep nesting), by the simple and
+    the extended protocol: each answered or refused with a SQLSTATE, the connection kept and the server answering after them (found after the build: a region
+    of src/corr.cho trapped at 1,044 bytes and the server's process ended).
   * The server's log, whose commits are the tables' rows, verified (the reads through the room are no commits, and leave the log as it was).
 """
 import os
@@ -67,6 +70,31 @@ def main():
               perr is None and bound[0] == "0A000" and "engine-too-big" in (bound[1] or "") and denied[0] == "42501" and mine[0] is None and mine[4] == pmine,
               (perr, bound[:2], denied[:2], mine[:1], mine[4]))
         ew.verified(d, path, SETUP, "a server that answered correlated subqueries", login=True)
+        # long statements the pass refuses, on the gate's own tables, in a server of their own (6do As built, found after the build)
+        srv = Server(os.path.join(d, "long.db"), login=True)
+        c = Client(srv.port, password=mint("password", "--effects", ew.ALL), database="main")
+        longs = ec.corr_long()
+        made_l = [c.query(s) for s in [x[0] for x in ec.CORRFIXED if str(x[0]).startswith(("create table", "insert into"))]]
+        def tried(f):
+            # a server whose process ended answers nothing: the connection's error stands for the answer, and fails the check
+            try:
+                return f()
+            except OSError as x:
+                return (None, type(x).__name__, None, None, [], None, None)
+        simple = [tried(lambda: c.query(s)) for s in longs]
+        ext = [tried(lambda: c.extended(s, [])) for s in longs]
+        kept = c.status
+        alive = tried(lambda: Client(srv.port, password=mint("password", "--effects", ew.ALL), database="main"))
+        after = tried(lambda: alive.query("select count(*) from cro")) if isinstance(alive, Client) else alive
+        if isinstance(alive, Client):
+            tried(lambda: alive.close())
+        tried(lambda: c.close())
+        tried(lambda: srv.stop())
+        check("%d long statements the pass refuses, by the simple and the extended protocol: each answered or refused with a SQLSTATE, the connection kept, and the "
+              "server answering a new connection after them" % len(longs),
+              all(m[0] is None for m in made_l) and all((a[0] is not None) != (a[5] is not None) for a in simple + ext) and kept != "closed"
+              and after[0] is None and after[4] == [[b"300"]],
+              ([(a[0], a[5]) for a in simple + ext if (a[0] is not None) == (a[5] is not None)][:4], kept, after[:1], after[4]))
     ec.admin("drop database if exists cdb_corr")
     if ew.FAILED:
         print("FAIL engine corr: %d failed" % len(ew.FAILED))

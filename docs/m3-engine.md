@@ -7181,6 +7181,30 @@ taken (measured as a refusal by `measure_key.py` before it was fixed).
    and parts of two types put together, refused the same because each value is written as the first part's type (`CORRUNSUP`'s integer and
    text UNION, PostgreSQL's 42804). The server's (`wire`) mutants of the three files: 38, all killed.
 
+**Found after the build.** *What trapped:* a SELECT the pass refuses (a `json_agg` of two sort keys, 6dm's, beside eight more scalar subqueries:
+1,044 bytes of text) ended the process, the test program's and the server's: `trap: region chunk exhausted`. `corr.rewrite` held a round's text and
+the text it writes (16 KiB each) and the round's tokens (four `int`s a byte of text, 32 bytes) in one region, whose chunk is 64 KiB in all:
+32,768 + 32 × (1,044 + 8) passes 65,536. The region before it, the statement's tokens alone, would have passed it at 2,041 bytes. At 9a5f24a the
+same statement was refused `subquery`: the rewrite is reached only when the pass refuses. *Why the gate missed it:* its statements are short
+(the longest of `CORRFIXED` under 1 KiB), and the differential's histories are short statements; nothing held a refused statement of more than a
+kilobyte to the rewrite, and nothing swept lengths. *The fix:* every buffer of `src/corr.cho` that grows with the statement is one of `subq.Sub`'s,
+allocated once on the heap (`cx`, `ck`, `co`, `ce`: a round's text, the tokens, the text written, the edits' text; 16 KiB each and 4 × 16,392
+`int`s); the regions left are of a fixed size (the 96 edits, 3 KiB; a few hundred `int`s; `probe`'s key, 1,100 bytes), whatever the statement.
+A statement longer than the 16 KiB the rewrite takes stays refused as the pass refused it, and a text written past 16 KiB `engine-too-big`.
+Looked for elsewhere: `src/probe.cho` has one region, the key, bounded (a key over 1,024 bytes is refused). The older files' regions sized by the
+input are bytes of at most a statement's 16 KiB, and are not this slice's.
+
+*Tests that would have caught it*, each failing at 7b34b66 (run against a build of it) and passing now:
+- `CORRUNSUP`: the shape with 8 and with 40 subqueries beside it, refused `subquery`, beside PostgreSQL's answer.
+- `engine_check.corr_long` (in the correlated mode): 37 statements the pass refuses, made long. They include the shape with 0 to 140 subqueries
+  beside it, 1 to 90 correlated counts among the items, 2 to 60 EXISTS and `in`s, a literal of up to 17,000 bytes, up to 1,700 items, and
+  EXISTS nested up to 14 deep. Each is answered or refused with a tag, and the program answers a SELECT after them. Measured: 9 answered,
+  10 `engine-too-big`, 9 `subquery`, 6 `reserved-word`, 3 `cannot-lower`.
+- `tests/engine_corr.py`: the same 37 through the server, by the simple and the extended protocol. Each gets a SQLSTATE or a tag, the
+  connection stays open, and a new connection is answered after them. At 7b34b66 the server's process ends at the first of them.
+- Two mutants, `corr: a round's text, tokens and output are a region's` and `corr: the statement's tokens are a region's` (the buffers put back
+  where 7b34b66 had them): both killed.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

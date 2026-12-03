@@ -4634,11 +4634,63 @@ CORRUNSUP = [
     ("select o.y, (select count(*) from crw w where w.j = o.y) from cro o group by o.y", None),
     ("select o.k from cro o where o.y = any (select j from crw)", None),
     ("select o.k from cro o where o.k in (select k from crw union select t from crw)", "42804"),
+    # (a json_agg of two sort keys, refused (6dm), beside 8 and 40 scalar subqueries: the rewrite reads it all, and a region of it trapped at 1,044 bytes; found after
+    # the build, 6do As built)
+    ("select json_build_object('a', (select coalesce(json_agg(json_build_object('t', t) order by z, k), '[]'::json) from crw where j > 3)"
+     + "".join(", 'b%d', (select coalesce(json_agg(json_build_object('t', t, 'z', z) order by k), '[]'::json) from crw where z = %d)" % (i, i % 5) for i in range(8)) + ")", None),
+    ("select json_build_object('a', (select coalesce(json_agg(json_build_object('t', t) order by z, k), '[]'::json) from crw where j > 3)"
+     + "".join(", 'b%d', (select coalesce(json_agg(json_build_object('t', t, 'z', z) order by k), '[]'::json) from crw where z = %d)" % (i, i % 5) for i in range(40)) + ")", None),
     ("select o.k, (select count(*) from crw w where w.j = o.y and w.z < o.s) from cro o", None),
     ("select o.k from cro o where exists (select 1 from crw w where w.j = o.y limit 0)", None),
     ("select count(*) from cro o left join (select distinct j from crw) d on d.j = o.y where o.k + 1 < 40", None),
 ]
 
+
+
+def corr_long():
+    """Statements the pass refuses, made long (docs/m3-engine.md 6do, found after the build): many scalar subqueries, EXISTS, `in`s and items, long text, deep
+    nesting, up to the 16 KiB of a statement and past it. Each must be answered or refused with a tag, and the program go on: a region of src/corr.cho grew with
+    the statement's text and trapped at 1,044 bytes."""
+    agg = "(select coalesce(json_agg(json_build_object('t', t, 'z', z) order by k), '[]'::json) from crw where z = %d)"
+    two = "(select coalesce(json_agg(json_build_object('t', t) order by z, k), '[]'::json) from crw where j > %d)"
+    out = []
+    for n in (0, 1, 7, 8, 9, 16, 40, 100, 140):
+        # a json_agg of two sort keys (refused, 6dm) beside n others: the pass refuses it and the rewrite reads it all
+        out.append("select json_build_object('a', " + two % 3 + "".join(", 'b%d', %s" % (i, agg % (i % 5)) for i in range(n)) + ")")
+    for n in (1, 15, 16, 17, 40, 90):
+        # correlated counts among the items, past the room's 16 tables and the 96 edits
+        out.append("select o.k" + "".join(", (select count(*) from crw w where w.j = o.y and w.z <> %d) as c%d" % (i % 5, i) for i in range(n)) + " from cro o order by 1")
+    for n in (2, 16, 30, 60):
+        out.append("select count(*) from cro o where " + " and ".join("exists (select 1 from crw w where w.j = o.y and w.k <> %d)" % i for i in range(n)))
+        out.append("select count(*) from cro o where " + " or ".join("o.y in (select w.j from crw w where w.z = o.s and w.k > %d)" % i for i in range(n)))
+    for n in (100, 2000, 8000, 15500, 17000):
+        # long text: a literal, and items, beside a correlated EXISTS the rewrite takes
+        out.append("select o.k, '" + "x" * n + "' from cro o where exists (select 1 from crw w where w.j < o.y and w.k < 3) order by 1")
+        out.append("select " + ", ".join("o.k + %d" % i for i in range(n // 10)) + " from cro o where exists (select 1 from crw w where w.j = o.y) order by 1")
+    for n in (2, 5, 9, 14):
+        # nested, each naming the one around it
+        q = "select 1 from crw w%d where w%d.j = w%d.k" % (n, n, n - 1)
+        for i in range(n - 1, 0, -1):
+            q = "select 1 from crw w%d where w%d.j = w%d.k and exists (%s)" % (i, i, i - 1, q)
+        out.append("select count(*) from cro w0 where exists (%s)" % q)
+    return out
+
+
+def corr_long_check():
+    """corr_long() through the test program: each statement answered or refused with a tag, none ending the run (the program answers a last SELECT)."""
+    setup = [x[0] for x in CORRFIXED if str(x[0]).startswith(("create table", "insert into"))]
+    stmts = corr_long()
+    with tempfile.TemporaryDirectory() as d:
+        eng = run_engine(os.path.join(d, "clong.db"), lines(setup) + stmts + ["select 1"])
+    got = [str(a[0]) if a else "" for a in eng[len(setup):]]
+    bad = [(s[:80], g) for s, g in zip(stmts, got) if not (g.startswith(("ok ", "error ")) or re.match(r"refused [a-z0-9-]+$", g))]
+    if len(got) != len(stmts) + 1 or got[-1] != "ok SELECT 1" or bad:
+        raise SystemExit("engine_check: long statements the pass refuses: %d answers for %d, %s" % (len(got), len(stmts) + 1, bad[:3]))
+    tags = {}
+    for g in got[:-1]:
+        k = g.split(" ")[0] if not g.startswith("refused") else g
+        tags[k] = tags.get(k, 0) + 1
+    print("engine_check: %d long statements the pass refuses, each answered or refused with a tag, the program going on: %s" % (len(stmts), sorted(tags.items())))
 
 def corr_refusals(pg):
     """CORRUNSUP (docs/m3-engine.md 6do): each refused with a tag, and PostgreSQL 16's answer the one written beside it."""
@@ -4671,6 +4723,7 @@ def correlated(pg):
           % (len(CORRFIXED), ", ".join("%s=%d" % kv for kv in sorted(ccounts.items()))))
     notes = corr_refusals(pg)
     print("engine_check: %d of them refused on purpose, each beside PostgreSQL's answer" % len(CORRUNSUP))
+    corr_long_check()
     for t in ("cra", "crp", "crm", "crl", "crb", "crg", "cri", "crd", "crs", "crn", "cro", "crw", "crz", "crq"):
         pg.query("drop table " + t)
     return cfails, notes
