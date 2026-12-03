@@ -6,6 +6,7 @@ import cdb.build;
 import cdb.parse;
 import cdb.stmt;
 import cdb.lower;
+import cdb.apart;
 import cdb.pager;
 import cdb.exec;
 import cdb.execs;
@@ -194,7 +195,15 @@ pub fn scalar[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub,
     if pr < 0 {
         return pr;
     }
-    return execs.select(pg, w, root, contents(b.ir)[0..ln], contents(b.sc));
+    var lr = ln;
+    if apart.repeats(contents(b.ir)[0..ln]) {
+        // a table joined with itself (6dl 1): what was kept is the IR above; the executor is given the tables apart
+        lr = lower.lower_apart(sql, contents(b.tb), contents(b.nb), contents(b.kb), top, contents(b.schema)[0..sl], contents(b.rb), contents(b.ir), contents(b.sc));
+        if lr < 0 {
+            return exec.unsupported();
+        }
+    }
+    return execs.select(pg, w, root, contents(b.ir)[0..lr], contents(b.sc));
 }
 
 pub fn tok_is[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, c: int) -> [] bool {

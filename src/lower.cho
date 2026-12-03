@@ -69,7 +69,7 @@ pub fn error_name(code: int) -> [] &static [byte] {
     return parse.error_name(code);
 }
 
-fn fail[&c](sc: &!c [int], tok: int, code: int) -> [] int {
+pub fn fail[&c](sc: &!c [int], tok: int, code: int) -> [] int {
     sc[1] = tok;
     return 0 - code;
 }
@@ -192,6 +192,20 @@ fn wname_scope[&s, &t, &m, &o, &c](sql: &s [byte], toks: &t [int], schema: &m [b
     let line = sc[16 + 3 * e + 2];
     let length = table_name_len(schema, line);
     let tok = sc[120 + e];
+    if tok < 0 && sc[7] == 2 && e < 10 && repeats(sc, e) {
+        // (`lower_apart`: a table an earlier entry of the FROM names too is `name#e`, for the executor only, docs/m3-engine.md 6dl 1)
+        var r = wn(out, sc, length + 2, 2);
+        if r >= 0 {
+            r = copy_name(schema, line, length, out, sc);
+        }
+        if r >= 0 {
+            r = w8(out, sc, '#');
+        }
+        if r >= 0 {
+            r = w8(out, sc, '0' + e);
+        }
+        return r;
+    }
     if tok < 0 || sc[7] == 1 {
         // (`sc[7]`: `lower_plain`, for a caller that reads the tree as of the commit itself and wants the statement over the tables' own names, 6be)
         return wname_sch(schema, line, length, out, sc);
@@ -208,6 +222,28 @@ fn wname_scope[&s, &t, &m, &o, &c](sql: &s [byte], toks: &t [int], schema: &m [b
     i = 0;
     while i < 64 && r >= 0 {
         r = w8(out, sc, int_of(sql[parse.tstart(toks, tok) + i]));
+        i = i + 1;
+    }
+    return r;
+}
+
+// Whether an earlier entry of the scope than `e` is the same table, neither read as of a commit.
+fn repeats[&c](sc: &c [int], e: int) -> [] bool {
+    var i = 0;
+    while i < e {
+        if sc[16 + 3 * i + 2] == sc[16 + 3 * e + 2] && sc[120 + i] < 0 {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn copy_name[&m, &o, &c](schema: &m [byte], at: int, length: int, out: &!o [byte], sc: &!c [int]) -> [] int {
+    var r = 0;
+    var i = 0;
+    while i < length && r >= 0 {
+        r = w8(out, sc, int_of(schema[at + i]));
         i = i + 1;
     }
     return r;
@@ -341,7 +377,7 @@ fn table_name_len[&m](schema: &m [byte], line: int) -> [] int {
 }
 
 // The `n`th column (from 0) of the table at `line`: its position in the snapshot, or -1; its length in `sc[6]`.
-fn nth_column[&m, &c](schema: &m [byte], line: int, n: int, sc: &!c [int]) -> [] int {
+pub fn nth_column[&m, &c](schema: &m [byte], line: int, n: int, sc: &!c [int]) -> [] int {
     let e = line_end(schema, line);
     var at = line + table_name_len(schema, line);
     // skip ": "
@@ -400,6 +436,22 @@ fn scope_add[&s, &t, &n, &m, &c](sql: &s [byte], toks: &t [int], nodes: &n [int]
     if sc[2] >= 10 {
         return fail(sc, table, e_cannot_lower());
     }
+    // two entries of one name (an alias, or a table's own with none) are PostgreSQL's 42712, which has no code here (6dl 1)
+    var seen = alias;
+    if seen < 0 {
+        seen = table;
+    }
+    var i = 0;
+    while i < sc[2] {
+        var by = sc[16 + 3 * i + 1];
+        if sc[16 + 3 * i] >= 0 {
+            by = sc[16 + 3 * i];
+        }
+        if same_name(sql, toks, seen, by) {
+            return fail(sc, seen, e_cannot_lower());
+        }
+        i = i + 1;
+    }
     sc[at] = alias;
     sc[at + 1] = table;
     sc[at + 2] = line;
@@ -409,7 +461,7 @@ fn scope_add[&s, &t, &n, &m, &c](sql: &s [byte], toks: &t [int], nodes: &n [int]
 }
 
 // The scope entry a table or alias name refers to, or -1.
-fn scope_find[&s, &t, &m, &c](sql: &s [byte], toks: &t [int], tok: int, schema: &m [byte], sc: &!c [int]) -> [] int {
+pub fn scope_find[&s, &t, &m, &c](sql: &s [byte], toks: &t [int], tok: int, schema: &m [byte], sc: &!c [int]) -> [] int {
     var i = sc[5];
     while i < sc[2] {
         let at = 16 + 3 * i;
@@ -912,7 +964,7 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
                 // NULLIF(a, b) is `CASE WHEN a = b THEN NULL ELSE a END`, as PostgreSQL defines it (docs/m3-engine.md 6ch): a `Case` of one pair and an else, `a`
                 // written twice. Its type is the type `a` has after it meets `b`, which the second `a` read alone would not have if it had none of its own (a
                 // string, a parameter, a null): refused
-                if count != 2 || nodes[6 * node + 4] == 1 {
+                if count != 2 || nodes[6 * node + 4] != 0 {
                     return fail(sc, data, e_cannot_lower());
                 }
                 let ak = nodes[6 * kids[first]];
@@ -941,6 +993,10 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
             let ordered = nodes[6 * node + 5] >= 0;
             if ordered && !(parse.word_is(sql, a, l, "string_agg") && count == 3) {
                 // an ORDER BY in a call (6cj): string_agg's, of one key
+                return fail(sc, data, e_cannot_lower());
+            }
+            if nodes[6 * node + 4] == 2 && (count != 1 || ordered) {
+                // `f(distinct x)` (6dl 4) of one argument: of two, PostgreSQL's 42883, and with an ORDER BY 42P10 unless it is the value
                 return fail(sc, data, e_cannot_lower());
             }
             r = w8(out, sc, 4);
@@ -985,6 +1041,16 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
             }
             sc[4] = 1;
             return kids[first];
+        }
+        if step == 1 && nodes[6 * node + 4] == 2 {
+            // DISTINCT, as a cast to a type no statement can name, before the argument (6dl 4: no IR change, and no effect)
+            r = w8(out, sc, 10);
+            if r >= 0 {
+                r = wname_lit(out, sc, "distinct");
+            }
+            if r < 0 {
+                return r;
+            }
         }
         if step == count && nodes[6 * node + 5] >= 0 {
             r = w8(out, sc, 1);
@@ -1176,7 +1242,7 @@ fn emit_opt[&s, &t, &n, &k, &m, &r, &o, &c](sql: &s [byte], toks: &t [int], node
 }
 
 // The clause node of `kind` among a statement's children, or 0.
-fn clause_of[&n, &k](nodes: &n [int], kids: &k [int], stmt: int, kind: int, from: int) -> [] int {
+pub fn clause_of[&n, &k](nodes: &n [int], kids: &k [int], stmt: int, kind: int, from: int) -> [] int {
     var i = from;
     while i < nodes[6 * stmt + 3] {
         let c = kids[nodes[6 * stmt + 2] + i];
@@ -1190,7 +1256,7 @@ fn clause_of[&n, &k](nodes: &n [int], kids: &k [int], stmt: int, kind: int, from
 
 // Flattens a FROM clause into sc[48..]: (kind, TABLE node, ON node) in order, the first of each source kind 0, and builds the
 // scope. A JOIN is left-deep, so the chain is walked down its left side and written back in reverse.
-fn flatten_from[&s, &t, &n, &k, &m, &c](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], from: int, schema: &m [byte], sc: &!c [int]) -> [] int {
+pub fn flatten_from[&s, &t, &n, &k, &m, &c](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], from: int, schema: &m [byte], sc: &!c [int]) -> [] int {
     sc[2] = 0;
     sc[3] = 0;
     if from == 0 {
@@ -1418,7 +1484,7 @@ fn put_text[&o](out: &!o [byte], at: int, text: &static [byte]) -> [] int {
 
 // The name PostgreSQL gives the output column of the expression `x0` when it has no alias (`names_output` asks whether a name IS that name; this writes it), into `out` at `at`: the position after it,
 // or -1. A column's name; a function's; through a cast or a CASE the name of what is cast or of the ELSE if that has one of those; otherwise the type's name, `case`, or `?column?`.
-fn write_output_name[&s, &t, &n, &k, &o](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], x0: int, out: &!o [byte], at: int) -> [] int {
+pub fn write_output_name[&s, &t, &n, &k, &o](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], x0: int, out: &!o [byte], at: int) -> [] int {
     var x = x0;
     var weak = 0;
     var code = 0;
@@ -1466,81 +1532,6 @@ fn write_output_name[&s, &t, &n, &k, &o](sql: &s [byte], toks: &t [int], nodes: 
         return put_text(out, at, "case");
     }
     return put_text(out, at, "?column?");
-}
-
-// The names of the output columns of the SELECT at `root`, as a client is sent them (docs/m3-engine.md 6e, 6s J1): for each column a `u16` length and the name, into `out`. The number of bytes, or
-// `0 - code`. This is what the lowering knows and the IR does not carry: an alias, or the name PostgreSQL makes up; a `*` gives its tables' columns. `sc` is scratch as for `lower`, which this may
-// follow or not (it reads the statement again).
-pub fn output_names[&s, &t, &n, &k, &m, &c, &o](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], root: int, schema: &m [byte], sc: &!c [int], out: &!o [byte]) -> [] int {
-    if nodes[6 * root] != parse.n_select() {
-        return 0;
-    }
-    sc[5] = 0;
-    let items = clause_of(nodes, kids, root, parse.n_items(), 0);
-    let from = clause_of(nodes, kids, root, parse.n_from(), 0);
-    let r0 = flatten_from(sql, toks, nodes, kids, from, schema, sc);
-    if r0 < 0 {
-        return r0;
-    }
-    var at = 0;
-    var i = 0;
-    while i < nodes[6 * items + 3] {
-        let it = kids[nodes[6 * items + 2] + i];
-        if nodes[6 * it] == parse.n_star() {
-            var e = 0;
-            var last = sc[2];
-            if nodes[6 * it + 1] >= 0 {
-                e = scope_find(sql, toks, nodes[6 * it + 1], schema, sc);
-                if e < 0 {
-                    return fail(sc, nodes[6 * it + 1], e_unknown_table());
-                }
-                last = e + 1;
-            }
-            while e < last {
-                let line = sc[16 + 3 * e + 2];
-                var c = 0;
-                var ca = nth_column(schema, line, c, sc);
-                while ca >= 0 {
-                    let l = sc[6];
-                    if at + 2 + l > len(out) {
-                        return 0 - parse.e_too_big();
-                    }
-                    out[at] = byte_of(l / 256);
-                    out[at + 1] = byte_of(l % 256);
-                    var j = 0;
-                    while j < l {
-                        out[at + 2 + j] = schema[ca + j];
-                        j = j + 1;
-                    }
-                    at = at + 2 + l;
-                    c = c + 1;
-                    ca = nth_column(schema, line, c, sc);
-                }
-                e = e + 1;
-            }
-        } else {
-            if at + 2 > len(out) {
-                return 0 - parse.e_too_big();
-            }
-            var end = 0 - 1;
-            if nodes[6 * it + 1] >= 0 {
-                let n = name_text(sql, toks, nodes[6 * it + 1], out, at + 2);
-                if n >= 0 {
-                    end = at + 2 + n;
-                }
-            } else {
-                end = write_output_name(sql, toks, nodes, kids, kids[nodes[6 * it + 2]], out, at + 2);
-            }
-            if end < 0 {
-                return 0 - parse.e_too_big();
-            }
-            out[at] = byte_of((end - at - 2) / 256);
-            out[at + 1] = byte_of((end - at - 2) % 256);
-            at = end;
-        }
-        i = i + 1;
-    }
-    return at;
 }
 
 // A SELECT: Select2 (ir.md section 6).
@@ -1940,22 +1931,27 @@ fn lower_ddl[&s, &t, &n, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
 // Lowers the statement at `root` into `out`: answers the number of bytes written, or `0 - code` (sc[1] the token). `rs` is the
 // expression walk's stack (two ints a level), `sc` the scratch of this file's header (at least 128 ints).
 pub fn lower[&s, &t, &n, &k, &m, &r, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], root: int, schema: &m [byte], rs: &!r [int], out: &!o [byte], sc: &!c [int]) -> [] int {
-    return lower_as(sql, toks, nodes, kids, root, schema, rs, out, sc, false);
+    return lower_as(sql, toks, nodes, kids, root, schema, rs, out, sc, 0);
+}
+
+// The same statement with a table named twice in a FROM told apart: its second name and after are `name#e` (docs/m3-engine.md 6dl 1), for the executor only.
+pub fn lower_apart[&s, &t, &n, &k, &m, &r, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], root: int, schema: &m [byte], rs: &!r [int], out: &!o [byte], sc: &!c [int]) -> [] int {
+    return lower_as(sql, toks, nodes, kids, root, schema, rs, out, sc, 2);
 }
 
 // The same statement with every table under its own name, also one read `AS OF` a commit: for a caller that reads the tree as it was at that commit itself and
 // runs the statement there (docs/m3-engine.md 6be). The IR that is kept, shown to a token and recorded, is `lower`'s.
 pub fn lower_plain[&s, &t, &n, &k, &m, &r, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], root: int, schema: &m [byte], rs: &!r [int], out: &!o [byte], sc: &!c [int]) -> [] int {
-    return lower_as(sql, toks, nodes, kids, root, schema, rs, out, sc, true);
+    return lower_as(sql, toks, nodes, kids, root, schema, rs, out, sc, 1);
 }
 
-fn lower_as[&s, &t, &n, &k, &m, &r, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], root: int, schema: &m [byte], rs: &!r [int], out: &!o [byte], sc: &!c [int], plain: bool) -> [] int {
-    // (`sc[7]`: whether tables are named without their commit; set here and nowhere else, so that what a caller's scratch held is nothing to it)
+fn lower_as[&s, &t, &n, &k, &m, &r, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], root: int, schema: &m [byte], rs: &!r [int], out: &!o [byte], sc: &!c [int], mode: int) -> [] int {
+    // (`sc[7]`: whether tables are named without their commit (1) or told apart (2); set here and nowhere else, so that what a caller's scratch held is nothing to it)
     if len(sc) > 7 {
         sc[7] = 0;
     }
-    if plain {
-        sc[7] = 1;
+    if mode > 0 {
+        sc[7] = mode;
     }
     sc[9] = 0;
     sc[0] = 0;

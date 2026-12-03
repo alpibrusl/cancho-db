@@ -1167,8 +1167,8 @@ pub fn expr[&s, &t, &n, &k, &v, &o, &x](sql: &s [byte], toks: &t [int], from: in
                 } else if word_is(sql, a, l, "cast") && punct(sql, toks, pos + 1, end, '(') {
                     r = opush(os, st, f_cast(), 0 - 1, st[4], 0);
                     pos = pos + 2;
-                } else if is_reserved(sql, a, l) && !(punct(sql, toks, pos + 1, end, '(') && (word_is(sql, a, l, "coalesce") || word_is(sql, a, l, "greatest") || word_is(sql, a, l, "least") || word_is(sql, a, l, "nullif"))) {
-                    // (COALESCE, GREATEST, LEAST and NULLIF are reserved words that are read as calls)
+                } else if is_reserved(sql, a, l) && !(punct(sql, toks, pos + 1, end, '(') && (word_is(sql, a, l, "coalesce") || word_is(sql, a, l, "greatest") || word_is(sql, a, l, "least") || word_is(sql, a, l, "nullif") || word_is(sql, a, l, "left") || word_is(sql, a, l, "right"))) {
+                    // (COALESCE, GREATEST, LEAST, NULLIF, LEFT and RIGHT are reserved words that are read as calls)
                     return fail(st, pos, e_reserved_word());
                 } else if punct(sql, toks, pos + 1, end, '(') {
                     if punct(sql, toks, pos + 2, end, ')') {
@@ -1183,8 +1183,14 @@ pub fn expr[&s, &t, &n, &k, &v, &o, &x](sql: &s [byte], toks: &t [int], from: in
                         if starts_query(sql, toks, pos + 2, end) {
                             return fail(st, pos + 2, e_subquery());
                         }
-                        r = opush(os, st, f_call(), 0 - 1, st[4], pos);
-                        pos = pos + 2;
+                        if kw(sql, toks, pos + 2, end, "distinct") {
+                            // `f(distinct x)` (docs/m3-engine.md 6dl 4): the frame's name is `-2 - pos`, and the call's star field 2
+                            r = opush(os, st, f_call(), 0 - 1, st[4], 0 - 2 - pos);
+                            pos = pos + 3;
+                        } else {
+                            r = opush(os, st, f_call(), 0 - 1, st[4], pos);
+                            pos = pos + 2;
+                        }
                     }
                 } else {
                     let next = colref(sql, toks, pos, end, nodes, kids, vs, st);
@@ -1434,7 +1440,13 @@ fn frame_punct[&s, &t, &n, &k, &v, &o, &x](sql: &s [byte], toks: &t [int], pos: 
     if code == f_call() {
         st[5] = st[5] - 1;
         // an ORDER BY's key is the last operand, its direction the last field (-2 less the frame's: -1, none, for a frame of -1)
-        r = build(nodes, kids, vs, st, n_call(), os[at + 3], st[4] - base, 0, 0 - 2 - os[at + 1]);
+        var name = os[at + 3];
+        var star = 0;
+        if name <= 0 - 2 {
+            name = 0 - 2 - name;
+            star = 2;
+        }
+        r = build(nodes, kids, vs, st, n_call(), name, st[4] - base, star, 0 - 2 - os[at + 1]);
     } else if code == f_in() {
         st[5] = st[5] - 1;
         r = build(nodes, kids, vs, st, n_list(), 0, st[4] - base, 0 - 1, 0 - 1);
@@ -1666,6 +1678,8 @@ fn emit_open[&s, &t, &n, &o](out: &!o [byte], at: int, sql: &s [byte], toks: &t 
         p = put_byte(out, p, '(');
         if nodes[6 * node + 4] == 1 {
             p = put_byte(out, p, '*');
+        } else if nodes[6 * node + 4] == 2 {
+            p = put_lit(out, p, "distinct ");
         }
         return p;
     }

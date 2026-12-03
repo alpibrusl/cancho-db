@@ -1005,19 +1005,29 @@ pub fn bind_join[&q, &z, &x](p: &!z pager.Pager, w: &!q Work, root: int, e: &x [
     if nl > tables.max_name() {
         return unsupported();
     }
+    // a table the statement names again is `name#e` (6dl 1): the stored table is `name`, and it may be one bound before
+    var sl = nl;
     var i = 0;
     while i < nl {
         if int_of(e[at + 2 + i]) == '@' {
             return unsupported();
         }
+        if i > 0 && sl == nl && int_of(e[at + 2 + i]) == '#' {
+            sl = i;
+        }
         i = i + 1;
     }
-    let vk = vtab.find(contents(w.vti), contents(w.vt), e[at + 2..at + 2 + nl]);
+    let again = sl < nl;
+    let vk = vtab.find(contents(w.vti), contents(w.vt), e[at + 2..at + 2 + sl]);
     if vk >= 0 {
+        if again {
+            // (none is named twice: a derived table, a CTE's use among them, is an entry of its own under its own name)
+            return unsupported();
+        }
         return bind_derived(w, vk, j, kind, onpos);
     }
     // `lit` is scratch here: the first table's entry stays in `ent`
-    let n = tables.find(p, contents(w.sc), root, e[at + 2..at + 2 + nl], contents(w.key), contents(w.lit));
+    let n = tables.find(p, contents(w.sc), root, e[at + 2..at + 2 + sl], contents(w.key), contents(w.lit));
     if n == btree.not_found() {
         return e_no_table();
     }
@@ -1030,11 +1040,11 @@ pub fn bind_join[&q, &z, &x](p: &!z pager.Pager, w: &!q Work, root: int, e: &x [
     }
     let tid = tables.id_of(contents(w.lit));
     let t = p_tab() + 8 * j;
-    if tid == w.tid {
+    if tid == w.tid && !again {
         return unsupported();
     }
     i = 1;
-    while i < j {
+    while i < j && !again {
         if contents(w.pos)[p_tab() + 8 * i] == tid {
             return unsupported();
         }

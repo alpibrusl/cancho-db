@@ -849,10 +849,10 @@ fn bool3[&w](ws: &!w [int], v: int, state: int, value: int, constant: int) -> []
     return set(ws, v, 2, state, value, 0, constant);
 }
 
-// `substr`, `encode`, `decode`, `sha256` (docs/m3-engine.md 6cc), `chr` (6cj), `split_part` (6cq) (the bytes are src/bytefn.cho's): `which` as `scalar_fn` numbers them, the operands at `top` and below.
+// `substr`, `encode`, `decode`, `sha256` (docs/m3-engine.md 6cc), `chr` (6cj), `split_part` (6cq), `md5`, `left`, `right` (6dl) (the bytes are src/bytefn.cho's): `which` as `scalar_fn` numbers them, the operands at `top` and below.
 fn bytes_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int, ws: &!w [int], ar: &!a [byte], info: &!n [int]) -> [] int {
     // the type each operand must be: substr (text, integer [, integer]), encode (bytea, text), decode (text, text), sha256 (bytea), split_part (text, text, integer)
-    if which == 8 && (ops < 2 || ops > 3) || (which == 9 || which == 10) && ops != 2 || (which == 11 || which == 12) && ops != 1 || which == 13 && ops != 3 {
+    if which == 8 && (ops < 2 || ops > 3) || (which == 9 || which == 10 || which >= 17) && ops != 2 || (which == 11 || which == 12 || which == 16) && ops != 1 || which == 13 && ops != 3 {
         return unsupported();
     }
     var m = 0;
@@ -861,9 +861,10 @@ fn bytes_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int
     while m < ops {
         let v = top - 6 * m;
         var want = 3;
-        if which == 8 && m > 0 || which == 12 || which == 13 && m == 2 {
+        if which == 8 && m > 0 || which == 12 || which == 13 && m == 2 || which >= 17 && m == 1 {
             want = 5;
-        } else if (which == 9 || which == 11) && m == 0 {
+        } else if (which == 9 || which == 11) && m == 0 || which == 16 && ws[v] == 4 {
+            // (`md5` of a bytea is of its bytes, as of a text)
             want = 4;
         }
         if ws[v] == 0 || want == 5 && ws[v] == 6 {
@@ -925,6 +926,16 @@ fn bytes_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int
             ar[start + 2] = byte_of(128 + n % 64);
             end = start + 3;
         }
+    } else if which >= 17 {
+        // left(text, n), right(text, n) (6dl 3): a part of the text, by characters
+        let (p0, p1) = bytefn.left_right(ar, sa, sa + sn, ws[top - 6 + 2], which == 18);
+        return set(ws, out, ty, 0, p0, p1 - p0, all_const);
+    } else if which == 16 {
+        // md5 (6dl 2): 32 lowercase hexadecimal digits
+        if start + 32 > len(ar) {
+            return unsupported();
+        }
+        end = bytefn.md5_hex(ar, sa, sa + sn, ar, start);
     } else if which == 13 {
         // split_part(text, delimiter, n) (6cq): a part of the text, from the end if n < 0; n 0 is 22023
         if ws[top - 12 + 2] == 0 {
@@ -1310,9 +1321,20 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
                 }
             }
         } else if op == 16 {
-            // || on text alone: a text and a text or a literal
+            // || on text: a text and a text or a literal; and a text and an integer, which is the integer's text (PostgreSQL's `anynonarray`, 6dl 5)
             if ws[x] == 0 && ws[y] == 0 {
                 ws[x] = 3;
+            }
+            if (ws[x] == 3 || ws[x] == 0) && is_int(ws[y]) || is_int(ws[x]) && (ws[y] == 3 || ws[y] == 0) {
+                var r = 0;
+                if is_int(ws[y]) {
+                    r = convert(ws, y, 3, true, ar, info);
+                } else {
+                    r = convert(ws, x, 3, true, ar, info);
+                }
+                if r < 0 {
+                    return r;
+                }
             }
             if ws[x] == 0 && ws[y] == 3 {
                 ws[x] = 3;
@@ -1622,6 +1644,9 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
         if which == 0 || ops < 1 {
             return unsupported();
         }
+        if which >= 16 {
+            return bytes_fn(which, ops, top, out, all_const, ws, ar, info);
+        }
         if which >= 14 {
             return tochar.call(which, ops, top, out, all_const, ws, ar, info);
         }
@@ -1776,6 +1801,16 @@ pub fn scalar_fn[&x](e: &x [byte], at: int) -> [] int {
     }
     if name_is(e, at + 3, nl, "timezone") {
         return 15;
+    }
+    // docs/m3-engine.md 6dl 2 and 3
+    if name_is(e, at + 3, nl, "md5") {
+        return 16;
+    }
+    if name_is(e, at + 3, nl, "left") {
+        return 17;
+    }
+    if name_is(e, at + 3, nl, "right") {
+        return 18;
     }
     return 0;
 }

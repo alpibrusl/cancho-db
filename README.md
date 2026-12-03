@@ -41,6 +41,9 @@ transaction):
   - subqueries in `in`, `exists` and as a scalar, correlated by equality or not, a scalar one with `order by ... limit` (`21000` where PostgreSQL
     raises it); subqueries in `from`, with or without an alias, with `union` or `distinct on` inside; subqueries within subqueries, four deep;
     `distinct on`;
+  - a table joined with itself, by two aliases (`from t a join t b`), three times or beside other tables; `count`, `sum`, `min` and `max` of
+    `distinct` values; `md5` (lowercase hex, PostgreSQL's digest), `left` and `right`, `split_part`, `string_agg` with its own `order by`, and a
+    text joined to an integer with `||`;
   - `returning`, `on conflict do nothing` and `do update` by the key, `truncate`, `alter table add column` and `rename`;
   - indexes, unique ones too, used by `select`, `update` and `delete`;
   - identity columns, `serial` and sequences;
@@ -81,13 +84,15 @@ private):
 
 - its 49 migration statements: all 49 run as written, and its own migration tool applies its 17 migrations to the
   server;
-- its 134 queries, one at a time: 103 run on that schema, and 13 more are stopped only by a constraint on the values the
+- its 134 queries, one at a time: 105 run on that schema, and 13 more are stopped only by a constraint on the values the
   measure binds; that says a statement was answered, not that its answer is right;
 - its own end-to-end check, with its database on the engine's server: all 1,599 checks pass, as they do against
   PostgreSQL 16 (1,592 before large values, 6dh).
 
 **What the engine does not do yet:**
 - a correlated subquery in `from` (`lateral`), `with recursive`, two CTEs that write, `intersect` and `except`, window functions;
+- a table joined with itself `AS OF` a commit, `string_agg(distinct ...)`, a `sum(distinct ...)` of `bigint`, and a correlated scalar subquery
+  whose body holds further subqueries (6dl);
 - `on conflict do update` by a unique index other than the key, or in an `insert ... select`;
 - a reference of several columns, `on update` actions;
 - a merge that carries a schema change, or merges counters;

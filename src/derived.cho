@@ -5,6 +5,7 @@ import cdb.lex;
 import cdb.build;
 import cdb.parse;
 import cdb.lower;
+import cdb.outnames;
 import cdb.pager;
 import cdb.exec;
 import cdb.execs;
@@ -450,9 +451,9 @@ fn part[&z, &q, &b, &x, &s, &t](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b su
             let names = alloc_slice[g](8192, byte_of(0));
             var nl = 0;
             if m > 0 {
-                nl = lower.output_names(contents(b.dq)[0..ran], contents(b.tb), contents(b.nb), contents(b.kb), contents(b.st)[2], contents(b.schema)[0..subq.schema_len(b)], contents(b.sc), names);
+                nl = outnames.output_names(contents(b.dq)[0..ran], contents(b.tb), contents(b.nb), contents(b.kb), contents(b.st)[2], contents(b.schema)[0..subq.schema_len(b)], contents(b.sc), names);
             } else {
-                nl = lower.output_names(text[pa..pz], contents(b.tb), contents(b.nb), contents(b.kb), contents(b.st)[2], contents(b.schema)[0..subq.schema_len(b)], contents(b.sc), names);
+                nl = outnames.output_names(text[pa..pz], contents(b.tb), contents(b.nb), contents(b.kb), contents(b.st)[2], contents(b.schema)[0..subq.schema_len(b)], contents(b.sc), names);
             }
             if nl < 0 {
                 dr = exec.unsupported();
@@ -523,7 +524,7 @@ fn values_end[&r](rows: &r [byte], at: int, k: int) -> [] int {
     return p;
 }
 
-// Begin the derived table of the SELECT just run: its `ni` columns named by `names` (each a `u16` length and the bytes, as `lower.output_names` writes them), the
+// Begin the derived table of the SELECT just run: its `ni` columns named by `names` (each a `u16` length and the bytes, as `outnames.output_names` writes them), the
 // first ones by the column list, typed as the answer's. 0 or a refusal.
 fn begin[&q, &x, &s, &t](w: &!q exec.Work, names: &x [byte], ni: int, sql: &s [byte], toks: &t [int], n: int, c0: int, c1: int) -> [] int {
     var ok = 0;

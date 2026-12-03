@@ -487,3 +487,263 @@ pub fn text_ok[&a](ar: &a [byte], at: int, n: int) -> [] bool {
     }
     return true;
 }
+
+// ---- MD5 (RFC 1321), for `md5` (docs/m3-engine.md 6dl 2). No `std` has it; it is written here beside `sha256`'s call, and it is no cipher: it is the function
+// PostgreSQL's `md5` is, compared with it bit for bit (tests/engine_check.py `FUNCFIXED`).
+
+static md5_k: [int] {
+    let k = alloc_slice[static](64, 0);
+    k[0] = 0xd76aa478;
+    k[1] = 0xe8c7b756;
+    k[2] = 0x242070db;
+    k[3] = 0xc1bdceee;
+    k[4] = 0xf57c0faf;
+    k[5] = 0x4787c62a;
+    k[6] = 0xa8304613;
+    k[7] = 0xfd469501;
+    k[8] = 0x698098d8;
+    k[9] = 0x8b44f7af;
+    k[10] = 0xffff5bb1;
+    k[11] = 0x895cd7be;
+    k[12] = 0x6b901122;
+    k[13] = 0xfd987193;
+    k[14] = 0xa679438e;
+    k[15] = 0x49b40821;
+    k[16] = 0xf61e2562;
+    k[17] = 0xc040b340;
+    k[18] = 0x265e5a51;
+    k[19] = 0xe9b6c7aa;
+    k[20] = 0xd62f105d;
+    k[21] = 0x02441453;
+    k[22] = 0xd8a1e681;
+    k[23] = 0xe7d3fbc8;
+    k[24] = 0x21e1cde6;
+    k[25] = 0xc33707d6;
+    k[26] = 0xf4d50d87;
+    k[27] = 0x455a14ed;
+    k[28] = 0xa9e3e905;
+    k[29] = 0xfcefa3f8;
+    k[30] = 0x676f02d9;
+    k[31] = 0x8d2a4c8a;
+    k[32] = 0xfffa3942;
+    k[33] = 0x8771f681;
+    k[34] = 0x6d9d6122;
+    k[35] = 0xfde5380c;
+    k[36] = 0xa4beea44;
+    k[37] = 0x4bdecfa9;
+    k[38] = 0xf6bb4b60;
+    k[39] = 0xbebfbc70;
+    k[40] = 0x289b7ec6;
+    k[41] = 0xeaa127fa;
+    k[42] = 0xd4ef3085;
+    k[43] = 0x04881d05;
+    k[44] = 0xd9d4d039;
+    k[45] = 0xe6db99e5;
+    k[46] = 0x1fa27cf8;
+    k[47] = 0xc4ac5665;
+    k[48] = 0xf4292244;
+    k[49] = 0x432aff97;
+    k[50] = 0xab9423a7;
+    k[51] = 0xfc93a039;
+    k[52] = 0x655b59c3;
+    k[53] = 0x8f0ccc92;
+    k[54] = 0xffeff47d;
+    k[55] = 0x85845dd1;
+    k[56] = 0x6fa87e4f;
+    k[57] = 0xfe2ce6e0;
+    k[58] = 0xa3014314;
+    k[59] = 0x4e0811a1;
+    k[60] = 0xf7537e82;
+    k[61] = 0xbd3af235;
+    k[62] = 0x2ad7d2bb;
+    k[63] = 0xeb86d391;
+    return k;
+}
+
+fn md5_shift(i: int) -> [] int {
+    let r = i / 16;
+    let c = i % 4;
+    if r == 0 {
+        if c == 0 {
+            return 7;
+        }
+        if c == 1 {
+            return 12;
+        }
+        if c == 2 {
+            return 17;
+        }
+        return 22;
+    }
+    if r == 1 {
+        if c == 0 {
+            return 5;
+        }
+        if c == 1 {
+            return 9;
+        }
+        if c == 2 {
+            return 14;
+        }
+        return 20;
+    }
+    if r == 2 {
+        if c == 0 {
+            return 4;
+        }
+        if c == 1 {
+            return 11;
+        }
+        if c == 2 {
+            return 16;
+        }
+        return 23;
+    }
+    if c == 0 {
+        return 6;
+    }
+    if c == 1 {
+        return 10;
+    }
+    if c == 2 {
+        return 15;
+    }
+    return 21;
+}
+
+fn mask32(x: int) -> [] int {
+    return x & 0xffffffff;
+}
+
+fn rotl32(x: int, n: int) -> [] int {
+    return mask32(x << n | x >> 32 - n);
+}
+
+// Byte `p` of the message `n` bytes long padded to `total`: its own, then 0x80, zeros, and its length in bits, little-endian, in the last eight.
+fn md5_byte[&s](src: &s [byte], a: int, n: int, total: int, p: int) -> [] int {
+    if p < n {
+        return int_of(src[a + p]);
+    }
+    if p == n {
+        return 128;
+    }
+    if p >= total - 8 {
+        return 8 * n >> 8 * (p - total + 8) & 255;
+    }
+    return 0;
+}
+
+// Word `g` of the block at `blk`, little-endian.
+fn md5_word[&s](src: &s [byte], a: int, n: int, total: int, blk: int, g: int) -> [] int {
+    let p = blk + 4 * g;
+    return md5_byte(src, a, n, total, p) | md5_byte(src, a, n, total, p + 1) << 8 | md5_byte(src, a, n, total, p + 2) << 16 | md5_byte(src, a, n, total, p + 3) << 24;
+}
+
+// The MD5 of `src[a..b]` as 32 lowercase hexadecimal digits into `out` at `at`: the position after them.
+pub fn md5_hex[&s, &o](src: &s [byte], a: int, b: int, out: &!o [byte], at: int) -> [] int {
+    let n = b - a;
+    let total = (n + 8) / 64 * 64 + 64;
+    var h0 = 0x67452301;
+    var h1 = 0xefcdab89;
+    var h2 = 0x98badcfe;
+    var h3 = 0x10325476;
+    var blk = 0;
+    while blk < total {
+        var wa = h0;
+        var wb = h1;
+        var wc = h2;
+        var wd = h3;
+        var i = 0;
+        while i < 64 {
+            var f = 0;
+            var g = i;
+            if i < 16 {
+                f = wb & wc | (wb ^ 0xffffffff) & wd;
+            } else if i < 32 {
+                f = wd & wb | (wd ^ 0xffffffff) & wc;
+                g = (5 * i + 1) % 16;
+            } else if i < 48 {
+                f = wb ^ wc ^ wd;
+                g = (3 * i + 5) % 16;
+            } else {
+                f = wc ^ (wb | wd ^ 0xffffffff);
+                g = 7 * i % 16;
+            }
+            f = mask32(f + wa + md5_k[i] + md5_word(src, a, n, total, blk, g));
+            wa = wd;
+            wd = wc;
+            wc = wb;
+            wb = mask32(wb + rotl32(f, md5_shift(i)));
+            i = i + 1;
+        }
+        h0 = mask32(h0 + wa);
+        h1 = mask32(h1 + wb);
+        h2 = mask32(h2 + wc);
+        h3 = mask32(h3 + wd);
+        blk = blk + 64;
+    }
+    var o = at;
+    var w = 0;
+    while w < 4 {
+        var h = h0;
+        if w == 1 {
+            h = h1;
+        } else if w == 2 {
+            h = h2;
+        } else if w == 3 {
+            h = h3;
+        }
+        var k = 0;
+        while k < 4 {
+            let v = h >> 8 * k & 255;
+            out[o] = byte_of(hexd(v / 16));
+            out[o + 1] = byte_of(hexd(v % 16));
+            o = o + 2;
+            k = k + 1;
+        }
+        w = w + 1;
+    }
+    return o;
+}
+
+// ---- left and right (docs/m3-engine.md 6dl 3)
+
+// How many characters the UTF-8 text `s[a..b]` has (a byte 128 to 191 begins none).
+fn chars[&s](s: &s [byte], a: int, b: int) -> [] int {
+    var n = 0;
+    var i = a;
+    while i < b {
+        if int_of(s[i]) < 128 || int_of(s[i]) >= 192 {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+// Where `left(s, n)` (or, `right` true, `right(s, n)`) is in the text `s[a..b]`: (start, end). As PostgreSQL's: `left` the first `n` characters, or all but the last
+// `-n`; `right` the last `n`, or all but the first `-n`, where `-n` of the least integer is itself and skips nothing (PostgreSQL 16: `right('abc', -2147483648)` is
+// `abc`).
+pub fn left_right[&s](s: &s [byte], a: int, b: int, n: int, right: bool) -> [] (int, int) {
+    let l = chars(s, a, b);
+    if !right {
+        var k = n;
+        if n < 0 {
+            k = l + n;
+        }
+        if k <= 0 {
+            return (a, a);
+        }
+        return substr_at(s, a, b, 1, k);
+    }
+    var skip = 0;
+    if n < 0 && n > 0 - 2147483648 {
+        skip = 0 - n;
+    } else if n >= 0 && n < l {
+        skip = l - n;
+    }
+    if skip >= l {
+        return (b, b);
+    }
+    return substr_at(s, a, b, skip + 1, 0 - 1);
+}

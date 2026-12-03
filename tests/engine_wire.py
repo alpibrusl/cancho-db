@@ -1937,6 +1937,27 @@ def subqueries(d):
     verified(d, path, ["create table st ", "create table su "], "a server whose commits read through derived tables", login=True)
 
 
+def functions(d):
+    """A table joined with itself, md5, left and count(distinct ...) through the server by the extended protocol (docs/m3-engine.md 6dl); a token that may read one
+    of the table's columns is answered a self-join by it and refused one that names another; a table read as of a commit joined with itself is refused."""
+    srv = Server(os.path.join(d, "fn.db"), login=True)
+    c = Client(srv.port, password=mint("password", "--effects", ALL), database="main")
+    made = [c.query("create table fs (k integer primary key, g integer, v text)"), c.query("insert into fs values (1, 1, 'a'), (2, 1, 'b'), (3, 2, 'é')")]
+    got = [c.extended("select b.k from fs a join fs b on a.g = b.g where a.k = $1 order by 1", ["1"]), c.extended("select md5($1::text), left($1::text, $2::integer)", ["é1", "1"]),
+           c.extended("select count(distinct g), count(distinct v) from fs where k >= $1", ["1"])]
+    # (a table read as of a commit joined with itself stays refused, 6dl 1)
+    c1 = c.query("select cancho_last_commit()")[4][0][1].decode()
+    past = c.query("select a.k, b.k from fs as of '%s' a join fs as of '%s' b on a.k = b.k" % (c1, c1))
+    c.close()
+    two = Client(srv.port, password=mint("password", "--effects", "r:fs,r:fs.k"), database="main")
+    tk = [two.query("select a.k, b.k from fs a join fs b on a.k = b.k order by 1"), two.query("select a.k, b.k from fs a join fs b on a.g = b.g")]
+    check("a self-join, md5, left and count(distinct ...) by the extended protocol; a token for one column answered a self-join by it, refused one that names another; one as of a commit refused",
+          [m[0] for m in made] == [None, None] and got[0][4] == [[b"1"], [b"2"]] and got[1][4] == [[b"cefc32b6fa695882037a9719399663fa", "é".encode()]] and got[2][4] == [[b"2", b"3"]]
+          and len(tk[0][4]) == 3 and tk[1][0] == "42501" and (past[0], past[1]) == ("0A000", "cancho-db: refused engine-unsupported"), [(x[0], x[1], x[4]) for x in got + tk + [past]])
+    two.close()
+    srv.stop()
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         differential(d)
@@ -1958,6 +1979,7 @@ def main():
         copying(d)
         clock(d)
         subqueries(d)
+        functions(d)
         with_psql(d)
         with_cancho_pg(d)
     if FAILED:

@@ -6,6 +6,8 @@ import cdb.commit;
 import cdb.parse;
 import cdb.stmt;
 import cdb.lower;
+import cdb.outnames;
+import cdb.apart;
 import cdb.pager;
 import cdb.exec;
 import cdb.execs;
@@ -938,7 +940,7 @@ fn union_run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w:
                         }
                         var rc = 0;
                         if go {
-                            rc = execs.select(pg, w, root, contents(m.ir)[0..ln], contents(m.sc));
+                            rc = apart.select(pg, w, root, contents(m.ir)[0..ln], sql, toks, contents(m.nb), contents(m.kb), top, contents(m.schema)[0..sl], contents(m.rb), contents(m.sc));
                             if rc < 0 {
                                 done(hw, o_refused(), rc);
                                 go = false;
@@ -964,7 +966,7 @@ fn union_run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w:
                             if !go {
                                 done(hw, o_refused(), exec.unsupported());
                             }
-                            nl = lower.output_names(sql, toks, contents(m.nb), contents(m.kb), top, contents(m.schema)[0..sl], contents(m.sc), names);
+                            nl = outnames.output_names(sql, toks, contents(m.nb), contents(m.kb), top, contents(m.schema)[0..sl], contents(m.sc), names);
                         } else if go {
                             if exec.columns_of(w) != ni {
                                 // (PostgreSQL's 42601: not reproduced)
@@ -1235,7 +1237,8 @@ fn with_run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: 
                                 exec.changes_set(w, nchg, cfill);
                                 out = r1;
                             }
-                        } else if contents(m.how)[0] == o_refused() {
+                        } else if contents(m.how)[0] != o_error() {
+                            // S refused, whatever refused it (a lowering's `cannot-lower` too, 6dl): the statement drew nothing. S's error is PostgreSQL's, after W drew.
                             exec.seq_give(w, sqv);
                         }
                     }
@@ -1562,7 +1565,7 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
             // tables read as of a commit (6be)
             rc = select_as_of(pg, w, m, sql, top, sl, view, root);
         } else if kind == 6 {
-            rc = execs.select(pg, w, root, e, contents(m.sc));
+            rc = apart.select(pg, w, root, e, sql, contents(m.tb), contents(m.nb), contents(m.kb), top, contents(m.schema)[0..sl], contents(m.rb), contents(m.sc));
         } else if kind == 1 && contents(m.nb)[6 * top + 1] > 0 && execc.guard_lower(w, sql, contents(m.tb), contents(m.nb), contents(m.kb), contents(m.nb)[6 * top + 1] - 1, contents(m.schema)[0..sl]) < 0 {
             // the condition of an `insert ... select ... where` does not lower
             rc = exec.unsupported();
@@ -1715,7 +1718,7 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
             top2 = returned;
         }
         hw[3] = 1;
-        hw[4] = lower.output_names(sql, contents(m.tb), contents(m.nb), contents(m.kb), top2, contents(m.schema)[0..sl], contents(m.sc), contents(m.ir));
+        hw[4] = outnames.output_names(sql, contents(m.tb), contents(m.nb), contents(m.kb), top2, contents(m.schema)[0..sl], contents(m.sc), contents(m.ir));
     }
     // the parts of the large values no version names any more (docs/m3-engine.md 6dh)
     let st = largex.settle(pg, w, exec.root_of(w));

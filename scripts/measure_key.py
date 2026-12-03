@@ -22,6 +22,11 @@ with the rows as the table's own reading does.
 
 The same, for docs/m3-engine.md 6dk: a table `si` of 10,000 rows copied into an empty table by one `insert ... select`, against the same rows inserted one
 statement each in one transaction (a round trip a statement, as a client that reads and writes would), three times each, the table emptied between.
+
+    python3 scripts/measure_key.py build/engine functions
+
+The same, for docs/m3-engine.md 6dl: tables `kf` and `kh` of the same 10,000 rows, a self-join of `kf` beside the same join of `kf` with `kh`; `md5`, `left` and
+`right` over 10,000 rows beside the plain SELECT; `count(distinct ...)` beside `count(...)`; `string_agg` in groups, and the composition of them a client writes.
 """
 import os
 import socket
@@ -83,6 +88,23 @@ def main():
                             for _ in range(20):
                                 q(sql)
                             print("%7.2f ms  %s" % ((time.time() - t) / 20 * 1000, sql))
+                return
+            if sys.argv[2:] == ["functions"]:
+                for name in ("kf", "kh"):
+                    q("create table %s (k integer primary key, g integer, s text)" % name)
+                    for b in range(50):
+                        q("insert into %s values " % name + ",".join("(%d, %d, 's%d')" % (b * 200 + i, (b * 200 + i) % 97, (b * 200 + i) % 1000) for i in range(200)))
+                for sql, reps in [("select count(*) from kf a join kh b on a.k = b.k", 5), ("select count(*) from kf a join kf b on a.k = b.k", 5),
+                                  ("select b.k from kf a join kh b on a.g = b.g where a.k = 5", 3), ("select b.k from kf a join kf b on a.g = b.g where a.k = 5", 3),
+                                  ("select k, s from kf", 20), ("select k, md5(s) from kf", 20), ("select k, left(s, 3), right(s, -1) from kf", 20),
+                                  ("select count(g), count(s) from kf", 20), ("select count(distinct g), count(distinct s) from kf", 20),
+                                  ("select g, count(s) from kf group by g", 20), ("select g, count(distinct s) from kf group by g", 20),
+                                  ("select g, string_agg(s, ',' order by k) from kf group by g", 20),
+                                  ("select g, coalesce(left(md5(string_agg(k::text || ':' || s, ',' order by k)), 14), '') from kf group by g", 20)]:
+                    t = time.time()
+                    for _ in range(reps):
+                        q(sql)
+                    print("%8.2f ms  %s" % ((time.time() - t) / reps * 1000, sql))
                 return
             if sys.argv[2:] == ["statements"]:
                 q("create table si (k integer primary key, g integer, s text)")

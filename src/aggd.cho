@@ -1,0 +1,156 @@
+module cdb.aggd;
+
+import cdb.commit;
+import cdb.row;
+import cdb.exec;
+
+// `count(distinct x)` and `sum(distinct x)` (docs/m3-engine.md 6dl 4). A grouped SELECT keeps each row's record in `chg` (its GROUP BY values, then each aggregate's
+// argument); for these two the records of a group are kept whole (src/execs.cho `grouped`), and when the group is complete the argument's values that are not null
+// are sorted by their stored bytes and each run of equal ones counted, or added, once. Equal is equal as stored, as GROUP BY's groups are (6i). The lists are the
+// statement's own `gix` and `jix`, which nothing uses once the rows are read and the groups sorted.
+
+// The kinds of aggregate `src/execs.cho` gives these two (its `pos[p_agg() + 8 * j + 2]`).
+pub fn k_count() -> [] int {
+    return 8;
+}
+
+pub fn k_sum() -> [] int {
+    return 9;
+}
+
+// The position after the stored value at `at`.
+fn after[&r](rows: &r [byte], at: int) -> [] int {
+    let tag = int_of(rows[at]);
+    if tag == 0 {
+        return at + 1;
+    }
+    if tag == 1 {
+        return at + 9;
+    }
+    if tag == 2 {
+        return at + 2;
+    }
+    return at + 3 + commit.be(rows, at + 1, 2);
+}
+
+// How the stored values at `x` and `y` order by their bytes: a total order in which two are 0 exactly when they are stored alike.
+fn cmp_bytes[&r](rows: &r [byte], x: int, y: int) -> [] int {
+    let xe = after(rows, x);
+    let ye = after(rows, y);
+    var i = 0;
+    while x + i < xe && y + i < ye {
+        let d = int_of(rows[x + i]) - int_of(rows[y + i]);
+        if d != 0 {
+            return d;
+        }
+        i = i + 1;
+    }
+    return xe - x - (ye - y);
+}
+
+// One pass of a merge sort of the `m` places in `a` into `b`, by the values at them, in runs of `width`.
+fn merge_pass[&r, &x, &y](rows: &r [byte], a: &x [int], b: &!y [int], m: int, width: int) -> [] int {
+    var lo = 0;
+    while lo < m {
+        var mid = lo + width;
+        if mid > m {
+            mid = m;
+        }
+        var hi = mid + width;
+        if hi > m {
+            hi = m;
+        }
+        var i = lo;
+        var j = mid;
+        var k = lo;
+        while k < hi {
+            if j >= hi || i < mid && cmp_bytes(rows, a[i], a[j]) <= 0 {
+                b[k] = a[i];
+                i = i + 1;
+            } else {
+                b[k] = a[j];
+                j = j + 1;
+            }
+            k = k + 1;
+        }
+        lo = hi;
+    }
+    return 0;
+}
+
+// The distinct aggregates of the group whose records are `idx2[from..to]` of `chg` (each `ng` GROUP BY values, then the `na` aggregates' arguments): each one's
+// count of distinct values not null into `pos[ab + 5]`, and for a sum their sum into `pos[ab + 6]` (above zero) and `pos[ab + 7]` (below). 0, or a refusal.
+pub fn finish[&q](w: &!q exec.Work, na: int, from: int, to: int, ng: int) -> [] int {
+    var j = 0;
+    while j < na {
+        let ab = exec.p_agg() + 8 * j;
+        let kind = contents(w.pos)[ab + 2];
+        if kind == k_count() || kind == k_sum() {
+            var m = 0;
+            var r = from;
+            while r < to {
+                var off = contents(w.idx2)[r];
+                var k = 0;
+                while k < ng + j {
+                    off = after(contents(w.chg), off);
+                    k = k + 1;
+                }
+                if int_of(contents(w.chg)[off]) != 0 {
+                    if m >= len(contents(w.gix)) {
+                        return exec.too_big();
+                    }
+                    contents(w.gix)[m] = off;
+                    m = m + 1;
+                }
+                r = r + 1;
+            }
+            var width = 1;
+            var flip = false;
+            while width < m {
+                if flip {
+                    merge_pass(contents(w.chg), contents(w.jix), contents(w.gix), m, width);
+                } else {
+                    merge_pass(contents(w.chg), contents(w.gix), contents(w.jix), m, width);
+                }
+                flip = !flip;
+                width = width * 2;
+            }
+            var up = 0;
+            var down = 0;
+            var runs = 0;
+            var i = 0;
+            while i < m {
+                var at = contents(w.gix)[i];
+                if flip {
+                    at = contents(w.jix)[i];
+                }
+                var prev = 0 - 1;
+                if i > 0 {
+                    prev = contents(w.gix)[i - 1];
+                    if flip {
+                        prev = contents(w.jix)[i - 1];
+                    }
+                }
+                if prev < 0 || cmp_bytes(contents(w.chg), prev, at) != 0 {
+                    runs = runs + 1;
+                    if kind == k_sum() {
+                        let v = row.int_at(contents(w.chg), at + 1);
+                        if v > 0 && up > 9223372036854775807 - v || v < 0 && down < 0 - 9223372036854775807 - 1 - v {
+                            w.orderdep = true;
+                        } else if v > 0 {
+                            up = up + v;
+                        } else {
+                            down = down + v;
+                        }
+                    }
+                }
+                i = i + 1;
+            }
+            contents(w.pos)[ab + 5] = runs;
+            contents(w.pos)[ab + 6] = up;
+            contents(w.pos)[ab + 7] = down;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
