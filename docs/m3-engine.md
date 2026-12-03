@@ -6739,6 +6739,145 @@ change: `docs/spec/ir.md` and the three verifiers are untouched, and `tests/auth
   65,535 bytes (`engine-too-big`); 6dl 6, a correlated subquery whose body holds a subquery naming a statement two levels out. *Open, for an IR change:*
   none needed.
 
+## 6dn. `nextval` on a sequence the schema made: a SELECT that draws (design, written before the code)
+
+**Why.** 6df's seventh item. Since 6ad a sequence is drawn from only inside the first row of an INSERT; everything else is refused. A client that keeps
+ids in a sequence takes one with a bare `select nextval('<sequence>')`, usually by the extended protocol (Parse, Describe, Bind, Execute), and uses it in the
+statements that follow. Measured with `build/enginecheck` at beeafc1, and the server's Describe read in `src/serve.cho` `describe_statement`:
+
+- `create sequence s; select nextval('s')`, `select nextval('s'), 1`, `select 1 + nextval('s')`, `create sequence s2 minvalue 0 start 0; select nextval('s2')`:
+  each `refused engine-unsupported` (`src/pass.cho` takes a `nextval` only in an INSERT; the text then reaches `nofrom.calls`, whose lowering refuses the
+  call as `nondeterministic`, and which answers that as `engine-unsupported`).
+- By the extended protocol, a Describe of the statement is refused `describe-statement` (6da: a SELECT that draws is not one that only reads, and running it
+  to describe it would draw).
+
+**What the engine has to work with** (read: `src/pass.cho` the `nextval` branch, `src/exec.cho` `seq_last`, `seq_put`, `seq_note`, `seq_replay`,
+`seq_find`, `draw_set`; `src/execw.cho` `insert` (the draw an INSERT makes when its row is reached); `src/insel.cho` (refused in `insert ... select ...
+from`); `src/drive.cho` `run` (the SELECT with no FROM, `nofrom.row`; `reads`, 6co), `reads_only`, `settle`; `src/session.cho` `close` (what is a commit
+of the log); `src/serve.cho` `describe_statement`, `answer`; `src/execc.cho` `create_sequence`; `src/stmt.cho` `create_sequence`; `src/subq.cho`
+`keep_bytes`; `docs/spec/ir.md` 2, 3).
+
+- A sequence is 6y's counter under a name of its own: a catalog entry (its number and its least value, 12 bytes) and a counter that holds the value given
+  next. A draw is noted outside the tree (`seq_note`) and written into the statement's tree (`seq_put`); a statement that fails and a transaction rolled
+  back leave a tree without it, into which the notes are written again (`seq_replay`): a draw is never given back.
+- The pass (`src/pass.cho`) puts the value the sequence gives next in the place of `nextval('name')` (a parameter `($n::bigint)`), and `exec.draw_set`
+  tells the INSERT which counter to move when its row is reached. One draw a statement (`did`, `dval`).
+- A SELECT with no FROM (6cn, 6dk 2) is computed by `nofrom.row`; its outermost calls are recorded as statement `Call`s and held to the token; what its
+  subqueries read is in `reads` (6co), held to the token and recorded with it.
+- A statement outside a transaction is a commit of the log if it changed rows or defined something (6bc, `session.close`); a SELECT is none.
+- `src/exec.cho` is 1,946 lines and `src/drive.cho` 1,730; `src/pass.cho` 628.
+
+*Measured on PostgreSQL 16.15 here* (psql, and the extended protocol by `tests/engine_wire.py`'s client; each is a statement of the gate below):
+
+- `select nextval('ka')` of a new sequence is 1, named `nextval`, of type `bigint` (20, size 8); `minvalue 0 start 0` gives 0; `start 999999999999999999`
+  gives it and then 1000000000000000000. Two in one statement are drawn left to right: `select nextval('ka'), nextval('ka')` is 2, 3; `nextval('ka') -
+  nextval('ka')` is -1; `nextval('ka')::int, nextval('ka')::text, nextval('ka') as x, greatest(nextval('ka'), 2)` is 6, 7, 8, 9, named `nextval`, `nextval`,
+  `x`, `greatest`; `(nextval('dz'))`, `nextval('dz')::varchar(5)` and `cast(nextval('dz') as int)` are named `nextval` (types 20, 1043, 23);
+  `nextval('dz') - 1` is `?column?`.
+- The name is read as `regclass`: `'KA'` and `'public.ka'` find `ka`, `'"KA"'` does not; `nextval('ka'::regclass)` and `nextval('ka'::text)` are answered.
+- Errors: `select nextval('nope')` is `42P01`, raised while the statement is read: by the extended protocol at **Parse** (no ParseComplete), before any
+  draw; `select zz, nextval('nope')` is `42703` (the column comes first) and `select nextval('nope'), zz` is `42P01`. `select nextval('ka'), 1/0` is `22012`
+  **and draws nothing** (a constant's error is raised when the statement is planned), and so is `select nextval('ka'), (select 1/0 from pg_class limit 1)`.
+  `select nextval('ka') where false` gives no row and draws nothing. A sequence made `maxvalue 2` gives 1, 2, then `2200H` ("nextval: reached maximum
+  value of sequence "kb" (2)"), and the failed call changes nothing; `start 5 maxvalue 3` is `22023`. In a transaction that has failed, `25P02`.
+- Parse and Describe of a statement that draws draw nothing (the next value after them was the first).
+- A transaction that drew and is rolled back does not give the value back (6y); nor does a statement that fails after its draw.
+
+**1. Where a SELECT draws (choice).** A SELECT that is the statement, with no FROM and nothing but its items: no WHERE, GROUP BY, HAVING, ORDER BY, LIMIT,
+OFFSET, DISTINCT, INTO, FOR, set operation or `;`, and not under a `with`. In its items, `nextval('<name>')` wherever a value stands, outside any
+subquery, with nothing before it that may leave it uncomputed: 6ae's rule as it is (`case` anywhere; `coalesce`, `and`, `or`, `in` before it). PostgreSQL
+computes such a `nextval` once, and in the order of the text: the items left to right, a call's arguments and an operator's operands in order (measured
+above). **At most 8** in a statement (choice: the room of `Work.dr`, below); more is refused `engine-too-big`. Anything else with a `nextval` stays refused:
+a SELECT with a FROM, a WHERE, the clauses above, a `nextval` inside a subquery, under a CASE.
+
+**2. The name (choice, 6ad's).** A string literal of lower-case letters, digits and `_`. Anything else is refused `engine-unsupported` beside PostgreSQL's
+answer: a parameter, a column, `'KA'`, `'public.ka'`, `'ka'::regclass`, `'ka'::text`.
+
+**3. The value, and when it is drawn (choice).** As 6ad: the pass puts the value the sequence gives next in the place of the call, `($n::bigint)`, the k-th
+draw of a sequence in the statement its counter plus k. The draws are made by `drive.run` **after** the row is computed, each noted (`seq_note`) and
+written into the statement's tree (`seq_put`), as the INSERT makes its own. So a statement refused draws nothing, and **one that raises an error with a draw
+in it is refused `engine-order-dependent`** (PostgreSQL raises a constant's error before the draw and a row's after it, 6ad; measured above: `select
+nextval('ka'), 1/0` draws nothing). A scalar subquery of more than one row beside a draw (6dj 4: PostgreSQL's `21000` before or after the draw) is refused
+the same. A failed statement and a rollback do not give a draw back (6y, unchanged).
+
+**4. The column's name (choice).** PostgreSQL names an item `nextval` when the item is the call, through parentheses and casts; the parameter in its place
+would be named by the cast (`int8`). So the pass writes ` as "nextval"` at the end of an item that is the call, under parentheses and `::type` casts, with
+no alias of its own. A `cast(... as ...)` around it and a cast with a modifier (`::varchar(5)`) are refused (not written: what they name is then the
+pass's to work out). Any other item is named as before (`?column?`, `greatest`, its alias).
+
+**5. Errors (choice).** *An unknown sequence*: PostgreSQL's `42P01` is raised while the statement is read, before any draw and before any error of a later
+part; it is answered when that `nextval` is the first thing of the first item and followed by the item's end, a comma, an alias or an operator (not a cast,
+whose type PostgreSQL looks up before its argument), and nothing is drawn. Anywhere else the statement is refused `engine-order-dependent`. *Past the
+maximum*: **`create sequence` takes `maxvalue n`** (choice, needed to reach `2200H` at all: the engine takes no start over 18 digits, so a counter cannot
+come near the default maximum, 2^63 - 1, in any number of draws a database will make). The catalog entry of a sequence made with it is 20 bytes (the
+maximum after the least value); one of 12 bytes has the default; `minvalue` above `maxvalue`, and `start` above `maxvalue`, are refused as `start` below
+`minvalue` is (`engine-unsupported`; PostgreSQL's `22023` beside it). A `nextval` past the maximum is `2200H` when it is the first thing of the first item,
+the statement's only `nextval`, and the rest of the statement computes: it is run with a null in the call's place and settled after it as a scalar
+subquery's `21000` is (6dj 4: `2200H` if it ran, refused `engine-order-dependent` if it raised); nothing is drawn. Anywhere else, and in an INSERT, it is
+refused. *In a transaction that has failed*: `25P02`, as any statement (the pass does not run there).
+
+**6. Durable and recorded (choice: no change to the IR, the record or the verifiers).** **Each draw is the statement `Call nextval(Const '<name>')`**: the
+IR's statement tag 5, the form the lowering gives `select f('x')` (6dk 2), kept among the statement's `reads` (6co) by the pass: held to the token (`call
+nextval`, 42501 `effect-denied` if not allowed) before anything runs, and recorded with the statement. **A statement that drew is a commit of the log**,
+as a definition is (6bc): its statements (the SELECT's own calls, its subqueries' SELECTs, and a `Call nextval` a draw), its effects inferred from them,
+and no fact (`changes` the empty hash). In a transaction, a draw makes the transaction one that commits to the log. So the three L2 verifiers re-derive
+its effects from its statements, as any commit's, and the three L3a verifiers take a commit with no fact, as they take a definition's. **What no verifier
+re-derives**, said plainly: the value drawn and the counter. No part of the log or of the state holds a counter (`docs/spec/state.md`: the state is rows),
+and a statement's bound values are not in the record (L3b, not built). A restart goes on from the page file, whose committed tree holds the counter, as for
+an identity column (6y). *The alternative, rejected:* the counters in the state, a spec change of `state.md` and of every verifier, for a value that is no
+row and that a rollback does not take back (so it could not be a fact of the transaction that drew it).
+
+*A correction found writing this, to 6ad:* an INSERT's `nextval` was held to no token and was in no record (the pass put the value in, and the statement
+recorded is the INSERT with a parameter). The same `Call nextval` is now kept with the INSERT's draw too, as 6co did for subqueries; and an INSERT that drew
+and stored no row (`on conflict do nothing`) is a commit of the log, as a SELECT that drew is. *What stays as it is:* a draw that a rollback or a failed
+statement does not take back is in the page file and in no commit (there is no commit: 6y's identity draws are the same); a restart goes on past it.
+
+**7. Describe, by the extended protocol (choice).** A SELECT whose only word of a write is `nextval` (`drive.draws_only`: 6bs's rule with `nextval`
+allowed) is described as a read is (6da): run once with every parameter null, its description sent and nothing else, **with its draws not made**: the
+working memory is told so (`quiet`), the pass computes the values and keeps neither a draw nor a record, and the tree is not changed, so nothing is
+committed. RowDescription `nextval`, 20. *A difference, stated:* an unknown sequence's `42P01` is answered at Describe (or Execute), PostgreSQL's at Parse.
+
+**8. What must stay right.** *The write-wait rule* (6bs): `reads_only` is unchanged, so a `select nextval(...)` beside another connection's transaction
+waits like a write. *Transactions beside the others* (6bv, 6bw): a draw is a write (the counter is in the tree) and its notes are the connection's, as an
+INSERT's. *A branch* (6dc): a SELECT draws from its branch's counter (6y's limit of the fork: two branches give the same numbers). *AS OF* (6be): the test
+program's `!asof` runs no pass, so a `nextval` there is refused as before; the server's AS OF is a table's in a FROM, which a SELECT that draws has not.
+*`insert ... select ... from`* (6dk 1): a `nextval` in it stays refused (`insel`).
+
+**9. Not built (choice).** `nextval` in a SELECT with a FROM: PostgreSQL draws one a row in the order its plan reads them (a scan's order is its file's, which
+the engine has not), so it is refused, beside PostgreSQL's answer. `currval` (the session's last value: a state of the connection the engine does not keep),
+`setval` (a write of the counter), `lastval`: refused. `increment`, and every other option of `create sequence` but `maxvalue`: refused as before.
+
+**10. Room (choice).** `Work.did` and `Work.dval` become one box `Work.dr` (the draws of the statement: how many, whether quiet, then a counter and a value
+each) with `draw_clear`, `draw_count`, `draw_id`, `draw_value` in `src/exec.cho`; the rest is a new `src/draw.cho`: finding a sequence and its maximum,
+adding a draw, making the draws, the statement `Call nextval`, the shape of a SELECT that draws and the name of its item. `exec.seq_find` moves there. In
+every build list that has `src/pass.cho`.
+
+**Gate, written before the code.**
+
+1. *The differential* (`tests/engine_check.py`, `ENGINE_CHECK_ONLY=nextval`): `SEQFIXED`, each answer PostgreSQL 16's, none refused: the first value of a
+   sequence, `minvalue 0 start 0`, `start 999999999999999999`, two draws in one statement and of two sequences, `nextval - nextval`, `+ 1`, `greatest(nextval(...),
+   (select max(k) from t) + 1)`, the names (alone, cast, in parentheses, aliased, in an expression), a draw beside a scalar subquery and a parameter, draws in a
+   transaction that commits and in one rolled back (not given back), a failed statement after a draw, INSERT draws (6ad) between SELECT draws, `maxvalue` to
+   `2200H` and past it again, `42P01` of an unknown sequence first, `25P02` in a failed transaction. `SEQUNSUP`, refused on purpose, each beside PostgreSQL
+   16's answer: a FROM, a WHERE, ORDER BY, LIMIT, DISTINCT, a UNION, a `with`, a `nextval` in a subquery, under a CASE, after a COALESCE, a parameter or
+   another spelling as the name, `currval`, `setval`, `lastval`, `42P01` and `2200H` not first, an error of a row beside a draw (`::int` past its range, `1/0`),
+   `cast(nextval(...) as int)`, `::varchar(5)`, nine draws, a `maxvalue` below the start. Where PostgreSQL 18's answer may differ, it is compared on 16 and a
+   note on another version (as `right(-2147483648)`, 6dl).
+2. *Random histories*: SELECTs that draw (alone, among other items, of `sq1`, `sq2` and a sequence that is not there) drawn from a stream of their own (`SEED
+   * 613 + 37`), put after a statement in or out of a transaction, the split between the two processes kept; the statements the histories had are otherwise
+   the same (checked against the history beeafc1 draws).
+3. *Through the server* (`tests/engine_wire.py`, `drawn`): by the simple and the extended protocol, a Describe of the statement (`nextval`, 20), draws across two
+   connections, a transaction rolled back (not given back), a token without `call nextval` refused `42501`, the server stopped and started again (the next
+   value is the one after the last drawn), and its log verified at L2 with statements and by the three verifiers of L3a. `tests/engine_drivers.py`: the
+   Describe that was refused (6da) is answered.
+4. *The log* (`tests/engine_log.py`, `drawn`): a SELECT that draws is a commit whose statements are its `Call nextval`s and whose effects are `call nextval`
+   (and its other calls and reads); a transaction of draws and an INSERT's draw; a rollback is none; a second process goes on from the right value; at L2 with
+   statements by the three verifiers of L2, and by the three of L3a.
+5. *Mutants*, one per change, labelled `nextval:` and judged by `ENGINE_CHECK_ONLY=nextval`, `log:` by `tests/engine_log.py`, the server's in `wire`; equivalent
+   ones written down as not written. Then every older mutant of the files touched (6ae's 13 of the pass, 6ad's, 6bs's of `reads_only`, `with_run`'s) run
+   again, each by its own route, and those whose text moved re-anchored.
+6. *Measured* (`python3 scripts/measure_key.py build/engine nextval`): draws a second by the simple and the extended protocol, outside a transaction and inside one.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
