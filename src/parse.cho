@@ -630,9 +630,9 @@ pub fn tlen[&t](toks: &t [int], i: int) -> [] int {
     return toks[4 * i + 2];
 }
 
-// Is token `i` (before `end`) the unquoted word `lit`?
+// Is token `i` (before `end`) the unquoted word `lit`? None before the first (`i - 1` of token 0: a statement that begins `(select`, 6dp, found while measuring)
 pub fn kw[&s, &t](sql: &s [byte], toks: &t [int], i: int, end: int, lit: &static [byte]) -> [] bool {
-    if i >= end {
+    if i < 0 || i >= end {
         return false;
     }
     if tkind(toks, i) != lex.t_ident() {
@@ -643,7 +643,7 @@ pub fn kw[&s, &t](sql: &s [byte], toks: &t [int], i: int, end: int, lit: &static
 
 // Is token `i` (before `end`) the punctuation byte `c`?
 pub fn punct[&s, &t](sql: &s [byte], toks: &t [int], i: int, end: int, c: int) -> [] bool {
-    if i >= end {
+    if i < 0 || i >= end {
         return false;
     }
     if tkind(toks, i) != lex.t_punct() {
@@ -654,7 +654,7 @@ pub fn punct[&s, &t](sql: &s [byte], toks: &t [int], i: int, end: int, c: int) -
 
 // Is token `i` (before `end`) the operator `lit`?
 pub fn opr[&s, &t](sql: &s [byte], toks: &t [int], i: int, end: int, lit: &static [byte]) -> [] bool {
-    if i >= end {
+    if i < 0 || i >= end {
         return false;
     }
     if tkind(toks, i) != lex.t_operator() {

@@ -122,6 +122,19 @@ def lists(P):
         ("select jsonb_pretty(json_build_object('a', (select string_agg(nm, ',' order by g, id) from sha), 'b', (select count(*) from shb f where f.p in (select id from sha))::text)::jsonb)", "set"),
         ("select a.id, (select max(f.nm) from shb f where f.p in (select id from sha q where q.g = a.g))::text as j from sha a union all select c.id, c.tag from shc c order by 1, 2", "order"),
         ("select a.id, ((select count(*) from shb f where f.p in (select id from sha q where q.g = a.g)))::text from sha a where a.id < 6 order by 1", "order"),
+        # found by 6dp's mutants (6dp As built): two levels down with the key not the first pair (a wrong answer before: the lifted table was sorted by the first);
+        # the lifted rows distinct; ordered aggregates of different numbers of keys in one SELECT; 21000 through parentheses and a cast
+        ("select a.id, (select count(*) from shb f where exists (select 1 from sha q where q.g = a.g and q.p = f.p)) from sha a order by 1", "order"),
+        ("select a.id, (select count(*) from shb f where exists (select 1 from sha q where a.g = q.g and f.p = q.p and q.id > 1)) from sha a order by 1", "order"),
+        ("select a.id, (select count(*) from shb f where exists (select 1 from sha q where q.g = a.g and q.id = f.w and q.p = f.p)) from sha a order by 1", "order"),
+        ("select count(*) from sha a where exists (select 1 from shb f where f.w = a.g and exists (select 1 from shc c where c.g = a.g and c.id = f.w))", "set"),
+        ("select a.id, (select count(*) from shb f where exists (select 1 from sha q where q.g = a.g and q.id > 1)) from sha a order by 1", "order"),
+        ("select g, json_agg(id order by nm, id desc), string_agg(nm, ';' order by id) from sha group by g order by 1", "order"),
+        ("select json_agg(nm order by id), json_agg(id order by g desc nulls last, nm, id) from sha", "set"),
+        ("select string_agg(nm, ',' order by g, p, id), json_agg(p order by id) from sha", "set"),
+        ("select ((select id from sha))::text", "set"),
+        ("select ((select count(*) from sha))::text, (select id from sha)", "set"),
+        ("select ((select count(*) from sha))::text, ((select max(id) from shb))", "set"),
     ]
     unsup = [
         # 1: the ORDER BY forms PostgreSQL refuses or the engine does not take, a UNION ordered inside a derived table or a subquery
@@ -152,6 +165,22 @@ def lists(P):
         ("select a.id, (select json_agg(f.nm order by f.w, f.id) from shb f where f.p in (select id from sha q where q.g = a.g))::text as j from sha a", None),
         # (a cast to `varchar(n)`: its name is taken through it, but the evaluator has no varchar cast of any value, `engine-unsupported` as before; 6dp As built)
         ("select (select max(nm) from sha)::varchar(3)", None),
+        # (a statement that begins with a parenthesis is no statement the engine takes, `unsupported-statement`; before it, one that began `(select` read the token
+        # before the first and ended the program and the server: 6dp As built, found while measuring)
+        ("(select id from sha order by id limit 2) union select id from shb order by 1", None),
+        ("(select id, nm from sha) union all (select id, nm from shb) order by 1 limit 3", None),
+        ("( select count(*) from sha )", None),
+        # (found by 6dp's mutants; the third field the tag the engine refuses with, where another refusal would hide a fault)
+        ("select id from sha except select id from shb union select id from shc order by 1 limit 3", None, "set-operation"),
+        ("select count(*) from sha a join shb b on b.p = a.id / (a.g - a.g)", "22012", "engine-unsupported"),
+        ("select count(*) from sha o where exists (select 1 from shb l where l.p = o.id / (o.g - o.g))", "22012", "engine-unsupported"),
+        ("select json_agg(id, id, id, id) from sha", "42883", "engine-unsupported"),
+        ("select string_agg(nm, ',', nm, nm, nm) from sha", "42883", "engine-unsupported"),
+        ("select string_agg(nm order by id, g) from sha", "42883", "cannot-lower"),
+        ("select (select count(*) from sha)::numeric(5)", None, "engine-unsupported"),
+        ("select ((select max(nm) from sha))::text collate \"C\"", None, "subquery"),
+        ("select a.id, (select count(*) from shb f where not exists (select 1 from sha q where q.id = f.p and q.g = a.g)) from sha a order by 1", None, "subquery"),
+        ("select a.id, (select count(*) from shb f where f.p in (select id from sha q where q.g = a.g) or f.w = 1) from sha a order by 1", None, "subquery"),
     ]
     return fixed, unsup
 
@@ -163,6 +192,10 @@ def shapes_long():
         # many UNION branches, ordered and cut
         out.append(" union all ".join("select id, nm from sha where g = %d" % (i % 4) for i in range(n)) + " order by 1, 2 limit 60")
         out.append(" union ".join("select id from shb where w <> %d" % i for i in range(n)) + " order by 1 desc offset 1")
+    for n in (1, 3, 30):
+        # statements that begin with parentheses (6dp As built: `(select` at the first token ended the program and the server)
+        out.append("(" * n + "select id from sha" + ")" * n + " union select id from shb order by 1")
+        out.append("(" * n + " select (select count(*) from shb)" + ")" * n)
     for n in (2, 4, 9, 14):
         # a correlation two levels down, nested deep: each level an `in` naming the frame around the outermost
         q = "select id from sha q%d where q%d.g = x.g" % (n, n)
@@ -244,19 +277,23 @@ def shapes_long_check(ec, fixed):
 
 
 def shape_refusals(pg, ec, fixed, unsup):
-    """SHAPEUNSUP: each refused with a tag (never `syntax`), and PostgreSQL 16's answer the one written beside it; a note where another version differs."""
+    """SHAPEUNSUP: each refused with a tag (never `syntax`; the one written third where there is one), and PostgreSQL 16's answer the one written beside it; a note where another
+    version differs."""
     import os
     import tempfile
     notes = []
     setup = _setup(fixed)
     with tempfile.TemporaryDirectory() as d:
         eng = ec.run_engine(os.path.join(d, "sunsup.db"), ec.lines(setup) + ec.lines(x[0] for x in unsup))
-    for (sql, want), ans in zip(unsup, eng[len(setup):]):
+    for row, ans in zip(unsup, eng[len(setup):]):
+        sql, want = row[0], row[1]
         pg.query("begin")
         err, _, _, _ = pg.query(sql)
         pg.query("rollback")
         if not ans[:1] or not ans[0].startswith("refused ") or ans[0] in ("refused effect-denied", "refused syntax"):
             raise SystemExit("engine_check: %s: the engine says %s, and this is one it does not answer" % (sql, ans))
+        if len(row) > 2 and ans[0] != "refused " + row[2]:
+            raise SystemExit("engine_check: %s: the engine says %s, expected refused %s" % (sql, ans[0], row[2]))
         if err != want:
             if ec.PGMAJOR[0] == 16:
                 raise SystemExit("engine_check: %s: PostgreSQL says %s, expected %s" % (sql, err, want))

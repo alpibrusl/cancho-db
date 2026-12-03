@@ -46,6 +46,13 @@ draws a second printed.
 The same, for docs/m3-engine.md 6do: tables `kc` and `kw` of 10,000 rows each; a correlated EXISTS, NOT EXISTS, count and `in` of each row of `kc` over `kw`,
 keyed (the room's rows found by halving) and unkeyed (every row of the room visited, under the bound), beside a count of `kc`; and the time of the statement the
 bound refuses (`engine-too-big`). Three times each, the mean printed with the first line of the answer.
+
+    python3 scripts/measure_key.py build/engine shapes
+
+The same, for docs/m3-engine.md 6dp: tables `ku` and `kv` of 10,000 rows, a UNION ALL of the two ordered and cut as a whole (by the key and by a text) and
+a UNION of them, beside the plain SELECT and the UNION ALL uncut; a count two levels down over each of the 1,000 rows of `kp` (`km` of 10,000 rows within),
+and an EXISTS two levels down lifted, unkeyed (past the bound) and keyed; a json_agg of one, two and three keys over 10,000 rows of integers, and over 2,000
+rows of text beside a string_agg, and the time of the one refused as too big (10,000 texts).
 """
 import os
 import socket
@@ -180,20 +187,53 @@ def main():
                             q("commit")
                         print("%9.0f a second  %s" % (n / (time.time() - t), label))
                 return
+            def first(sql):
+                # the first row's or the error's text, as the answer begins
+                c.sendall(message(b"Q", sql.encode() + b"\0"))
+                out = None
+                while True:
+                    while len(buf[0]) < 5 or len(buf[0]) < 1 + struct.unpack(">I", buf[0][1:5])[0]:
+                        buf[0] += c.recv(65536)
+                    n = struct.unpack(">I", buf[0][1:5])[0]
+                    t, body, buf[0] = buf[0][0:1], buf[0][5:1 + n], buf[0][1 + n:]
+                    if out is None and t in (b"D", b"E"):
+                        out = body[6:40] if t == b"D" else body.split(b"\0M")[1].split(b"\0")[0] if b"\0M" in body else body[:40]
+                    if t == b"Z":
+                        return out
+
+            if sys.argv[2:] == ["shapes"]:
+                q("create table ku (k integer primary key, g integer, s text)")
+                q("create table kv (k integer primary key, g integer, s text)")
+                q("create table kp (k integer primary key, y integer)")
+                q("create table km (k integer primary key, p integer, j integer)")
+                for b in range(50):
+                    q("insert into ku values " + ",".join("(%d, %d, 'u%d')" % (b * 200 + i, (b * 200 + i) % 97, (b * 200 + i) * 31 % 10007) for i in range(200)))
+                    q("insert into kv values " + ",".join("(%d, %d, 'v%d')" % (b * 200 + i, (b * 200 + i) % 89, (b * 200 + i) * 17 % 10009) for i in range(200)))
+                    q("insert into km values " + ",".join("(%d, %d, %d)" % (b * 200 + i, (b * 200 + i) % 1000, (b * 200 + i) * 7 % 2000) for i in range(200)))
+                for b in range(5):
+                    q("insert into kp values " + ",".join("(%d, %d)" % (b * 200 + i, (b * 200 + i) * 3 % 1000) for i in range(200)))
+                for sql in ["select k, s from ku",
+                            "select k, s from ku union all select k, s from kv",
+                            "select k, s from ku union all select k, s from kv order by 1 desc limit 10",
+                            "select k, s from ku union all select k, s from kv order by s limit 10 offset 5",
+                            "select g from ku union select g from kv order by 1 limit 10",
+                            "select count(*) from kp",
+                            "select max(n) from (select p.k, (select count(*) from km m where m.p in (select k from kp q where q.y = p.y)) as n from kp p) d",
+                            "select count(*) from kp p where exists (select 1 from ku u where exists (select 1 from km m where m.j = p.k))",
+                            "select count(*) from kp p where exists (select 1 from kv u where u.k = p.y and exists (select 1 from km m where m.p = u.g and m.j = p.k))",
+                            "select length(json_agg(g order by k)::text) from ku",
+                            "select length(json_agg(g order by g, k)::text) from ku",
+                            "select length(json_agg(g order by g desc, s, k)::text) from ku",
+                            "select length(json_agg(s order by k)::text) from ku where k < 2000",
+                            "select length(json_agg(s order by g, k)::text) from ku where k < 2000",
+                            "select length(string_agg(s, ',' order by g, k desc)) from ku where k < 2000",
+                            "select json_agg(s order by g, k) from ku"]:
+                    t = time.time()
+                    for _ in range(3):
+                        got = first(sql)
+                    print("%9.1f ms  %s  -> %s" % ((time.time() - t) / 3 * 1000, sql, got))
+                return
             if sys.argv[2:] == ["correlated"]:
-                def first(sql):
-                    # the first row's or the error's text, as the answer begins
-                    c.sendall(message(b"Q", sql.encode() + b"\0"))
-                    out = None
-                    while True:
-                        while len(buf[0]) < 5 or len(buf[0]) < 1 + struct.unpack(">I", buf[0][1:5])[0]:
-                            buf[0] += c.recv(65536)
-                        n = struct.unpack(">I", buf[0][1:5])[0]
-                        t, body, buf[0] = buf[0][0:1], buf[0][5:1 + n], buf[0][1 + n:]
-                        if out is None and t in (b"D", b"E"):
-                            out = body[6:40] if t == b"D" else body.split(b"\0M")[1].split(b"\0")[0] if b"\0M" in body else body[:40]
-                        if t == b"Z":
-                            return out
                 q("create table kc (k integer primary key, y integer, s integer)")
                 q("create table kw (k integer primary key, j integer, z integer)")
                 for b in range(50):

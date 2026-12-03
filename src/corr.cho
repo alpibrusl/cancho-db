@@ -1369,16 +1369,20 @@ fn lift[&z, &q, &b, &s, &t, &d, &e, &u, &f, &m](pg: &!z pager.Pager, w: &!q exec
         // D, after the ON in `et` (not kept there)
         let qs = alloc_q(et, st);
         put(et, st, "select distinct ");
+        // the key the first column, which `check` and the probe halve by (found by 6dp's mutants: a key not the first pair was sorted by the first)
+        if key >= 0 {
+            put(et, st, "(");
+            put_raw(et, st, sql, toks, n, pr[5 * key], pr[5 * key + 1]);
+            put(et, st, ") as \"#k\"");
+        }
         k = 0;
         while k < np {
-            if k > 0 {
-                put(et, st, ", ");
-            }
-            put(et, st, "(");
-            put_raw(et, st, sql, toks, n, pr[5 * k], pr[5 * k + 1]);
-            if k == key {
-                put(et, st, ") as \"#k\"");
-            } else {
+            if k != key {
+                if k > 0 || key >= 0 {
+                    put(et, st, ", ");
+                }
+                put(et, st, "(");
+                put_raw(et, st, sql, toks, n, pr[5 * k], pr[5 * k + 1]);
                 put(et, st, ") as \"#c");
                 put_digits(et, st, k + 1);
                 put(et, st, "\"");
