@@ -4100,7 +4100,9 @@ of a SELECT) can make it fail.
 the same thing, so that the order PostgreSQL analyses it in cannot matter: the other side of a comparison that is a column, the column
 a value is stored in (an inserted value, an assignment), each of the same type. Then PostgreSQL's first use gives that type and each
 later use is a value of it where that type is wanted, which is what the engine computes reading each use alone. Any other use (`is
-null`, an item, a function's argument, a comparison with a literal or an expression, an `in` list) refuses the statement, as now.
+null`, an item, a function's argument, a comparison with a literal or an expression, an `in` list) refuses the statement, as now. *(Changed by
+6dp 8, after its build: a comparison with a string literal, and an argument of `lower`, `upper` or `strpos`, give the parameter `text`, as PostgreSQL's
+unknowns resolve; the rule that every use gives the same type is kept.)*
 
 The check cannot be the evaluator's: it types a parameter when it reads it, row by row, and a statement over no row reads none, where
 PostgreSQL fails at Parse. It is a pass over the lowered statement and its tables' columns, before anything runs, beside 6w's check
@@ -7255,7 +7257,9 @@ rendering; `src/lower.cho` the call):
 **1. A UNION's ORDER BY, LIMIT and OFFSET as a derived table (choice).** A SELECT whose SELECTs are joined by UNION or UNION ALL at its own depth, the last of them
 followed by an ORDER BY, a LIMIT or an OFFSET at that depth (and none of the others), is written again before the pass as
 `select * from (<the SELECTs>) "#u" <the ORDER BY, LIMIT, OFFSET>`, and that text is prepared as any statement (the UNION computed into the room by
-`derived.compute`, its rows sorted and cut by the executor). Its columns are the first SELECT's, named as it names them (6ct, 6dj).
+`derived.compute`, its rows sorted and cut by the executor). Its columns are the first SELECT's, named as it names them (6ct, 6dj). *(Corrected after the
+build: where two of those names are one, the derived table read by `*` was refused, `engine-unsupported`, where PostgreSQL answers; such a UNION is
+written with its columns renamed and named again, 7 below.)*
 - *The ORDER BY's keys*: an output column's position, or its bare name, each with `asc` or `desc`: what PostgreSQL takes for a UNION. Anything else is refused
   `engine-unsupported` before anything is computed, beside PostgreSQL's answer: an expression (`0A000`), a qualified name (`42P01`), `nulls first` (refused in any
   ORDER BY, 6dm 8). A name that is no column (`42703`), a position past the columns (`42P10`), a name two columns have (`42702`) are what the derived table
@@ -7478,6 +7482,50 @@ holds no column of either). `cast((select ...) as t)`, a CASE's ELSE, and an ite
 (`((select ...)) is null`, `between`, `in (...)`, `collate`): refused `subquery` (PostgreSQL answers). A cast to `varchar(n)` or `numeric(n)` of any value.
 An ordered aggregate past `ck`'s 262,144 bytes: one key over 10,000 integers is answered, two are refused `engine-too-big` (below). 6df's measure (a) of the
 client's statements is the owner's to run again; its counts are not changed here.
+
+**Found after the build.** The coordinator measured the client's statements against this build (eceaea0): 2 of 4 answered, the other 2 each refused
+`engine-unsupported` by one gap, below. Both were reproduced here on statements of this repository's own (`SHAPEFIXED` and `SHAPEUNSUP`, sections 7 and 8).
+
+7. *A UNION ordered as a whole whose first SELECT gives two items one name* (two unnamed literals, both `?column?`, or one column twice): refused, where
+   PostgreSQL 16.15 answers it, while the same UNION uncut, or with one such item, was answered. The cause was 1's wrapper: `select * from (...) "#u"` is a
+   derived table read by `*`, and 6dj refuses a derived table of two columns of one name under a `*`, since a column is read by its name (so does
+   `select * from (select k, k from t) d`, refused on purpose in `SUBUNSUP` and not changed here). *Built:* `pass.union_head` names each item of the first
+   SELECT by the rules 6cl and 6dm gave a subquery's item (`pass.named`, split out of `item_name`, unchanged: an alias, a column's or a call's name, a
+   column or call cast to a type of one word, `?column?`), and where two names are one it writes
+   `select "#u"."#1" as "<name>", ... from (<the SELECTs>) "#u" ("#1", ...) <the clauses>`: the derived table's columns renamed by its column list, and
+   named again as PostgreSQL names them. Every other UNION is written as before. Where an item cannot be named here (a `*` or `x.*`, a CASE, `cast(`,
+   another cast, a name with a quote), or there are more than 128 items, the text is the old one and the statement refused as before. A position orders as
+   any; a bare name that two output columns have is refused `ambiguous-column`, where PostgreSQL says `42702` (*a choice, as everywhere in the engine*:
+   the engine's server sends every refusal as `0A000` with its tag in the message, `select id from a, b` too; the proxy's guard sends `42702` for the
+   same tag, `guard.sqlstate`). A name no column has is `unknown-column`, PostgreSQL's `42703`. Measured: the coordinator's two forms (`id, 'x', '-'` and
+   `id, t, t`, ordered by 1) answered, each as PostgreSQL's; their names (`id`, `?column?`, `?column?`) and types the same through the server.
+8. *`strpos(text, text)`* was no function of the evaluator. *Built:* `eval.scalar_fn` 23, computed by `text_fn` (two texts, an `integer`), the search in
+   `bytefn.strpos`: bytes compared, the place counted in characters (`strpos('héllo', 'l')` is 3), 1 for an empty needle (`strpos('', '')` too), 0 for
+   none, null if either is null; another type or count refused `engine-unsupported` (PostgreSQL's `42883`). The client's form,
+   `($n = '' or strpos(lower(col), lower($n)) > 0)`, uses one parameter twice, which 6cg answered only where each use is compared with a column. Two
+   places now give a parameter `text`, as PostgreSQL resolves them (measured with `prepare` and `pg_prepared_statements.parameter_types`: `$1 = ''`,
+   `$1 < 'b'`, `$1 = $2`, `strpos($1, $2)`, `$1 = '' or strpos(lower(x), lower($1)) > 0`, `$1 = '5' or lower($1) = 'a'` are all `text`): the other side of
+   a comparison that is a string literal (not `true` or `false`, nor a number: `ptype.expr` reads the lowering's kinds, now passed to `ptype.record`), and an
+   argument of `lower`, `upper` or `strpos`. 6cg's rule is kept: every use must give one type, so `id = $1 or lower($1) = 'x'` and `$1 = true or
+   lower($1) = 'a'` stay refused (PostgreSQL's `42883`). And the evaluator gives a parameter beside an unknown (`$1 = 'x'`, `$1 = $2`) the type `text` it
+   gives the two (`eval.unify` counts it met); before, it was refused as a parameter that met no type. Measured: the client's form with `''`, `X` and a
+   null, beside `and w = $2`, by the test program and by the extended protocol through the server: rows, types and names as PostgreSQL's.
+
+*Tests.* `SHAPEFIXED` 130 statements (23 added: 12 of 7, 11 of 8), `SHAPEUNSUP` 45 (12 added, each with its tag: two ambiguous names, a name no
+column has, `*` among the items three times, strpos of another type or count three times, a parameter of two types three times), `shapes_long` 75 forms
+(16 added: 2 to 300 items of one name, ordered by a position and by the name, strpos of long texts and nested 60 deep), and in `tests/engine_corr.py` three
+statements by the extended protocol with parameters and the ambiguous name refused by its tag beside PostgreSQL's `42702`. *Mutants:* 15 written, labelled `shape:` (7: the head written as before, the column list not written, only neighbours' names compared, a `*` named,
+an item cut at a comma in parentheses; 8: strpos not computed, of one operand, its operands the other way, counting bytes, not looking at the last place;
+two unknowns leaving a parameter untyped, a string literal giving no type, a boolean literal giving text, lower's argument giving none, any call's argument
+a text). With 6dp's 37 earlier, 52 run (`MUTANT_ONLY='shape: '`): one survived, `a * among a UNION's items is named`, since `select *, nm, nm` is refused
+either way; `select id, *, id ...`, which the mutant answers with three columns, was added to `SHAPEUNSUP` and kills it. Older mutants of the files
+touched (`MUTANT_FILES=src/pass.cho,src/eval.cho,src/bytefn.cho,src/ptype.cho,src/drive.cho,src/subq.cho`, 298 with the new): three were stale where
+`ptype.record` and `expr` take the kinds, re-anchored and killed; the rest killed. The evaluator's own (`tests/mutants.py eval`): 24, all killed. The server's of the same files (`wire`): 39, all killed.
+*The gate* (`sh scripts/check.sh checks`, all green): one older list changed with 8, `UNSUP`'s `select k from fz where $1 = $2` (6w: refused, a parameter
+that met no type) is answered now, as PostgreSQL types both `text`, and moved to `UNSUPNOW`. The histories' SELECTs of the five, seeds 1 to 3: 51 of 53,
+57 of 57, 35 of 48 answered, as before. *Seen while measuring, not changed:* `offset n limit m` (OFFSET first) is refused `syntax` by the engine's parser in any SELECT, though 1's scanner takes
+either order; through the test program, an empty first parameter beside a second is refused (`where nm <> $1 and id > $2` with `''` and `1`, at eceaea0 too),
+which the server answers as PostgreSQL does; its cause is not traced here (open).
 
 ## 7. Taking over, safely
 

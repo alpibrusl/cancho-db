@@ -27,7 +27,6 @@ import cdb.btree;
 // -1 (another cast, a CASE, whose names PostgreSQL takes from elsewhere, or a name with a quote in it).
 pub fn item_name[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, s0: int, s1: int, out: &!o [byte], o: int) -> [] int {
     var f = 0 - 1;
-    var cs = 0 - 1;
     var depth = 0;
     var i = s0 + 1;
     while i < s1 && f < 0 {
@@ -35,8 +34,6 @@ pub fn item_name[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, s0: int, s1
             depth = depth + 1;
         } else if subq.tok_is(sql, toks, i, n, ')') {
             depth = depth - 1;
-        } else if depth == 0 && cs < 0 && toks[4 * i] == lex.t_cast() {
-            cs = i;
         } else if depth == 0 && parse.kw(sql, toks, i, n, "from") {
             f = i;
         }
@@ -45,7 +42,24 @@ pub fn item_name[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, s0: int, s1
     if f < 0 {
         f = s1;
     }
-    let a = s0 + 1;
+    return named(sql, toks, n, s0 + 1, f, out, o);
+}
+
+// ` as "<name>"` into `out` from `o`, the name PostgreSQL gives the item of tokens `a` to `f` (`f` not in it), by the rules of `item_name`; where it ends, or -1.
+fn named[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, a: int, f: int, out: &!o [byte], o: int) -> [] int {
+    var cs = 0 - 1;
+    var depth = 0;
+    var i = a;
+    while i < f {
+        if subq.tok_is(sql, toks, i, n, '(') {
+            depth = depth + 1;
+        } else if subq.tok_is(sql, toks, i, n, ')') {
+            depth = depth - 1;
+        } else if depth == 0 && cs < 0 && toks[4 * i] == lex.t_cast() {
+            cs = i;
+        }
+        i = i + 1;
+    }
     if f <= a || parse.kw(sql, toks, a, n, "case") || parse.kw(sql, toks, a, n, "cast") {
         return 0 - 1;
     }
@@ -246,14 +260,146 @@ pub fn union_order[&q, &b, &s](w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte]
     }
     let cut = subq.raw_at(toks, tail, n, len(sql));
     let out = contents(b.ct);
-    var o = subq.put_text(out, 0, "select * from (");
+    let (h, nk) = union_head(sql, toks, n, out);
+    if h < 0 {
+        return derived.refuse(b, exec.too_big());
+    }
+    var o = h;
+    if nk == 0 {
+        o = subq.put_text(out, 0, "select * from (");
+    }
     o = subq.put_range(sql, 0, cut, out, o);
+    if o < 0 || o + 8 + 8 * nk > len(out) {
+        return derived.refuse(b, exec.too_big());
+    }
     o = subq.put_text(out, o, ") \"#u\" ");
+    if nk > 0 {
+        o = put_cols(out, o, nk, "(");
+        o = subq.put_text(out, o, ") ");
+    }
     o = subq.put_range(sql, cut, len(sql), out, o);
     if o < 0 {
         return derived.refuse(b, exec.too_big());
     }
     return o;
+}
+
+// The head of a UNION ordered as a whole whose first SELECT gives two of its items one name (docs/m3-engine.md 6dp 7), for a column of the derived table is
+// read by its name: `select "#u"."#1" as "<its name>", ... from (` into `out`, the derived table's columns renamed `"#1"` on by a column list. (where it ends,
+// the items' count), or (0, 0): every name differs, or one is not written here (a `*`, a CASE, another cast), and the head is `select * from (`; (-1, 0): too big.
+fn union_head[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, out: &!o [byte]) -> [] (int, int) {
+    var a = 1;
+    if parse.kw(sql, toks, a, n, "all") {
+        a = a + 1;
+    } else if parse.kw(sql, toks, a, n, "distinct") {
+        if parse.kw(sql, toks, a + 1, n, "on") {
+            return (0, 0);
+        }
+        a = a + 1;
+    }
+    var rh = 0;
+    var rk = 0;
+    region r {
+        let nm = alloc_slice[r](4096, byte_of(0));
+        let at = alloc_slice[r](130, 0);
+        var k = 0;
+        var q = 0;
+        var d = 0;
+        var i = a;
+        var done = false;
+        var ok = true;
+        while ok && !done {
+            let end = i >= n || toks[4 * i] == lex.t_semicolon() || d == 0 && (parse.kw(sql, toks, i, n, "from") || parse.kw(sql, toks, i, n, "union"));
+            if end || d == 0 && subq.tok_is(sql, toks, i, n, ',') {
+                // an item, from `a` to `i`: a `*` or `x.*` is not named here
+                let star = i > a && toks[4 * (i - 1)] == lex.t_operator() && toks[4 * (i - 1) + 2] == 1 && int_of(sql[toks[4 * (i - 1) + 1]]) == '*';
+                if k >= 128 || star || q + 16 > len(nm) {
+                    ok = false;
+                } else {
+                    at[k] = q;
+                    q = named(sql, toks, n, a, i, nm, q);
+                    ok = q >= 0;
+                    k = k + 1;
+                    at[k] = q;
+                }
+                a = i + 1;
+                done = end;
+            } else if subq.tok_is(sql, toks, i, n, '(') {
+                d = d + 1;
+            } else if subq.tok_is(sql, toks, i, n, ')') {
+                d = d - 1;
+            }
+            i = i + 1;
+        }
+        // two items of one name
+        var two = false;
+        var x = 0;
+        while ok && x < k {
+            var y = x + 1;
+            while y < k {
+                let lx = at[x + 1] - at[x];
+                if lx == at[y + 1] - at[y] && exec.same(nm, at[x], lx, nm, at[y], lx) {
+                    two = true;
+                }
+                y = y + 1;
+            }
+            x = x + 1;
+        }
+        if ok && two {
+            var o = subq.put_text(out, 0, "select ");
+            var c = 0;
+            while c < k && o >= 0 {
+                if o + 32 + (at[c + 1] - at[c]) > len(out) {
+                    o = 0 - 1;
+                } else {
+                    if c > 0 {
+                        o = subq.put_text(out, o, ", ");
+                    }
+                    o = subq.put_text(out, o, "\"#u\".");
+                    o = col(out, o, c + 1);
+                    o = subq.put_range(nm, at[c], at[c + 1], out, o);
+                    c = c + 1;
+                }
+            }
+            if o >= 0 && o + 16 <= len(out) {
+                o = subq.put_text(out, o, " from (");
+                rh = o;
+                rk = k;
+            } else {
+                rh = 0 - 1;
+            }
+        }
+    }
+    return (rh, rk);
+}
+
+// `"#<c>"` into `out` from `o` (a column of a UNION's derived table, 6dp 7; `c` below 1000); where it ends.
+fn col[&o](out: &!o [byte], o: int, c: int) -> [] int {
+    var q = subq.put_text(out, o, "\"#");
+    var p = 100;
+    while p > 1 && c < p {
+        p = p / 10;
+    }
+    while p >= 1 {
+        out[q] = byte_of('0' + c / p % 10);
+        q = q + 1;
+        p = p / 10;
+    }
+    return subq.put_text(out, q, "\"");
+}
+
+// The column list `(<open>"#1", ..., "#<nk>"` into `out` from `o`, its room checked by the caller (8 bytes a column).
+fn put_cols[&o](out: &!o [byte], o: int, nk: int, open: &static [byte]) -> [] int {
+    var q = subq.put_text(out, o, open);
+    var c = 1;
+    while c <= nk {
+        if c > 1 {
+            q = subq.put_text(out, q, ", ");
+        }
+        q = col(out, q, c);
+        c = c + 1;
+    }
+    return q;
 }
 
 // `prepare` of a UNION ordered or cut as a whole, as `union_order` wrote it (6dp 1): its parameters were tested whole, and the derived table is the driver's own.

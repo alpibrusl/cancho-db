@@ -11,7 +11,8 @@
     the extended protocol: each answered or refused with a SQLSTATE, the connection kept and the server answering after them (found after the build: a region
     of src/corr.cho trapped at 1,044 bytes and the server's process ended).
   * 6dp's shapes (`engine_shapes`) by the extended protocol with parameters, their rows, types and names as PostgreSQL gives them; their long and deep forms
-    (`engine_shapes.shapes_long`) by both protocols, each answered or refused with a SQLSTATE and the server going on.
+    (`engine_shapes.shapes_long`) by both protocols, each answered or refused with a SQLSTATE and the server going on. Found after the build: a UNION ordered as a
+    whole whose items share a name, `strpos` with a parameter used twice (one use beside `''`), and an ambiguous name refused by its tag (PostgreSQL's 42702).
   * The server's log, whose commits are the tables' rows, verified (the reads through the room are no commits, and leave the log as it was).
 """
 import os
@@ -43,7 +44,13 @@ SHAPED = [("select id, nm from sha where g = $1 union all select id, nm from shb
           ("select (select count(*) from sha where g = $1)::text, ((select max(nm) from shb where w = $2))", ["1", "2"], [b"count", b"max"]),
           ("select jsonb_pretty(json_build_object('n', (select count(*) from shb f where f.p in (select id from sha q where q.g = $1))::text, 'j', "
            "(select json_agg(nm order by g, id) from sha where id < $2))::jsonb)", ["2", "6"], [b"jsonb_pretty"]),
-          ("select o.id from sha o where exists (select 1 from shb l where l.nm = o.nm || $1) union select id from shc where g = $2 order by 1 desc", [".x", "2"], [b"id"])]
+          ("select o.id from sha o where exists (select 1 from shb l where l.nm = o.nm || $1) union select id from shc where g = $2 order by 1 desc", [".x", "2"], [b"id"]),
+          # found after the build (6dp 7, 8): a UNION ordered as a whole whose items share a name; strpos with a parameter used twice, empty and not
+          ("select id, nm, nm from sha where g = $1 union all select id, 'y', 'z' from shb order by 1, 2 limit $2", ["1", "6"], [b"id", b"nm", b"nm"]),
+          ("select id from shb where ($1 = '' or strpos(lower(nm), lower($1)) > 0) and w = $2 order by id", ["", "1"], [b"id"]),
+          ("select id, strpos(nm, $2) from shb where ($1 = '' or strpos(lower(nm), lower($1)) > 0) order by id", ["X", "."], [b"id", b"strpos"])]
+# (6dp 7: a name two output columns have is PostgreSQL's 42702, and refused by its name, as any ambiguous name is by the engine's server)
+AMBIG = "select id, nm, nm from sha union all select id, nm, nm from shb order by nm"
 BOUND = "select count(*) from cq1 o where not exists (select 1 from cq2 w join cq2 v on v.z = w.z where w.j > o.s and v.k > o.k)"
 
 
@@ -110,6 +117,7 @@ def main():
         c = Client(srv.port, password=mint("password", "--effects", ew.ALL), database="main")
         made_s = [c.query(s) for s in shsetup]
         sgot = [c.extended(sql, params) for sql, params, _ in SHAPED]
+        sambig = c.extended(AMBIG, [])
         slongs = ec.engine_shapes.shapes_long()
         ssimple = [tried(lambda: c.query(s)) for s in slongs]
         sext = [tried(lambda: c.extended(s, [])) for s in slongs]
@@ -121,9 +129,11 @@ def main():
         tried(lambda: c.close())
         tried(lambda: srv.stop())
         check("6dp's shapes by the extended protocol with parameters (a UNION ordered and cut by a parameter, a two-level count, a json_agg of two keys, a cast of a "
-              "scalar subquery and one in parentheses, inside jsonb_pretty, an EXISTS keyed by `||`): the rows, the types and the names PostgreSQL gives",
+              "scalar subquery and one in parentheses, inside jsonb_pretty, an EXISTS keyed by `||`; a UNION ordered whose items share a name, strpos with a parameter used twice): the rows, the types and the names PostgreSQL gives",
               all(m[0] is None for m in made_s) and all(g[0] is None and w[0] is None and g[4] == w[2] and g[3] == w[1] and g[2] == names for g, w, (_, _, names) in zip(sgot, swant, SHAPED)),
               [(g[0], g[1], g[2], g[3], w[1], g[4][:3], w[2][:3]) for g, w in zip(sgot, swant)])
+        check("a UNION ordered as a whole by a name two of its columns have: refused `ambiguous-column`, where PostgreSQL says 42702",
+              sambig[0] == "0A000" and sambig[1] == "cancho-db: refused ambiguous-column" and pg.query(AMBIG)[0] == "42702", (sambig[:2], pg.query(AMBIG)[0]))
         check("%d long and deep forms of 6dp's shapes, by the simple and the extended protocol: each answered or refused with a SQLSTATE, the connection kept, and the "
               "server answering a new connection after them" % len(slongs),
               all((a[0] is not None) != (a[5] is not None) for a in ssimple + sext) and skept != "closed" and safter[0] is None and safter[4] == [[b"300"]],

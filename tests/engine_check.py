@@ -2765,13 +2765,14 @@ UNSUP = [
     (P("select k from fz where $1 in (k, 1)", "2"), None),               # and so does IN
     (P("select k from fz where n in ($1, k::bigint)", "2"), None),       # a parameter among integers of two widths
     (P("select k from fz where $1 is null", "1"), "42P18"),
-    (P("select k from fz where $1 = $2", "1", "1"), None),
     (P("select k from fz where k = $2", "1", "2"), "42P18"),             # a parameter the statement does not name
 ]
 # Refused on purpose by UNSUP until 6dp, which answers them (docs/m3-engine.md 6dp): a cast of a scalar subquery (5), two sort keys (4), a UNION ordered or cut as a
 # whole (1), and `||` quiet in a RETURNING (3: it raises nothing, so a RETURNING of it is answered as a column's). Each as PostgreSQL 16 answers it, over
 # DEP_SETUP's tables; the writes last.
 UNSUPNOW = [
+    # (and by 6dp 8, found after the build: two unknowns are texts, a parameter among them typed so, as PostgreSQL types both)
+    (P("select k from fz where $1 = $2", "1", "1"), "set"),
     ("select (select max(wk) from fw)::text from fz", "set"),
     ("select string_agg(s, ',' order by s, k) from ft", "set"),
     ("select k from fz union select n from fz order by 1", "order"),

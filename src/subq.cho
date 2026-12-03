@@ -205,7 +205,7 @@ pub fn scalar[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub,
         return exec.too_big();
     }
     // the uses of the statement's parameters in it (6cg)
-    let pr = ptype.record(pg, w, root, contents(b.ir)[0..ln]);
+    let pr = ptype.record(pg, w, root, contents(b.ir)[0..ln], contents(b.sc));
     if pr < 0 {
         return pr;
     }

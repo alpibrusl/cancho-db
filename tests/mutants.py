@@ -1911,10 +1911,10 @@ ENGINE = [
     ('ptype: a use that meets no type is let through', 'src/ptype.cho', '            if contents(w.pty)[v] <= 0 || contents(w.pty)[100 + v] != 0 ||', '            if contents(w.pty)[v] <= 0 ||'),
     ('ptype: two types are one', 'src/ptype.cho', '    } else if had != ty {\n        contents(w.pty)[v] = 0 - 1;', '    } else if false {\n        contents(w.pty)[v] = 0 - 1;'),
     ('ptype: the other side of a comparison is always after it', 'src/ptype.cho', '                            if sdone[sp - 1] == 1 {\n                                other = par + 2;', '                            if sdone[sp - 1] == 9 {\n                                other = par + 2;'),
-    ('ptype: a value inserted meets no type', 'src/ptype.cho', '                q = expr(p, w, root, e, q, ty);\n                if q < 0 {\n                    return q;\n                }\n                name = name_end', '                q = expr(p, w, root, e, q, 0);\n                if q < 0 {\n                    return q;\n                }\n                name = name_end'),
-    ('ptype: a value assigned meets no type', 'src/ptype.cho', '                q = expr(p, w, root, e, q, ty);\n                if q < 0 {\n                    return q;\n                }\n                i = i + 1;', '                q = expr(p, w, root, e, q, 0);\n                if q < 0 {\n                    return q;\n                }\n                i = i + 1;'),
+    ('ptype: a value inserted meets no type', 'src/ptype.cho', '                q = expr(p, w, root, e, kinds, q, ty);\n                if q < 0 {\n                    return q;\n                }\n                name = name_end', '                q = expr(p, w, root, e, kinds, q, 0);\n                if q < 0 {\n                    return q;\n                }\n                name = name_end'),
+    ('ptype: a value assigned meets no type', 'src/ptype.cho', '                q = expr(p, w, root, e, kinds, q, ty);\n                if q < 0 {\n                    return q;\n                }\n                i = i + 1;', '                q = expr(p, w, root, e, kinds, q, 0);\n                if q < 0 {\n                    return q;\n                }\n                i = i + 1;'),
     ('ptype: a parameter with no place is an integer', 'src/ptype.cho', '                    if sp == 0 {\n                        ty = ctx;', '                    if sp == 0 {\n                        ty = 5;'),
-    ("ptype: a subquery's uses are not noted", 'src/subq.cho', '    let pr = ptype.record(pg, w, root, contents(b.ir)[0..ln]);\n    if pr < 0 {\n        return pr;\n    }\n    var lr = ln;', '    let pr = 0;\n    if pr < 0 {\n        return pr;\n    }\n    var lr = ln;'),
+    ("ptype: a subquery's uses are not noted", 'src/subq.cho', '    let pr = ptype.record(pg, w, root, contents(b.ir)[0..ln], contents(b.sc));\n    if pr < 0 {\n        return pr;\n    }\n    var lr = ln;', '    let pr = 0;\n    if pr < 0 {\n        return pr;\n    }\n    var lr = ln;'),
     ('ptype: a repeated bare parameter is refused as before', 'src/ptype.cho', '                if later && bare {', '                if later && bare && false {'),
     ('ptype: what is known of the parameters is kept from the statement before', 'src/ptype.cho', '    if !part {\n        // a statement, tested whole', '    if false {\n        // a statement, tested whole'),
     ('exists: one row is false', 'src/pass.cho', '                if exec.count_of(w) > 0 {\n                    vn = subq.put_text(contents(b.vtx), 0, "true");', '                if exec.count_of(w) > 1 {\n                    vn = subq.put_text(contents(b.vtx), 0, "true");'),
@@ -3931,6 +3931,23 @@ ENGINE = [
     # lifted table that is counted has no key and is joined `on true`, so each row of it visited is a row the join gives, whose bound (262,144) is met before
     # the visits' (1,000,000): measured over 10,000 by 2,000 and 600 by 2,000, both refused `engine-too-big` by the build and by the mutant)
     ("shape: the token before the first is read", 'src/parse.cho', 'pub fn kw[&s, &t](sql: &s [byte], toks: &t [int], i: int, end: int, lit: &static [byte]) -> [] bool {\n    if i < 0 || i >= end {', 'pub fn kw[&s, &t](sql: &s [byte], toks: &t [int], i: int, end: int, lit: &static [byte]) -> [] bool {\n    if i >= end {'),
+    # found after the build (6dp 7): a UNION ordered as a whole whose first SELECT gives two items one name, its columns renamed by a column list
+    ("shape: a UNION whose items share a name is written as before", 'src/pass.cho', '        if ok && two {', '        if false {'),
+    ("shape: a UNION's column list is not written", 'src/pass.cho', '    if nk > 0 {\n        o = put_cols(out, o, nk, "(");', '    if false {\n        o = put_cols(out, o, nk, "(");'),
+    ("shape: only neighbours' names are compared", 'src/pass.cho', '            var y = x + 1;\n            while y < k {', '            var y = x + 1;\n            while y < k && y == x + 1 {'),
+    ("shape: a `*` among a UNION's items is named", 'src/pass.cho', '                if k >= 128 || star || q + 16 > len(nm) {', '                if k >= 128 || q + 16 > len(nm) {'),
+    ("shape: an item ends at a comma in parentheses", 'src/pass.cho', "            if end || d == 0 && subq.tok_is(sql, toks, i, n, ',') {", "            if end || subq.tok_is(sql, toks, i, n, ',') {"),
+    # found after the build (6dp 8): strpos, and the type of a parameter beside a string literal or under lower, upper or strpos
+    ('shape: strpos is no call the evaluator computes', 'src/eval.cho', '    if name_is(e, at + 3, nl, "strpos") {\n        return 23;', '    if name_is(e, at + 3, nl, "strpos") {\n        return 0;'),
+    ('shape: strpos takes one operand', 'src/eval.cho', '    if which <= 5 || which == 23 {', '    if which <= 5 {'),
+    ("shape: strpos's operands are read the other way", 'src/eval.cho', 'bytefn.strpos(ar, sa, sa + sn, ar, ta, ta + ws[top - 6 + 3])', 'bytefn.strpos(ar, ta, ta + ws[top - 6 + 3], ar, sa, sa + sn)'),
+    ('shape: strpos counts bytes', 'src/bytefn.cho', '            return chars(s, a, i) + 1;', '            return i - a + 1;'),
+    ('shape: strpos does not look at the last place', 'src/bytefn.cho', '    while i + (d - c) <= b {', '    while i + (d - c) < b {'),
+    ('shape: two unknowns leave a parameter untyped', 'src/eval.cho', '        met(ws, x, info);\n        met(ws, y, info);\n', ''),
+    ('shape: a string literal gives a parameter no type', 'src/ptype.cho', '                                // or a string literal, which makes both text, as PostgreSQL\'s two unknowns are (docs/m3-engine.md 6dp 8)\n                                ty = 3;', '                                ty = 0;'),
+    ('shape: a boolean literal gives a parameter text', 'src/ptype.cho', ' && int_of(e[other + 1]) == 2 && eval.noted(kinds, other) == 0 {', ' && int_of(e[other + 1]) == 2 {'),
+    ("shape: lower's argument gives no type", 'src/ptype.cho', '                            // an argument of `lower`, `upper` or `strpos`, a text to PostgreSQL (6dp 8)\n                            ty = 3;', '                            ty = 0;'),
+    ("shape: any call's argument is a text", 'src/ptype.cho', 'eval.scalar_fn(e, par) >= 21 && eval.scalar_fn(e, par) <= 23', 'eval.scalar_fn(e, par) >= 1'),
 ]
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.

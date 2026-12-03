@@ -565,6 +565,9 @@ fn unify[&w, &a, &i](ws: &!w [int], x: int, y: int, ar: &!a [byte], info: &!i [i
         return no_operator();
     }
     if tx == 0 && ty == 0 {
+        // two unknowns are texts, as in PostgreSQL: a parameter among them has met its type (docs/m3-engine.md 6dp 8)
+        met(ws, x, info);
+        met(ws, y, info);
         ws[x] = 3;
         ws[y] = 3;
         return 3;
@@ -712,7 +715,7 @@ fn arith(op: int, ty: int, x: int, y: int) -> [] (int, int) {
 }
 
 // Whether a note of the lowering says the `Const` at position `pos` of the statement is of kind `kind` (2 a number that is not an integer, 4 `true`, 5 `false`).
-fn noted[&k](kinds: &k [int], pos: int) -> [] int {
+pub fn noted[&k](kinds: &k [int], pos: int) -> [] int {
     if len(kinds) < 142 {
         return 0;
     }
@@ -914,10 +917,10 @@ fn bytes_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int
     return set(ws, out, ty, 0, start, end - start, all_const);
 }
 
-// `~`, `!~`, `length`, `char_length`, `octet_length` (docs/m3-engine.md 6by): `which` as `scalar_fn` numbers them, the operands at `top` and below.
+// `~`, `!~`, `length`, `char_length`, `octet_length` (docs/m3-engine.md 6by), `strpos` (6dp 8): `which` as `scalar_fn` numbers them, the operands at `top` and below.
 fn text_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int, ws: &!w [int], ar: &!a [byte], info: &!n [int]) -> [] int {
     var want = 1;
-    if which <= 5 {
+    if which <= 5 || which == 23 {
         want = 2;
     }
     if ops != want {
@@ -967,6 +970,11 @@ fn text_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int,
     let sn = ws[top + 3];
     if which == 7 {
         return set(ws, out, ty, 0, sn, 0, all_const);
+    }
+    if which == 23 {
+        // strpos(text, needle): the text is the first operand, the needle the second
+        let ta = ws[top - 6 + 2];
+        return set(ws, out, ty, 0, bytefn.strpos(ar, sa, sa + sn, ar, ta, ta + ws[top - 6 + 3]), 0, all_const);
     }
     if which == 6 {
         // characters: the bytes that begin one
@@ -1579,6 +1587,9 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
     } else if tag == 4 {
         // COALESCE, GREATEST, LEAST (docs/m3-engine.md 6ab); any other call is not here
         let which = scalar_fn(e, p);
+        if which == 23 {
+            return text_fn(which, ops, top, out, all_const, ws, ar, info);
+        }
         if which >= 19 {
             // json_build_object, jsonb_pretty, lower, upper (docs/m3-engine.md 6dm)
             return json.call(which, ops, top, out, all_const, ws, ar, info);
@@ -1773,6 +1784,10 @@ pub fn scalar_fn[&x](e: &x [byte], at: int) -> [] int {
     }
     if name_is(e, at + 3, nl, "upper") {
         return 22;
+    }
+    // docs/m3-engine.md 6dp 8
+    if name_is(e, at + 3, nl, "strpos") {
+        return 23;
     }
     return 0;
 }

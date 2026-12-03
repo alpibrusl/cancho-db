@@ -135,6 +135,31 @@ def lists(P):
         ("select ((select id from sha))::text", "set"),
         ("select ((select count(*) from sha))::text, (select id from sha)", "set"),
         ("select ((select count(*) from sha))::text, ((select max(id) from shb))", "set"),
+        # 7 (found after the build): a UNION ordered as a whole whose first SELECT gives two items one name, by a position or a name the others have
+        ("select id, 'x', '-' from sha union all select id, 'y', 'z' from shb order by 1, 2", "order"),
+        ("select id, nm, nm from sha union all select id, nm, nm from shb order by 1, 2", "order"),
+        ("select id, nm, nm from sha union select p, nm, nm from shb order by 2 desc, 1 limit 3", "order"),
+        ("select id, nm as k, g as k from sha union all select id, nm, w from shb order by 1, 2 limit 5", "order"),
+        ("select distinct nm, nm from sha union select nm, nm from shb order by 1", "order"),
+        ("select id, upper(nm), upper(nm) from sha union all select id, nm, nm from shb order by 1 desc, 2 limit 4", "order"),
+        ("select sha.id, nm, nm from sha union all select id, nm, nm from shb order by id desc, 2 limit 2 offset 2", "order"),
+        ("select id, g, g::text, nm from sha union all select id, w, nm, nm from shb order by 1, 4", "order"),
+        ("select 1 as a, 2 as a union select 3, 4 order by 1", "order"),
+        ("select nm, id, nm from sha union all select nm, id, 'z' from shb order by 2, 1", "order"),
+        ("select id, coalesce(nm, '-'), coalesce(nm, '-') from sha union all select id, nm, nm from shb order by 1, 2", "order"),
+        (P("select id, nm, nm from sha where g = $1 union all select id, nm, nm from shb order by 1, 2 limit $2", "1", "5"), "order"),
+        # 8 (found after the build): strpos, in characters; a parameter beside a string literal, or an argument of lower, upper or strpos, is a text
+        ("select strpos('abc', 'c'), strpos('abc', ''), strpos('', ''), strpos('', 'a'), strpos(null, 'a'), strpos('a', null)", "set"),
+        ("select strpos('h\u00e9llo w\u00f6rld', 'w\u00f6'), strpos('\u00e9\u00e9\u00e9', '\u00e9'), strpos('a\u00e9', '\u00e9'), strpos('\u20acx\u20acy', 'y'), strpos('abcabc', 'ca'), strpos('abc', 'ABC')", "set"),
+        ("select id, strpos(nm, '.'), strpos(lower(nm), lower('X')) from sha order by id", "order"),
+        ("select id from shb where strpos(lower(nm), lower('Y')) > 0 or '' = 'y' order by id", "order"),
+        (P("select id from sha where $1 = '' or strpos(lower(nm), lower($1)) > 0 order by id", ""), "order"),
+        (P("select id from shb where $1 = '' or strpos(lower(nm), lower($1)) > 0 order by id", "X"), "order"),
+        (P("select id from sha where $1 = '' or strpos(lower(nm), lower($1)) > 0 order by id", None), "order"),
+        (P("select id from shb where (strpos(lower(nm), lower($1)) > 0 or $1 = '') and w = $2 order by id", "Y", "1"), "order"),
+        (P("select id, strpos(nm, $1) from shb order by id", "."), "order"),
+        (P("select id from sha where $1 = 'x' order by id", "x"), "order"),
+        (P("select id from sha where nm = $1 or upper($1) = 'Q' order by id", "q"), "order"),
     ]
     unsup = [
         # 1: the ORDER BY forms PostgreSQL refuses or the engine does not take, a UNION ordered inside a derived table or a subquery
@@ -181,6 +206,20 @@ def lists(P):
         ("select ((select max(nm) from sha))::text collate \"C\"", None, "subquery"),
         ("select a.id, (select count(*) from shb f where not exists (select 1 from sha q where q.id = f.p and q.g = a.g)) from sha a order by 1", None, "subquery"),
         ("select a.id, (select count(*) from shb f where f.p in (select id from sha q where q.g = a.g) or f.w = 1) from sha a order by 1", None, "subquery"),
+        # 7 (found after the build): a name two output columns have, PostgreSQL's 42702; a `*` among the items
+        ("select id, nm, nm from sha union all select id, nm, nm from shb order by nm", "42702", "ambiguous-column"),
+        ("select id, 'x', '-' from sha union all select id, 'y', 'z' from shb order by \"?column?\"", "42702", "ambiguous-column"),
+        ("select id, nm, nm from sha union all select id, nm, nm from shb order by k", "42703", "unknown-column"),
+        ("select *, nm from sha union all select id, w, nm, p, nm from shb order by 1", None, "engine-unsupported"),
+        ("select *, nm, nm from sha union all select id, w, nm, p, nm, nm from shb order by 1", None, "engine-unsupported"),
+        ("select id, *, id from sha union all select id, id, w, nm, p, id from shb order by 1", None, "engine-unsupported"),
+        # 8 (found after the build): strpos of another type or count; a parameter whose uses give two types
+        ("select strpos(5, 'a')", "42883", "engine-unsupported"),
+        ("select strpos('a', 'b', 'c')", "42883", "engine-unsupported"),
+        ("select strpos(id, 'a') from sha", "42883", "engine-unsupported"),
+        (P("select id from sha where id = $1 or lower($1) = 'x'", "1"), "42883", "engine-unsupported"),
+        (P("select id from sha where $1 = true or lower($1) = 'a'", "t"), "42883", "engine-unsupported"),
+        (P("select id from sha where $1 = '' or chr($1) = 'a'", "1"), "42883", "engine-unsupported"),
     ]
     return fixed, unsup
 
@@ -211,6 +250,15 @@ def shapes_long():
         keys = ", ".join(["g", "p desc", "id"][i % 3] if i < 3 else "id + %d" % i for i in range(n))
         out.append("select json_agg(nm order by %s) from sha" % keys)
         out.append("select string_agg(nm, ',' order by %s) from sha" % keys)
+    for n in (2, 64, 128, 129, 300):
+        # a UNION ordered as a whole whose items share one name, many of them (6dp 7: past 128 the head is not written, and the name refused as before)
+        items = ", ".join(["nm"] * n)
+        out.append("select %s from sha union all select %s from shb order by 1" % (items, items))
+        out.append("select %s from sha union all select %s from shb order by nm" % (", ".join("'%d'" % i for i in range(n)), ", ".join(["nm"] * n)))
+    for n in (1, 100, 2000):
+        # strpos of long texts, nested (6dp 8)
+        out.append("select strpos('%s', 'x'), strpos('%s', '%s')" % ("\u00e9" * n + "x", "ab" * n, "ab" * (n // 2) + "b"))
+        out.append("select " + "strpos(" * min(n, 60) + "'a'" + ", 'a')" * min(n, 60))
     for n in (1, 2, 10, 60, 200):
         # nested casts, and parentheses deep
         out.append("select (select count(*) from sha)" + "::text::integer" * n)

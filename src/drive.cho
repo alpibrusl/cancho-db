@@ -1008,7 +1008,7 @@ fn union_run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w:
                             } else if !permitted_read(heap, tk, contents(m.ir)[0..ln]) {
                                 done(hw, o_denied(), 6);
                                 go = false;
-                            } else if ptype.any(w) && ptype.record(pg, w, root, contents(m.ir)[0..ln]) < 0 {
+                            } else if ptype.any(w) && ptype.record(pg, w, root, contents(m.ir)[0..ln], contents(m.sc)) < 0 {
                                 done(hw, o_refused(), exec.unsupported());
                                 go = false;
                             }
@@ -1609,7 +1609,7 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
         if ptype.any(w) {
             // (the condition of an `insert ... select` reads no table, so no use in it meets a type: such a use is one the text names and no part notes,
             // and `settled` refuses it)
-            let pr = ptype.record(pg, w, root, e);
+            let pr = ptype.record(pg, w, root, e, contents(m.sc));
             if pr < 0 {
                 done(hw, o_refused(), pr);
                 return root;
@@ -1669,7 +1669,7 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
                     return root;
                 }
                 if ptype.any(w) {
-                    let p2 = ptype.record(pg, w, root, ir2[0..l2]);
+                    let p2 = ptype.record(pg, w, root, ir2[0..l2], sc2);
                     if p2 < 0 || !ptype.settled(w) {
                         done(hw, o_refused(), exec.unsupported());
                         return root;
