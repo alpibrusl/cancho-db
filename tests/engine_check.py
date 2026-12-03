@@ -1846,6 +1846,15 @@ FIXED += [
     ("select k, a, b, s from fc1 order by k", "order"),
     ("begin", "t"), ("insert into fc1 values (20, 2, 3, 'ok')", "write"), ("insert into fc1 values (21, 2, 0, 'ok')", "write"), ("rollback", "t"),
     ("select count(*) from fc1", "order"),
+    # an update reads its table's checks itself: the statement before it wrote a table with none (6dl: the checks left from a statement on the same table hid it)
+    ("create table fc91 (k integer primary key, b integer check (b > 0))", "ddl"),
+    ("create table fc90 (k integer primary key)", "ddl"),
+    ("insert into fc91 values (1, 3)", "write"),
+    ("insert into fc90 values (1)", "write"),
+    ("update fc91 set b = 0 where k = 1", "write"),
+    ("update fc90 set k = 2", "write"),
+    ("update fc91 set b = b - 3", "write"),
+    ("select k, b from fc91 order by k", "order"),
     # the names in the other order: the check that is false comes before the one that would raise
     ("create table fc2 (k integer primary key, b integer check (10 / b > 1), a integer check (a > 0))", "ddl"),
     ("insert into fc2 values (1, 0, 0)", "write"),
@@ -3833,6 +3842,15 @@ def statements(pg):
     print("engine_check: %d statements of insert ... select, SELECTs with no FROM and with, none refused: %s" % (len(STMTFIXED), ", ".join("%s=%d" % kv for kv in sorted(scounts.items()))))
     notes = statement_refusals(pg)
     print("engine_check: %d of them refused on purpose, each beside PostgreSQL's answer" % len(STMTUNSUP))
+    # a writing `with` refused after its write ran draws nothing (6dk 3), whatever refused it: one refused as its rows are made a derived table, and one whose
+    # SELECT does not lower (6dl). The engine alone: PostgreSQL answers the first, and its draw stays.
+    for sql in ("with w as (insert into stid (v) values ('a') returning id, id) select * from w",
+                "with w as (insert into stid (v) values ('a') returning id) select * from w, w"):
+        with tempfile.TemporaryDirectory() as d:
+            ans = run_engine(os.path.join(d, "draws.db"), ["create table stid (id integer generated always as identity primary key, v text)", sql,
+                                                           "insert into stid (v) values ('b') returning id"])
+        if not ans[1][:1] or not ans[1][0].startswith("refused ") or "R 31" not in ans[2]:
+            raise SystemExit("engine_check: %s: the engine says %s, and then %s: a refused statement drew from the identity" % (sql, ans[1], ans[2]))
     for t in ("st3", "st1", "st0", "st2"):
         pg.query("drop table " + t)
     return sfails, notes

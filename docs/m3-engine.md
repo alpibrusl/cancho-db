@@ -6445,6 +6445,17 @@ untouched, and `tests/authority.sh` passes as before.
   - **An `exists` over a self-join was tagged `reserved-word`**: answered now. A body refused for another reason still comes out under that tag.
   - A column named `x` in a test table met the differential's own alias of a snapshot: renamed. A token of three grants is past the login's 255 bytes (the
     gate's 3, corrected).
+  - **Found by CI, after the build** (PostgreSQL 18.7 there, whose `right('abc', -2147483648)` is `''` where 16's is `abc`, had made `checks` fail for every
+    mutant judged by it, and so hidden two that survive):
+    - **A writing `with` refused while its SELECT is lowered kept W's identity draws.** `with w as (insert ... returning id) select * from w, w` is refused
+      `cannot-lower` now (1's 42712), after W ran, where before it was refused as the tables were bound; `with_run` gave the draws back for a refusal of the
+      executor only, so the next insert's identity was 2 where it is 1. Any outcome but S's error gives them back now (S's error is PostgreSQL's, after W
+      drew). Checked by the engine alone in `tests/engine_check.py` for both paths (a refusal as W's rows are made a derived table, and one of the
+      lowering), and by the mutant "a SELECT that does not lower keeps the draws"; the mutant "the draws of a refused statement stay" (6dk), which had
+      lived on a random history of seed 1 that 6dl's own stream changed, is killed by the same check.
+    - **The mutant "an update does not read the table's checks" (6bz) lived**: without the load, an update reads the checks the statement before it left,
+      and every update of a table with checks in the fixed list came after a write of the same table. A table with none written in between is added (`fc90`,
+      `fc91`).
 - *Corrections of this section's design, in place*: the `exists` measured at 8727ea9, 1's name lengths and derived tables, 4's interval, 5's composition,
   the gate's 3.
 - *Not yet.* 6: a correlated scalar subquery whose body holds a subquery of its own stays refused `subquery`; computed once for each outer row it would need

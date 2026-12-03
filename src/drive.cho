@@ -1237,7 +1237,8 @@ fn with_run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: 
                                 exec.changes_set(w, nchg, cfill);
                                 out = r1;
                             }
-                        } else if contents(m.how)[0] == o_refused() {
+                        } else if contents(m.how)[0] != o_error() {
+                            // S refused, whatever refused it (a lowering's `cannot-lower` too, 6dl): the statement drew nothing. S's error is PostgreSQL's, after W drew.
                             exec.seq_give(w, sqv);
                         }
                     }

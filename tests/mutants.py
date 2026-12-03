@@ -1849,6 +1849,7 @@ ENGINE = [
     ('statements: a returned name twice is taken', 'src/drive.cho', ' || named(def, at, nb[0..l])', ''),
     # (held to the three seeds: the second found it)
     ('with: the draws of a refused statement stay', 'src/drive.cho', '                if rc < 0 {\n                    exec.seq_give(w, sqv);\n                }\n', ''),
+    ('with: a SELECT that does not lower keeps the draws', 'src/drive.cho', '} else if contents(m.how)[0] != o_error() {', '} else if contents(m.how)[0] == o_refused() {'),
     ('nofrom: a string is of no type', 'src/execd.cho', '                contents(w.ws)[b] = row.t_text();\n', ''),
     ('nofrom: a refusal of a constant is answered', 'src/execd.cho', '            let s = exec.stat(w, r);\n            if s < 0 {\n                return s;\n            }\n        } else {\n            if contents', '            let s = exec.stat(w, r);\n        } else {\n            if contents'),
     ('nofrom: no row', 'src/execd.cho', '    w.count = 1;\n    w.nitems = ni;', '    w.count = 0;\n    w.nitems = ni;'),
