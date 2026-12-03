@@ -103,6 +103,29 @@ pub fn item_name[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, s0: int, s1
     return subq.put_text(out, q, "\"");
 }
 
+// A scalar subquery from the `(` at `i` to its `)` at `close`, through the parentheses around it and the `::` casts after them (docs/m3-engine.md 6dp 5): a cast
+// to a type of one word, or one word and `(n)`. The first of the parentheses around it, and the token after the last of them and their casts.
+fn wrapped[&s, &t](sql: &s [byte], toks: &t [int], n: int, i: int, close: int) -> [] (int, int) {
+    var p = i;
+    var q = close + 1;
+    var more = true;
+    while more {
+        while q + 1 < n && toks[4 * q] == lex.t_cast() && toks[4 * (q + 1)] == lex.t_ident() {
+            q = q + 2;
+            if q + 2 < n && subq.tok_is(sql, toks, q, n, '(') && toks[4 * (q + 1)] == lex.t_number() && subq.tok_is(sql, toks, q + 2, n, ')') {
+                q = q + 3;
+            }
+        }
+        if p > 0 && q < n && subq.tok_is(sql, toks, p - 1, n, '(') && subq.tok_is(sql, toks, q, n, ')') {
+            p = p - 1;
+            q = q + 1;
+        } else {
+            more = false;
+        }
+    }
+    return (p, q);
+}
+
 // What a subquery is run with (src/subq.cho).
 // The subqueries of the statement `sql` (docs/m3-engine.md 6ac): each `(select ...)` that stands where a value does is run, and the statement is written again into `b.text` with a
 // parameter and a cast in its place, bound to the value. The length of the new text; -1 if the statement has no subquery (it runs as it is); -2 if it has one that is not answered (the
@@ -132,6 +155,116 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
         return prepared(pg, w, b, contents(b.ct)[0..l], root, true, true);
     }
     return prepared(pg, w, b, sql, root, false, true);
+}
+
+// A UNION ordered or cut as a whole (docs/m3-engine.md 6dp 1): a SELECT whose SELECTs are joined by UNION at its own depth, the last followed by an ORDER BY, a LIMIT
+// or an OFFSET at that depth, written into `b.ct` as `select * from (<the SELECTs>) "#u" <the ORDER BY, LIMIT, OFFSET>`. Its length; 0 if the statement is not
+// one (it is prepared as it is); -2 if its parameters are not ones the engine reads (it runs as it is, and is refused); -3 if it is refused here: an ORDER BY key
+// that is not a column's position or bare name with `asc` or `desc`, a FETCH, anything else after it, or a name of the room's in it.
+pub fn union_order[&q, &b, &s](w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte]) -> [] int {
+    if 4 * (len(sql) + 4) > 32768 || len(sql) + 256 > 16384 {
+        return 0;
+    }
+    let toks = contents(b.t2);
+    let n = lex.tokenize(sql, toks);
+    if n < 4 || !parse.kw(sql, toks, 0, n, "select") {
+        return 0;
+    }
+    // the last UNION at depth 0, and the first ORDER BY, LIMIT, OFFSET or FETCH at depth 0 after it; one before it, or an EXCEPT or INTERSECT, is no such statement
+    var last = 0 - 1;
+    var tail = 0 - 1;
+    var d = 0;
+    var i = 0;
+    while i < n {
+        if subq.tok_is(sql, toks, i, n, '(') {
+            d = d + 1;
+        } else if subq.tok_is(sql, toks, i, n, ')') {
+            d = d - 1;
+        } else if d == 0 && (parse.kw(sql, toks, i, n, "except") || parse.kw(sql, toks, i, n, "intersect")) {
+            return 0;
+        } else if d == 0 && parse.kw(sql, toks, i, n, "union") {
+            if tail >= 0 {
+                return 0;
+            }
+            last = i;
+        } else if d == 0 && tail < 0 && (parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "limit") || parse.kw(sql, toks, i, n, "offset") || parse.kw(sql, toks, i, n, "fetch")) {
+            tail = i;
+        }
+        i = i + 1;
+    }
+    if last < 0 || tail < 0 {
+        return 0;
+    }
+    if derived.spells_derived(sql, toks, n) {
+        return derived.refuse(b, exec.unsupported());
+    }
+    // the ORDER BY: keys of a position or a bare name, each with `asc` or `desc`, separated by commas
+    var j = tail;
+    if parse.kw(sql, toks, j, n, "order") {
+        if !parse.kw(sql, toks, j + 1, n, "by") {
+            return derived.refuse(b, exec.unsupported());
+        }
+        j = j + 2;
+        var more = true;
+        while more {
+            if j >= n {
+                return derived.refuse(b, exec.unsupported());
+            }
+            let k = toks[4 * j];
+            if !(k == lex.t_number() || k == lex.t_quoted() || k == lex.t_ident() && !parse.is_reserved(sql, toks[4 * j + 1], toks[4 * j + 2])) {
+                return derived.refuse(b, exec.unsupported());
+            }
+            j = j + 1;
+            if parse.kw(sql, toks, j, n, "asc") || parse.kw(sql, toks, j, n, "desc") {
+                j = j + 1;
+            }
+            if subq.tok_is(sql, toks, j, n, ',') {
+                j = j + 1;
+            } else {
+                more = false;
+            }
+        }
+    }
+    // then LIMIT and OFFSET, each of a number, a parameter or `all`, in either order, and nothing else
+    while j < n && toks[4 * j] != lex.t_semicolon() {
+        let lim = parse.kw(sql, toks, j, n, "limit");
+        if !lim && !parse.kw(sql, toks, j, n, "offset") || j + 1 >= n {
+            return derived.refuse(b, exec.unsupported());
+        }
+        let k = toks[4 * (j + 1)];
+        if !(k == lex.t_number() || k == lex.t_param() || lim && parse.kw(sql, toks, j + 1, n, "all")) {
+            return derived.refuse(b, exec.unsupported());
+        }
+        j = j + 2;
+        if !lim && (parse.kw(sql, toks, j, n, "row") || parse.kw(sql, toks, j, n, "rows")) {
+            j = j + 1;
+        }
+    }
+    // its parameters, tested whole: the text written is the statement
+    if !ptype.params_fit(w, sql, toks, n, false) {
+        return 0 - 2;
+    }
+    let cut = subq.raw_at(toks, tail, n, len(sql));
+    let out = contents(b.ct);
+    var o = subq.put_text(out, 0, "select * from (");
+    o = subq.put_range(sql, 0, cut, out, o);
+    o = subq.put_text(out, o, ") \"#u\" ");
+    o = subq.put_range(sql, cut, len(sql), out, o);
+    if o < 0 {
+        return derived.refuse(b, exec.too_big());
+    }
+    return o;
+}
+
+// `prepare` of a UNION ordered or cut as a whole, as `union_order` wrote it (6dp 1): its parameters were tested whole, and the derived table is the driver's own.
+pub fn prepare_union[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {
+    subq.reads_clear(b);
+    vtab.clear(contents(w.vti));
+    derived.reset(b);
+    if 4 * (len(sql) + 4) > 32768 || len(sql) + 256 > 16384 {
+        return derived.refuse(b, exec.too_big());
+    }
+    return prepared(pg, w, b, sql, root, true, false);
 }
 
 // `prepare` of the text src/corr.cho wrote again (docs/m3-engine.md 6do 4): the room it computed kept, the names of its tables in the text.
@@ -587,13 +720,22 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
             let close = j - 1;
             let lead = parse.kw(sql, contents(b.t2), i - 1, n, "select") || parse.kw(sql, contents(b.t2), i - 1, n, "distinct") || parse.kw(sql, contents(b.t2), i - 1, n, "returning") || level2 && subq.tok_is(sql, contents(b.t2), i - 1, n, ',');
             let whole = named && lead && depth == 0 && (j >= n || subq.tok_is(sql, contents(b.t2), j, n, ',') || parse.kw(sql, contents(b.t2), j, n, "from") || parse.kw(sql, contents(b.t2), j, n, "where"));
-            // (among the items, under a cast or as a CASE's ELSE the column takes the subquery's name through them: 6cl)
-            let through = named && (j < n && contents(b.t2)[4 * j] == lex.t_cast() || parse.kw(sql, contents(b.t2), i - 1, n, "else") || subq.tok_is(sql, contents(b.t2), i - 1, n, '(') && parse.kw(sql, contents(b.t2), i - 2, n, "cast"));
+            // (6dp 5: the subquery through parentheses and `::` casts around it, to token `wq`; a whole item so is named after the subquery's item, as PostgreSQL
+            // names it, after them; one that goes on otherwise from its start is not taken)
+            let (wp, wq) = wrapped(sql, contents(b.t2), n, i, close);
+            let sel = i + 1;
+            let wraps = i - wp;
+            let wlead = wp > 0 && (parse.kw(sql, contents(b.t2), wp - 1, n, "select") || parse.kw(sql, contents(b.t2), wp - 1, n, "distinct") || parse.kw(sql, contents(b.t2), wp - 1, n, "returning") || contents(b.dx)[8 + depth0 - wraps] == 2 && subq.tok_is(sql, contents(b.t2), wp - 1, n, ','));
+            let wend = wq >= n || subq.tok_is(sql, contents(b.t2), wq, n, ',') || parse.kw(sql, contents(b.t2), wq, n, "from") || parse.kw(sql, contents(b.t2), wq, n, "where");
+            let tw = named && depth == 0 && wq > close + 1 && wlead && wend;
+            let wgo = wq < n && (parse.kw(sql, contents(b.t2), wq, n, "as") || contents(b.t2)[4 * wq] == lex.t_operator());
+            // (as a CASE's ELSE, or in `cast(... as t)`, the column takes the subquery's name through them: 6cl, not taken)
+            let through = named && (wq > close + 1 && wlead && !wend && !wgo || wp > 0 && parse.kw(sql, contents(b.t2), wp - 1, n, "else") || wp > 1 && subq.tok_is(sql, contents(b.t2), wp - 1, n, '(') && parse.kw(sql, contents(b.t2), wp - 2, n, "cast"));
             // (an item with its own name, `(select ...) as x`, keeps it)
             let named_item = named && lead && depth == 0 && parse.kw(sql, contents(b.t2), j, n, "as");
             // (an item that begins with it and goes on by an operator, `(select ...) + 1`, is an expression the subquery is a value of, named `?column?`: 6dm 9)
             let arith = named && lead && depth == 0 && j < n && contents(b.t2)[4 * j] == lex.t_operator();
-            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || named_item || arith;
+            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || named_item || arith || tw || named && depth == 0 && wlead && wgo;
             if !ok || depth != 0 || through {
                 return 0 - 2;
             }
@@ -632,7 +774,7 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
                 if exec.count_of(w) > 1 {
                     // more than one row: PostgreSQL's 21000 where it computes the subquery, which the engine knows only of a whole item of a SELECT that is the statement
                     // (6dj, 4): a null in its place, and the statement's answer judged after it runs (`settle`)
-                    if !((whole || named_item) && depth0 == 0 && parse.kw(sql, contents(b.t2), 0, n, "select") && derived.union_at(sql, contents(b.t2), 0, n) == n) {
+                    if !((whole || named_item || tw) && depth0 - wraps == 0 && parse.kw(sql, contents(b.t2), 0, n, "select") && derived.union_at(sql, contents(b.t2), 0, n) == n) {
                         return 0 - 2;
                     }
                     derived.wait_more_rows(b);
@@ -680,6 +822,21 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
                 }
                 from = z + 1;
                 i = close + 1;
+            }
+            if tw {
+                // the casts and parentheses as they are, then the name (6dp 5); the parentheses passed over are left
+                let re = contents(b.t2)[4 * (wq - 1) + 1] + contents(b.t2)[4 * (wq - 1) + 2];
+                o = subq.put_range(sql, from, re, contents(b.text), o);
+                if o < 0 || o + 64 > 16384 {
+                    return 0 - 2;
+                }
+                o = item_name(sql, contents(b.t2), n, sel, close, contents(b.text), o);
+                if o < 0 {
+                    return 0 - 2;
+                }
+                from = re;
+                i = wq;
+                depth0 = depth0 - wraps;
             }
         } else {
             i = i + 1;

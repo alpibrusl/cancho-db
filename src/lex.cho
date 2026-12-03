@@ -551,3 +551,74 @@ pub fn type_code[&s](sql: &s [byte], start: int, length: int) -> [] int {
 pub fn interval_field[&s](sql: &s [byte], start: int, length: int) -> [] bool {
     return word_is(sql, start, length, "year") || word_is(sql, start, length, "month") || word_is(sql, start, length, "day") || word_is(sql, start, length, "hour") || word_is(sql, start, length, "minute") || word_is(sql, start, length, "second");
 }
+
+// The spelling of a binary operator of src/parse.cho, by its code, as the tree is rendered back (moved here from src/parse.cho by docs/m3-engine.md 6dp, to make room).
+pub fn op_text(code: int) -> [] &static [byte] {
+    if code == 1 {
+        return "or";
+    }
+    if code == 2 {
+        return "and";
+    }
+    if code == 3 {
+        return "=";
+    }
+    if code == 4 {
+        return "<>";
+    }
+    if code == 5 {
+        return "<";
+    }
+    if code == 6 {
+        return "<=";
+    }
+    if code == 7 {
+        return ">";
+    }
+    if code == 8 {
+        return ">=";
+    }
+    if code == 9 {
+        return "+";
+    }
+    if code == 10 {
+        return "-";
+    }
+    if code == 11 {
+        return "*";
+    }
+    if code == 12 {
+        return "/";
+    }
+    if code == 13 {
+        return "%";
+    }
+    if code == 14 {
+        return "||";
+    }
+    if code == 15 {
+        return "like";
+    }
+    if code == 16 {
+        return "not like";
+    }
+    if code == 17 {
+        return "ilike";
+    }
+    if code == 18 {
+        return "not ilike";
+    }
+    if code == 19 {
+        return "in";
+    }
+    if code == 25 {
+        return "~";
+    }
+    if code == 27 {
+        return "at time zone";
+    }
+    if code == 26 {
+        return "!~";
+    }
+    return "not in";
+}

@@ -102,7 +102,6 @@ def lists(P):
         ("select ((select count(*) from sha))::text", "set"),
         ("select ((select count(*) from sha)::text)", "set"),
         ("select (select count(*) as c from sha)::text::integer, 1 as one", "set"),
-        ("select (select max(nm) from sha)::varchar(3)", "set"),
         ("select (select count(*) from sha)::text as z", "set"),
         ("select (select count(*) from sha)::text || 'x'", "set"),
         ("select (select count(*) from sha)::integer + 1", "set"),
@@ -145,6 +144,8 @@ def lists(P):
         # 5: the forms whose name PostgreSQL takes from the subquery and which are not taken
         ("select cast((select count(*) from sha) as text)", None),
         ("select case when true then 1 else (select count(*) from sha) end", None),
+        # (a cast to `varchar(n)`: its name is taken through it, but the evaluator has no varchar cast of any value, `engine-unsupported` as before; 6dp As built)
+        ("select (select max(nm) from sha)::varchar(3)", None),
     ]
     return fixed, unsup
 

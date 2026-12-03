@@ -991,8 +991,9 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
                 return 0;
             }
             let ordered = nodes[6 * node + 5] >= 0;
-            if ordered && !(parse.word_is(sql, a, l, "string_agg") && count == 3 || parse.word_is(sql, a, l, "json_agg") && count == 2) {
-                // an ORDER BY in a call (6cj): string_agg's and json_agg's (6dm 5), of one key
+            let before = nodes[6 * node + 5];
+            if ordered && !(parse.word_is(sql, a, l, "string_agg") && before == 2 && count > 2 || parse.word_is(sql, a, l, "json_agg") && before == 1 && count > 1) {
+                // an ORDER BY in a call (6cj): string_agg's and json_agg's (6dm 5), of one key or more (6dp 4)
                 return fail(sc, data, e_cannot_lower());
             }
             if nodes[6 * node + 4] == 2 && (count != 1 || ordered) {
@@ -1009,8 +1010,8 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
                     argc = 1;
                 }
                 if ordered {
-                    // `string_agg(x, sep, dir, key)`, `json_agg(x, dir, key)`: the direction a constant before the key
-                    argc = count + 1;
+                    // `string_agg(x, sep, dir, key, ...)`, `json_agg(x, dir, key, ...)`: each key's direction a constant before it (6dp 4)
+                    argc = 2 * count - before;
                 }
                 r = w32(out, sc, argc);
             }
@@ -1052,13 +1053,15 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
                 return r;
             }
         }
-        if step == count && nodes[6 * node + 5] >= 0 {
+        let key = nodes[6 * node + 5] >= 0 && step > nodes[6 * node + 5];
+        if key {
+            // a key of the ORDER BY (6dp 4): its direction, a constant, then the key, not the `n_okey` around it
             r = w8(out, sc, 1);
             if r >= 0 {
                 r = w8(out, sc, 1);
             }
             if r >= 0 {
-                r = wn(out, sc, nodes[6 * node + 5], 8);
+                r = wn(out, sc, nodes[6 * kids[first + step - 1] + 1], 8);
             }
             if r < 0 {
                 return r;
@@ -1068,6 +1071,9 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
             sc[4] = 1;
         } else {
             sc[4] = 0;
+        }
+        if key {
+            return kids[nodes[6 * kids[first + step - 1] + 2]];
         }
         return kids[first + step - 1];
     }

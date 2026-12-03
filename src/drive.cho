@@ -49,9 +49,27 @@ pub fn free[&h](heap: &!h Heap, b: subq.Sub) -> [heap] int {
 
 // The subqueries of the statement `sql`, computed and written in its text (src/pass.cho, docs/m3-engine.md 6ac to 6dj): as `pass.prepare` answers.
 // Where the pass refuses a SELECT, its correlated subqueries and its `in`s joined to the room (src/corr.cho, 6do 4), and the text that writes prepared again.
+// A UNION ordered or cut as a whole (6dp 1) is the text `pass.union_order` wrote, prepared so.
 pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {
     let (p0, i0, e0) = corr.params(w);
-    let r = pass.prepare(pg, w, b, sql, root);
+    let ul = pass.union_order(w, b, sql);
+    if ul < 0 {
+        return ul;
+    }
+    if ul > 0 {
+        return prepare_text(pg, w, b, contents(b.ct)[0..ul], root, p0, i0, e0, true);
+    }
+    return prepare_text(pg, w, b, sql, root, p0, i0, e0, false);
+}
+
+// `prepare` of the statement's text, or of the UNION's as written (`union`).
+fn prepare_text[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int, p0: int, i0: int, e0: int, union: bool) -> [file_read] int {
+    var r = 0;
+    if union {
+        r = pass.prepare_union(pg, w, b, sql, root);
+    } else {
+        r = pass.prepare(pg, w, b, sql, root);
+    }
     if !corr.again(w, b, r) {
         return r;
     }
