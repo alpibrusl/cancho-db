@@ -51,6 +51,11 @@ pub fn e_distinct_on() -> [] int {
     return 27;
 }
 
+// A null key of `json_build_object` (docs/m3-engine.md 6dm 4): the evaluator's error 29.
+pub fn e_null_key() -> [] int {
+    return 28;
+}
+
 pub fn sqlstate(code: int) -> [] &static [byte] {
     if code == 1 {
         return "22012";
@@ -134,6 +139,9 @@ pub fn sqlstate(code: int) -> [] &static [byte] {
     }
     if code == e_distinct_on() {
         return "42P10";
+    }
+    if code == e_null_key() {
+        return "22004";
     }
     return "XX000";
 }

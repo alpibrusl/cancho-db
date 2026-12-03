@@ -1,0 +1,632 @@
+edition 9;
+module cdb.json;
+
+import cdb.time;
+import cdb.jsonb;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// `json` and `jsonb` as values of the evaluator (docs/m3-engine.md 6dm): a text read as JSON by PostgreSQL 16's grammar (`valid`), the casts to and from
+// them (`convert`), a value written as JSON (`put_value`, `element`), and the functions `json_build_object`, `jsonb_pretty`, `lower` and `upper` (`call`).
+// The values are src/eval.cho's (six ints: type, state, a, b, constant, spare) and so are the answers: 0, or -1 (`eval.unsupported`), -5 (42883), -7 (42846).
+// A `json` value is its text as written or built; a `jsonb` one its canonical text (src/jsonb.cho).
+
+fn unsupported() -> [] int {
+    return 0 - 1;
+}
+
+fn no_operator() -> [] int {
+    return 0 - 5;
+}
+
+fn no_cast() -> [] int {
+    return 0 - 7;
+}
+
+fn set[&w](ws: &!w [int], v: int, ty: int, state: int, a: int, b: int, constant: int) -> [] int {
+    ws[v] = ty;
+    ws[v + 1] = state;
+    ws[v + 2] = a;
+    ws[v + 3] = b;
+    ws[v + 4] = constant;
+    ws[v + 5] = 0;
+    return 0;
+}
+
+// A parameter that had no type has met one (eval's `met`): `info[3]` counts it.
+fn met[&w, &i](ws: &!w [int], v: int, info: &!i [int]) -> [] int {
+    if ws[v + 5] == 1 {
+        ws[v + 5] = 0;
+        info[3] = info[3] + 1;
+    }
+    return 0;
+}
+
+fn is_json(ty: int) -> [] bool {
+    return ty == 16 || ty == 17;
+}
+
+fn is_int(ty: int) -> [] bool {
+    return ty == 1 || ty == 5 || ty == 6;
+}
+
+fn is_blank(c: int) -> [] bool {
+    return c == ' ' || c == 9 || c == 10 || c == 13;
+}
+
+fn is_digit(c: int) -> [] bool {
+    return c >= '0' && c <= '9';
+}
+
+fn is_hex(c: int) -> [] bool {
+    return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F';
+}
+
+fn hex4[&a](ar: &a [byte], at: int) -> [] int {
+    var v = 0;
+    var k = 0;
+    while k < 4 {
+        let c = int_of(ar[at + k]);
+        var d = c - '0';
+        if c >= 'a' {
+            d = c - 'a' + 10;
+        } else if c >= 'A' {
+            d = c - 'A' + 10;
+        }
+        v = v * 16 + d;
+        k = k + 1;
+    }
+    return v;
+}
+
+// Whether the byte may go on from a word or a number (PostgreSQL's `JSON_ALPHANUMERIC_CHAR`): one that would make the token another.
+fn word_byte(c: int) -> [] bool {
+    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c >= 128;
+}
+
+// The string whose quote is at `ar[at]`, ending before `end`: where it ends (after its closing quote), -1 if it is not JSON, -2 if it is one this file refuses
+// (a `\u0000`, a surrogate that is not a high one followed by a low one).
+fn scan_string[&a](ar: &a [byte], at: int, end: int) -> [] int {
+    var i = at + 1;
+    while i < end {
+        let c = int_of(ar[i]);
+        if c == '"' {
+            return i + 1;
+        }
+        if c < 32 {
+            return 0 - 1;
+        }
+        if c == '\\' {
+            if i + 1 >= end {
+                return 0 - 1;
+            }
+            let e = int_of(ar[i + 1]);
+            if e == 'u' {
+                if i + 6 > end || !is_hex(int_of(ar[i + 2])) || !is_hex(int_of(ar[i + 3])) || !is_hex(int_of(ar[i + 4])) || !is_hex(int_of(ar[i + 5])) {
+                    return 0 - 1;
+                }
+                let cp = hex4(ar, i + 2);
+                if cp == 0 || cp >= 56320 && cp <= 57343 {
+                    return 0 - 2;
+                }
+                if cp >= 55296 && cp <= 56319 {
+                    if i + 12 > end || int_of(ar[i + 6]) != '\\' || int_of(ar[i + 7]) != 'u' || !is_hex(int_of(ar[i + 8])) || !is_hex(int_of(ar[i + 9])) || !is_hex(int_of(ar[i + 10])) || !is_hex(int_of(ar[i + 11])) {
+                        return 0 - 2;
+                    }
+                    let lo = hex4(ar, i + 8);
+                    if lo < 56320 || lo > 57343 {
+                        return 0 - 2;
+                    }
+                    i = i + 12;
+                } else {
+                    i = i + 6;
+                }
+            } else if e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't' {
+                i = i + 2;
+            } else {
+                return 0 - 1;
+            }
+        } else {
+            i = i + 1;
+        }
+    }
+    return 0 - 1;
+}
+
+// The number at `ar[at]`: where it ends, or -1 if it is not JSON's `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?` followed by a byte that ends a token.
+fn scan_number[&a](ar: &a [byte], at: int, end: int) -> [] int {
+    var i = at;
+    if int_of(ar[i]) == '-' {
+        i = i + 1;
+    }
+    if i >= end || !is_digit(int_of(ar[i])) {
+        return 0 - 1;
+    }
+    if int_of(ar[i]) == '0' {
+        i = i + 1;
+    } else {
+        while i < end && is_digit(int_of(ar[i])) {
+            i = i + 1;
+        }
+    }
+    if i < end && int_of(ar[i]) == '.' {
+        i = i + 1;
+        if i >= end || !is_digit(int_of(ar[i])) {
+            return 0 - 1;
+        }
+        while i < end && is_digit(int_of(ar[i])) {
+            i = i + 1;
+        }
+    }
+    if i < end && (int_of(ar[i]) == 'e' || int_of(ar[i]) == 'E') {
+        i = i + 1;
+        if i < end && (int_of(ar[i]) == '+' || int_of(ar[i]) == '-') {
+            i = i + 1;
+        }
+        if i >= end || !is_digit(int_of(ar[i])) {
+            return 0 - 1;
+        }
+        while i < end && is_digit(int_of(ar[i])) {
+            i = i + 1;
+        }
+    }
+    if i < end && word_byte(int_of(ar[i])) {
+        return 0 - 1;
+    }
+    return i;
+}
+
+fn word_at[&a](ar: &a [byte], at: int, end: int, word: &static [byte]) -> [] int {
+    let n = len(word);
+    if at + n > end {
+        return 0 - 1;
+    }
+    var k = 0;
+    while k < n {
+        if int_of(ar[at + k]) != int_of(word[k]) {
+            return 0 - 1;
+        }
+        k = k + 1;
+    }
+    if at + n < end && word_byte(int_of(ar[at + n])) {
+        return 0 - 1;
+    }
+    return at + n;
+}
+
+// Whether the text at `ar[a..a + n]` is JSON as PostgreSQL 16's `json_in` reads it (6dm 2): 0 it is, 1 it is not (22P02), 2 it is one this file refuses (a
+// `\u0000`, a lone surrogate, nesting deeper than 100).
+pub fn valid[&a](ar: &a [byte], a: int, n: int) -> [] int {
+    var result = 0 - 1;
+    region g {
+        // the open containers, innermost last: 1 an object, 2 an array
+        let open = alloc_slice[g](101, 0);
+        result = valid_in(ar, a, n, open);
+    }
+    return result;
+}
+
+fn valid_in[&a, &o](ar: &a [byte], a: int, n: int, open: &!o [int]) -> [] int {
+    let end = a + n;
+    // the states: 0 a value, 1 a value or `]`, 2 a key, 3 a key or `}`, 4 a colon, 5 after a value
+    var state = 0;
+    var depth = 0;
+    var i = a;
+    var result = 0 - 1;
+    while result < 0 {
+        while i < end && is_blank(int_of(ar[i])) {
+            i = i + 1;
+        }
+        if i >= end {
+            if state == 5 && depth == 0 {
+                result = 0;
+            } else {
+                result = 1;
+            }
+        } else {
+            let c = int_of(ar[i]);
+            if state <= 1 {
+                if c == ']' && state == 1 {
+                    depth = depth - 1;
+                    i = i + 1;
+                    state = 5;
+                } else if c == '{' || c == '[' {
+                    if depth >= 100 {
+                        result = 2;
+                    } else {
+                        i = i + 1;
+                        if c == '{' {
+                            open[depth] = 1;
+                            state = 3;
+                        } else {
+                            open[depth] = 2;
+                            state = 1;
+                        }
+                        depth = depth + 1;
+                    }
+                } else {
+                    var e = 0 - 1;
+                    if c == '"' {
+                        e = scan_string(ar, i, end);
+                    } else if c == '-' || is_digit(c) {
+                        e = scan_number(ar, i, end);
+                    } else if c == 't' {
+                        e = word_at(ar, i, end, "true");
+                    } else if c == 'f' {
+                        e = word_at(ar, i, end, "false");
+                    } else if c == 'n' {
+                        e = word_at(ar, i, end, "null");
+                    }
+                    if e == 0 - 2 {
+                        result = 2;
+                    } else if e < 0 {
+                        result = 1;
+                    } else {
+                        i = e;
+                        state = 5;
+                    }
+                }
+            } else if state <= 3 {
+                if c == '}' && state == 3 {
+                    depth = depth - 1;
+                    i = i + 1;
+                    state = 5;
+                } else if c == '"' {
+                    let e = scan_string(ar, i, end);
+                    if e == 0 - 2 {
+                        result = 2;
+                    } else if e < 0 {
+                        result = 1;
+                    } else {
+                        i = e;
+                        state = 4;
+                    }
+                } else {
+                    result = 1;
+                }
+            } else if state == 4 {
+                if c == ':' {
+                    i = i + 1;
+                    state = 0;
+                } else {
+                    result = 1;
+                }
+            } else if depth == 0 {
+                result = 1;
+            } else {
+                let obj = open[depth - 1] == 1;
+                if c == ',' {
+                    i = i + 1;
+                    if obj {
+                        state = 2;
+                    } else {
+                        state = 0;
+                    }
+                } else if c == '}' && obj || c == ']' && !obj {
+                    depth = depth - 1;
+                    i = i + 1;
+                    state = 5;
+                } else {
+                    result = 1;
+                }
+            }
+        }
+    }
+    return result;
+}
+
+fn put[&a](ar: &!a [byte], at: int, c: int) -> [] int {
+    if at < 0 || at >= len(ar) {
+        return 0 - 1;
+    }
+    ar[at] = byte_of(c);
+    return at + 1;
+}
+
+fn puts[&a](ar: &!a [byte], at: int, text: &static [byte]) -> [] int {
+    var w = at;
+    var i = 0;
+    while i < len(text) && w >= 0 {
+        w = put(ar, w, int_of(text[i]));
+        i = i + 1;
+    }
+    return w;
+}
+
+// An integer in decimal into `ar` from `at`: where it ends, or -1.
+fn put_int[&a](ar: &!a [byte], at: int, v: int) -> [] int {
+    var w = at;
+    if v < 0 {
+        w = put(ar, w, '-');
+    }
+    let first = w;
+    var t = v;
+    // the digits from the last, each from a remainder that is never negated (the least integer has no opposite)
+    var more = true;
+    while more && w >= 0 {
+        var d = t % 10;
+        if d < 0 {
+            d = 0 - d;
+        }
+        w = put(ar, w, '0' + d);
+        t = t / 10;
+        more = t != 0;
+    }
+    if w < 0 {
+        return w;
+    }
+    var lo = first;
+    var hi = w - 1;
+    while lo < hi {
+        let c = ar[lo];
+        ar[lo] = ar[hi];
+        ar[hi] = c;
+        lo = lo + 1;
+        hi = hi - 1;
+    }
+    return w;
+}
+
+// The `n` bytes of the arena at `a` as a JSON string (`escape_json`) from `at`, which is after them: where it ends, or -1.
+fn put_text[&a](ar: &!a [byte], at: int, a: int, n: int) -> [] int {
+    var w = put(ar, at, '"');
+    var k = 0;
+    while k < n && w >= 0 {
+        w = jsonb.put_escaped(ar, w, int_of(ar[a + k]));
+        k = k + 1;
+    }
+    return put(ar, w, '"');
+}
+
+fn put_time[&a](ar: &!a [byte], at: int, v: int, tz: bool) -> [] int {
+    var w = put(ar, at, '"');
+    if w >= 0 {
+        w = time.format(v, tz, true, ar, w);
+    }
+    return put(ar, w, '"');
+}
+
+// The value at `v` written as JSON into the arena from `at` (6dm 4): where it ends; -1 if it does not fit, -2 if it is a value not written here (a bytea, an
+// interval).
+fn put_value[&w, &a](ws: &w [int], v: int, ar: &!a [byte], at: int) -> [] int {
+    let ty = ws[v];
+    if at < 0 {
+        return at;
+    }
+    if ws[v + 1] == 1 {
+        return puts(ar, at, "null");
+    }
+    if is_int(ty) {
+        return put_int(ar, at, ws[v + 2]);
+    }
+    if ty == 2 {
+        if ws[v + 2] == 1 {
+            return puts(ar, at, "true");
+        }
+        return puts(ar, at, "false");
+    }
+    if ty == 0 || ty == 3 {
+        return put_text(ar, at, ws[v + 2], ws[v + 3]);
+    }
+    if ty == 7 || ty == 8 {
+        return put_time(ar, at, ws[v + 2], ty == 8);
+    }
+    if is_json(ty) {
+        let a = ws[v + 2];
+        let n = ws[v + 3];
+        if at + n > len(ar) {
+            return 0 - 1;
+        }
+        var k = 0;
+        while k < n {
+            ar[at + k] = ar[a + k];
+            k = k + 1;
+        }
+        return at + n;
+    }
+    return 0 - 2;
+}
+
+// The key at `v` written as a JSON string: where it ends; -1, -2 as `put_value`; -3 a null (22004), -4 a `json` or `jsonb` (22023).
+fn put_key[&w, &a](ws: &w [int], v: int, ar: &!a [byte], at: int) -> [] int {
+    let ty = ws[v];
+    if ws[v + 1] == 1 {
+        return 0 - 3;
+    }
+    if is_json(ty) {
+        return 0 - 4;
+    }
+    if is_int(ty) || ty == 2 {
+        var w = put(ar, at, '"');
+        w = put_value(ws, v, ar, w);
+        return put(ar, w, '"');
+    }
+    if ty == 0 || ty == 3 || ty == 7 || ty == 8 {
+        return put_value(ws, v, ar, at);
+    }
+    return 0 - 2;
+}
+
+// Give the value at `v` the type `to` where one of the two is `json` or `jsonb` (6dm 2 and 6): a literal or a parameter of no type read as one, an explicit
+// cast from a text, to a text, and between the two. 0, or a negative answer of the evaluator; a text that is not JSON is the value's error 4 (22P02), refused if
+// it is a constant (PostgreSQL raises it when it plans).
+pub fn convert[&w, &a, &i](ws: &!w [int], v: int, to: int, explicit: bool, ar: &!a [byte], info: &!i [int]) -> [] int {
+    let from = ws[v];
+    if from == to {
+        return 0;
+    }
+    let ok = from == 0 && is_json(to) || explicit && (from == 3 && is_json(to) || is_json(from) && (to == 3 || is_json(to)));
+    if !ok {
+        if explicit {
+            // (an integer or a boolean and `json`: PostgreSQL 16 has no such cast, and `jsonb` to a number one; neither is here)
+            return unsupported();
+        }
+        return no_operator();
+    }
+    met(ws, v, info);
+    if ws[v + 1] != 0 {
+        ws[v] = to;
+        return 0;
+    }
+    if to == 3 || to == 16 && from == 17 {
+        ws[v] = to;
+        return 0;
+    }
+    let a = ws[v + 2];
+    let b = ws[v + 3];
+    let r = valid(ar, a, b);
+    if r == 2 {
+        return unsupported();
+    }
+    if r == 1 {
+        if ws[v + 4] == 1 {
+            return unsupported();
+        }
+        return set(ws, v, to, 2, 4, 0, 0);
+    }
+    if to == 16 {
+        ws[v] = 16;
+        return 0;
+    }
+    let start = info[0];
+    let end = jsonb.canonical(ar, a, b, start, len(ar));
+    if end < 0 {
+        return unsupported();
+    }
+    info[0] = end;
+    return set(ws, v, 17, 0, start, end - start, ws[v + 4]);
+}
+
+// The value at `v` as the text of an element of `json_agg` (6dm 5): its JSON, a null `null`. 0 or a refusal.
+pub fn element[&w, &a, &i](ws: &!w [int], v: int, ar: &!a [byte], info: &!i [int]) -> [] int {
+    let start = info[0];
+    let end = put_value(ws, v, ar, start);
+    if end < 0 {
+        return unsupported();
+    }
+    info[0] = end;
+    return set(ws, v, 3, 0, start, end - start, 0);
+}
+
+// `json_build_object(k1, v1, ...)` (`which` 19), `jsonb_pretty(j)` (20), `lower(t)` (21), `upper(t)` (22): the arguments at `top` and below (the first on
+// top), into `out`.
+pub fn call[&w, &a, &i](which: int, ops: int, top: int, out: int, all_const: int, ws: &!w [int], ar: &!a [byte], info: &!i [int]) -> [] int {
+    if which == 19 {
+        return build_object(ops, top, out, all_const, ws, ar, info);
+    }
+    if ops != 1 {
+        return unsupported();
+    }
+    let x = top;
+    let ty = 3;
+    if which == 20 {
+        if ws[x] == 0 {
+            let r = convert(ws, x, 17, false, ar, info);
+            if r < 0 {
+                return r;
+            }
+        } else if ws[x] != 17 {
+            // (a `json` too: its cast to `jsonb` is not an implicit one, 6dm 6)
+            return no_operator();
+        }
+    } else if ws[x] == 0 {
+        ws[x] = 3;
+        met(ws, x, info);
+    } else if ws[x] != 3 {
+        return no_operator();
+    }
+    if ws[x + 1] == 2 {
+        if all_const == 1 {
+            return unsupported();
+        }
+        let code = ws[x + 2];
+        return set(ws, out, ty, 2, code, 0, 0);
+    }
+    if ws[x + 1] == 1 {
+        return set(ws, out, ty, 1, 0, 0, all_const);
+    }
+    let a = ws[x + 2];
+    let n = ws[x + 3];
+    let start = info[0];
+    if which == 20 {
+        let end = jsonb.pretty(ar, a, n, start, len(ar));
+        if end < 0 {
+            return unsupported();
+        }
+        info[0] = end;
+        return set(ws, out, ty, 0, start, end - start, all_const);
+    }
+    if start + n > len(ar) {
+        return unsupported();
+    }
+    // the ASCII letters alone, as in a database whose LC_CTYPE is C (6dm 7)
+    var k = 0;
+    while k < n {
+        var c = int_of(ar[a + k]);
+        if which == 21 && c >= 'A' && c <= 'Z' {
+            c = c + 32;
+        } else if which == 22 && c >= 'a' && c <= 'z' {
+            c = c - 32;
+        }
+        ar[start + k] = byte_of(c);
+        k = k + 1;
+    }
+    info[0] = start + n;
+    return set(ws, out, ty, 0, start, n, all_const);
+}
+
+fn build_object[&w, &a, &i](ops: int, top: int, out: int, all_const: int, ws: &!w [int], ar: &!a [byte], info: &!i [int]) -> [] int {
+    if ops > 100 {
+        // PostgreSQL's limit of a call's arguments (54023)
+        return unsupported();
+    }
+    // what is not written here, then the arguments' errors in their order (each was computed before the function is called)
+    var m = 0;
+    var failed = 0;
+    while m < ops {
+        let v = top - 6 * m;
+        if ws[v + 5] == 1 || ws[v] == 4 || ws[v] == 15 {
+            // a parameter of no type (PostgreSQL's 42P18), a bytea, an interval
+            return unsupported();
+        }
+        if failed == 0 && ws[v + 1] == 2 {
+            failed = ws[v + 2];
+        }
+        m = m + 1;
+    }
+    if failed == 0 && ops % 2 == 1 {
+        failed = 23;
+    }
+    let start = info[0];
+    var w = put(ar, start, '{');
+    var p = 0;
+    while failed == 0 && p < ops / 2 && w >= 0 {
+        let kv = top - 12 * p;
+        if p > 0 {
+            w = puts(ar, w, ", ");
+        }
+        w = put_key(ws, kv, ar, w);
+        if w == 0 - 3 {
+            failed = 29;
+        } else if w == 0 - 4 {
+            failed = 23;
+        } else {
+            w = puts(ar, w, " : ");
+            w = put_value(ws, kv - 6, ar, w);
+        }
+        p = p + 1;
+    }
+    if failed != 0 {
+        if all_const == 1 {
+            return unsupported();
+        }
+        return set(ws, out, 16, 2, failed, 0, 0);
+    }
+    w = put(ar, w, '}');
+    if w < 0 {
+        return unsupported();
+    }
+    info[0] = w;
+    // (`stable`: never a constant to the planner)
+    return set(ws, out, 16, 0, start, w - start, 0);
+}

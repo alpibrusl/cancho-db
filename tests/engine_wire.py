@@ -1958,6 +1958,37 @@ def functions(d):
     srv.stop()
 
 
+def jsons(d):
+    """JSON built by the server (docs/m3-engine.md 6dm) by the extended protocol: json_build_object around a scalar json_agg(... ORDER BY ...) with a parameter
+    used in two subqueries, coalesce with '[]'::json, the columns described as json (114), jsonb (3802) and text (25), jsonb_pretty, arithmetic between scalar
+    subqueries; a commit that writes a built object into a text column, whose log a login's tokens and the three verifiers hold. (Each answer is PostgreSQL 16's.)"""
+    path = os.path.join(d, "json.db")
+    srv = Server(path, login=True)
+    c = Client(srv.port, password=mint("password", "--effects", ALL), database="main")
+    made = [c.query("create table jw (k integer primary key, g integer, v text, n integer)"), c.query("create table jx (k integer primary key, doc text)"),
+            c.query("insert into jw values (1, 1, 'x', 10), (2, 1, 'y\"z', 20), (3, 2, null, 30)")]
+    built = ("select json_build_object('k', $1::integer, 'items', coalesce((select json_agg(json_build_object('v', v, 'n', n) order by k desc) from jw where g = $2), "
+             "'[]'::json), 'total', (select sum(n) from jw where g = $2))")
+    got = [c.extended(built, ["7", "1"]), c.extended(built, ["7", "5"]),
+           c.extended("select json_build_object('a', 1), '{\"b\": 2, \"a\": [1, 2.50]}'::jsonb, json_build_object('a', 1)::text", []),
+           c.extended("select jsonb_pretty('{\"b\":[1,2],\"a\":null}'::jsonb)", []),
+           c.extended("select (select count(*) from jw where g = $1) * 100 / (select count(*) from jw), (select json_agg(lower(v) order by k)::jsonb from jw where g = $1)", ["1"]),
+           c.extended("insert into jx values ($1, (select json_build_object('n', sum(n), 'v', json_agg(v order by k))::text from jw where g = $2))", ["1", "1"]),
+           c.extended("select doc from jx", [])]
+    c.close()
+    srv.stop()
+    check("json built by the extended protocol: a parameter used in two subqueries, json_agg ordered in a scalar subquery, coalesce to '[]'::json, the columns described "
+          "114, 3802 and 25, jsonb_pretty, arithmetic between scalar subqueries, and a built object inserted into a text column",
+          [m[0] for m in made] == [None] * 3
+          and got[0][4] == [[b'{"k" : 7, "items" : [{"v" : "y\\"z", "n" : 20}, {"v" : "x", "n" : 10}], "total" : 30}']] and got[0][3] == [114]
+          and got[1][4] == [[b'{"k" : 7, "items" : [], "total" : null}']]
+          and got[2][4] == [[b'{"a" : 1}', b'{"a": [1, 2.50], "b": 2}', b'{"a" : 1}']] and got[2][3] == [114, 3802, 25]
+          and got[3][4] == [[b'{\n    "a": null,\n    "b": [\n        1,\n        2\n    ]\n}']] and got[3][3] == [25]
+          and got[4][4] == [[b"66", b'["x", "y\\"z"]']] and got[4][3] == [20, 3802]
+          and got[5][5] == "INSERT 0 1" and got[6][4] == [[b'{"n" : 30, "v" : ["x", "y\\"z"]}']], [(x[0], x[1], x[3], x[4], x[5]) for x in got])
+    verified(d, path, ["create table jw ", "create table jx "], "a server whose commits read and write json built by the engine", login=True)
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         differential(d)
@@ -1980,6 +2011,7 @@ def main():
         clock(d)
         subqueries(d)
         functions(d)
+        jsons(d)
         with_psql(d)
         with_cancho_pg(d)
     if FAILED:

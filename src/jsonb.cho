@@ -1,0 +1,569 @@
+edition 9;
+module cdb.jsonb;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// The texts of `jsonb` (docs/m3-engine.md 6dm 3 and 6): its canonical text, which is how PostgreSQL writes a `jsonb` value back (`{"a": 1, "b": [1, 2]}`: an
+// object's keys by length and then bytes, a key given twice the last one, `": "` and `", "`, a string's escapes decoded and written again as `escape_json` writes
+// them, a number as `numeric` writes it), and the pretty one of `jsonb_pretty`. Pure functions on bytes, with no recursion: an explicit stack of the containers
+// that are open. The text they read is JSON that `cdb.json`'s `valid` took; `canonical` refuses what it cannot write as PostgreSQL would (a number past the
+// limits below) and what does not fit.
+
+fn put[&o](out: &!o [byte], at: int, c: int) -> [] int {
+    if at < 0 || at >= len(out) {
+        return 0 - 1;
+    }
+    out[at] = byte_of(c);
+    return at + 1;
+}
+
+fn puts[&o](out: &!o [byte], at: int, text: &static [byte]) -> [] int {
+    var w = at;
+    var i = 0;
+    while i < len(text) && w >= 0 {
+        w = put(out, w, int_of(text[i]));
+        i = i + 1;
+    }
+    return w;
+}
+
+fn hexval(c: int) -> [] int {
+    if c >= '0' && c <= '9' {
+        return c - '0';
+    }
+    if c >= 'a' && c <= 'f' {
+        return c - 'a' + 10;
+    }
+    if c >= 'A' && c <= 'F' {
+        return c - 'A' + 10;
+    }
+    return 0 - 1;
+}
+
+fn hexdigit(v: int) -> [] int {
+    if v < 10 {
+        return '0' + v;
+    }
+    return 'a' + v - 10;
+}
+
+fn hex4[&s](s: &s [byte], at: int) -> [] int {
+    return hexval(int_of(s[at])) * 4096 + hexval(int_of(s[at + 1])) * 256 + hexval(int_of(s[at + 2])) * 16 + hexval(int_of(s[at + 3]));
+}
+
+// One byte of a text written as PostgreSQL's `escape_json` writes it, into `out` at `at`: where it ends, or -1.
+pub fn put_escaped[&o](out: &!o [byte], at: int, c: int) -> [] int {
+    if c == '"' || c == '\\' {
+        return put(out, put(out, at, '\\'), c);
+    }
+    if c == 8 {
+        return puts(out, at, "\\b");
+    }
+    if c == 12 {
+        return puts(out, at, "\\f");
+    }
+    if c == 10 {
+        return puts(out, at, "\\n");
+    }
+    if c == 13 {
+        return puts(out, at, "\\r");
+    }
+    if c == 9 {
+        return puts(out, at, "\\t");
+    }
+    if c < 32 {
+        var w = puts(out, at, "\\u00");
+        w = put(out, w, hexdigit(c / 16));
+        return put(out, w, hexdigit(c % 16));
+    }
+    return put(out, at, c);
+}
+
+// The character of the string at `s[at]` (a byte, or an escape of `\`): (its code point, where it ends). The text is valid: a `\u` of a high surrogate is
+// followed by one of a low surrogate.
+fn char_at[&s](s: &s [byte], at: int) -> [] (int, int) {
+    let c = int_of(s[at]);
+    if c != '\\' {
+        return (c, at + 1);
+    }
+    let e = int_of(s[at + 1]);
+    if e == 'b' {
+        return (8, at + 2);
+    }
+    if e == 'f' {
+        return (12, at + 2);
+    }
+    if e == 'n' {
+        return (10, at + 2);
+    }
+    if e == 'r' {
+        return (13, at + 2);
+    }
+    if e == 't' {
+        return (9, at + 2);
+    }
+    if e != 'u' {
+        return (e, at + 2);
+    }
+    let cp = hex4(s, at + 2);
+    if cp >= 55296 && cp <= 56319 {
+        let lo = hex4(s, at + 8);
+        return (65536 + (cp - 55296) * 1024 + (lo - 56320), at + 12);
+    }
+    return (cp, at + 6);
+}
+
+// A code point (or, below 128, a byte; above, one byte of a character as the text had it, which `char_at` gives for a byte of 128 or more) into `out`: its
+// UTF-8 bytes, those below 128 escaped when `esc`.
+fn put_char[&o](out: &!o [byte], at: int, cp: int, raw: bool, esc: bool) -> [] int {
+    if cp < 128 || raw {
+        if esc {
+            return put_escaped(out, at, cp);
+        }
+        return put(out, at, cp);
+    }
+    if cp < 2048 {
+        return put(out, put(out, at, 192 + cp / 64), 128 + cp % 64);
+    }
+    if cp < 65536 {
+        return put(out, put(out, put(out, at, 224 + cp / 4096), 128 + cp / 64 % 64), 128 + cp % 64);
+    }
+    return put(out, put(out, put(out, put(out, at, 240 + cp / 262144), 128 + cp / 4096 % 64), 128 + cp / 64 % 64), 128 + cp % 64);
+}
+
+// The string whose opening quote is at `ar[at]`, decoded into `ar` from `o` (after the text: escaped again, quoted, when `esc`): (where the string ends, where
+// what was written ends, -1 if it does not fit).
+fn string_into[&o](ar: &!o [byte], at: int, o: int, esc: bool) -> [] (int, int) {
+    var i = at + 1;
+    var w = o;
+    if esc {
+        w = put(ar, w, '"');
+    }
+    while int_of(ar[i]) != '"' && w >= 0 {
+        let raw = int_of(ar[i]) >= 128;
+        let (cp, next) = char_at(ar, i);
+        w = put_char(ar, w, cp, raw, esc);
+        i = next;
+    }
+    if esc {
+        w = put(ar, w, '"');
+    }
+    return (i + 1, w);
+}
+
+fn is_digit(c: int) -> [] bool {
+    return c >= '0' && c <= '9';
+}
+
+// The digit `k` of the number's digits, its integer part (`ni` digits at `is`) and then its fraction's (at `fs`), or '0' outside them.
+fn digit_of[&s](s: &s [byte], is: int, ni: int, fs: int, nf: int, k: int) -> [] int {
+    if k < 0 || k >= ni + nf {
+        return '0';
+    }
+    if k < ni {
+        return int_of(s[is + k]);
+    }
+    return int_of(s[fs + k - ni]);
+}
+
+// The number at `ar[at]` (the text ends at `end`) as `numeric_in` reads it and `numeric_out` writes it, into `ar` from `o`: (where it ends, where what was
+// written ends; -1 if it does not fit, -2 if its exponent passes 1,000 or its scale 16,383, which are not written here).
+fn number_into[&o](ar: &!o [byte], at: int, end: int, o: int) -> [] (int, int) {
+    var i = at;
+    let neg = int_of(ar[i]) == '-';
+    if neg {
+        i = i + 1;
+    }
+    let is = i;
+    while i < end && is_digit(int_of(ar[i])) {
+        i = i + 1;
+    }
+    let ni = i - is;
+    var fs = i;
+    var nf = 0;
+    if i < end && int_of(ar[i]) == '.' {
+        i = i + 1;
+        fs = i;
+        while i < end && is_digit(int_of(ar[i])) {
+            i = i + 1;
+        }
+        nf = i - fs;
+    }
+    var ex = 0;
+    if i < end && (int_of(ar[i]) == 'e' || int_of(ar[i]) == 'E') {
+        i = i + 1;
+        var eneg = false;
+        if int_of(ar[i]) == '-' || int_of(ar[i]) == '+' {
+            eneg = int_of(ar[i]) == '-';
+            i = i + 1;
+        }
+        while i < end && is_digit(int_of(ar[i])) {
+            if ex < 100000 {
+                ex = ex * 10 + int_of(ar[i]) - '0';
+            }
+            i = i + 1;
+        }
+        if eneg {
+            ex = 0 - ex;
+        }
+    }
+    if ex > 1000 || ex < 0 - 1000 || nf - ex > 16383 {
+        return (i, 0 - 2);
+    }
+    let nd = ni + nf;
+    // the point is after the digit `pt` of the digits
+    let pt = ni + ex;
+    var zero = true;
+    var k = 0;
+    while k < nd {
+        if digit_of(ar, is, ni, fs, nf, k) != '0' {
+            zero = false;
+        }
+        k = k + 1;
+    }
+    var w = o;
+    if neg && !zero {
+        w = put(ar, w, '-');
+    }
+    // the integer part, its leading zeros dropped
+    var any = false;
+    k = 0;
+    while k < pt && w >= 0 {
+        let d = digit_of(ar, is, ni, fs, nf, k);
+        if d != '0' || any {
+            w = put(ar, w, d);
+            any = true;
+        }
+        k = k + 1;
+    }
+    if !any {
+        w = put(ar, w, '0');
+    }
+    if nd > pt {
+        w = put(ar, w, '.');
+        k = pt;
+        while k < nd && w >= 0 {
+            w = put(ar, w, digit_of(ar, is, ni, fs, nf, k));
+            k = k + 1;
+        }
+    }
+    return (i, w);
+}
+
+fn is_blank(c: int) -> [] bool {
+    return c == ' ' || c == 9 || c == 10 || c == 13;
+}
+
+// How the keys at `out[ka..ka + kn]` and `out[kb..kb + kn2]` order in jsonb: the shorter first, then by bytes.
+fn key_cmp[&o](out: &o [byte], ka: int, kn: int, kb: int, kn2: int) -> [] int {
+    if kn != kn2 {
+        return kn - kn2;
+    }
+    var i = 0;
+    while i < kn {
+        let d = int_of(out[ka + i]) - int_of(out[kb + i]);
+        if d != 0 {
+            return d;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Sort the `m` members listed in `ix` (indexes of `mem`, four ints a member: key's place and length, value's place and length) by their keys, stably: a merge
+// sort through `tmp`.
+fn sort_members[&o, &m, &x, &t](out: &o [byte], mem: &m [int], ix: &!x [int], tmp: &!t [int], m: int) -> [] int {
+    var width = 1;
+    while width < m {
+        var lo = 0;
+        while lo < m {
+            var mid = lo + width;
+            if mid > m {
+                mid = m;
+            }
+            var hi = mid + width;
+            if hi > m {
+                hi = m;
+            }
+            var i = lo;
+            var j = mid;
+            var k = lo;
+            while k < hi {
+                var left = j >= hi;
+                if !left && i < mid {
+                    let a = 4 * ix[i];
+                    let b = 4 * ix[j];
+                    left = key_cmp(out, mem[a], mem[a + 1], mem[b], mem[b + 1]) <= 0;
+                }
+                if left {
+                    tmp[k] = ix[i];
+                    i = i + 1;
+                } else {
+                    tmp[k] = ix[j];
+                    j = j + 1;
+                }
+                k = k + 1;
+            }
+            lo = hi;
+        }
+        var c = 0;
+        while c < m {
+            ix[c] = tmp[c];
+            c = c + 1;
+        }
+        width = width * 2;
+    }
+    return 0;
+}
+
+// How many members of objects that are open at once `canonical` keeps (a region holds 65,536 bytes: 6dm 3); an object of more is refused.
+pub fn max_members() -> [] int {
+    return 1024;
+}
+
+// The canonical text of the JSON at `ar[a..a + n]` (valid, `json.valid`) into `ar` from `at` (after the text), which is also where it is made: where it ends;
+// -1 if it does not fit before `limit`, -2 if a number or an object is one this file does not write.
+pub fn canonical[&a](ar: &!a [byte], a: int, n: int, at: int, limit: int) -> [] int {
+    var lim = limit;
+    if lim > len(ar) {
+        lim = len(ar);
+    }
+    var result = 0 - 1;
+    region g {
+        // each member of an open object: where its key's decoded bytes are and how many, where its value is and how long
+        let mem = alloc_slice[g](4 * max_members(), 0);
+        let ix = alloc_slice[g](max_members(), 0);
+        let tmp = alloc_slice[g](max_members(), 0);
+        // the open containers: kind (1 object, 2 array), where its text starts, its first member in `mem`
+        let kind = alloc_slice[g](128, 0);
+        let mark = alloc_slice[g](128, 0);
+        let base = alloc_slice[g](128, 0);
+        let end = a + n;
+        var depth = 0;
+        var nm = 0;
+        var o = at;
+        var want_key = false;
+        var i = a;
+        var bad = 0;
+        while i < end && bad == 0 {
+            let c = int_of(ar[i]);
+            if is_blank(c) {
+                i = i + 1;
+            } else if c == '{' || c == '[' {
+                if depth >= 128 {
+                    bad = 0 - 2;
+                } else {
+                    kind[depth] = 1;
+                    if c == '[' {
+                        kind[depth] = 2;
+                    }
+                    mark[depth] = o;
+                    base[depth] = nm;
+                    depth = depth + 1;
+                    if c == '[' {
+                        o = put(ar, o, '[');
+                    }
+                    want_key = c == '{';
+                    i = i + 1;
+                }
+            } else if c == ',' {
+                if kind[depth - 1] == 1 {
+                    let r = 4 * (nm - 1);
+                    mem[r + 3] = o - mem[r + 2];
+                    want_key = true;
+                } else {
+                    o = puts(ar, o, ", ");
+                }
+                i = i + 1;
+            } else if c == ':' {
+                mem[4 * (nm - 1) + 2] = o;
+                i = i + 1;
+            } else if c == ']' {
+                o = put(ar, o, ']');
+                depth = depth - 1;
+                i = i + 1;
+            } else if c == '}' {
+                // (an empty object's `{` asked for a key)
+                want_key = false;
+                depth = depth - 1;
+                let b0 = base[depth];
+                let m = nm - b0;
+                if m > 0 {
+                    let r = 4 * (nm - 1);
+                    mem[r + 3] = o - mem[r + 2];
+                }
+                var k = 0;
+                while k < m {
+                    ix[k] = b0 + k;
+                    k = k + 1;
+                }
+                sort_members(ar, mem, ix, tmp, m);
+                // written after what is there, then moved down to where the object begins
+                let start = o;
+                var w = put(ar, o, '{');
+                var first = true;
+                k = 0;
+                while k < m && w >= 0 {
+                    let r = 4 * ix[k];
+                    var last = k + 1 >= m;
+                    if !last {
+                        let r2 = 4 * ix[k + 1];
+                        last = key_cmp(ar, mem[r], mem[r + 1], mem[r2], mem[r2 + 1]) != 0;
+                    }
+                    if last {
+                        if !first {
+                            w = puts(ar, w, ", ");
+                        }
+                        first = false;
+                        w = put(ar, w, '"');
+                        var q = 0;
+                        while q < mem[r + 1] && w >= 0 {
+                            w = put_escaped(ar, w, int_of(ar[mem[r] + q]));
+                            q = q + 1;
+                        }
+                        w = puts(ar, w, "\": ");
+                        q = 0;
+                        while q < mem[r + 3] && w >= 0 {
+                            w = put(ar, w, int_of(ar[mem[r + 2] + q]));
+                            q = q + 1;
+                        }
+                    }
+                    k = k + 1;
+                }
+                w = put(ar, w, '}');
+                if w < 0 || w > lim {
+                    bad = 0 - 1;
+                } else {
+                    let d = mark[depth];
+                    k = 0;
+                    while k < w - start {
+                        ar[d + k] = ar[start + k];
+                        k = k + 1;
+                    }
+                    o = d + (w - start);
+                }
+                nm = b0;
+                i = i + 1;
+            } else if c == '"' {
+                if want_key {
+                    if nm >= max_members() {
+                        bad = 0 - 2;
+                    } else {
+                        let (ni, w) = string_into(ar, i, o, false);
+                        mem[4 * nm] = o;
+                        mem[4 * nm + 1] = w - o;
+                        nm = nm + 1;
+                        o = w;
+                        i = ni;
+                    }
+                    want_key = false;
+                } else {
+                    let (ni, w) = string_into(ar, i, o, true);
+                    o = w;
+                    i = ni;
+                }
+            } else if c == '-' || is_digit(c) {
+                let (ni, w) = number_into(ar, i, end, o);
+                if w == 0 - 2 {
+                    bad = 0 - 2;
+                }
+                o = w;
+                i = ni;
+            } else {
+                // true, false, null
+                var l = 4;
+                if c == 'f' {
+                    l = 5;
+                }
+                var k = 0;
+                while k < l {
+                    o = put(ar, o, int_of(ar[i + k]));
+                    k = k + 1;
+                }
+                i = i + l;
+            }
+            if bad == 0 && (o < 0 || o > lim) {
+                bad = 0 - 1;
+            }
+        }
+        if bad != 0 {
+            result = bad;
+        } else {
+            result = o;
+        }
+    }
+    return result;
+}
+
+// The pretty text of the canonical text at `ar[a..a + n]` into `ar` from `at` (`jsonb_pretty`): four spaces a level, each member of a container on a line of
+// its own, an empty container its bracket, a newline and its closing one. Where it ends, or -1 if it does not fit before `limit`.
+pub fn pretty[&a](ar: &!a [byte], a: int, n: int, at: int, limit: int) -> [] int {
+    var lim = limit;
+    if lim > len(ar) {
+        lim = len(ar);
+    }
+    var w = at;
+    var depth = 0;
+    var i = 0;
+    var in_str = false;
+    while i < n && w >= 0 {
+        let c = int_of(ar[a + i]);
+        if in_str {
+            w = put(ar, w, c);
+            if c == '\\' {
+                w = put(ar, w, int_of(ar[a + i + 1]));
+                i = i + 1;
+            } else if c == '"' {
+                in_str = false;
+            }
+            i = i + 1;
+        } else if c == '"' {
+            w = put(ar, w, c);
+            in_str = true;
+            i = i + 1;
+        } else if c == '{' || c == '[' {
+            w = put(ar, w, c);
+            depth = depth + 1;
+            let next = int_of(ar[a + i + 1]);
+            w = put(ar, w, 10);
+            if next == '}' || next == ']' {
+                depth = depth - 1;
+                w = indent(ar, w, depth);
+                w = put(ar, w, next);
+                i = i + 2;
+            } else {
+                w = indent(ar, w, depth);
+                i = i + 1;
+            }
+        } else if c == ',' {
+            w = put(ar, w, ',');
+            w = put(ar, w, 10);
+            w = indent(ar, w, depth);
+            // (the space after it in the canonical text)
+            i = i + 2;
+        } else if c == '}' || c == ']' {
+            depth = depth - 1;
+            w = put(ar, w, 10);
+            w = indent(ar, w, depth);
+            w = put(ar, w, c);
+            i = i + 1;
+        } else {
+            w = put(ar, w, c);
+            i = i + 1;
+        }
+        if w > lim {
+            w = 0 - 1;
+        }
+    }
+    return w;
+}
+
+fn indent[&a](ar: &!a [byte], at: int, depth: int) -> [] int {
+    var w = at;
+    var k = 0;
+    while k < 4 * depth && w >= 0 {
+        w = put(ar, w, ' ');
+        k = k + 1;
+    }
+    return w;
+}

@@ -98,13 +98,21 @@ pub fn calls[&q, &s, &t, &n, &k, &o](w: &!q exec.Work, sql: &s [byte], toks: &t 
 // The outermost calls of the expression `e` as statements into `out` from `o`: where they end, or a refusal.
 fn take[&x, &o](e: &x [byte], out: &!o [byte], o: int) -> [] int {
     var p = 0;
+    var inside = 0;
     while p < len(e) {
         let (size, ops) = eval.node_of(e, p);
         if size < 1 || ops < 0 {
             return exec.malformed();
         }
-        if int_of(e[p]) == 3 || int_of(e[p]) == 0 {
-            // a `now()`, a column: neither is a SELECT with no FROM's (6cn)
+        if int_of(e[p]) == 4 && p >= inside {
+            inside = expr_end(e, p);
+            if inside < 0 {
+                return exec.malformed();
+            }
+        }
+        if int_of(e[p]) == 3 && p >= inside || int_of(e[p]) == 0 {
+            // a column, and a `now()` that is no argument of a call: neither is a SELECT with no FROM's (6cn); one inside a call is the `Nondet now` of the
+            // `Call` statement it is recorded as (6dm 10)
             return exec.unsupported();
         }
         p = p + size;

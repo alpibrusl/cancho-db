@@ -64,6 +64,20 @@ pub fn t_interval() -> [] int {
     return 15;
 }
 
+// `json` and `jsonb` (docs/m3-engine.md 6dm 1): values of the evaluator, a text in the arena (a `jsonb` one its canonical text). No column is of either: an
+// answer's is sent as its text, never stored.
+pub fn t_json() -> [] int {
+    return 16;
+}
+
+pub fn t_jsonb() -> [] int {
+    return 17;
+}
+
+pub fn is_json(ty: int) -> [] bool {
+    return ty == 16 || ty == 17;
+}
+
 // The tags of a reference (a large value in the tree) and of a value staged by the statement (6dh): the tag of the inline value plus 7, plus 9.
 pub fn is_ref(tag: int) -> [] bool {
     return tag == 10 || tag == 11;

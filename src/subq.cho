@@ -924,6 +924,13 @@ pub fn type_name(ty: int) -> [] &static [byte] {
         // an interval's text, PostgreSQL's own, read back as one (docs/m3-engine.md 6di)
         return "interval";
     }
+    if ty == 16 {
+        // a json value's text, read back as one (docs/m3-engine.md 6dm 1)
+        return "json";
+    }
+    if ty == 17 {
+        return "jsonb";
+    }
     return "";
 }
 

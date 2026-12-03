@@ -2510,7 +2510,7 @@ UNSUP = [
     ("select 1 / 0", "22012"),
     ("select 2147483647 + 1", "22003"),
     ("select 'x' + 1", "22P02"),
-    ("select lower('A')", None),
+    ("select initcap('A')", None),
     ("select now()", None),
     ("select -32768::smallint", "22003"),
     ("select *", "42601"),
@@ -2605,7 +2605,7 @@ UNSUP = [
     ("select count(*) from fz group by - 1", "42P10"),                  # a place that does not exist
     ("select sum(count(*)) from fz", "42803"),
     ("select k from fz where count(*) > 0", "42803"),
-    ("select upper('a') from fz", None),
+    ("select initcap('a') from fz", None),
     ("select k from fz order by - 1", "42P10"),
     ("select k from fz order by - - 1", None),                           # the minus signs fold into the constant: the first item
     ("select count(*) from fz group by - - 9", "42P10"),
@@ -2733,7 +2733,7 @@ UNSUP = [
     ("update fz set n = coalesce(n, 1 / 0)", "22012"),                                               # (and no row has a null there: the rows would not show it)
     ("select coalesce(n, 'abc') from fz", "22P02"),                                                   # a literal that is not of the type
     ("select coalesce() from fz", "42601"),
-    ("select upper('a') || coalesce('b', 'c') from fz", None),
+    ("select initcap('a') || coalesce('b', 'c') from fz", None),
     # a subquery that is not a value computed once (6ac)
     ("select k from fz where n > (select n from fz)", "21000"),                                       # more than one row
     (P("select k from fz where n = (select max(n) from fz) and k = $2", "1", "2"), "42P18"),         # a parameter the statement does not name
@@ -3379,6 +3379,8 @@ INTFIXED = [
     ("select case when k > 1 then interval '1 day' else t end from tiv", "set"),
     # a scalar subquery of an interval, bound back as one (docs/m3-engine.md 6dj, 4; refused by 6di)
     ("select k from tiv where n::interval = (select n::interval from tiv where k = 3)", "set"), ("select k, (select n::interval from tiv where k = 1) as x from tiw where k = 1", "set"),
+    # (as a whole item whose item is a cast it was refused by 6cl's naming, as any such was; 6dm names it as the column cast)
+    ("select k, (select n::interval from tiv where k = 1) from tiw where k = 1", "set"),
 ]
 # What PostgreSQL answers and the engine refuses on purpose (docs/m3-engine.md 6di), each beside what PostgreSQL 16 says (None: an answer).
 INTUNSUP = [
@@ -3406,8 +3408,6 @@ INTUNSUP = [
                                                                "Y,YYY", "AD", "BC", "IW", "W", "FF3", "ID", "I", "IY", "ww", "j", "d", "atmosphere", "date"]] + [
     ("select to_char(5, '999') from tiv", None), ("select to_char(interval '1 day', 'HH24') from tiv", None), ("select to_char('2026-01-01', 'YYYY') from tiv", "42725"),
     ("select to_char(n, 'x') from tiv", "42883"), ("select to_char(i, 'x') from tiv", None), ("select to_char(t, 'a.d') from tiv", None),
-    # (a scalar subquery of an interval is answered since 6dj, and is in INTFIXED; as a whole item whose item is a cast it is refused by 6cl's naming, as any such is)
-    ("select k, (select n::interval from tiv where k = 1) from tiw where k = 1", None),
 ]
 
 
@@ -3799,7 +3799,7 @@ STMTUNSUP = [
     ("with i as (insert into st0 select id, w from st2 returning id) select count(*) from i", "23505"),
     ("select $1", "42P02"),
     (P("select coalesce($1, $1)", "a"), None),                                 # a parameter used twice with no cast, which no column types (6cg)
-    ("select upper('abc'), 1", None),
+    ("select initcap('abc'), 1", None),
     ("select now()", None),
     ("select 1 / 0", "22012"),
     ("insert into st1 (k, n) select id + 1300, 1 / 0 from st2 where false", "22012"),
@@ -4017,6 +4017,272 @@ def functions(pg):
     for t in ("fn1", "fn2", "fn0", "fn3"):
         pg.query("drop table " + t)
     return ffails, notes
+
+
+DEEP = "[" * 101 + "]" * 101
+# Texts read as JSON row by row (docs/m3-engine.md 6dm 2), each an SQL expression: those PostgreSQL 16 refuses (22P02) and some it takes, blanks between tokens.
+JSONTEXTS = ["'\"a' || chr(9) || 'b\"'", "'\"\\x\"'", "'1.'", "'1x'", "'truex'", "'[1}'", "'{\"a\":1]'", "'[1] x'", "'[1,]'", "'{\"a\" 1}'",
+             "chr(10) || '[1,' || chr(13) || chr(9) || '2]' || chr(10)", "'\"\\u12\"'", "'.5'", "'-'", "'1e'", "''", "'  '", "'{\"a\":1,}'", "'[1,' || chr(12) || '2]'",
+             "'01'", "'nul'", "'[1 2]'", "'{\"a\":1 \"b\":2}'", "'\"\\ud834\\udd1e\"'", "'-0.5e+3'", "'[[], {}, \"\\/\"]'", "'{,}'", "'[,1]'", "'\"a\" : 1'", "'tRue'"]
+JSONFIXED = [
+    ("create table jt1 (k bigint primary key, a integer, b text, c smallint, d timestamptz, e timestamp, f boolean)", "ddl"),
+    ("create table jt2 (k bigint primary key, p bigint, b text, n integer)", "ddl"),
+    ("create table jt0 (k bigint primary key, a integer)", "ddl"),
+    ("create table jt3 (k bigint primary key, j text)", "ddl"),
+    ("insert into jt1 values (1, 10, 'x', 1, '2026-12-03 03:47:55.123456+00', '2026-12-03 03:47:55', true), (2, null, 'y\"z\\w', null, '2026-12-03 03:47:55.1+00', null, false), "
+     "(3, -7, null, 3, null, '0005-01-01 00:00:00', null), (4, 2147483647, 'héllo/日本', -32768, '2026-01-01 00:00:00+00', '1999-12-31 23:59:59.5', true)", "write"),
+    ("insert into jt1 values (5, 0, 'a' || chr(10) || 'b' || chr(9) || chr(1) || chr(127) || chr(8) || chr(12) || chr(13) || chr(31), 5, null, null, null)", "write"),
+    ("insert into jt2 values (1, 1, 'q', 3), (2, 1, 'r', 1), (3, 2, null, 2), (4, 9, 's', null), (5, 1, 'r', 2), (6, 4, 'Ab', 7)", "write"),
+    ("insert into jt3 values (1, '{\"b\": 1, \"a\": [1, 2.50, -0, 1e2]}'), (2, '[1, \"x\\u00e9\\\"y\", null, true]'), (3, ' {\"a\" :  1 } '), (4, '  7 '), (5, null), "
+     "(6, '{\"aa\": 1, \"b\": 2, \"a\": 3, \"\": 0, \"b\": 4}'), (7, '\"\\/\\b\\f\\n\\r\\t\"'), (8, '{\"a\":1'), (9, '01'), (10, '[1,]'), "
+     "(20, '{" + ", ".join('"k%d": %d' % (i, i) for i in range(1025)) + "}')", "write"),
+    ("create table jt4 (k bigint primary key, j text)", "ddl"),
+    ("insert into jt4 values " + ", ".join("(%d, %s)" % (i + 1, e) for i, e in enumerate(JSONTEXTS)), "write"),
+    # json_build_object: every type of value and of key, nested, with case and coalesce, of no arguments, duplicate keys
+    ("select json_build_object('k', k, 'a', a, 'b', b, 'c', c, 'd', d, 'e', e, 'f', f) from jt1 order by k", "order"),
+    ("select json_build_object()", "set"),
+    ("select json_build_object('x', 1, 'y', 'two', 'x', null, 'z', true)", "set"),
+    ("select k, json_build_object(k, a, f, b, d, e, c, 'v') from jt1 where k < 5 order by k", "order"),
+    ("select json_build_object('n', json_build_object('m', k, 'l', json_build_object()), 'v', case when a > 0 then 'pos' when a < 0 then 'neg' end) from jt1 order by k", "order"),
+    ("select json_build_object('c', coalesce(b, '-'), 'z', coalesce(a, 0) + 1, 'w', upper(b)) from jt1 order by k desc", "order"),
+    ("select json_build_object('cnt', (select count(*) from jt2), 'dist', (select count(distinct p) from jt2), 'mx', (select max(n) from jt2), 'none', (select max(a) from jt0))", "set"),
+    ("select json_build_object('j', '[1,  2]'::json, 'jb', '{\"z\": 1, \"a\": [2, {}]}'::jsonb, 't', 'x'::text, 'e', '{}'::json)", "set"),
+    ("select json_build_object('x', k)::text, json_build_object('y', b)::jsonb from jt1 order by k", "order"),
+    ("select json_build_object(b, k) from jt1 where b is not null order by k", "order"),
+    ("select json_build_object('id', k, 'kids', (select coalesce(json_agg(json_build_object('k', c.k, 'b', c.b) order by c.k), '[]'::json) from jt2 c where c.p = 1)) from jt1 where k = 1", "set"),
+    ("select json_build_object('one', (select json_build_object('k', k, 'b', b) from jt1 where k = 2), 'two', (select coalesce(json_agg(b order by k), '[]'::json) from jt2 where p = 7))::text", "set"),
+    # correlated subqueries (6cl's keyed path, 6dm 11): in an item, in an aggregate's argument, inside another scalar subquery
+    ("select json_build_object('id', x.k, 'kids', (select coalesce(json_agg(json_build_object('k', c.k, 'b', c.b) order by c.k), '[]'::json) from jt2 c where c.p = x.k)) from jt1 x order by x.k", "order"),
+    ("select json_agg(json_build_object('k', x.k, 'n', (select count(*) from jt2 c where c.p = x.k)) order by x.k) from jt1 x", "set"),
+    ("select (select json_agg(json_build_object('k', x.k, 'kids', (select json_agg(c.k order by c.k) from jt2 c where c.p = x.k)) order by x.k) from jt1 x where x.k < 4)", "set"),
+    # the errors
+    ("select json_build_object(b, 1) from jt1", "set"),
+    ("select json_build_object('a', k, b) from jt1", "set"),
+    ("select json_build_object('{}'::json, k) from jt1", "set"),
+    ("select json_build_object(k::text::jsonb, 1) from jt1", "set"),
+    ("select b::json from jt1 where k = 1", "set"),
+    ("select j::json from jt3 where k = 8", "set"),
+    ("select j::jsonb from jt3 where k = 9", "set"),
+    ("select '{}'::json = '{}'::json", "set"),
+    ("select k from jt1 where json_build_object('k', k) = json_build_object('k', 1)", "set"),
+    ("select jsonb_pretty(json_build_object('a', k)) from jt1", "set"),
+    ("select jsonb_pretty(b) from jt1", "set"),
+    ("select lower(k) from jt1", "set"),
+    ("select upper(json_build_object('a', 1))", "set"),
+    ("select greatest('[1]'::json, '[2]'::json)", "set"),
+    ("select not '{}'::json", "set"),
+    ("select json_build_object('a', 1) + 1", "set"),
+    # json_agg of each type, with nulls, over no row, with GROUP BY and HAVING, in a scalar subquery
+    ("select json_agg(k order by k) from jt1", "set"),
+    ("select json_agg(b order by k desc) from jt1", "set"),
+    ("select json_agg(a order by a desc nulls last) from jt1", "set"),
+    ("select json_agg(a order by a nulls first) from jt1", "set"),
+    ("select json_agg(d order by k), json_agg(e order by k), json_agg(f order by k), json_agg(c order by k) from jt1", "set"),
+    ("select json_agg(json_build_object('k', k, 'b', b) order by k) from jt1", "set"),
+    ("select json_agg(k order by k) from jt0", "set"),
+    ("select coalesce(json_agg(k order by k), '[]'::json) from jt0", "set"),
+    ("select p, json_agg(b order by k), count(*) from jt2 group by p order by p", "order"),
+    ("select p, json_agg(n order by n desc) from jt2 group by p having count(*) > 1 order by p", "order"),
+    ("select (select json_agg(k order by k) from jt2 where p = 1)", "set"),
+    ("select json_agg(p order by p) from jt2", "set"),
+    ("select json_agg(j::json order by k) from jt3 where k < 5", "set"),
+    ("select json_agg(j::jsonb order by k) from jt3 where k < 8 and k <> 5", "set"),
+    ("select json_agg(json_build_object('p', p, 'n', n) order by k), max(k) from jt2 where k > 1", "set"),
+    # the casts each way, the texts kept as written; a column's text as json and as jsonb
+    ("select '{\"b\":1,\"a\":[1,2]}'::json, '{\"b\":1,\"a\":[1,2]}'::jsonb, cast(' [1, {\"x\" : null}] ' as json)::text", "set"),
+    ("select k, j::json, j::jsonb, j::json::jsonb::text from jt3 where k < 8 order by k", "order"),
+    ("select '{\"a\":{\"b\":[]}}'::jsonb::json, '[true,false,null]'::jsonb::text", "set"),
+    ("select '[1.0, 1e2, 1E-2, -0, -0.0, 0.10, 1.5e1, 1.50e1, 0.0e-3, 100e-2, 12E+1, 1e10, 123456789012345678901234567890, -12.3400e-5, 5e-1000]'::jsonb", "set"),
+    ("select '{\"aa\":1,\"b\":2,\"a\":3,\"\":0,\"b\":4,\"é\":5,\"z\":6,\"ab\":{\"y\":1,\"x\":2}}'::jsonb", "set"),
+    ("select '[\"\\u00e9\\ud83d\\ude00\\/\\\"\\\\\", \"\\u0001x\\u001f\\u007f\"]'::jsonb, '\"\\u00e9\"'::json", "set"),
+    ("select ('[1,' || chr(10) || chr(13) || chr(9) || ' 2]')::json, ('[1,' || chr(10) || ' 2]')::jsonb", "set"),
+    ("select coalesce(null::json, '[]'), coalesce(null::jsonb, ' {\"b\":1, \"a\":2} ')", "set"),
+    # jsonb_pretty
+    ("select jsonb_pretty('{\"b\":[1,{\"c\":{\"d\":null}}],\"a\":{\"x\":[2,3]},\"s\":\"t\\\"u, v\"}'), jsonb_pretty('7'), jsonb_pretty('\"s\"'), jsonb_pretty(null)", "set"),
+    ("select k, jsonb_pretty(json_build_object('k', k, 'b', b, 'n', json_build_object('d', d))::jsonb) from jt1 order by k", "order"),
+    ("select jsonb_pretty(j::jsonb) from jt3 where k in (1, 2, 6)", "set"),
+    # lower and upper: the ASCII letters alone
+    ("select k, lower(b), upper(b) from jt1 order by k", "order"),
+    ("select lower('ÀBC dé'), upper('àbc DÉ'), upper('ß'), lower(null), upper('')", "set"),
+    # ORDER BY an expression: joins, left joins, derived tables, GROUP BY, desc, ties broken by a further key
+    ("select k from jt1 order by lower(coalesce(b, '')), k", "order"),
+    ("select k, b from jt1 order by upper(b) desc, k", "order"),
+    ("select k from jt1 order by lower(b), k desc", "order"),
+    ("select k from jt1 order by lower(b) desc, k desc", "order"),
+    ("select x.k, y.k from jt1 x join jt2 y on y.p = x.k order by coalesce(y.b, '') || x.b desc, y.k", "order"),
+    ("select x.k, y.b from jt1 x left join jt2 y on y.p = x.k order by lower(coalesce(y.b, 'z')), x.k, y.k", "order"),
+    ("select d.k from (select k, b from jt1 where k > 1) d order by coalesce(d.b, 'm'), d.k", "order"),
+    ("select p, count(*) from jt2 group by p order by coalesce(p, 0) % 3, p", "order"),
+    ("select k from jt1 order by a + c, k", "order"),
+    ("select k, n from jt2 order by n * -1 desc, k limit 4", "order"),
+    # arithmetic of scalar subqueries
+    ("select (select count(*) from jt1) + (select count(*) from jt2)", "set"),
+    ("select (select max(k) from jt1) * 2 - (select min(k) from jt2), (select count(*) from jt0) = 0", "set"),
+    ("select (select count(*) from jt1) + 1, k from jt2 order by k", "order"),
+    ("select (select max(b) from jt1) || '!'", "set"),
+    # keys of every type that are not null, an argument's error before an odd count, a built object's text cast (never a constant: stable), lower of 'Z',
+    # an EXISTS between a call's arguments, jsonb keys that need escaping
+    ("select json_build_object(k, a, f, b, d, e, e, c, c, 'v') from jt1 where k = 1", "set"),
+    ("select json_build_object('a', 1 / (a - a), 'b') from jt1 where k = 1", "set"),
+    ("select json_build_object('a', 1)::text::integer from jt1 where k = 1", "set"),
+    ("select (json_build_object('a', 1)::text || 'x')::json from jt1 where k = 1", "set"),
+    ("select lower('XYZ@[`'), upper('xyz@[`{')", "set"),
+    ("select json_build_object('e', exists (select 1 from jt2 where p = 9), 'n', 1), json_build_object('e', exists (select 1 from jt2), 'n', 2)", "set"),
+    ("select '{\"a\\\"b\": 1, \"\\n\": 2, \"\\u00e9\": 3}'::jsonb", "set"),
+    ("select coalesce(b, '[]'::json) from jt1", "set"),
+    ("select (select x.b::text from jt1 x where x.k = 1), (select y.b from jt1 y where y.k = 4)", "set"),
+    # json_agg's ORDER BY with the nulls' place
+    ("select json_agg(k order by b nulls first), json_agg(k order by b desc nulls last), json_agg(b order by b desc nulls first) from jt1", "set"),
+    # a scalar subquery whose item is a column or a call cast: named as the column or the call
+    ("select (select json_agg(b order by k)::jsonb from jt2 where p = 1), (select k::text from jt1 where k = 2), (select max(n)::text::integer from jt2)", "set"),
+    ("select (select json_build_object('k', k)::text as w from jt1 where k = 3), (select x.b::text from jt1 x where x.k = 1) || '.'", "set"),
+    ("select k, (select count(*)::text from jt2 y where y.p = x.k) from jt1 x order by k", "order"),
+    # by the extended protocol, a parameter used in several subqueries
+    (P("select json_build_object('k', k, 'b', b, 'n', (select count(*) from jt2 where p = $1), 'kids', (select coalesce(json_agg(json_build_object('k', c.k, 'n', c.n) order by c.k), '[]'::json) from jt2 c where c.p = $1)) from jt1 where k = $1", "1"), "set"),
+    (P("select json_build_object('one', (select json_build_object('k', k, 'b', b) from jt1 where k = $1), 'two', (select coalesce(json_agg(b order by k), '[]'::json) from jt2 where p = $1))::text", "2"), "set"),
+    (P("select json_build_object('a', $1::int, 'b', $2::text, 'c', lower($3))", "5", "AbC", "DeF"), "set"),
+    (P("select (select b from jt1 where k = $1), (select count(*) from jt2 where p = $1) + (select count(*) from jt2 where k = $1)", "1"), "set"),
+]
+# each text of jt4 read as json and as jsonb, row by row
+JSONFIXED += [("select k, j::json from jt4 where k = %d" % (i + 1), "set") for i in range(len(JSONTEXTS))]
+JSONFIXED += [("select k, j::jsonb from jt4 where k = %d" % (i + 1), "set") for i in range(len(JSONTEXTS))]
+# Refused on purpose (docs/m3-engine.md 6dm), each beside PostgreSQL 16's answer (None: an answer).
+JSONUNSUP = [
+    ("select '[1,'::json", "22P02"),
+    ("select k, '[1,'::json from jt0", "22P02"),
+    # an object of more members than canonical keeps open at once (1,024)
+    ("select j::jsonb from jt3 where k = 20", None),
+    ("select (select k::text z from jt1 where k = 1)", None),
+    ("select '[1,2]'::jsonb - 1", None),
+    ("select '{\"a\": 1}'::jsonb - 'a'", None),
+    ("select '[1]'::jsonb like '[%'", "42883"),
+    ("select '[1]'::json in ('[1]', '[2]')", "42883"),
+    ("select k from jt1 where json_build_object('k', k) in ('{\"k\" : 1}')", "42883"),
+    ("select '[1]'::jsonb in ('[1]')", None),
+    ("select '\"\\ud800\\u0041\"'::json", None),
+    ("select '\"\\ud800\\u0041\"'::jsonb", "22P02"),
+    ("select k from jt1 order by b nulls first", None),
+    ("select (select 'x'::text from jt1 where k = 1)", None),
+    ("select (select (max(k))::text from jt1)", None),
+    ("create table jx (k bigint primary key, j json)", None),
+    ("create table jx (k bigint primary key, j jsonb)", None),
+    ("select '{}'::json from jt1 order by 1", "42883"),
+    ("select json_build_object('k', k) from jt1 group by 1", "42883"),
+    ("select distinct json_build_object('k', 1) from jt1", "42883"),
+    ("select distinct '[1]'::json", "42883"),
+    ("select json_build_object('k', k) from jt1 union select json_build_object('k', 1)", "42883"),
+    ("select json_build_object('k', k) from jt1 union all select json_build_object('k', 1)", None),
+    ("select '{\"a\":1}'::jsonb = '{\"a\":1}'::jsonb", None),
+    ("select k from jt1 order by '{}'::jsonb", None),
+    ("select greatest('{}'::jsonb, '[]'::jsonb)", None),
+    ("select json_agg(k) from jt1", None),
+    ("select json_agg(distinct k) from jt1", None),
+    ("select json_agg(distinct k order by k) from jt1", None),
+    ("select json_agg('x' order by k) from jt1", "42804"),
+    ("select json_agg(b order by p) from jt2", None),
+    ("select json_agg(json_build_object('k', k) order by json_build_object('k', k)) from jt1", "42883"),
+    ("select count(json_build_object('k', k)) from jt1", None),
+    ("select '\"\\u0000\"'::json", None),
+    ("select '\"\\ud800\"'::json", None),
+    ("select '\"\\u0000\"'::jsonb", "22P05"),
+    ("select '\"\\udc00x\"'::jsonb", "22P02"),
+    ("select '%s'::json" % DEEP, None),
+    ("select '1e1001'::jsonb", None),
+    (P("select json_build_object('a', $1)", "x"), "42P18"),
+    ("select json_build_object('a', '\\x01'::bytea)", None),
+    ("select json_build_object('a', interval '1 day')", None),
+    ("select json_build_object('a', 1) || 'x'", None),
+    ("select json_build_object('a', 1)::jsonb - 'a'", None),
+    ("select 1::json", "42846"),
+    ("select '1'::jsonb::int", None),
+    ("select json_build_object(null, 1)", "22004"),
+    ("select '{\"a\":1'::json", "22P02"),
+    ("select (select max(a) from jt1) / (select count(*) from jt0)", "22012"),
+    ("select k from jt1 order by lower(b) nulls first", None),
+    ("select json_build_object(%s)" % ", ".join("'k%d', %d" % (i, i) for i in range(51)), "54023"),
+    ("create table jx (k bigint primary key, b text generated always as (json_build_object('k', k)::text) stored)", "42P17"),
+]
+# Answers that are PostgreSQL 16's as written here (docs/m3-engine.md 6dm): the engine must give them, PostgreSQL 16 too; another version's other answer is a note.
+JSONPINNED = [
+    ("select jsonb_pretty('{}')", "{\n}"),
+    ("select jsonb_pretty('[]')", "[\n]"),
+    ("select jsonb_pretty('{\"a\":{},\"b\":[[]]}')", "{\n    \"a\": {\n    },\n    \"b\": [\n        [\n        ]\n    ]\n}"),
+    ("select json_build_object('a', 1, 'b', '{\"c\":2}'::json)::text", "{\"a\" : 1, \"b\" : {\"c\":2}}"),
+    ("select json_agg(x order by x)::text from (select 1 as x) d", "[1]"),
+]
+
+
+def json_refusals(pg):
+    """JSONUNSUP (docs/m3-engine.md 6dm): each refused with a tag, and PostgreSQL 16's answer the one written beside it."""
+    notes = []
+    setup = [x[0] for x in JSONFIXED[:10]]
+    with tempfile.TemporaryDirectory() as d:
+        eng = run_engine(os.path.join(d, "jsunsup.db"), lines(setup) + lines(x[0] for x in JSONUNSUP))
+    for (sql, want), ans in zip(JSONUNSUP, eng[len(setup):]):
+        pg.query("begin")
+        err, _, _, _ = pg.query(sql)
+        pg.query("rollback")
+        if not ans[:1] or not ans[0].startswith("refused ") or ans[0] == "refused effect-denied":
+            raise SystemExit("engine_check: %s: the engine says %s, and this is one it does not answer" % (sql, ans))
+        if err != want:
+            if PGMAJOR[0] == 16:
+                raise SystemExit("engine_check: %s: PostgreSQL says %s, expected %s" % (sql, err, want))
+            notes.append("%s: %s, where PostgreSQL 16 says %s" % (sql, err, want))
+    return notes
+
+
+def json_pinned(pg):
+    """JSONPINNED: the engine gives the answer written there; so does PostgreSQL 16, and another version's other answer is a note."""
+    notes = []
+    with tempfile.TemporaryDirectory() as d:
+        eng = run_engine(os.path.join(d, "jspinned.db"), lines(x[0] for x in JSONPINNED))
+    for (sql, want), ans in zip(JSONPINNED, eng):
+        rows = [l for l in ans if l.startswith("R ")]
+        if not ans[:1] or not ans[0].startswith("ok ") or rows != ["R " + want.encode().hex()]:
+            raise SystemExit("engine_check: %s: the engine says %s, where PostgreSQL 16 says %r" % (sql, ans, want))
+        err, _, prows, _ = pg.query(sql)
+        got = None if err is not None or not prows else prows[0][0]
+        if got != want.encode():
+            if PGMAJOR[0] == 16:
+                raise SystemExit("engine_check: %s: PostgreSQL 16 says %r, expected %r" % (sql, got, want))
+            notes.append("%s: %r, where PostgreSQL 16 says %r" % (sql, got, want))
+    return notes
+
+
+def json_clocked(pg):
+    """`to_char(now() at time zone 'utc', ...)` in a built object (docs/m3-engine.md 6dm 10): what the clock says, and the same text PostgreSQL writes for that time."""
+    t1 = 849088800123000        # 2026-11-27 10:00:00.123
+    sql = "select json_build_object('at', to_char(now() at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), 'n', (select count(*) from jt0))"
+    with tempfile.TemporaryDirectory() as d:
+        eng = run_engine(os.path.join(d, "jsclock.db"), ["create table jt0 (k bigint primary key, a integer)", "!clock %d" % t1, sql])
+    want = '{"at" : "2026-11-27T10:00:00.123Z", "n" : 0}'
+    got = [l for l in eng[-1] if l != "clock"]
+    if got[:1] != ["ok SELECT 1"] or "R " + want.encode().hex() not in got:
+        raise SystemExit("engine_check: %s with the clock set: the engine says %s" % (sql, eng[-1]))
+    err, _, rows, _ = pg.query(sql.replace("now()", "'2026-11-27 10:00:00.123+00'::timestamptz"))
+    if err is not None or rows != [[want.encode()]]:
+        raise SystemExit("engine_check: %s at that time: PostgreSQL says %s %s" % (sql, err, rows))
+
+
+def jsons(pg):
+    """JSONFIXED, none refused and each answer PostgreSQL's; then JSONUNSUP, JSONPINNED and the clock."""
+    with tempfile.TemporaryDirectory() as d:
+        jeng = run_engine(os.path.join(d, "json.db"), lines(t[0] for t in JSONFIXED))
+    def table(sql):
+        m = re.match(r"(?:insert into|update|delete from) (jt\d)", sql)
+        return m.group(1) if m else "jt1"
+    jcounts, jfails, _, _ = compare(pg, [(sql, how, table(sql)) for sql, how in JSONFIXED], jeng, True)
+    print("engine_check: %d statements of json_build_object, json_agg, jsonb_pretty, the casts, lower and upper, ORDER BY expressions and subqueries' arithmetic, none refused: %s"
+          % (len(JSONFIXED), ", ".join("%s=%d" % kv for kv in sorted(jcounts.items()))))
+    notes = json_refusals(pg)
+    print("engine_check: %d of them refused on purpose, each beside PostgreSQL's answer" % len(JSONUNSUP))
+    notes += json_pinned(pg)
+    print("engine_check: %d answers pinned to PostgreSQL 16's (jsonb_pretty of empty containers, among others)" % len(JSONPINNED))
+    json_clocked(pg)
+    print("engine_check: a built object with to_char(now() at time zone 'utc', ...) is what the clock says, in PostgreSQL's text")
+    for t in ("jt1", "jt2", "jt0", "jt3", "jt4"):
+        pg.query("drop table " + t)
+    return jfails, notes
 
 
 def history(seed):
@@ -4443,8 +4709,39 @@ def funcsel(rf, t):
     return "select count(distinct %s), min(distinct %s) from %s" % (c, c, t.name)
 
 
-def generate(rng, n, params=True):
-    """A random history of `n` statements, as (sql, how it is compared, the table it is about); `params`: some go with parameters, by the extended protocol."""
+def jsonsel(rj, t, tables):
+    """A SELECT of json_build_object, json_agg, jsonb_pretty, an ORDER BY of lower(...) or a sum of two counts (docs/m3-engine.md 6dm), of the history's table `t`,
+    drawn from a stream of its own."""
+    cols = [c for c in t.cols if c[1] in INTS or c[1] in ("text", "boolean") + TIMETYPES]
+    names = [c[0] for c in cols] or [t.cols[0][0]]
+    keys = ", ".join(t.key_cols())
+    texts = [c[0] for c in t.cols if c[1] == "text"]
+    r = rj.random()
+    if r < 0.3:
+        pick = rj.sample(names, min(len(names), rj.choice([1, 2, 3])))
+        obj = "json_build_object(%s)" % ", ".join("'%s', %s" % (c, c) for c in pick)
+        if rj.random() < 0.3:
+            obj = "jsonb_pretty(%s::jsonb)" % obj
+        return ("select %s from %s order by %s" % (obj, t.name, keys), "order", t.name)
+    if r < 0.55:
+        c = rj.choice(names)
+        k = t.key_cols()[0]
+        what = c if rj.random() < 0.5 else "json_build_object('k', %s, 'v', %s)" % (k, c)
+        return ("select json_agg(%s order by %s%s) from %s" % (what, k, rj.choice(["", " desc"]), t.name), "set", t.name)
+    if r < 0.8 and texts:
+        c = rj.choice(texts)
+        return ("select %s from %s order by %s(coalesce(%s, ''))%s, %s" % (keys, t.name, rj.choice(["lower", "upper"]), c, rj.choice(["", " desc"]), keys), "order", t.name)
+    other = rj.choice(sorted(tables))
+    return ("select (select count(*) from %s) + (select count(*) from %s)" % (t.name, other), "set", t.name)
+
+
+# The places in the last history `generate` made of the SELECTs `jsonsel` put there (after a SELECT of the history, never in its place: 6dm, gate 2).
+JSONPUT = set()
+
+
+def generate(rng, n, params=True, jsons=False):
+    """A random history of `n` statements, as (sql, how it is compared, the table it is about); `params`: some go with parameters, by the extended protocol; `jsons`:
+    with JSON's SELECTs put among them (`jsonsel`), outside transactions, the other statements as they were."""
     g = Gen(rng)
     tables = {}
     stmts = []   # (sql, how, table name)
@@ -4456,7 +4753,9 @@ def generate(rng, n, params=True):
     open_txn = False
     rs = random.Random(SEED * 733 + 5)
     rf = random.Random(SEED * 389 + 13)
-    while len(stmts) < n:
+    rj = random.Random(SEED * 547 + 29)
+    JSONPUT.clear()
+    while len(stmts) - len(JSONPUT) < n:
         # a transaction now and then: a few statements, then a commit or a rollback (and, rarely, one of those out of place)
         rt = rng.random()
         if not open_txn and rt < 0.03:
@@ -4514,6 +4813,9 @@ def generate(rng, n, params=True):
             stmts[-1] = restate(rs, stmts[-1][0], stmts[-1][1], stmts[-1][2], tables)
         if params and stmts[-1][1] != "ddl" and rng.random() < 0.3:
             stmts[-1] = (parametrise(rng, stmts[-1][0]),) + stmts[-1][1:]
+        if jsons and not open_txn and stmts[-1][1] in ("set", "order", "count") and str(stmts[-1][0]).startswith("select ") and stmts[-1][2] in tables and rj.random() < 0.12:
+            JSONPUT.add(len(stmts))
+            stmts.append(jsonsel(rj, tables[stmts[-1][2]], tables))
     if open_txn:
         stmts.append(("commit", "ddl", "ta"))
     return stmts
@@ -4556,6 +4858,15 @@ def main():
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (ffails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
+    if os.environ.get("ENGINE_CHECK_ONLY") == "json":
+        # (the JSON part alone, which its mutants are judged by: tests/mutants.py)
+        jfails, notes = jsons(pg)
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if jfails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (jfails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
     if os.environ.get("ENGINE_CHECK_ONLY") == "interval":
         # (the intervals' part alone, which their mutants are judged by: tests/mutants.py)
         ifails, notes = intervals(pg)
@@ -4566,24 +4877,30 @@ def main():
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (ifails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
-    stmts = generate(random.Random(SEED), N)
+    stmts = generate(random.Random(SEED), N, jsons=True)
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "engine.db")
-        # the two processes part where no transaction is open
-        half = len(stmts) // 2
+        # the two processes part where no transaction is open, at the statement of the history they parted at before JSON's SELECTs were put in it (6dm)
+        orig = [j for j in range(len(stmts)) if j not in JSONPUT]
+        half = len(orig) // 2
         inside = False
-        for j, st in enumerate(stmts):
-            if j >= half and not inside:
+        for jo, j in enumerate(orig):
+            st = stmts[j]
+            if jo >= half and not inside:
                 half = j
                 break
             if st[0] == "begin":
                 inside = True
             elif st[0] in ("commit", "rollback"):
                 inside = False
+        else:
+            half = orig[half] if half < len(orig) else len(stmts)
         eng = run_engine(path, lines(s[0] for s in stmts[:half]) + ["!commit", "!sweep"])
         eng += run_engine(path, lines(s[0] for s in stmts[half:]) + ["!commit"])
     counts, fails, refused_answered, answered = compare(pg, stmts, eng, False)
     psent = [i for i, st in enumerate(stmts) if isinstance(st[0], P)]
+    jput = sorted(JSONPUT)
+    jok = sum(1 for i in jput if eng[i] and not eng[i][0].startswith("refused "))
     pok = sum(1 for i in psent if eng[i] and not eng[i][0].startswith("refused "))
     with tempfile.TemporaryDirectory() as d:
         feng = run_engine(os.path.join(d, "fixed.db"), lines(f[0] for f in FIXED))
@@ -4617,6 +4934,9 @@ def main():
     nfails, nnotes = functions(pg)
     fails += nfails
     inotes += nnotes
+    jfails, jnotes = jsons(pg)
+    fails += jfails
+    inotes += jnotes
     with tempfile.TemporaryDirectory() as d:
         ueng = run_engine(os.path.join(d, "uniq.db"), lines(u[0] for u in UNIQFIXED))
     ucounts, ufails, _, _ = compare(pg, [(sql, how, "fubr" if " fubr" in sql else "fub" if " fub" in sql else "fuh" if " fuh" in sql else "fui" if " fui" in sql else "fua") for sql, how in UNIQFIXED], ueng, True)
@@ -4643,6 +4963,7 @@ def main():
     print("engine_check: a deleted row and a dropped table stay in the history; an erased key is gone from the page file two commits and a sweep later, with every salt it had, and from every AS OF")
     print("engine_check: %d statements (seed %d): %s" % (len(stmts), SEED, ", ".join("%s=%d" % kv for kv in sorted(counts.items()))))
     print("engine_check: %d of the statements have parameters and go by the extended protocol; the engine answers %d of them (rows, changes or the error)" % (len(psent), pok))
+    print("engine_check: %d SELECTs of json_build_object, json_agg, jsonb_pretty, lower, upper and subqueries' sums put in the history (6dm); the engine answers %d of them" % (len(jput), jok))
     if pok * 3 < len(psent):
         raise SystemExit("engine_check: the engine refuses more than two thirds of the statements with parameters")
     print("engine_check: PostgreSQL answers %d that the engine refuses, of %d it answers in all" % (refused_answered, refused_answered + answered))

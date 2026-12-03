@@ -371,7 +371,8 @@ pub fn load[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_re
         var kl = tables.check_key(id, "", key);
         var more = root != 0;
         while more {
-            if n >= max_checks() || fill + 1024 > len(contents(w.ck)) {
+            // (`ck` grew for the ordered aggregates, docs/m3-engine.md 6dm 5; the checks keep the 32,768 bytes they had)
+            if n >= max_checks() || fill + 1024 > 32768 {
                 status = exec.too_big();
                 more = false;
             } else {

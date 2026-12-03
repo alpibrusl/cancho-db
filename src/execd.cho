@@ -486,6 +486,10 @@ pub fn constant_row[&q, &s, &t, &n, &k](w: &!q exec.Work, sql: &s [byte], toks: 
             if s < 0 {
                 return s;
             }
+        } else if contents(w.ws)[b + 1] == 2 {
+            // an error of a value, which only a subquery's parameter can make here (a constant's is refused by the evaluator): it was written as a null
+            // (docs/m3-engine.md 6dm, as built); refused, as the comment of `nofrom.row` says it is
+            return exec.unsupported();
         } else {
             if contents(w.ws)[b] == 0 {
                 contents(w.ws)[b] = row.t_text();
@@ -494,6 +498,13 @@ pub fn constant_row[&q, &s, &t, &n, &k](w: &!q exec.Work, sql: &s [byte], toks: 
             if contents(w.ws)[b] == row.t_interval() && interval.to_text(contents(w.ws), b, contents(w.ar), contents(w.info)) < 0 {
                 // an interval answered as its text (docs/m3-engine.md 6di)
                 return exec.unsupported();
+            }
+            if row.is_json(contents(w.ws)[b]) {
+                // json and jsonb answered as their text, and never compared as a DISTINCT would (docs/m3-engine.md 6dm 1)
+                if nodes[6 * top + 1] != 0 {
+                    return exec.unsupported();
+                }
+                contents(w.ws)[b] = row.t_text();
             }
             let f = exec.enc(rows, fill, contents(w.ws), b, contents(w.ar));
             if f == 0 - 1 {
