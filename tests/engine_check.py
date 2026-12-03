@@ -2488,7 +2488,6 @@ FIXED += [
 UNSUP = [
     ("select k, (select m from fw where fw.m >= 0 and fw.wk = fz.k + 0) from fz", None),     # an expression of the outer row
     ("select k, (select wk from fw where fw.m = 5 or fw.wk = fz.k + 8) from fz", "21000"),   # the correlation under an OR
-    ("select (select max(wk) from fw)::text from fz", None),                                # under a cast: the column takes the subquery's name
     ("select case when k > 9 then 1 else (select max(wk) from fw) end from fz", None),      # and as a CASE's ELSE
     ("select k, (select n from fz f2 where f2.k = fz.k limit 1) from fz", None),            # a LIMIT
     ("select k, (select distinct n from fz f2 where f2.k = fz.k) from fz", None),           # DISTINCT
@@ -2501,7 +2500,6 @@ UNSUP = [
     ("select string_agg(n::text, ',' order by k / k) from fz", None),         # equal keys of different values
     (P("select string_agg(s, $1 order by k) from ft", "+"), None),           # a parameter among its arguments
     ("select chr(k - 3) from fz order by k", "22023"),                        # at a row
-    ("select string_agg(s, ',' order by s, k) from ft", None),                # two keys
     ("select max(s order by s) from ft", None),                               # another aggregate's ORDER BY
     ("select chr(0) from fz", "54000"),
     ("select chr(55296) from fz", "54000"),
@@ -2541,9 +2539,7 @@ UNSUP = [
     ("select pg_advisory_xact_lock(k) from fz", None),
     # split_part (6cq): an error of constants alone (PostgreSQL raises it when it plans), a position of no such type
     ("select split_part('a', ',', 0) from fz", "22023"),
-    # UNION (6ct): over the whole, an ORDER BY or a LIMIT; columns that do not match; SELECTs of no table; the other set operations
-    ("select k from fz union select n from fz order by 1", None),
-    ("select k from fz union select n from fz limit 1", None),
+    # UNION (6ct): columns that do not match (an ORDER BY or a LIMIT over the whole is answered since 6dp 1: UNSUPNOW); SELECTs of no table; the other set operations
     ("select k from fz union select k, n from fz", "42601"),
     ("select k from fz union select 'x'::text from fz", "42804"),
     ("select 1 union select 2", None),
@@ -2702,7 +2698,6 @@ UNSUP = [
     ("alter table fz add column z integer generated always as (k) stored", None),
     ("alter table fzg rename to fzg2", None),
     # a cast to text in a RETURNING (6cd): what is still refused, as its operand may raise
-    ("update fz set n = n returning k::text || 'z'", None),
     ("update fz set n = n returning (n / (k - 2))::text", "22012"),
     ("update fz set n = n returning n::smallint", None),                   # a cast to another type: refused, though this one fits
     ("update fz set n = n returning n::timestamptz", "42846"),
@@ -2718,7 +2713,6 @@ UNSUP = [
     ("insert into fz values (7, 7) returning n / 0", "22012"),                                        # an item that can raise an error for a row
     ("insert into fz values (7, 7) returning n + 1", None),
     ("delete from fz returning count(*)", "42803"),
-    ("update fz set n = 1 returning k || 'x'", None),
     ("select coalesce(n, 1 / 0) from fz", "22012"),                                                    # a constant that is an error: raised when PostgreSQL plans, or never reached
     ("update fz set n = coalesce(n, 1 / 0)", "22012"),                                               # (and no row has a null there: the rows would not show it)
     ("select coalesce(n, 'abc') from fz", "22P02"),                                                   # a literal that is not of the type
@@ -2773,6 +2767,17 @@ UNSUP = [
     (P("select k from fz where $1 is null", "1"), "42P18"),
     (P("select k from fz where $1 = $2", "1", "1"), None),
     (P("select k from fz where k = $2", "1", "2"), "42P18"),             # a parameter the statement does not name
+]
+# Refused on purpose by UNSUP until 6dp, which answers them (docs/m3-engine.md 6dp): a cast of a scalar subquery (5), two sort keys (4), a UNION ordered or cut as a
+# whole (1), and `||` quiet in a RETURNING (3: it raises nothing, so a RETURNING of it is answered as a column's). Each as PostgreSQL 16 answers it, over
+# DEP_SETUP's tables; the writes last.
+UNSUPNOW = [
+    ("select (select max(wk) from fw)::text from fz", "set"),
+    ("select string_agg(s, ',' order by s, k) from ft", "set"),
+    ("select k from fz union select n from fz order by 1", "order"),
+    ("select k from fz union select n from fz order by 1 limit 1", "order"),
+    ("update fz set n = n returning k::text || 'z'", "write"),
+    ("update fz set n = 1 returning k || 'x'", "write"),
 ]
 
 
@@ -2960,7 +2965,8 @@ VIAFIXED = [
     ("select k from fvr where f order by a limit 3", "order", False),
     ("select k from fvr order by k limit 3", "order", False),
     ("select 10 / (k - 500), a from fvr order by a limit 2", "order", False),
-    ("select b || 'x', a from fvr order by a limit 2", "order", False),
+    # (`||` raises nothing since 6dp 3, so an item of it is as quiet as a column, and the rows are read by the index: True, False before)
+    ("select b || 'x', a from fvr order by a limit 2", "order", True),
     # UPDATE and DELETE find their rows as a SELECT does: by a value, by a small range, and by the table when the range is wide or the key bounds the scan
     ("update fvr set b = b || '+' where a = 77", "write", True),
     ("update fvr set a = a + 5000 where a >= 200 and a < 210", "write", True),
@@ -3432,6 +3438,9 @@ def order_dependent(pg):
             if PGMAJOR[0] == 16:
                 raise SystemExit("engine_check: %s: PostgreSQL says %s, expected %s" % (sql, err, want))
             notes.append("%s: %s, where PostgreSQL 16 says %s" % (sql, err, want))
+    with tempfile.TemporaryDirectory() as d:
+        eng = run_engine(os.path.join(d, "unsupnow.db"), DEP_SETUP + lines(x[0] for x in UNSUPNOW))
+    compare(pg, [(sql, how, "fz") for sql, how in UNSUPNOW], eng[len(DEP_SETUP):], True)
     pg.query("drop table fz")
     pg.query("drop table fw")
     pg.query("drop table fi")
