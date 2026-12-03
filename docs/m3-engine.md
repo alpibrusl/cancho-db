@@ -6463,6 +6463,193 @@ untouched, and `tests/authority.sh` passes as before.
   `numeric`); an interval's distinct values (as any aggregate of one); a table whose name has 62 or 63 bytes joined with itself; `md5($1)` of a parameter of
   no type; `repeat()`; `bytea` columns. A join condition with arithmetic (`a.k = b.k + 1`) is refused as before (6k). *Open, for an IR change:* none needed.
 
+## 6dm. Building JSON: `json_build_object`, `json_agg`, `jsonb_pretty` and the casts; `lower` and `upper`; arithmetic of scalar subqueries (design, written before the code)
+
+**Why.** 6df's sixth item. What a client writes and the engine refuses, measured with `build/enginecheck` at d420b62 on generic tables (`t1 (k bigint primary key,
+a integer, s text)`, `t2 (k bigint primary key, b text)`):
+
+- `select json_build_object('a', 1)` and `select jsonb_pretty('{}')`: `engine-unsupported` (no such function in the evaluator); `select '[1]'::json` and a column of
+  type `json`: `unknown-type` (the parser's closed list of type names has neither `json` nor `jsonb`); `select json_agg(k order by k) from t1`: `cannot-lower` (an
+  ORDER BY in a call is lowered for `string_agg` alone, 6cj).
+- `select k from t1 order by lower(coalesce(s, '')), k`: `engine-unsupported`, **because of `lower`, not of the ORDER BY**: the evaluator has neither `lower` nor
+  `upper`. An ORDER BY of an expression over the FROM's columns is answered already: `order by coalesce(s, ''), k`, `order by s || 'x', k`, `order by
+  coalesce(y.b, '') || x.s desc, x.k` over a left join, `order by coalesce(d.s, 'z'), d.k` over a derived table and `order by coalesce(k, 0) + 1` with a GROUP BY
+  each gave PostgreSQL's rows. *(This corrects the reading the plan was given, that an ORDER BY of an expression is refused.)*
+- `select (select count(*) from t1) + (select count(*) from t2)`: `subquery`. `src/pass.cho` takes a subquery that begins an item only as the whole item (or one
+  with its own name), and the token before it, `select`, is not a place a value stands (`subq.value_place`); each one alone is answered.
+- `select to_char(now() at time zone 'utc', 'YYYY')`: `engine-unsupported`. A SELECT with no FROM refuses a `now()` anywhere in it (`nofrom.take`, 6cn: a `now()`
+  is no call, and a bare one has no statement to be recorded as).
+- *Stretch* (6dl 6): a correlated scalar subquery inside an aggregate's argument, and inside another scalar subquery: measured with `string_agg` and `max`,
+  **both are answered already** by 6cl's keyed path (`select string_agg(coalesce((select max(r.b) from t2 r where r.k = d.k), '-'), ',' order by d.k) from t1 d`,
+  and the same inside `(select ... from t1 d where d.a = 1)`): the correlated subquery is computed once, grouped by its correlation, and written into the text
+  as a CASE over the keys before the statement around it is computed. With JSON built, the stretch's shape (a `json_agg` of objects with a correlated
+  `json_agg` inside each) takes the same path, and its bound is 6cl's (below, 10). What stays open is 6dl 6 itself: a correlated subquery whose own body holds a
+  subquery that names a statement two levels out.
+
+**What the engine has to work with** (read: `src/eval.cho` `convert`, `unify`, `step`, `scalar_fn`; `src/execs.cho` `cover`, `accumulate`, `finish_strings`,
+`set_slots`, `emit_group` and the rows of `select`; `src/execd.cho` `constant_row`; `src/exec.cho` `enc`; `src/answer.cho` `oid`; `src/wire.cho` `type_size`;
+`src/subq.cho` `type_name`; `src/pass.cho` `pass`; `src/nofrom.cho` `take`; `src/lex.cho` `type_code`; `src/lower.cho` (a call's ORDER BY); `src/row.cho`
+`json_string`; `src/time.cho` `format`; `docs/spec/ir.md` 2, 3, 6).
+
+- A value of the evaluator is six ints; a text is `b` bytes of the arena at `a` (262,144 bytes a row). 6di added `interval` as a type the evaluator computes and
+  never stores: `exec.enc` refuses it, and an answer's interval is written as its text where the row is made, the column described as `interval` (1186). That
+  is the model here.
+- A stored value, and so an answer's value, is at most 65,535 bytes (a `u16` length, C258).
+- `string_agg(x, sep order by key)` is lowered as the `Call` `string_agg(x, sep, dir, key)` (6cj), and computed as an aggregate whose rows' records are kept in
+  `ck` (32,768 bytes, at most 4,096 entries a group), sorted by the key when the group is complete and joined; two equal keys of different values are an order
+  PostgreSQL does not promise (`engine-order-dependent`).
+- `src/row.cho` writes a row's image as `to_jsonb` does (6r): `json_string` is PostgreSQL's `escape_json`, and the keys are in jsonb's order (length, then
+  bytes). `time.format` has a mode that writes a time as JSON does (`T`, `+00:00`).
+- Sizes: `src/eval.cho` 1,977 lines, `src/lower.cho` and `src/parse.cho` 1,983, `src/execs.cho` 1,957, `src/exec.cho` 1,942: room is made by moving code by
+  concern before anything is added, and the new code goes into new files.
+
+*Measured on PostgreSQL 16.15 here* (a UTF8 database with the C locale, the session in UTC; each is a statement of the gate below):
+
+- `json_build_object('a', 1, 'b', 2)` is `{"a" : 1, "b" : 2}` (a space either side of the colon, `, ` between pairs), `json_build_object()` is `{}`, of type `json`
+  (114). A text is escaped as `escape_json` does: `\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, any other byte under 32 as `\u00XX` in lower case; `/`, byte 127 and
+  every byte of a character above ASCII as they are. A timestamptz is `"2026-12-03T03:47:55.123456+00:00"`, its fraction's trailing zeros dropped (`.1`, none at
+  all for whole seconds), a year under 1000 with its zeros (`0005-01-01T00:00:00+00:00`); a timestamp the same with no zone; integers of the three types and
+  booleans as they are; a null `null`; a `json` value as it is (`[1,2]`, its spaces kept), a `jsonb` one as its text (`{"a": 2, "z": 1}`); an interval as its
+  text in quotes. Duplicate keys are kept (`{"a" : 1, "a" : 2}`).
+- A key: a null is `22004`; a `json` or `jsonb` one `22023`; an integer `"1"`, a boolean `"true"`, a time quoted as above. An odd number of arguments is
+  `22023`. A literal of no type is a text; a parameter of no type is `42P18` by the extended protocol (`42P02` by the simple). `json_build_object` and `json_agg`
+  are `stable`; `json_in`, `jsonb_in`, `jsonb_pretty`, `lower`, `upper` are `immutable`.
+- `'...'::json` keeps the text as written, spaces and all (` {"a" :  1 } `); what is not JSON is `22P02` (`{"a":1`, `01`, `1.`, `.5`, `-`, `1e`, `tru`, ``, a
+  text of blanks, `[1,]`, `{"a":1,}`, a tab inside a string, `"\x"`, `"\u12"`, `[1,2] x`, a form feed between tokens; a newline, a carriage return and a tab
+  between tokens are blanks). `"\u0000"` and `"\ud800"` are taken as `json`; as `jsonb` the first is `22P05` and the second `22P02`.
+- `jsonb`: keys by length and then bytes (`{"": 5, "a": 3, "b": 2, "aa": 1, "ab": 4}`), a key given twice the last one (`{"z": 2, "é": 3}` from `{"é":1,"z":2,
+  "é":3}`), `": "` and `", "`; escapes decoded (`é` is `é`, a surrogate pair one character, `\/` is `/`) and the text written again by `escape_json`;
+  a number as `numeric` writes it: `1.0` stays `1.0`, `1e2` is `100`, `1E-2` `0.01`, `-0` `0`, `-0.0` `0.0`, `0.10` `0.10`, `1.5e1` `15`, `1.50e1` `15.0`,
+  `0.0e-3` `0.0000`, `100e-2` `1.00`, `12E+1` `120`, `1e1001` a 1 and 1,001 zeros, `1e-1001` its decimal.
+- `json` has no `=` (`42883`), no ordering (`order by`, `group by`, `distinct`, `union`: `42883`; `union all` is answered), no `min` or `max` (`42883`), no
+  `greatest` (`42883`); `count` of it is answered. `jsonb` has `=` and an ordering of its own; no `min` or `max` either (`42883`). `coalesce(null::json, '[]')`
+  reads the literal as `json`. `json || 'x'` is a text (`anynonarray || text`).
+- The cast from `json` to `jsonb` is an assignment cast (`pg_cast.castcontext` `a`), not an implicit one: `jsonb_pretty(json_build_object('a', 1))` is `42883`,
+  and `jsonb_pretty(json_build_object('a', 1)::jsonb)` is answered; `jsonb_pretty(x)` of a text column is `42883`, of a literal of no type is answered.
+- `jsonb_pretty`: four spaces a level, `"key": value`, a comma at the end of each line but the last; **an empty object or array is not written `{}` or `[]`**:
+  `jsonb_pretty('{}')` is `{` newline `}`, and one at depth `d` is `{`, a newline, `4d` spaces and `}` (`{"a":{}}` gives `{\n    "a": {\n    }\n}`). *(The plan
+  expected `[]` and `{}`; PostgreSQL 16 does not write them so. Whether a later version does is not measured here: see the gate, 1.)* A scalar is itself;
+  null is null.
+- `json_agg(x order by y)`: `[1, 2, null]` (`, ` between elements, a null as `null`), of type `json`; over no row null; of texts `["a", "b\""]`; of `json`
+  values as they are (`[[1], {}]`), with no newline between them (PostgreSQL writes `, \n ` only between arrays and rows, which the engine does not make); of
+  times quoted; `order by x desc nulls last` as an ORDER BY's. With GROUP BY one array a group.
+- `select (select 1) + (select 2)` is `3`, named `?column?`; `select json_build_object('a', 1)::text` is named `json_build_object`.
+- `lower('ABC É')` in the C locale changes the ASCII letters alone; `upper('ß')` is `ß`. `lower(1)` is `42883`.
+
+**1. `json` and `jsonb` are values the evaluator computes, not column types (choice).**
+
+- *What they are*: types 16 (`json`) and 17 (`jsonb`) of the evaluator (`row.t_json`, `row.t_jsonb`), a text in the arena as a text is: a `json` value is its
+  text as written or as built; a `jsonb` value is always **its canonical text**, PostgreSQL's output of it (`{"a": 1, "b": [1, 2]}`), so that `jsonb::text`,
+  `jsonb_pretty` and a client read it with no other form. `coalesce`, `case`, the slots and the parameters carry them as any value.
+- *Not stored*: a column of either type is refused (`create table`, `add column`: `engine-unsupported`, the parser now reading both names); `exec.enc` refuses
+  them as it refuses an interval, so a `json` value is never a key of an ORDER BY, a GROUP BY, a DISTINCT, a UNION, a derived table's column or an aggregate's
+  argument but `json_agg`'s (PostgreSQL's `42883` for `json`, and an order of its own for `jsonb`, refused alike). Into a text column it is its text, PostgreSQL's
+  assignment cast.
+- *Sent to a client*: an item of either type that is answered (not sorted by, not DISTINCT) is written as its text when its row is made, as 6di writes an
+  interval, the column described as `json` (114) or `jsonb` (3802), of no fixed size. A scalar subquery of one is bound back as `($n::json)` or `($n::jsonb)`.
+- *Compared*: `json` with anything by `=`, `<` and the rest, `in`, `greatest`, `least` is PostgreSQL's `42883`; `jsonb` compared is refused (`engine-
+  unsupported`: its ordering is not the text's). `||` with either is refused. Arithmetic, LIKE and NOT are the errors they are for a text.
+
+**2. What is read (choice).** `'...'::json`, `cast('...' as json)`, a literal that meets `json` (`coalesce(x, '[]')`), `$n::json`, and the same for `jsonb`, and
+`text::json` of any text value. The text is read by PostgreSQL 16's JSON grammar (`json_lex`): a value of `{}`, `[]`, a string, a number
+`-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`, `true`, `false`, `null`; blanks (space, tab, newline, carriage return) between tokens; in a string, a byte of 32
+or more, or `\"`, `\\`, `\/`, `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX` (hex of either case). Anything else is `22P02`, as a value's error (a column's text),
+refused as a constant's (PostgreSQL raises it when it plans: `json_in` is immutable). *Refused, `engine-unsupported`*: a `\u0000` and a `\uD800` to `\uDFFF` that is
+not a high surrogate followed by a low one, in either type (PostgreSQL 16 takes them as `json` and errs as `jsonb`; which a later version does is not measured
+here); nesting deeper than 100 (PostgreSQL's limit is its stack's); in `jsonb`, a number whose exponent is beyond ±1,000 or whose scale passes 16,383 (numeric's
+limits, not reproduced). A `json` value is the text unchanged; a `jsonb` one is its canonical text, made as 3 says.
+
+**3. The canonical text of `jsonb` (choice of how; PostgreSQL's of what).** The text is parsed into a list of nodes (an object's and an array's members, a
+string's decoded bytes, a number's digits) with an explicit stack (no recursion, as everywhere in the evaluator), in a scratch region sized by the text. Each
+object's members are sorted by their keys' decoded bytes, shorter first then bytewise, a stable sort, and of equal keys the last kept; then written: `{`, `"key":
+value` joined by `, `, `}`; arrays `[`, `, `, `]`; a string by `escape_json`; a number as `numeric_in` and `numeric_out` make it (the digits, the point moved by the
+exponent, the scale `max(0, fraction digits - exponent)`, leading zeros dropped, no sign on a zero); `true`, `false`, `null`.
+
+**4. `json_build_object(k1, v1, ...)` (choice).** A `Call` the evaluator computes: an even number of arguments, at most 100 (PostgreSQL's limit is 100 arguments,
+`54023`; more is refused); written into the arena as `{`, `key : value` pairs joined by `, `, `}`. A value: integers, booleans, texts, null, the two times, `json`
+and `jsonb` values as the measured list above says; a literal of no type is a text; a parameter of no type, a bytea and an interval are refused (`engine-
+unsupported`). A key: a text, a literal of no type, an integer, a boolean, a time (quoted as a value is); null is `22004` (a new code of the evaluator, `22004` in
+`src/codes.cho`); `json` or `jsonb` `22023`; an odd count `22023`. These are errors of a value (a row's), and refused when every argument is a constant, as
+every error of constants is (6bp). The result is a `json` that is never a constant to the planner (the function is `stable`), and at most 65,535 bytes when
+it is answered or stored (the arena holds 262,144 a row).
+
+**5. `json_agg(x order by key)` (choice).** Lowered as `string_agg` is (6cj): the `Call` `json_agg(x, dir, key)`, `dir` the constant of the direction and the nulls'
+place. Computed as `string_agg` is, with its records in `ck`: each row's `x` is written as JSON (4's values; a null is the text `null`, which is counted), the
+records sorted by the key when the group is complete, joined by `, ` between `[` and `]`; over no row null; two equal keys of different values
+`engine-order-dependent`. Refused: `json_agg(x)` with no ORDER BY (its order is PostgreSQL's to choose, as `string_agg`'s), `json_agg(distinct x)`, a key of
+`json` or `jsonb`, an `x` of a type 4 refuses. *The room* (choice): `ck` grows from 32,768 to 262,144 bytes and a group's entries from 4,096 to 32,768, for
+`string_agg` too; the answer is at most 65,535 bytes (C258), past that `engine-too-big`, never cut short. Its type is `json`.
+
+**6. Casts and `jsonb_pretty` (choice).** `json::text`, `jsonb::text`: the text. `json::jsonb`: the canonical text (3). `jsonb::json`: the text, as it is.
+`jsonb_pretty(j)`: `j` a `jsonb` or a literal of no type (read as one); a `json`, a text or anything else is `42883` (2's measure: no implicit cast); null null.
+Written from the canonical text by one scan: a container at depth `d` (the number of containers around it) is its bracket, then each member on a line of its own
+indented by `4(d + 1)` spaces (`"key": value` in an object), a comma after each but the last, then a newline, `4d` spaces and the closing bracket; an empty one
+is its bracket, a newline, `4d` spaces and the closing bracket; a scalar is itself.
+
+**7. `lower` and `upper` (choice).** Functions of the evaluator on a text (a literal of no type is one; anything else `42883`; null null) that change the ASCII
+letters alone, as PostgreSQL does in a database whose `LC_CTYPE` is C. This is the engine's collation (D-M3-5, section 8's Q4: C, byte order) carried to case:
+in a database with another `LC_CTYPE` PostgreSQL changes other letters too, which is not claimed. They are `immutable`, so a generated column may use them.
+
+**8. ORDER BY an expression (choice: tests only).** Answered already (the measure above). Pinned by the gate with joins, left joins, derived tables, GROUP BY,
+`desc`, `nulls first` and `nulls last`, ties broken by a further key, and `lower(coalesce(...))`; the order of texts is the bytes' (Q4).
+
+**9. Arithmetic of scalar subqueries (choice).** In `src/pass.cho`, a subquery that begins an item (after `select`, `distinct`, `returning` or a comma of the
+list) and is followed by an operator (a punctuation token that is not `::`, `,`, `)`, `(`, `[` or `.`) is a value: computed and replaced by its parameter as
+any other, the item's name then the expression's (`?column?`, PostgreSQL's). A subquery followed by `::` stays as 6cl left it (its name would be its item's,
+through the cast).
+
+**10. A call with `now()` in it, in a SELECT with no FROM (choice).** `nofrom.take` refuses a `now()` only where it is not inside an outermost call: inside one it
+is the `Nondet now` among the arguments of the statement `Call` the SELECT is recorded as, whose effects are `call f`, each inner `call`, and `nondet now`
+(ir.md 3), held to the token as such. A bare `now()` item stays refused (6cn).
+
+**11. The stretch (choice: the keyed path, no new code).** A correlated scalar subquery inside an aggregate's argument, or inside another scalar subquery, is 6cl's
+keyed subquery: one SELECT over the inner table, grouped by its correlations, its values written into the statement's text as a CASE over the keys, before the
+statement around it is computed. *The bound on the work*: one SELECT, of at most 262,144 rows (6dj's room), and the text it writes at most 16 KiB (the pass's
+room); past either the statement is refused (`engine-too-big`, `subquery`). A `json` value in it is written as `'...'::json` (`subq.type_name`). 6dl 6, a
+correlated subquery whose body holds a subquery naming a statement two levels out, stays open.
+
+**12. The IR and the effects (choice: nothing new).** `json_build_object`, `json_agg`, `jsonb_pretty`, `lower`, `upper` are `Call`s (`call json_build_object`, ...),
+which a token allows as any call; a cast to `json` or `jsonb` is the IR's `Cast` with a free type name (ir.md 6), no effect; `json_agg`'s ORDER BY is two more
+arguments of its `Call`, as `string_agg`'s. `docs/spec/ir.md` and the three verifiers are unchanged, and `tests/authority.sh` holds what each program reaches as
+before.
+
+**13. Through the server (choice).** RowDescription gives 114 and 3802, of size -1. A parameter declared `json` by `Parse` stays refused (`parameter-types`,
+6cz), and `$1::json` is described as `text` in a ParameterDescription (6da's rule, as `$1::interval`). The binary format of a result is not given for either
+(as for every type, 6cz).
+
+**14. Room (choice: moves by concern, each unchanged).** From `src/eval.cho` to `src/bytefn.cho`: `parse_int`, `parse_bool` and `int_text` (a text read as an
+integer or a boolean, an integer written as a text). From `src/execs.cho` to a new `src/oagg.cho` (the ordered aggregates): `cmp2`, `key_cmp`,
+`finish_strings`, `string_parts`. New files: `src/json.cho` (reading, writing and the evaluator's glue: the casts, `json_build_object`, `jsonb_pretty`, `lower`,
+`upper`, a value written as JSON) and `src/jsonb.cho` (the canonical text and the pretty one: pure functions on bytes). `lower` and `upper`'s bytes in
+`src/bytefn.cho`. Each new file in every build list that has `src/eval.cho` or `src/execs.cho`.
+
+**Gate, written before the code.**
+
+1. *The differential* (`tests/engine_check.py`, `JSONFIXED` on tables with nulls, an empty table, multi-byte and escaped texts and times, held to PostgreSQL 16,
+   none refused; `ENGINE_CHECK_ONLY=json` runs it alone): `json_build_object` of every value type and key type, nested, with `case`, `coalesce`, scalar
+   subqueries, `count(*)` and `count(distinct ...)`, a nested `(select json_build_object(...) from ... where k = $1)` and `(select coalesce(json_agg(... order by
+   ...), '[]'::json) from ... where k = $1)`, `to_char(now() at time zone 'utc', ...)` (held to the run's clock, as 6di's `clocked`), the whole `::text`; the errors
+   (`22004`, `22023` of a key and of an odd count, `22P02` of a column's text, `42883` of `json = json`, of `jsonb_pretty(json)`, of `lower(1)`); `json_agg` of each
+   type, with nulls, over no row, with GROUP BY, HAVING, in a scalar subquery, `coalesce(json_agg(...), '[]'::json)`, ties of equal values; the casts each way,
+   the texts kept as written, a column's text read as `json` and `jsonb`; `jsonb`'s keys, duplicates, numbers and escapes; `jsonb_pretty` of nested values; ORDER BY
+   expressions over joins, left joins, derived tables and GROUP BY, `lower` and `upper`; `(select ...) + (select ...)` and with a FROM. `JSONUNSUP`, refused on
+   purpose, each beside PostgreSQL 16's answer (a `json` column, ORDER BY, GROUP BY, DISTINCT and UNION of `json`, `jsonb` compared, `json_agg` with no ORDER BY
+   and with DISTINCT, `\u0000`, a lone surrogate, nesting past 100, an exponent past 1,000, a parameter of no type, a bytea and an interval value). `JSONPINNED`:
+   statements whose answer is PostgreSQL 16's as written in the test (`jsonb_pretty` of empty containers, among others): the engine must give it; PostgreSQL 16
+   must too; another version's differing answer is a note, as for `right(t, -2147483648)` (6dl).
+2. *Random histories*: SELECTs of `json_build_object`, `json_agg` and `jsonb_pretty` of a table of the history, `order by lower(coalesce(...))` and `(select count(*)
+   ...) + (select count(*) ...)`, drawn from a stream of their own and **put after** a SELECT of the history, never in its place, the split of the history
+   between its two processes kept at the statement it was: the histories of seeds 1 to 3 are otherwise the statements they were.
+3. *Through the server* (`tests/engine_wire.py`), by the extended protocol: the composition of 4 with `$1` used in four subqueries, its RowDescription (114,
+   3802, 25), a `json_agg` in a scalar subquery with a parameter, and `jsonb_pretty`.
+4. *The log* (`tests/engine_log.py`): a commit whose transaction reads by `json_build_object`, `json_agg` and `lower` and writes a built object's text into a text
+   column: its statements counted, its effects exactly the ones written in the test (`call json_build_object`, ..., `nondet now` where a clock is read), by the
+   three verifiers at L2 and L3a.
+5. *Mutants*, one per change, labelled `json:`, judged by `ENGINE_CHECK_ONLY=json`; the log's `log:`, the server's in `wire`; equivalent ones written down as not
+   written. Before the build commit, the `engine` group's mutants judged by the whole differential, and those whose code moved, run again.
+6. *Measured* (`python3 scripts/measure_key.py build/engine json`): `json_agg(json_build_object(...))` over 10,000 rows, `jsonb_pretty` of a large object, ORDER BY
+   an expression over 10,000 rows beside ORDER BY a column.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
