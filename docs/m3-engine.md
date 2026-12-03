@@ -5374,7 +5374,8 @@ client commit: 49 of 49 migration statements, **96 of 134 queries**, 12 more sto
 `nondeterministic`: most of the statements no longer refused `subquery` are now refused for something further in them. The end-to-end check:
 1,599 of 1,599.)* *(And with 6dk built: **103 of 134**, 13 stopped by a placeholder's constraint; refused: 11
 `engine-unsupported`, 3 `subquery`, 2 `syntax`, 1 `reserved-word`, 1 `unknown-table`; none is refused `insert-select`,
-`unsupported-statement` or `nondeterministic` any more. The end-to-end check: 1,599 of 1,599.)*
+`unsupported-statement` or `nondeterministic` any more. The end-to-end check: 1,599 of 1,599.)* *(And with 6dl built: **105 of 134**, 13 stopped by a placeholder's
+constraint; refused: 10 `engine-unsupported`, 3 `syntax`, 2 `subquery`, 1 `unknown-table`. The end-to-end check: 1,599 of 1,599.)*
 (b) **Its own end-to-end check, with its database on the engine's server** (new, and the measure that counts): **1,592 of 1,599** checks
 pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`. *(Measured again with 6dh built, the engine at
 the commit that builds it: **1,599 of 1,599**.)*
