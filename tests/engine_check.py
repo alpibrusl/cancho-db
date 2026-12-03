@@ -28,6 +28,8 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 import state as refstate  # noqa: E402  (the reference for docs/spec/state.md: facts and `changes`)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import engine_shapes  # noqa: E402  (the last shapes, docs/m3-engine.md 6dp)
 
 EXE = sys.argv[1]
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 1500
@@ -5207,6 +5209,7 @@ def corrsel(rc, t, tables):
 JSONPUT = set()
 NEXTPUT = set()
 CORRPUT = set()
+SHAPEPUT = set()
 
 
 def generate(rng, n, params=True, jsons=False):
@@ -5226,10 +5229,12 @@ def generate(rng, n, params=True, jsons=False):
     rj = random.Random(SEED * 547 + 29)
     rn = random.Random(SEED * 613 + 37)
     rc = random.Random(SEED * 709 + 43)
+    rsh = random.Random(SEED * 827 + 59)
     JSONPUT.clear()
     NEXTPUT.clear()
     CORRPUT.clear()
-    while len(stmts) - len(JSONPUT) - len(NEXTPUT) - len(CORRPUT) < n:
+    SHAPEPUT.clear()
+    while len(stmts) - len(JSONPUT) - len(NEXTPUT) - len(CORRPUT) - len(SHAPEPUT) < n:
         # a transaction now and then: a few statements, then a commit or a rollback (and, rarely, one of those out of place)
         rt = rng.random()
         if not open_txn and rt < 0.03:
@@ -5301,6 +5306,10 @@ def generate(rng, n, params=True, jsons=False):
             # a SELECT with a correlated subquery (6do), from a stream of its own
             CORRPUT.add(len(stmts))
             stmts.append(corrsel(rc, tables[rc.choice(sorted(tables))], tables))
+        if jsons and not open_txn and stmts[-1][1] in ("set", "order", "count") and str(stmts[-1][0]).startswith("select ") and stmts[-1][2] in tables and rsh.random() < 0.05:
+            # a SELECT of 6dp's shapes, from a stream of its own, after a SELECT of the history as 6dm's are
+            SHAPEPUT.add(len(stmts))
+            stmts.append(engine_shapes.shapesel(rsh, tables[stmts[-1][2]], tables))
     if open_txn:
         stmts.append(("commit", "ddl", "ta"))
     return stmts
@@ -5370,6 +5379,15 @@ def main():
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (cfails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
+    if os.environ.get("ENGINE_CHECK_ONLY") == "shapes":
+        # (the last shapes' part alone, which their mutants are judged by: tests/mutants.py)
+        hfails, notes = engine_shapes.shapes(pg, sys.modules[__name__])
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if hfails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (hfails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
     if os.environ.get("ENGINE_CHECK_ONLY") == "interval":
         # (the intervals' part alone, which their mutants are judged by: tests/mutants.py)
         ifails, notes = intervals(pg)
@@ -5384,7 +5402,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "engine.db")
         # the two processes part where no transaction is open, at the statement of the history they parted at before JSON's SELECTs were put in it (6dm)
-        orig = [j for j in range(len(stmts)) if j not in JSONPUT and j not in NEXTPUT and j not in CORRPUT]
+        orig = [j for j in range(len(stmts)) if j not in JSONPUT and j not in NEXTPUT and j not in CORRPUT and j not in SHAPEPUT]
         half = len(orig) // 2
         inside = False
         for jo, j in enumerate(orig):
@@ -5408,6 +5426,8 @@ def main():
     nok = sum(1 for i in nput if eng[i] and not eng[i][0].startswith("refused "))
     cput = sorted(CORRPUT)
     cok = sum(1 for i in cput if eng[i] and not eng[i][0].startswith("refused "))
+    hput = sorted(SHAPEPUT)
+    hok = sum(1 for i in hput if eng[i] and not eng[i][0].startswith("refused "))
     pok = sum(1 for i in psent if eng[i] and not eng[i][0].startswith("refused "))
     with tempfile.TemporaryDirectory() as d:
         feng = run_engine(os.path.join(d, "fixed.db"), lines(f[0] for f in FIXED))
@@ -5450,6 +5470,9 @@ def main():
     cfails, cnotes = correlated(pg)
     fails += cfails
     inotes += cnotes
+    hfails, hnotes = engine_shapes.shapes(pg, sys.modules[__name__])
+    fails += hfails
+    inotes += hnotes
     with tempfile.TemporaryDirectory() as d:
         ueng = run_engine(os.path.join(d, "uniq.db"), lines(u[0] for u in UNIQFIXED))
     ucounts, ufails, _, _ = compare(pg, [(sql, how, "fubr" if " fubr" in sql else "fub" if " fub" in sql else "fuh" if " fuh" in sql else "fui" if " fui" in sql else "fua") for sql, how in UNIQFIXED], ueng, True)
@@ -5479,6 +5502,7 @@ def main():
     print("engine_check: %d SELECTs of json_build_object, json_agg, jsonb_pretty, lower, upper and subqueries' sums put in the history (6dm); the engine answers %d of them" % (len(jput), jok))
     print("engine_check: %d SELECTs that draw from sequences put in the history (6dn); the engine answers %d of them (the values, or the error)" % (len(nput), nok))
     print("engine_check: %d SELECTs with a correlated subquery put in the history (6do); the engine answers %d of them" % (len(cput), cok))
+    print("engine_check: %d SELECTs of 6dp's shapes put in the history; the engine answers %d of them" % (len(hput), hok))
     if pok * 3 < len(psent):
         raise SystemExit("engine_check: the engine refuses more than two thirds of the statements with parameters")
     print("engine_check: PostgreSQL answers %d that the engine refuses, of %d it answers in all" % (refused_answered, refused_answered + answered))
