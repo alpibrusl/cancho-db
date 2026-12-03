@@ -207,7 +207,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; justify-conten
     <li><strong>The specs and three verifiers: built.</strong> The commit and log format, capability tokens, the statement IR and the row facts, with golden vectors.</li>
     <li><strong>The proxy in front of PostgreSQL: built.</strong> psql and five drivers; branches, <code>AS OF</code>, merge, replay, erasure.</li>
     <li><strong>The engine: built and served.</strong> A crash-tested copy-on-write B+tree with the log inside it, and PostgreSQL's protocol, simple and extended. It serves TLS, clients from other machines with a login, up to 128 connections, transactions side by side, and branches with fork and merge. A client can log in by signing a challenge, so its key never reaches the server, and attest every commit made in its name; drivers do this unchanged through a sidecar on the agent's machine. SQL with joins, aggregates, subqueries, <code>union</code>, <code>insert ... select</code>, <code>with</code> (one that writes too), indexes, times with intervals, <code>at time zone</code> for UTC and <code>to_char</code>, <code>returning</code>, <code>check</code> constraints, references with <code>cascade</code>, and texts of up to 64 KiB, stored out of line and shared by the versions of a row. Each statement is answered as PostgreSQL answers it or refused with a rule tag.</li>
-    <li><strong>Real clients on it: running.</strong> <code>cancho-hooks</code> runs on the engine and passes 43 checks across the 11 scenarios of its own history test. <code>cancho-ota</code> applies all 49 of its migration statements as written, and its own end-to-end check passes all 1,599 checks with its database on the engine; 109 of its 134 queries run when measured one at a time.</li>
+    <li><strong>Real clients on it: running.</strong> <code>cancho-hooks</code> runs on the engine and passes 43 checks across the 11 scenarios of its own history test. <code>cancho-ota</code> applies all 49 of its migration statements as written, and its own end-to-end check passes all 1,599 checks with its database on the engine; 110 of its 134 queries run when measured one at a time.</li>
   </ul>
 </div></section>
 
@@ -216,8 +216,8 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; justify-conten
   <div class="nums">
     <div class="num"><b><span data-n="vectors">467</span></b><span>golden vectors, one tampered or refused case for each rule</span></div>
     <div class="num"><b>3</b><span>verifiers that agree on every one</span></div>
-    <div class="num"><b><span data-n="mutants">2,538</span></b><span>deliberate faults, each of which must make a test fail</span></div>
-    <div class="num"><b><span data-n="claims">263</span></b><span>claims, each with what it rests on and what it does not show</span></div>
+    <div class="num"><b><span data-n="mutants">2,583</span></b><span>deliberate faults, each of which must make a test fail</span></div>
+    <div class="num"><b><span data-n="claims">264</span></b><span>claims, each with what it rests on and what it does not show</span></div>
   </div>
   <p class="fine">These counts are written into this page by <code>scripts/site.py</code> from the repository, and <code>scripts/check.sh</code> fails if they are stale. The engine is held to PostgreSQL by random histories and fixed statements on every change, to crash and failing-<code>fsync</code> tests, and to a soak under kills. A count says how much is checked, not that nothing is missing; the next section says what is.</p>
 </div></section>

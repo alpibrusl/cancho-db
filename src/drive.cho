@@ -31,6 +31,7 @@ import cdb.vtab;
 import cdb.derived;
 import cdb.pass;
 import cdb.nofrom;
+import cdb.draw;
 import cdb.cte;
 import cdb.insel;
 
@@ -136,6 +137,29 @@ pub fn reads_only[&b, &s](b: &!b subq.Sub, sql: &s [byte]) -> [] bool {
         }
         // a transaction's lock (6cp) waits for a plain transaction, as before 6cw; the session's (6cx) wait only for their key, and an unlock for nothing
         if parse.kw(sql, toks, i, n, "pg_advisory_xact_lock") {
+            return false;
+        }
+        if parse.tkind(toks, i) == lex.t_ident() && parse.tlen(toks, i) >= 7 && parse.word_is(sql, parse.tstart(toks, i), 7, "cancho_") {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// Whether `sql` is a SELECT whose one word of a write is `nextval` (docs/m3-engine.md 6dn 7): described as a read is, its draws not made (`draw.quiet`).
+pub fn draws_only[&b, &s](b: &!b subq.Sub, sql: &s [byte]) -> [] bool {
+    if reads_only(b, sql) || 4 * (len(sql) + 4) > 32768 {
+        return false;
+    }
+    let toks = contents(b.t2);
+    let n = lex.tokenize(sql, toks);
+    if n < 1 || !parse.kw(sql, toks, 0, n, "select") {
+        return false;
+    }
+    var i = 1;
+    while i < n {
+        if parse.tkind(toks, i) == lex.t_semicolon() || parse.kw(sql, toks, i, n, "setval") || parse.kw(sql, toks, i, n, "into") || lock_word(sql, toks, i, n) {
             return false;
         }
         if parse.tkind(toks, i) == lex.t_ident() && parse.tlen(toks, i) >= 7 && parse.word_is(sql, parse.tstart(toks, i), 7, "cancho_") {
@@ -440,6 +464,20 @@ pub fn refuse[&q, &m, &b](w: &!q exec.Work, m: &!m Run, b: &b subq.Sub) -> [] in
 // none, and refused if the statement raised an error (which PostgreSQL might have raised after the 21000, or before). And the derived tables are gone.
 pub fn settle[&q, &m, &b](w: &!q exec.Work, m: &!m Run, b: &b subq.Sub) -> [] int {
     let hw = contents(m.how);
+    // a `nextval` of a sequence not there, or past its maximum, that PostgreSQL raises before anything else (6dn 5): its error if the statement ran, or raised an
+    // error PostgreSQL raises after it; refused if what the engine raised may come first
+    let pend = draw.pending(w);
+    if pend == draw.none_such() && (hw[0] == o_ok() || hw[0] == o_error()) || pend == draw.past_max() && hw[0] == o_ok() {
+        exec.stmts_clear(w);
+        if pend == draw.none_such() {
+            done(hw, o_error(), exec.e_no_table());
+        } else {
+            done(hw, o_error(), codes.e_seq_max());
+        }
+        hw[3] = 0;
+    } else if pend != 0 && hw[0] == o_error() {
+        done(hw, o_refused(), exec.order_dependent());
+    }
     if derived.more_rows(b) {
         if hw[0] == o_ok() && hw[2] == 6 && exec.count_of(w) > 0 {
             exec.stmts_clear(w);
@@ -1435,7 +1473,7 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
             done(hw, o_denied(), 2);
             return root;
         } else {
-            rc = execc.create_sequence(pg, w, root, sql, contents(m.tb), contents(m.nb), top);
+            rc = execc.create_sequence(pg, w, root, sql, contents(m.tb), contents(m.nb), contents(m.kb), top);
         }
         kind = answer.k_create_sequence();
     } else if head == parse.n_truncate() {
@@ -1479,6 +1517,13 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
             rc = exec.unsupported();
         } else {
             rc = nofrom.row(w, sql, contents(m.tb), contents(m.nb), contents(m.kb), top, root);
+        }
+        if rc == 0 {
+            // its draws (6dn 3), made once its row is computed (none when a call stands for an error: `settle`)
+            rc = draw.apply(pg, w);
+        } else if rc > 0 && draw.count(w) > 0 {
+            // an error beside a draw: PostgreSQL raises a constant's before it, a row's after it
+            rc = exec.order_dependent();
         }
         kind = 6;
         constant = true;

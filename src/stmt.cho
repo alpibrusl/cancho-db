@@ -1712,10 +1712,15 @@ fn create_sequence[&s, &t, &n, &k, &g, &x](sql: &s [byte], toks: &t [int], from:
     let name = st[9];
     var low = 0 - 1;
     var start = 0 - 1;
+    var high = 0 - 1;
     var more = true;
     while more {
         if parse.kw(sql, toks, pos, end, "minvalue") && low < 0 && pos + 1 < end && parse.tkind(toks, pos + 1) == lex.t_number() {
             low = pos + 1;
+            pos = pos + 2;
+        } else if parse.kw(sql, toks, pos, end, "maxvalue") && high < 0 && pos + 1 < end && parse.tkind(toks, pos + 1) == lex.t_number() {
+            // (docs/m3-engine.md 6dn 5: a child `n_num`, its token the maximum)
+            high = pos + 1;
             pos = pos + 2;
         } else if parse.kw(sql, toks, pos, end, "start") && start < 0 {
             pos = pos + 1;
@@ -1740,6 +1745,16 @@ fn create_sequence[&s, &t, &n, &k, &g, &x](sql: &s [byte], toks: &t [int], from:
             return parse.fail(st, from, 0 - id);
         }
         let r = stage(tmp, st, id);
+        if r < 0 {
+            return parse.fail(st, from, 0 - r);
+        }
+    }
+    if high >= 0 {
+        let hd = parse.mk(nodes, kids, st, parse.n_num(), high, tmp, 0, 0 - 1, 0 - 1);
+        if hd < 0 {
+            return parse.fail(st, from, 0 - hd);
+        }
+        let r = stage(tmp, st, hd);
         if r < 0 {
             return parse.fail(st, from, 0 - r);
         }

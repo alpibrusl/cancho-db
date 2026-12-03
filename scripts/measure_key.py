@@ -34,6 +34,12 @@ The same, for docs/m3-engine.md 6dm: a table `kj` of 10,000 rows; `json_build_ob
 and `jsonb_pretty` of each row's object, `json_agg(... order by ...)` in groups and over 2,000 rows beside `string_agg`, the composition a client writes (an
 object of scalar subqueries around an ordered `json_agg`), the statement's time when it is refused as too big (the answer past 65,535 bytes), `jsonb_pretty`
 of an array of 500 objects, and an ORDER BY of `lower(coalesce(...))` beside one of the column.
+
+    python3 scripts/measure_key.py build/engine nextval
+
+The same, for docs/m3-engine.md 6dn: 2,000 draws `select nextval(...)` from a sequence `kq`, by the simple protocol and by the extended (Parse, Bind,
+Execute, Sync), each outside a transaction (a commit to the log a draw) and inside one (one commit at the end), beside 2,000 `select 1`; three times each, the
+draws a second printed.
 """
 import os
 import socket
@@ -146,6 +152,27 @@ def main():
                             q(sql)
                         print("%9.1f ms  %s" % ((time.time() - t) * 1000, label))
                         q("delete from so")
+                return
+            if sys.argv[2:] == ["nextval"]:
+                def x(sql):
+                    c.sendall(message(b"P", b"\0" + sql.encode() + b"\0\0\0") + message(b"B", b"\0\0\0\0\0\0\0\0") + message(b"E", b"\0\0\0\0\0")
+                              + message(b"S", b""))
+                    ready()
+                q("create sequence kq")
+                n = 2000
+                for _ in range(3):
+                    for label, run, sql, inside in (("select 1, simple", q, "select 1", False), ("nextval, simple, outside", q, "select nextval('kq')", False),
+                                                    ("nextval, simple, inside", q, "select nextval('kq')", True), ("select 1, extended", x, "select 1", False),
+                                                    ("nextval, extended, outside", x, "select nextval('kq')", False),
+                                                    ("nextval, extended, inside", x, "select nextval('kq')", True)):
+                        t = time.time()
+                        if inside:
+                            q("begin")
+                        for _ in range(n):
+                            run(sql)
+                        if inside:
+                            q("commit")
+                        print("%9.0f a second  %s" % (n / (time.time() - t), label))
                 return
             if sys.argv[2:] == ["times"]:
                 q("create table kt (k integer primary key, t timestamptz not null)")

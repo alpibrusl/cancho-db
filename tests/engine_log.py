@@ -941,6 +941,37 @@ def jsoned(work):
         check("%s, commits that build JSON: ok, the rows at the end compared (%d rows)" % (cmd, n), v.startswith("ok commits=%d " % len(recs)) and v.endswith(" final"), v)
 
 
+def drawn(work):
+    """Commits made by draws from sequences (docs/m3-engine.md 6dn): a SELECT that draws is a commit with no facts whose statements are a `Call nextval` for each
+    draw (and its subqueries' SELECTs), its effects `call nextval` (and what they read); a transaction of a SELECT's draw and an INSERT's (whose draw is now told
+    too) is one commit; a rollback and an error none. A second process goes on from the value after the last drawn, the rolled-back one included. At L2 with
+    statements by the three verifiers of L2, and the changes and the rows by the three of L3a."""
+    path = str(work / "drawn")
+    out = run(path, WHO + ["create sequence lq1", "create sequence lq2 start 10", "create table lt (k bigint primary key, v text)",
+                           "select nextval('lq1')", "select nextval('lq1'), nextval('lq2') + 1 as n, (select count(*) from lt)",
+                           "begin", "select nextval('lq2')", "insert into lt values (nextval('lq1'), 'a')", "commit",
+                           "begin", "select nextval('lq1')", "rollback", "insert into lt values (nextval('lq1'), 'b')", "select nextval('nope')", "!commit"])
+    out += run(path, WHO + ["select nextval('lq1')", "!commit"])
+    said = [l for l in out if l.startswith(("refused", "err", "error"))]
+    values = [l for l in out if l.startswith("R ")]
+    log, recs, lines, live, n, _ = read_back(path, tables=["lt"])
+    told = [l1v.decode(r[4:4 + int.from_bytes(r[:4], "big")])[3] for r in recs[-5:]]
+    counts = [len(t[5]) for t in told]
+    effects = [sorted(t[3]) for t in told]
+    check("draws from sequences: each SELECT that drew a commit whose statements are its Call nextval and its subquery's SELECT (%s), effects call nextval and what "
+          "it read; a transaction of a SELECT's draw and an INSERT's one commit; a rollback and an error none; the values 1, 2 and 10 + 1, 11, 3 (in the transaction), "
+          "4 (rolled back), 5, and 6 from another process" % counts,
+          said == ["error 42P01"] and len(recs) == 3 + 5 and counts == [1, 3, 3, 2, 1]
+          and effects[0] == [(3, b"nextval")] and effects[1] == [(0, b"lt"), (3, b"count"), (3, b"nextval")] and effects[2] == [(1, b"lt"), (3, b"nextval")]
+          and effects[3] == [(1, b"lt"), (3, b"nextval")] and effects[4] == [(3, b"nextval")]
+          and values == ["R 31", "R 32 3131 30", "R 3131", "R 34", "R 36"] and n == 2, (said, len(recs), counts, effects, values, n))
+    authority(work, log, KEPT[0], KEPT[1], "commits that draw from sequences")
+    store = ("\n".join(["CHODBDL2"] + lines) + "\n").encode()
+    for cmd in VERIFIERS:
+        v = verdict(cmd, work, log, store, live)
+        check("%s, commits that draw from sequences: ok, the rows at the end compared (%d rows)" % (cmd, n), v.startswith("ok commits=%d " % len(recs)) and v.endswith(" final"), v)
+
+
 def main():
     rng = random.Random(SEED)
     history = FIXED + random_history(rng, COUNT)
@@ -995,6 +1026,7 @@ def main():
         statemented(work)
         functioned(work)
         jsoned(work)
+        drawn(work)
         print("commits %d, changes %d, rows at the end %d" % (len(files.records), len(files.deltas), nrows))
     if FAILED:
         print("FAIL engine log: %d failed" % len(FAILED))

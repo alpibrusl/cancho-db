@@ -120,7 +120,7 @@ pub fn open[&q, &z, &s](p: &!z pager.Pager, w: &!q exec.Work, ss: &!s [int], bra
     ss[4] = last;
     exec.set_txn(w, last + 1);
     exec.set_once(w, ss[0] == idle());
-    exec.draw_set(w, 0, 0);
+    exec.draw_clear(w);
     if ss[0] == idle() {
         return branch;
     }

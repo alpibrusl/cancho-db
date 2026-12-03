@@ -260,7 +260,6 @@ def fixed(d):
     check("two beside each other draw from a counter: one commits with its number, the other is refused, and the next number drawn is a new one", n1 == [[b"101"]] and won[5] == "COMMIT" and refused[0] == "40001" and n3 == [[b"102"]],
           (n1, n2, won[5], refused[:2], n3))
     # one that only drew (an insert that met a row that was there, and so wrote none) while another drew outside: it is refused, though it changed no row.
-    # (A select cannot draw: the engine refuses `select nextval(...)`.)
     draw = "insert into t values (1, nextval('sq')) on conflict do nothing"
     a.query(side)
     d1 = a.query(draw)[5]
@@ -274,6 +273,14 @@ def fixed(d):
     kept = a.query("commit")
     d5 = c.query("insert into t values (nextval('sq') + 100, 6) returning k")[4]
     check("one that drew a number with nobody committing meanwhile commits, and its number is not given again", kept[5] == "COMMIT" and kept[0] is None and d5 == [[b"106"]], (kept[:2], d5))
+    # a SELECT's draw (6dn) is a write as an INSERT's is: one that only drew so is refused when another drew outside meanwhile, and its number is void
+    a.query(side)
+    s1 = a.query("select nextval('sq')")[4]
+    s2 = c.query("select nextval('sq')")[4]
+    void2 = a.query("commit")
+    s3 = c.query("select nextval('sq')")[4]
+    check("one that drew by a SELECT is refused when another drew outside meanwhile, and the counter goes on from the other's", s1 == s2 == [[b"7"]] and void2[0] == "40001" and s3 == [[b"8"]],
+          (s1, s2, void2[:2], s3))
     # what one drew stays drawn when it is rolled back, whatever others ran meanwhile: its draws are its own, kept across the statements of other connections
     a.query(side)
     mine = int(a.query("insert into t values (nextval('sq') + 100, 7) returning k")[4][0][0])

@@ -2787,8 +2787,8 @@ ENGINE = [
      '    let sr = exec.seq_put(p, w, nroot, id, first);',
      '    let sr = exec.seq_put(p, w, nroot, id, low);'),
     ('sequence: a start below the least value is taken', 'src/execc.cho',
-     '    if low < 0 || first < low {',
-     '    if low < 0 {'),
+     '    if low < 0 || first < low || high >= 0',
+     '    if low < 0 || high >= 0'),
     ("sequence: a sequence takes a table's name", 'src/execc.cho',
      '    let g1 = tables.find(p, contents(w.sc), root, contents(w.nrow)[0..nl], contents(w.key), contents(w.cur));\n    if g1 >= 0 {\n        there = true;',
      '    let g1 = tables.find(p, contents(w.sc), root, contents(w.nrow)[0..nl], contents(w.key), contents(w.cur));\n    if g1 > 9999 {\n        there = true;'),
@@ -2799,8 +2799,8 @@ ENGINE = [
      '    if gq >= 0 {\n        there = true;',
      '    if gq > 9999 {\n        there = true;'),
     ('sequence: IF NOT EXISTS says the name is taken', 'src/execc.cho',
-     '        if nodes[6 * stmt + 3] == 1 {\n            // IF NOT EXISTS: a notice',
-     '        if nodes[6 * stmt + 3] == 2 {\n            // IF NOT EXISTS: a notice'),
+     '        if ine {\n            // IF NOT EXISTS: a notice',
+     '        if false {\n            // IF NOT EXISTS: a notice'),
     ('sequence: a sequence is read as a table', 'src/tables.cho',
      '            } else if int_of(key2[4]) == 2 || int_of(key2[4]) == 3 || int_of(key2[4]) == 4 || int_of(key2[4]) == 11 {',
      '            } else if int_of(key2[4]) == 2 || int_of(key2[4]) == 4 || int_of(key2[4]) == 11 {'),
@@ -2817,9 +2817,58 @@ ENGINE = [
     ('drive: a nextval in a later row is drawn', 'src/pass.cho', "                if k + 2 < i && subq.tok_is(sql, contents(b.t2), k, n, ')') && subq.tok_is(sql, contents(b.t2), k + 1, n, ',') && subq.tok_is(sql, contents(b.t2), k + 2, n, '(') {\n                    ok = false;\n                }\n", ''),
     ('drive: a nextval under a CASE is drawn', 'src/pass.cho', '                if parse.kw(sql, contents(b.t2), k, n, "case") {\n                    ok = false;\n                }\n', ''),
     ('drive: a nextval after a COALESCE, an AND, an OR or an IN is drawn', 'src/pass.cho', '                if k < i && (parse.kw(sql, contents(b.t2), k, n, "coalesce") || parse.kw(sql, contents(b.t2), k, n, "and") || parse.kw(sql, contents(b.t2), k, n, "or") || parse.kw(sql, contents(b.t2), k, n, "in")) {\n                    ok = false;\n                }\n', ''),
-    ('drive: a second nextval takes the place of the first', 'src/pass.cho', 'var ok = parse.kw(sql, contents(b.t2), 0, n, "insert") && exec.draw_id(w) == 0 && i >= 2', 'var ok = parse.kw(sql, contents(b.t2), 0, n, "insert") && i >= 2'),
-    ('drive: a nextval outside an insert is drawn', 'src/pass.cho', 'var ok = parse.kw(sql, contents(b.t2), 0, n, "insert") && exec.draw_id(w) == 0 && i >= 2', 'var ok = exec.draw_id(w) == 0 && i >= 2'),
-    ('drive: the value drawn is given again', 'src/pass.cho', '            exec.draw_set(w, id, v + 1);', '            exec.draw_set(w, id, v);'),
+    ('drive: a second nextval takes the place of the first', 'src/pass.cho', 'var ok = (ins && exec.draw_id(w) == 0 && i >= 2 || sel)', 'var ok = (ins && i >= 2 || sel)'),
+    # (6dn: a SELECT draws too; what this mutant meant is now any statement but an INSERT and a SELECT, an UPDATE's among them)
+    ('drive: a nextval outside an insert is drawn', 'src/pass.cho', 'var ok = (ins && exec.draw_id(w) == 0 && i >= 2 || sel)', 'var ok = (exec.draw_id(w) == 0 && i >= 2 || sel)'),
+    ('drive: the value drawn is given again', 'src/pass.cho', '!draw.add(w, id, v + 1)', '!draw.add(w, id, v)'),
+    # a SELECT that draws from sequences (docs/m3-engine.md 6dn): judged by its part of the differential (ENGINE_CHECK_ONLY=nextval), the log's by tests/engine_log.py
+    # (equivalent, not written, each run and every statement agreeing: the pass's guard of a `nextval` inside a subquery, and the walk that finds one,
+    # since the scalar subquery left with the draw's parameter in it is refused `subquery` (six shapes tried: alone, added, beside an item, with a FROM, in
+    # `exists`, in a WHERE); `whole`'s refusal of a cast it does not follow (a modifier, an array, a type of two words), since no SELECT with no FROM takes
+    # such a cast (`::varchar(5)`, `::numeric(10,2)`, `::int[]`, `::double precision`, `::character varying` all refused after it); `drawn`'s refusal of an
+    # error when the statement is planned, since every such error comes of a derived table, a DISTINCT ON or an `insert ... select`, none of which draws, and
+    # an INSERT's is refused `engine-order-dependent` after it as well; `drawn`'s of a call that stands for an error, since `drive.settle` refuses that call
+    # beside any error; `select_shape`'s ORDER BY, since a SELECT with no FROM and an ORDER BY is refused by its lowering; `create_sequence`'s kind of child,
+    # since a sequence's children are a number (`maxvalue`) and a name (IF NOT EXISTS) and nothing else)
+    ('nextval: a SELECT with a FROM draws', 'src/pass.cho', 'let sel = !ins && !top_with && draw.select_shape(sql, contents(b.t2), n) && ', 'let sel = !ins && !top_with && '),
+    ('nextval: a SELECT under a with draws', 'src/pass.cho', 'let sel = !ins && !top_with && ', 'let sel = !ins && '),
+    ('nextval: an item with a null or a call draws', 'src/pass.cho', '                if wh < 0 || !draw.item_ok(sql, contents(b.t2), s0, e0, n) {', '                if wh < 0 {'),
+    ('nextval: an unknown sequence anywhere is 42P01', 'src/pass.cho', '                if !draw.first_alone(sql, contents(b.t2), i, n, id >= 0) {', '                if false {'),
+    ('nextval: past its maximum is drawn', 'src/pass.cho', '            let past = id >= 0 && high >= 0 && v > high;', '            let past = false;'),
+    ('nextval: a draw after a call that stands for an error is made', 'src/pass.cho', '            if id < 0 || past || draw.pending(w) != 0 {', '            if id < 0 || past {'),
+    ('nextval: the item is not named', 'src/pass.cho', '            if wh == 1 {', '            if false {'),
+    ('nextval: the parentheses named past stay open', 'src/pass.cho', "                    if subq.tok_is(sql, contents(b.t2), i, n, ')') {\n                        depth0 = depth0 - 1;\n                    }\n", ''),
+    ('nextval: 21000 after a draw is answered', 'src/pass.cho', '(o == 0 - 3 && derived.why(b) > 0 || o >= 0 && derived.more_rows(b))', '(o == 0 - 3 && derived.why(b) > 0)'),
+    ("nextval: a SELECT's draws are not made", 'src/drive.cho', '            rc = draw.apply(pg, w);', '            rc = 0;'),
+    ('nextval: an error beside a draw is answered', 'src/drive.cho', '        } else if rc > 0 && draw.count(w) > 0 {', '        } else if false {'),
+    ('nextval: 42P01 is not settled', 'src/drive.cho', '    if pend == draw.none_such() && (hw[0] == o_ok() || hw[0] == o_error()) || pend', '    if pend'),
+    ('nextval: 42P01 over an error is the error', 'src/drive.cho', '    if pend == draw.none_such() && (hw[0] == o_ok() || hw[0] == o_error()) || pend', '    if pend == draw.none_such() && hw[0] == o_ok() || pend'),
+    ('nextval: 2200H over an error', 'src/drive.cho', '|| pend == draw.past_max() && hw[0] == o_ok() {', '|| pend == draw.past_max() && (hw[0] == o_ok() || hw[0] == o_error()) {'),
+    ('nextval: the error beside a call past its maximum is answered', 'src/drive.cho', '    } else if pend != 0 && hw[0] == o_error() {', '    } else if false {'),
+    ('nextval: a draw is not noted', 'src/draw.cho', '        if !exec.seq_note(w, id, v) {', '        if false {'),
+    ('nextval: a draw is not written', 'src/draw.cho', '        w.root = pr;\n', ''),
+    ('nextval: two draws of a sequence are one', 'src/draw.cho', '        if d[4 + 2 * i] == id {\n            d[5 + 2 * i] = v;\n            return true;', '        if d[4 + 2 * i] == id {\n            return true;'),
+    ("nextval: a second draw of a sequence gives the first's value", 'src/draw.cho', '            return d[5 + 2 * i];', '            return last;'),
+    ('nextval: nine draws are taken', 'src/draw.cho', '    if d[3] >= max_calls() {', '    if d[3] >= 2 * max_calls() {'),
+    ('nextval: a maximum is not read', 'src/draw.cho', '        high = row.int_at(contents(w.uval), 12);', '        high = 0 - 1;'),
+    ('nextval: WHERE is taken', 'src/draw.cho', ' || parse.kw(sql, toks, i, n, "where")', ''),
+    ('nextval: an item ends at any comma', 'src/draw.cho', '        } else if d == 0 && subq.tok_is(sql, toks, k, n, \',\') {\n            if k < i {', '        } else if subq.tok_is(sql, toks, k, n, \',\') {\n            if k < i {'),
+    ('nextval: a parameter in the item is taken', 'src/draw.cho', 'if t == lex.t_param() || parse.kw(sql, toks, k, n, "null")', 'if parse.kw(sql, toks, k, n, "null")'),
+    ('nextval: a null in the item is taken', 'src/draw.cho', 'if t == lex.t_param() || parse.kw(sql, toks, k, n, "null") || ', 'if t == lex.t_param() || '),
+    ('nextval: an AND in the item is taken', 'src/draw.cho', ' || parse.kw(sql, toks, k, n, "and") || parse.kw(sql, toks, k, n, "or")', ' || parse.kw(sql, toks, k, n, "or")'),
+    ('nextval: a call in the item is taken', 'src/draw.cho', '!parse.kw(sql, toks, k, n, "nextval") && !parse.kw(sql, toks, k, n, "greatest") && !parse.kw(sql, toks, k, n, "least") {', 'false {'),
+    ("nextval: an item's subqueries are looked into", 'src/draw.cho', '            k = a;\n', '            k = k + 1;\n'),
+    ("nextval: parentheses around the call are not followed", 'src/draw.cho', "        } else if a - 1 >= s0 && subq.tok_is(sql, toks, a - 1, n, '(') && z < e0", "        } else if false && z < e0"),
+    ('nextval: an error is first wherever the call is', 'src/draw.cho', '    if i != 1 || z < n', '    if z < n'),
+    ('nextval: an error is first before a cast', 'src/draw.cho', " && parse.tkind(toks, z) != lex.t_ident() && parse.tkind(toks, z) != lex.t_operator() {", " && false {"),
+    ("nextval: 2200H beside another nextval", 'src/draw.cho', '    if only {', '    if false {'),
+    ('nextval: a maximum is not kept', 'src/execc.cho', '        el = 20;\n', ''),
+    ('nextval: a start above the greatest is taken', 'src/execc.cho', 'high >= 0 && (first > high || low >= high)', 'high >= 0 && low >= high'),
+    ('nextval: a least value at the greatest is taken', 'src/execc.cho', 'high >= 0 && (first > high || low >= high)', 'high >= 0 && (first > high || low > high)'),
+    ('nextval: maxvalue is refused', 'src/stmt.cho', '        } else if parse.kw(sql, toks, pos, end, "maxvalue") && high < 0', '        } else if false && high < 0'),
+    ('nextval: 2200H is another code', 'src/codes.cho', '        return "2200H";', '        return "22003";'),
+    ('log: a draw is not recorded', 'src/draw.cho', '            kept = subq.keep_bytes(b, ir[0..at]);', '            kept = true;'),
+    ('log: a draw is no commit', 'src/exec.cho', 'if nl == 7 && same(said, at + 7, 7, "nextval", 0, 7) || nl == 12', 'if nl == 12'),
     ('drive: a statement with a subquery need not name every parameter bound', 'src/pass.cho', '    if !ptype.params_fit(w, sql, contents(b.t2), n, again) {', '    if !ptype.params_fit(w, sql, contents(b.t2), n, true) {'),
     ('facts: a row touched twice is a fact from its second touch', 'src/facts.cho',
      '            exec.copy(contents(w.cur), 0, 33, contents(w.uval), 0);\n        } else if g != btree.not_found() {',
@@ -3606,7 +3655,7 @@ ENGINE = [
     ("derived: DISTINCT ON's OFFSET is not applied", 'src/derived.cho', '        if kept >= off && (lim < 0 || kept < off + lim) {', '        if lim < 0 || kept < off + lim {'),
     ("derived: DISTINCT ON's LIMIT is not applied", 'src/derived.cho', '        if kept >= off && (lim < 0 || kept < off + lim) {', '        if kept >= off {'),
     ('derived: a derived table is a scalar subquery', 'src/pass.cho', ' && derived.place(sql, contents(b.t2), i, n) != 0 {', ' && false {'),
-    ('derived: the next pass reads the statement again', 'src/pass.cho', '        o = pass(pg, w, b, contents(b.nx)[0..o], root, true);', '        o = pass(pg, w, b, sql, root, true);'),
+    ('derived: the next pass reads the statement again', 'src/pass.cho', '        o = pass(pg, w, b, contents(b.nx)[0..o], root, true, force);', '        o = pass(pg, w, b, sql, root, true, force);'),
     ('derived: one pass fewer', 'src/pass.cho', '    while o >= 0 && k < deep {', '    while o >= 0 && k + 1 < deep {'),
     ("derived: a statement's DISTINCT ON is the parser's", 'src/pass.cho', '        if n2 >= 0 && top_distinct_on(contents(b.text)[0..o], contents(b.t2), n2) {', '        if false {'),
     ('derived: parentheses in a list of items are in none', 'src/pass.cho', '            contents(b.dx)[8 + depth0] = contents(b.dx)[8 + depth0 - 1];', '            contents(b.dx)[8 + depth0] = 0;'),
@@ -3908,7 +3957,14 @@ WIRE = [
     ('drivers: a description sends a tag', 'src/serve.cho', '                        if ext == 4 {\n                            // (described', '                        if false {\n                            // (described'),
     ('drivers: a statement that answers no rows is run to be described', 'src/serve.cho', "    if kind == 0 {\n        return wire.bare(out, p, 'n');", "    if false {\n        return wire.bare(out, p, 'n');"),
     ('drivers: a returning is described as NoData', 'src/wire.cho', '                return 2;', '                return 0;'),
-    ('drivers: a select that writes is run to be described', 'src/serve.cho', 'kind == 1 && (!drive.reads_only(sub, ar[sa..sa + sl]) || drive.locks(', 'kind == 1 && (drive.locks('),
+    # a SELECT that draws is described as one that reads, drawing nothing (docs/m3-engine.md 6dn 7): held to tests/engine_drivers.py
+    ('drivers: nextval: a SELECT that draws is not described', 'src/serve.cho', '    let quiet = kind == 1 && drive.draws_only(sub, ar[sa..sa + sl]);', '    let quiet = false;'),
+    ('drivers: nextval: a Describe draws', 'src/serve.cho', '        draw.set_quiet(w, quiet);', '        draw.set_quiet(w, false);'),
+    ('drivers: nextval: what is run after a Describe draws nothing', 'src/serve.cho', '        draw.set_quiet(w, false);\n    }\n    return q;', '    }\n    return q;'),
+    ('drivers: nextval: a setval is described', 'src/drive.cho', 'if parse.tkind(toks, i) == lex.t_semicolon() || parse.kw(sql, toks, i, n, "setval") || ', 'if parse.tkind(toks, i) == lex.t_semicolon() || '),
+    ('drivers: nextval: a quiet run draws', 'src/pass.cho', '            if v >= 0 && !draw.quiet(w) && (', '            if v >= 0 && ('),
+    ('drivers: nextval: a Describe raises 2200H', 'src/pass.cho', '(id < 0 || past && !draw.quiet(w))', '(id < 0 || past)'),
+    ('drivers: a select that writes is run to be described', 'src/serve.cho', 'kind == 1 && (!drive.reads_only(sub, ar[sa..sa + sl]) && !quiet || drive.locks(', 'kind == 1 && (drive.locks('),
     ("drivers: an advisory lock's select is run to be described", 'src/serve.cho', ' || drive.locks(sub, ar[sa..sa + sl])) {', ') {'),
     ('drivers: a parameter with no cast is described as unknown', 'src/wire.cho', '            oid = 25;', '            oid = 0;'),
     ('drivers: a statement by name is described as the unnamed one', 'src/serve.cho', '    if len(body) > 2 {\n        let k = messages.named(', '    if false {\n        let k = messages.named('),
@@ -4085,8 +4141,8 @@ WIRE = [
      '    return sl > 0 && drive.reads_only(sub, ar[sa..sa + sl]);',
      '    return sl > 0 && drive.reads_only(sub, ar[0..xi[0]]);'),
     ('beside: a statement that is no select reads', 'src/drive.cho',
-     '    if n < 1 || !parse.kw(sql, toks, 0, n, "select") {\n        return false;\n    }\n    var i = 1;',
-     '    if n < 1 {\n        return false;\n    }\n    var i = 1;'),
+     '    if n < 1 || !parse.kw(sql, toks, 0, n, "select") {\n        return false;\n    }\n    var i = 1;\n    while i < n {\n        if parse.tkind(toks, i) == lex.t_semicolon() {',
+     '    if n < 1 {\n        return false;\n    }\n    var i = 1;\n    while i < n {\n        if parse.tkind(toks, i) == lex.t_semicolon() {'),
     ('beside: two statements in a query read', 'src/drive.cho',
      '        if parse.tkind(toks, i) == lex.t_semicolon() {\n            return false;\n        }\n',
      ''),
@@ -4100,11 +4156,11 @@ WIRE = [
      'if parse.kw(sql, toks, i, n, "nextval") || parse.kw(sql, toks, i, n, "setval") || parse.kw(sql, toks, i, n, "into") {',
      'if parse.kw(sql, toks, i, n, "nextval") || parse.kw(sql, toks, i, n, "setval") {'),
     ("beside: a select of the engine's own functions reads", 'src/drive.cho',
-     'parse.tlen(toks, i) >= 7 && parse.word_is(sql, parse.tstart(toks, i), 7, "cancho_") {',
-     'parse.tlen(toks, i) >= 7 && false {'),
+     'parse.tlen(toks, i) >= 7 && parse.word_is(sql, parse.tstart(toks, i), 7, "cancho_") {\n            return false;\n        }\n        i = i + 1;\n    }\n    return true;\n}\n\n// Whether `sql` is a SELECT whose one',
+     'parse.tlen(toks, i) >= 7 && false {\n            return false;\n        }\n        i = i + 1;\n    }\n    return true;\n}\n\n// Whether `sql` is a SELECT whose one'),
     ('beside: a name that only begins like a word of the rule waits', 'src/drive.cho',
-     'parse.tlen(toks, i) >= 7 && parse.word_is(sql, parse.tstart(toks, i), 7, "cancho_") {',
-     'parse.tlen(toks, i) >= 4 && parse.word_is(sql, parse.tstart(toks, i), 4, "into") {'),
+     'parse.tlen(toks, i) >= 7 && parse.word_is(sql, parse.tstart(toks, i), 7, "cancho_") {\n            return false;\n        }\n        i = i + 1;\n    }\n    return true;\n}\n\n// Whether `sql` is a SELECT whose one',
+     'parse.tlen(toks, i) >= 4 && parse.word_is(sql, parse.tstart(toks, i), 4, "into") {\n            return false;\n        }\n        i = i + 1;\n    }\n    return true;\n}\n\n// Whether `sql` is a SELECT whose one'),
     ("beside: a transaction's clock is the last statement's of anyone", 'src/serve.cho',
      '    exec.clock(w, st[20]);',
      '    if session.state(st[8..16]) == session.idle() {\n        exec.clock(w, st[20]);\n    }'),
@@ -4774,6 +4830,10 @@ def run_wire(cancho):
     import threading
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in WIRE if not only or only in m[0]]
+    # MUTANT_FILES=src/a.cho,src/b.cho keeps the mutants of those files (to run again the older mutants of the files a change touched)
+    files = os.environ.get("MUTANT_FILES")
+    if files:
+        table = [m for m in table if m[1] in files.split(",")]
     # the group is the gate's longest (each mutant is a server held to the whole of tests/engine_wire.py), so CI runs it in slices: MUTANT_SLICE=K/N keeps every
     # N-th mutant from the K-th. Every mutant is in exactly one slice; scripts/check.sh runs each slice in a shard of its own, and all of them when it runs all.
     part = os.environ.get("MUTANT_SLICE")
@@ -4784,7 +4844,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "pass.cho", "derived.cho", "nofrom.cho", "insel.cho", "cte.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "nofrom.cho", "insel.cho", "cte.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -4837,6 +4897,10 @@ def run_engine(cancho):
     import threading
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in ENGINE if not only or only in m[0]]
+    # MUTANT_FILES=src/a.cho,src/b.cho keeps the mutants of those files (to run again the older mutants of the files a change touched)
+    files = os.environ.get("MUTANT_FILES")
+    if files:
+        table = [m for m in table if m[1] in files.split(",")]
     # the group is cut in slices as the server's is (run_wire): MUTANT_SLICE=K/N keeps every N-th mutant from the K-th
     part = os.environ.get("MUTANT_SLICE")
     if part:
@@ -4845,7 +4909,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "pass.cho", "derived.cho", "nofrom.cho", "insel.cho", "cte.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "nofrom.cho", "insel.cho", "cte.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -4921,6 +4985,13 @@ def run_engine(cancho):
             if label.startswith("json: "):
                 # building JSON (docs/m3-engine.md 6dm) is judged by its part of the differential, which runs alone
                 r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="json"))
+                if r.returncode != 0:
+                    first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                    return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("nextval: "):
+                # a SELECT that draws from sequences (docs/m3-engine.md 6dn) is judged by its part of the differential, which runs alone
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="nextval"))
                 if r.returncode != 0:
                     first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
                     return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False

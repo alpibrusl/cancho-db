@@ -277,36 +277,33 @@ pub fn params_inner_bound[&q](w: &q Work) -> [] bool {
     return contents(w.cx)[eval.inner_at()] != 0;
 }
 
-// A sequence (docs/m3-engine.md 6ad): its number in the tree `root`, with its least value left in `uval` at 4; `btree.not_found()`; or an error.
-pub fn seq_find[&q, &z, &n](p: &!z pager.Pager, w: &!q Work, root: int, name: &n [byte]) -> [file_read] int {
-    let kl = tables.sequence_key(name, contents(w.key2));
-    if kl < 0 {
-        return btree.not_found();
-    }
-    let g = btree.get(p, contents(w.sc), root, contents(w.key2)[0..kl], contents(w.uval));
-    if g == btree.not_found() {
-        return g;
-    }
-    if g != 12 {
-        return damaged();
-    }
-    return commit.be(contents(w.uval), 0, 4);
+// The draws of the statement from sequences by `nextval` (docs/m3-engine.md 6ad, 6dn): how many counters, whether they are not to be made (a Describe's run), what
+// stands in for a call that cannot draw, how many calls, then each counter and its value after the draws (`draw_room()` ints). Made by src/draw.cho; the INSERT whose
+// row is reached, and the SELECT with no FROM whose row is computed, make them. `draw_id` and `draw_value` are the first.
+pub fn draw_room() -> [] int {
+    return 20;
 }
 
-// The value the statement that follows draws from the sequence numbered `id` with its `nextval` (0, 0: none). The driver sets it; the INSERT whose one row has the value in it makes the
-// draw the sequence's when the row is reached, as it does an identity column's (`draw_take`).
-pub fn draw_set[&q](w: &!q Work, id: int, v: int) -> [] int {
-    w.did = id;
-    w.dval = v;
+pub fn draws[&q](w: &!q Work) -> [] &!q [int] {
+    return contents(w.dr);
+}
+
+pub fn draw_clear[&q](w: &!q Work) -> [] int {
+    contents(w.dr)[0] = 0;
+    contents(w.dr)[2] = 0;
+    contents(w.dr)[3] = 0;
     return 0;
 }
 
 pub fn draw_id[&q](w: &q Work) -> [] int {
-    return w.did;
+    if contents(w.dr)[0] == 0 {
+        return 0;
+    }
+    return contents(w.dr)[4];
 }
 
 pub fn draw_value[&q](w: &q Work) -> [] int {
-    return w.dval;
+    return contents(w.dr)[5];
 }
 
 // The row of an INSERT at which it failed (from 0).
@@ -404,8 +401,7 @@ pub res struct Work {
     retfill: int,
     retcur: int,
     glen: int,
-    did: int,
-    dval: int,
+    dr: Box[[int]],
     salts: Box[[byte]],
     nsalts: Box[[byte]],
     full: Box[[byte]],
@@ -473,12 +469,13 @@ pub fn free_size() -> [] int {
 }
 
 pub fn new_work[&h](heap: &!h Heap) -> [heap] Work {
-    return Work { sc: box_slice(heap, btree.scratch_size(), byte_of(0)), ws: box_slice(heap, eval.ws_size(), 0), ar: box_slice(heap, 262144, byte_of(0)), ctx: box_slice(heap, row_slot(max_tables()), byte_of(0)), cx: box_slice(heap, 1024, 0), info: box_slice(heap, 4, 0), ent: box_slice(heap, 1024, byte_of(0)), key: box_slice(heap, 256, byte_of(0)), key2: box_slice(heap, 256, byte_of(0)), cur: box_slice(heap, 1024, byte_of(0)), nrow: box_slice(heap, 2048, byte_of(0)), tmp: box_slice(heap, 131072, byte_of(0)), pos: box_slice(heap, 4096, 0), rows: box_slice(heap, rows_size(), byte_of(0)), idx: box_slice(heap, max_rows(), 0), idx2: box_slice(heap, max_rows(), 0), gix: box_slice(heap, max_rows(), 0), jbuf: box_slice(heap, rows_size(), byte_of(0)), jix: box_slice(heap, max_rows(), 0), ukey: box_slice(heap, 256, byte_of(0)), uval: box_slice(heap, 1024, byte_of(0)), leaf: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 5, 0), chg: box_slice(heap, rows_size(), byte_of(0)), lit: box_slice(heap, 4096, byte_of(0)), lsc: box_slice(heap, 1024, 0), lrs: box_slice(heap, 512, 0), lo: box_slice(heap, 256, byte_of(0)), hi: box_slice(heap, 256, byte_of(0)), ck: box_slice(heap, 262144, byte_of(0)), cki: box_slice(heap, 2048, 0), root: 0, count: 0, first: 0, code: 0, multi: false, orderdep: false, nitems: 0, norder: 0, nconj: 0, rfill: 0, nchg: 0, cfill: 0, tid: 0, nlen: 0, dlen: 0, elen: 0, klen: 0, lon: 0 - 1, hin: 0 - 1, fresh: false, ntab: 1, txn: 0, once: true, pend: 0, sq: box_slice(heap, 64, 0), nsq: 0, wroot: 0 - 1, frow: 0, ret: 0, retn: 0, retfill: 0, retcur: 0, glen: 0, did: 0, dval: 0, salts: box_slice(heap, 32, byte_of(0)), nsalts: box_slice(heap, 32, byte_of(0)), full: box_slice(heap, 1024, byte_of(0)), ofull: box_slice(heap, 1024, byte_of(0)), seed: box_slice(heap, 40, byte_of(0)), seeded: false, scount: 0, said: box_slice(heap, 110000, byte_of(0)), nsaid: 0, lsaid: 0, ix: box_slice(heap, 256, byte_of(0)), ixa: box_slice(heap, 256, byte_of(0)), ixb: box_slice(heap, 256, byte_of(0)), nix: 0, via: box_slice(heap, 512, byte_of(0)), vian: 0 - 1, vial: 0, viak: 0, viar: 0, viaf: 0, quiet: false, past: false, viac: 0, ua: box_slice(heap, 256, byte_of(0)), ub: box_slice(heap, 256, byte_of(0)), uv: box_slice(heap, 1100, byte_of(0)), pty: box_slice(heap, 512, 0), big: box_slice(heap, rows_size(), byte_of(0)), lin: box_slice(heap, 4, 0), lfree: box_slice(heap, free_size(), byte_of(0)), lx: box_slice(heap, 2 * large.max_row(), byte_of(0)), lroot: 0, vt: box_slice(heap, vtab.bytes_size(), byte_of(0)), vti: box_slice(heap, vtab.index_size(), 0) };
+    return Work { sc: box_slice(heap, btree.scratch_size(), byte_of(0)), ws: box_slice(heap, eval.ws_size(), 0), ar: box_slice(heap, 262144, byte_of(0)), ctx: box_slice(heap, row_slot(max_tables()), byte_of(0)), cx: box_slice(heap, 1024, 0), info: box_slice(heap, 4, 0), ent: box_slice(heap, 1024, byte_of(0)), key: box_slice(heap, 256, byte_of(0)), key2: box_slice(heap, 256, byte_of(0)), cur: box_slice(heap, 1024, byte_of(0)), nrow: box_slice(heap, 2048, byte_of(0)), tmp: box_slice(heap, 131072, byte_of(0)), pos: box_slice(heap, 4096, 0), rows: box_slice(heap, rows_size(), byte_of(0)), idx: box_slice(heap, max_rows(), 0), idx2: box_slice(heap, max_rows(), 0), gix: box_slice(heap, max_rows(), 0), jbuf: box_slice(heap, rows_size(), byte_of(0)), jix: box_slice(heap, max_rows(), 0), ukey: box_slice(heap, 256, byte_of(0)), uval: box_slice(heap, 1024, byte_of(0)), leaf: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 5, 0), chg: box_slice(heap, rows_size(), byte_of(0)), lit: box_slice(heap, 4096, byte_of(0)), lsc: box_slice(heap, 1024, 0), lrs: box_slice(heap, 512, 0), lo: box_slice(heap, 256, byte_of(0)), hi: box_slice(heap, 256, byte_of(0)), ck: box_slice(heap, 262144, byte_of(0)), cki: box_slice(heap, 2048, 0), root: 0, count: 0, first: 0, code: 0, multi: false, orderdep: false, nitems: 0, norder: 0, nconj: 0, rfill: 0, nchg: 0, cfill: 0, tid: 0, nlen: 0, dlen: 0, elen: 0, klen: 0, lon: 0 - 1, hin: 0 - 1, fresh: false, ntab: 1, txn: 0, once: true, pend: 0, sq: box_slice(heap, 64, 0), nsq: 0, wroot: 0 - 1, frow: 0, ret: 0, retn: 0, retfill: 0, retcur: 0, glen: 0, dr: box_slice(heap, draw_room(), 0), salts: box_slice(heap, 32, byte_of(0)), nsalts: box_slice(heap, 32, byte_of(0)), full: box_slice(heap, 1024, byte_of(0)), ofull: box_slice(heap, 1024, byte_of(0)), seed: box_slice(heap, 40, byte_of(0)), seeded: false, scount: 0, said: box_slice(heap, 110000, byte_of(0)), nsaid: 0, lsaid: 0, ix: box_slice(heap, 256, byte_of(0)), ixa: box_slice(heap, 256, byte_of(0)), ixb: box_slice(heap, 256, byte_of(0)), nix: 0, via: box_slice(heap, 512, byte_of(0)), vian: 0 - 1, vial: 0, viak: 0, viar: 0, viaf: 0, quiet: false, past: false, viac: 0, ua: box_slice(heap, 256, byte_of(0)), ub: box_slice(heap, 256, byte_of(0)), uv: box_slice(heap, 1100, byte_of(0)), pty: box_slice(heap, 512, 0), big: box_slice(heap, rows_size(), byte_of(0)), lin: box_slice(heap, 4, 0), lfree: box_slice(heap, free_size(), byte_of(0)), lx: box_slice(heap, 2 * large.max_row(), byte_of(0)), lroot: 0, vt: box_slice(heap, vtab.bytes_size(), byte_of(0)), vti: box_slice(heap, vtab.index_size(), 0) };
 }
 
 pub fn drop_work[&h](heap: &!h Heap, w: Work) -> [heap] int {
-    let Work { sc, ws, ar, ctx, cx, info, ent, key, key2, cur, nrow, tmp, pos, rows, idx, idx2, gix, jbuf, jix, ukey, uval, leaf, lst, chg, lit, lsc, lrs, lo, hi, ck, cki, root, count, first, code, multi, orderdep, nitems, norder, nconj, rfill, nchg, cfill, tid, nlen, dlen, elen, klen, lon, hin, fresh, ntab, txn, once, pend, sq, nsq, wroot, frow, ret, retn, retfill, retcur, glen, did, dval, salts, nsalts, full, ofull, seed, seeded, scount, said, nsaid, lsaid, ix, ixa, ixb, nix, via, vian, vial, viak, viar, viaf, quiet, past, viac, ua, ub, uv, pty, big, lin, lfree, lx, lroot, vt, vti } = w;
+    let Work { sc, ws, ar, ctx, cx, info, ent, key, key2, cur, nrow, tmp, pos, rows, idx, idx2, gix, jbuf, jix, ukey, uval, leaf, lst, chg, lit, lsc, lrs, lo, hi, ck, cki, root, count, first, code, multi, orderdep, nitems, norder, nconj, rfill, nchg, cfill, tid, nlen, dlen, elen, klen, lon, hin, fresh, ntab, txn, once, pend, sq, nsq, wroot, frow, ret, retn, retfill, retcur, glen, dr, salts, nsalts, full, ofull, seed, seeded, scount, said, nsaid, lsaid, ix, ixa, ixb, nix, via, vian, vial, viak, viar, viaf, quiet, past, viac, ua, ub, uv, pty, big, lin, lfree, lx, lroot, vt, vti } = w;
     unbox_slice(heap, vt);
+    unbox_slice(heap, dr);
     unbox_slice(heap, vti);
     unbox_slice(heap, big);
     unbox_slice(heap, lin);
@@ -1314,10 +1311,10 @@ pub fn stmts_define[&q](w: &q Work) -> [] bool {
             return true;
         }
         // (and an erase, the statement `Call cancho_erase`: a commit whether the row was there or not, 6bf, as a merge is, 6dd; and the two calls that take the log's oldest part
-        // and the rows' past out of the file, when they changed the tree, 6bk)
+        // and the rows' past out of the file, when they changed the tree, 6bk; and a draw from a sequence, the statement `Call nextval`, 6dn 6)
         if int_of(said[at + 4]) == 5 && commit.be(said, at, 4) > 15 {
             let nl = commit.be(said, at + 5, 2);
-            if nl == 12 && (same(said, at + 7, 12, "cancho_erase", 0, 12) || same(said, at + 7, 12, "cancho_merge", 0, 12)) || nl == 18 && same(said, at + 7, 18, "cancho_log_archive", 0, 18) || nl == 19 && same(said, at + 7, 19, "cancho_history_trim", 0, 19) {
+            if nl == 7 && same(said, at + 7, 7, "nextval", 0, 7) || nl == 12 && (same(said, at + 7, 12, "cancho_erase", 0, 12) || same(said, at + 7, 12, "cancho_merge", 0, 12)) || nl == 18 && same(said, at + 7, 18, "cancho_log_archive", 0, 18) || nl == 19 && same(said, at + 7, 19, "cancho_history_trim", 0, 19) {
                 return true;
             }
         }

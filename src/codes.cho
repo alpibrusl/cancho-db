@@ -56,6 +56,11 @@ pub fn e_null_key() -> [] int {
     return 28;
 }
 
+// A sequence past its maximum (docs/m3-engine.md 6dn 5).
+pub fn e_seq_max() -> [] int {
+    return 29;
+}
+
 pub fn sqlstate(code: int) -> [] &static [byte] {
     if code == 1 {
         return "22012";
@@ -142,6 +147,9 @@ pub fn sqlstate(code: int) -> [] &static [byte] {
     }
     if code == e_null_key() {
         return "22004";
+    }
+    if code == e_seq_max() {
+        return "2200H";
     }
     return "XX000";
 }

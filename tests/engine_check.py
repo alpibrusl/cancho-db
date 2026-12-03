@@ -3785,6 +3785,8 @@ STMTFIXED = [
     ("with u as (update st0 set w = 0 where id = 2 returning id), r as (select id from st0 where id > 3) select (select count(*) from r), count(*) from u", "with"),
     ("select * from st0 order by id", "order"),
     ("select * from st2 order by id", "order"),
+    # (refused until 6dn: a sequence that is not there, raised before anything is drawn)
+    ("select nextval('st9')", "order"),
 ]
 
 # Refused on purpose (docs/m3-engine.md 6dk), each beside PostgreSQL 16's answer.
@@ -3803,7 +3805,6 @@ STMTUNSUP = [
     ("select now()", None),
     ("select 1 / 0", "22012"),
     ("insert into st1 (k, n) select id + 1300, 1 / 0 from st2 where false", "22012"),
-    ("select nextval('st9')", "42P01"),
     ("insert into st1 (k, n, v) select k, n, v from st1 on conflict (k, n) do update set v = 'u'", None),
     ("insert into st1 (k, n, v) select id, 1, 'a' from st2 order by id union select 9, 9, 'z'", "42601"),
     ("insert into st1 (k, n, v) select id + 2000, 1 / (id - 3), 'a' from st2 order by id", "22012"),
@@ -3854,6 +3855,194 @@ def statements(pg):
     for t in ("st3", "st1", "st0", "st2"):
         pg.query("drop table " + t)
     return sfails, notes
+
+
+# A SELECT with no FROM that draws from sequences (docs/m3-engine.md 6dn): answered, each held to PostgreSQL 16, the values drawn and what is not given back by
+# a rollback or a failed statement seen in the draws after them.
+SEQFIXED = [
+    ("create sequence nq1", "ddl"),
+    ("create sequence nq2 minvalue 0 start 0", "ddl"),
+    ("create sequence nq3 start 999999999999999999", "ddl"),
+    ("create sequence nq4 maxvalue 2", "ddl"),
+    ("create sequence nq5 minvalue 5 start 7 maxvalue 8", "ddl"),
+    ("create table nt1 (k bigint primary key, v text)", "ddl"),
+    ("create sequence nq8", "ddl"),
+    ("insert into nt1 values (10, 'a'), (20, 'b')", "write"),
+    ("select nextval('nq1')", "order"),
+    ("select nextval('nq2')", "order"),
+    ("select nextval('nq3')", "order"),
+    ("select nextval('nq3')", "order"),
+    ("select nextval('nq1'), nextval('nq1')", "order"),
+    ("select nextval('nq1'), nextval('nq2'), nextval('nq1')", "order"),
+    ("select nextval('nq1') - nextval('nq1')", "order"),
+    ("select nextval('nq1') + 1, 1 + nextval('nq1')", "order"),
+    ("select -nextval('nq1')", "order"),
+    ("select nextval('nq1')::int, nextval('nq1')::text, nextval('nq1') as x, greatest(nextval('nq1'), 2)", "order"),
+    ("select (nextval('nq1'))", "order"),
+    ("select ((nextval('nq1')))::bigint", "order"),
+    ("select (nextval('nq1'))::text as t", "order"),
+    ("select (nextval('nq1')::int)::text", "order"),
+    ("select nextval('nq1') y", "order"),
+    ("select 'a', nextval('nq1'), 2", "order"),
+    ("select greatest(nextval('nq1'), (select max(k) from nt1) + 1)", "order"),
+    ("select nextval('nq1'), (select v from nt1 where k = 10)", "order"),
+    ("select (select count(*) from nt1), nextval('nq1')", "order"),
+    ("select (nextval('nq1')), (select v from nt1 where k = 10)", "order"),
+    ("select least(nextval('nq1'), nextval('nq2')) as low", "order"),
+    ("select nextval('nq1') * 2 = 0", "order"),
+    ("select nextval('nq1') % 3, nextval('nq2') > 1", "order"),
+    (P("select nextval('nq1'), $1::int", "7"), "order"),
+    (P("select $1::text as p, nextval('nq2')", "q"), "order"),
+    ("begin", "ddl"),
+    ("select nextval('nq1')", "order"),
+    ("select nextval('nq2'), nextval('nq1')", "order"),
+    ("commit", "ddl"),
+    ("select nextval('nq1')", "order"),
+    ("begin", "ddl"),
+    ("select nextval('nq1')", "order"),
+    ("rollback", "ddl"),
+    ("select nextval('nq1')", "order"),
+    ("begin", "ddl"),
+    ("select nextval('nq2')", "order"),
+    ("insert into nt1 values (10, 'dup')", "write"),
+    ("select nextval('nq2')", "order"),
+    ("rollback", "ddl"),
+    ("select nextval('nq2')", "order"),
+    ("insert into nt1 values (nextval('nq1'), 'i')", "write"),
+    ("select nextval('nq1')", "order"),
+    ("insert into nt1 values (nextval('nq1') + 1000, 'j')", "write"),
+    ("insert into nt1 values (10, 'k') on conflict do nothing", "write"),
+    ("select nextval('nq1')", "order"),
+    ("select nextval('nq4')", "order"),
+    ("select nextval('nq4')", "order"),
+    ("select nextval('nq4')", "order"),
+    ("select nextval('nq4') + 1, 'x'", "order"),
+    ("select nextval('nq4') as v", "order"),
+    ("select nextval('nq5')", "order"),
+    ("select nextval('nq5')", "order"),
+    ("select nextval('nq5')", "order"),
+    ("select nextval('nope')", "order"),
+    ("select nextval('nope'), 1", "order"),
+    ("select nextval('nope') + 1 as z", "order"),
+    ("select nextval('nope'), nextval('nq1')", "order"),
+    ("select nextval('nope'), 1 + true", "order"),
+    ("select nextval('nq1')", "order"),
+    ("begin", "ddl"),
+    ("select nextval('nq1')", "order"),
+    ("select nextval('nope')", "order"),
+    ("select nextval('nq1')", "order"),
+    ("rollback", "ddl"),
+    ("select nextval('nq1')", "order"),
+    ("create sequence nq6 start 3 maxvalue 3", "ddl"),
+    ("select nextval('nq6')", "order"),
+    ("select nextval('nq6')", "order"),
+    ("create sequence if not exists nq6 maxvalue 9", "ddl"),
+    ("select nextval('nq6')", "order"),
+    ("create sequence nq7 minvalue 5 maxvalue 6", "ddl"),
+    ("select nextval('nq7')", "order"),
+    ("select nextval('nq7')", "order"),
+    ("select nextval('nq7')", "order"),
+    ("select * from nt1 order by k", "order"),
+]
+
+# Refused on purpose (docs/m3-engine.md 6dn), each beside PostgreSQL 16's answer.
+SEQUNSUP = [
+    ("select nextval('nq1') from nt1", None),
+    ("select nextval('nq1') where true", None),
+    ("select nextval('nq1') where false", None),
+    ("select greatest(abs(-1), nextval('nq1'))", None),
+    ("select nextval('nq1'), (select k / 0 from nt1 where k = 10)", "22012"),
+    ("select nextval('nope'), (select k / 0 from nt1 where k = 10)", "42P01"),
+    ("select nextval('nq4'), 1 + true", "42883"),
+    # (a type error beside a draw: PostgreSQL raises it before drawing, so answering it would be right; refused, as any error beside a draw is, 6dn 3)
+    ("select nextval('nq1'), 1 + true", "42883"),
+    # (a null before a comma of the item: the planner folds the strict `+` and draws nothing)
+    ("select null::int + greatest(1, nextval('nq1'))", None),
+    ("select nextval('nope'), 'a' + 1", "42P01"),
+    ("select nextval('nq1') order by 1", None),
+    ("select nextval('nq1') limit 1", None),
+    ("select distinct nextval('nq1')", None),
+    ("select nextval('nq1') union select 1", None),
+    ("with c as (select 1) select nextval('nq1')", None),
+    ("select (select nextval('nq1'))", None),
+    ("select case when true then nextval('nq1') end", None),
+    ("select coalesce(1, nextval('nq1'))", None),
+    ("select nextval('nq1') + null", None),
+    ("select nextval('nq1') + nullif(1, 1)", None),
+    ("select nextval('nq1') is null", None),
+    ("select nextval('nq1') in (1, 2)", None),
+    ("select abs(nextval('nq1'))", None),
+    ("select nextval('nq1') between 1 and 2", None),
+    ("select nextval('nq1') > 0 and false", None),
+    ("select nextval('nq1') > 0 or true", None),
+    ("select nextval('NQ1')", None),
+    ("select nextval('public.nq1')", None),
+    ("select nextval('nq1'::regclass)", None),
+    ("select nextval('\"nq1\"')", None),
+    ("select nextval(nq1)", "42703"),
+    ("select currval('nq8')", "55000"),
+    ("select setval('nq1', 5)", None),
+    ("select lastval()", None),
+    ("select 1, nextval('nope')", "42P01"),
+    ("select nextval('nq1'), nextval('nope')", "42P01"),
+    ("select nextval('nope')::int", "42P01"),
+    ("select nextval('nope'), 1 / 0", "42P01"),
+    ("select nextval('nope') zz, zz", "42P01"),
+    ("select nextval('nq1'), 1 / 0", "22012"),
+    ("select nextval('nq1')::int + 2147483647", "22003"),
+    ("select nextval('nq1'), zz", "42703"),
+    ("select cast(nextval('nq1') as int)", None),
+    ("select nextval('nq1')::varchar(5)", None),
+    ("select nextval('nq1')::double precision", None),
+    ("select nextval('nq1'), nextval('nq1'), nextval('nq1'), nextval('nq1'), nextval('nq1'), nextval('nq1'), nextval('nq1'), nextval('nq1'), nextval('nq1')", None),
+    ("select 1, nextval('nq4')", "2200H"),
+    ("select nextval('nq4'), nextval('nq1')", "2200H"),
+    ("select nextval('nq4'), 1 / 0", "22012"),
+    (P("select nextval('nq1') + $1", "3"), None),
+    ("select nextval('nq1'), (select k from nt1)", "21000"),
+    ("insert into nt1 values (nextval('nq4'), 'p')", "2200H"),
+    ("select currval('nq1')", None),
+    ("create sequence nq9 start 5 maxvalue 3", "22023"),
+    ("create sequence nq9 minvalue 4 maxvalue 3", "22023"),
+    ("create sequence nq9 minvalue 4 maxvalue 4", "22023"),
+    ("create sequence nq9 increment 2", None),
+    ("create sequence nq9 maxvalue 9999999999999999999", "22003"),
+]
+
+
+def seq_refusals(pg):
+    """SEQUNSUP (docs/m3-engine.md 6dn): each refused with a tag, and PostgreSQL 16's answer the one written beside it (taken back, its draws too)."""
+    notes = []
+    setup = [x[0] for x in SEQFIXED if x[1] == "ddl" and x[0] not in ("begin", "commit", "rollback")] + ["insert into nt1 values (10, 'a'), (20, 'b')", "select nextval('nq4')", "select nextval('nq4')"]
+    with tempfile.TemporaryDirectory() as d:
+        eng = run_engine(os.path.join(d, "squnsup.db"), lines(setup) + lines(x[0] for x in SEQUNSUP))
+    for (sql, want), ans in zip(SEQUNSUP, eng[len(setup):]):
+        if sql.startswith("select currval('nq1')"):
+            # (this session has drawn from it: its value, and the engine keeps no session's last value)
+            pg.query("select nextval('nq1')")
+        err = take_back(pg, sql)
+        if not ans[:1] or not ans[0].startswith("refused ") or ans[0] == "refused effect-denied":
+            raise SystemExit("engine_check: %s: the engine says %s, and this is one it does not answer" % (sql, ans))
+        if err != want:
+            if PGMAJOR[0] == 16:
+                raise SystemExit("engine_check: %s: PostgreSQL says %s, expected %s" % (sql, err, want))
+            notes.append("%s: %s, where PostgreSQL 16 says %s" % (sql, err, want))
+    return notes
+
+
+def nextvals(pg):
+    """SEQFIXED, none refused and each answer PostgreSQL's; then SEQUNSUP. And a SELECT that draws is a commit of the log, with the statement `Call nextval`."""
+    with tempfile.TemporaryDirectory() as d:
+        neng = run_engine(os.path.join(d, "nextval.db"), lines(t[0] for t in SEQFIXED))
+    ncounts, nfails, _, _ = compare(pg, [(sql, how, "nt1") for sql, how in SEQFIXED], neng, True)
+    print("engine_check: %d statements of SELECTs that draw from sequences, beside transactions, INSERTs and errors, none refused: %s" % (len(SEQFIXED), ", ".join("%s=%d" % kv for kv in sorted(ncounts.items()))))
+    notes = seq_refusals(pg)
+    print("engine_check: %d of them refused on purpose, each beside PostgreSQL's answer" % len(SEQUNSUP))
+    for t in ("nt1",):
+        pg.query("drop table " + t)
+    for sq in ("nq1", "nq2", "nq3", "nq4", "nq5", "nq6", "nq7", "nq8"):
+        pg.query("drop sequence " + sq)
+    return nfails, notes
 
 
 # Functions and aggregates (docs/m3-engine.md 6dl): a table joined with itself, `md5`, `left` and `right`, `count(distinct ...)`, and the ones already answered that a
@@ -4737,6 +4926,7 @@ def jsonsel(rj, t, tables):
 
 # The places in the last history `generate` made of the SELECTs `jsonsel` put there (after a SELECT of the history, never in its place: 6dm, gate 2).
 JSONPUT = set()
+NEXTPUT = set()
 
 
 def generate(rng, n, params=True, jsons=False):
@@ -4754,8 +4944,10 @@ def generate(rng, n, params=True, jsons=False):
     rs = random.Random(SEED * 733 + 5)
     rf = random.Random(SEED * 389 + 13)
     rj = random.Random(SEED * 547 + 29)
+    rn = random.Random(SEED * 613 + 37)
     JSONPUT.clear()
-    while len(stmts) - len(JSONPUT) < n:
+    NEXTPUT.clear()
+    while len(stmts) - len(JSONPUT) - len(NEXTPUT) < n:
         # a transaction now and then: a few statements, then a commit or a rollback (and, rarely, one of those out of place)
         rt = rng.random()
         if not open_txn and rt < 0.03:
@@ -4816,6 +5008,13 @@ def generate(rng, n, params=True, jsons=False):
         if jsons and not open_txn and stmts[-1][1] in ("set", "order", "count") and str(stmts[-1][0]).startswith("select ") and stmts[-1][2] in tables and rj.random() < 0.12:
             JSONPUT.add(len(stmts))
             stmts.append(jsonsel(rj, tables[stmts[-1][2]], tables))
+        if jsons and rn.random() < 0.03:
+            # a SELECT that draws (6dn), in a transaction or not, of the history's sequences or one that is not there, from a stream of its own
+            NEXTPUT.add(len(stmts))
+            t = rn.choice(sorted(tables))
+            stmts.append((rn.choice(["select nextval('sq1')", "select nextval('sq2')", "select nextval('sq1'), nextval('sq1')", "select nextval('sq1') + 1 as n, nextval('sq2')",
+                                     "select nextval('nope')", "select greatest(nextval('sq1'), 4)", "select nextval('sq2'), (select count(*) from %s)" % t,
+                                     "select (nextval('sq2'))::text", "select -nextval('sq1'), 'x' as w", "select nextval('sq1') - nextval('sq2')"]), "order", t))
     if open_txn:
         stmts.append(("commit", "ddl", "ta"))
     return stmts
@@ -4867,6 +5066,15 @@ def main():
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (jfails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
+    if os.environ.get("ENGINE_CHECK_ONLY") == "nextval":
+        # (the draws' part alone, which their mutants are judged by: tests/mutants.py)
+        qfails, notes = nextvals(pg)
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if qfails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (qfails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
     if os.environ.get("ENGINE_CHECK_ONLY") == "interval":
         # (the intervals' part alone, which their mutants are judged by: tests/mutants.py)
         ifails, notes = intervals(pg)
@@ -4881,7 +5089,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "engine.db")
         # the two processes part where no transaction is open, at the statement of the history they parted at before JSON's SELECTs were put in it (6dm)
-        orig = [j for j in range(len(stmts)) if j not in JSONPUT]
+        orig = [j for j in range(len(stmts)) if j not in JSONPUT and j not in NEXTPUT]
         half = len(orig) // 2
         inside = False
         for jo, j in enumerate(orig):
@@ -4901,6 +5109,8 @@ def main():
     psent = [i for i, st in enumerate(stmts) if isinstance(st[0], P)]
     jput = sorted(JSONPUT)
     jok = sum(1 for i in jput if eng[i] and not eng[i][0].startswith("refused "))
+    nput = sorted(NEXTPUT)
+    nok = sum(1 for i in nput if eng[i] and not eng[i][0].startswith("refused "))
     pok = sum(1 for i in psent if eng[i] and not eng[i][0].startswith("refused "))
     with tempfile.TemporaryDirectory() as d:
         feng = run_engine(os.path.join(d, "fixed.db"), lines(f[0] for f in FIXED))
@@ -4937,6 +5147,9 @@ def main():
     jfails, jnotes = jsons(pg)
     fails += jfails
     inotes += jnotes
+    qfails, qnotes = nextvals(pg)
+    fails += qfails
+    inotes += qnotes
     with tempfile.TemporaryDirectory() as d:
         ueng = run_engine(os.path.join(d, "uniq.db"), lines(u[0] for u in UNIQFIXED))
     ucounts, ufails, _, _ = compare(pg, [(sql, how, "fubr" if " fubr" in sql else "fub" if " fub" in sql else "fuh" if " fuh" in sql else "fui" if " fui" in sql else "fua") for sql, how in UNIQFIXED], ueng, True)
@@ -4964,6 +5177,7 @@ def main():
     print("engine_check: %d statements (seed %d): %s" % (len(stmts), SEED, ", ".join("%s=%d" % kv for kv in sorted(counts.items()))))
     print("engine_check: %d of the statements have parameters and go by the extended protocol; the engine answers %d of them (rows, changes or the error)" % (len(psent), pok))
     print("engine_check: %d SELECTs of json_build_object, json_agg, jsonb_pretty, lower, upper and subqueries' sums put in the history (6dm); the engine answers %d of them" % (len(jput), jok))
+    print("engine_check: %d SELECTs that draw from sequences put in the history (6dn); the engine answers %d of them (the values, or the error)" % (len(nput), nok))
     if pok * 3 < len(psent):
         raise SystemExit("engine_check: the engine refuses more than two thirds of the statements with parameters")
     print("engine_check: PostgreSQL answers %d that the engine refuses, of %d it answers in all" % (refused_answered, refused_answered + answered))

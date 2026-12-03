@@ -120,7 +120,8 @@ fn keep_read[&b](b: &!b Sub, ln: int) -> [] bool {
     return keep_bytes(b, contents(b.ir)[0..ln]);
 }
 
-fn keep_bytes[&b, &e](b: &!b Sub, ir: &e [byte]) -> [] bool {
+// (and the statement `Call nextval` of a draw, src/draw.cho, 6dn 6)
+pub fn keep_bytes[&b, &e](b: &!b Sub, ir: &e [byte]) -> [] bool {
     let rd = contents(b.rd);
     let ln = len(ir);
     let fill = contents(b.rf)[0];
