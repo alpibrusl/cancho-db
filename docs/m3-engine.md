@@ -5394,6 +5394,12 @@ constraint; refused: 6 `engine-unsupported`, 2 `syntax`, 2 `subquery`, 1 `unknow
 (by hand, on the engine, with the client's schema), 5 of the 7 are answered. Refused as complete statements: **4**, 3
 `engine-unsupported` and 1 `subquery`. 6do's ten shapes were bisected from the pieces, so most of them were answered before 6do;
 6do's own claim, that those shapes written again over this repository's tables agree with PostgreSQL 16, stands.)*
+*(And with 6dp built: **113 of 134**, 13 stopped by a placeholder's constraint; refused: 4 `engine-unsupported`, 2 `syntax`,
+1 `subquery`, 1 `unknown-table`, all eight of them measure (a)'s own: the table the client's migration tool makes (made first: **114 of
+134**, and 50 of 50 migration statements) and the seven pieces of statements that the client completes before it sends them. Completed
+as the client completes them (by hand, on the engine, with the client's schema, by the extended protocol with its parameters), **every
+one is answered**, and so is every complete statement that was refused with 6do built. The end-to-end check: 1,599 of 1,599. This is
+the "Done is" below, as far as measure (a) and a hand count can show it: the hand count is not a check that runs again.)*
 (b) **Its own end-to-end check, with its database on the engine's server** (new, and the measure that counts): **1,592 of 1,599** checks
 pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`. *(Measured again with 6dh built, the engine at
 the commit that builds it: **1,599 of 1,599**.)*
