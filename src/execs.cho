@@ -14,6 +14,7 @@ import cdb.vtab;
 import cdb.aggd;
 import cdb.oagg;
 import cdb.json;
+import cdb.probe;
 
 // SELECT of the engine (docs/m3-engine.md 6g to 6i) over one table: the rows the WHERE lets through, their items, ORDER BY, DISTINCT, LIMIT and OFFSET; and, grouped, aggregates, GROUP BY and HAVING.
 
@@ -358,7 +359,8 @@ fn join_load[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
         if cnt < 0 {
             return exec.malformed();
         }
-        if !quiet(e, wpos, end) {
+        // (not where each table after the first is one of the room a correlated subquery is joined as: 6do 5)
+        if !quiet(e, wpos, end) && !probe.only_marked(w) {
             return exec.unsupported();
         }
     }
@@ -399,6 +401,7 @@ fn join_load[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
             if f2 < 0 {
                 return exec.too_big();
             }
+            vtab.set_join_rows(contents(w.vti), vtab.table_of(tid), n, n2 - n);
             fill = f2;
             n = n2;
         }
@@ -469,6 +472,10 @@ fn rows_next[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
             level = 1;
             contents(w.pos)[exec.p_tab() + 8 + 3] = 0;
             contents(w.pos)[exec.p_tab() + 8 + 6] = 0;
+            let pr = probe.enter(w, e, kinds, 1);
+            if pr < 0 {
+                return pr;
+            }
         } else {
             let t = exec.p_tab() + 8 * level;
             let cur = contents(w.pos)[t + 3];
@@ -494,6 +501,7 @@ fn rows_next[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
                 }
                 if bound {
                     contents(w.pos)[t + 6] = 1;
+                    probe.matched(w, level);
                 }
             } else if contents(w.pos)[t + 4] == 2 && contents(w.pos)[t + 6] == 0 {
                 // a left join that no row of this table satisfied: once, with a row of nulls
@@ -509,6 +517,10 @@ fn rows_next[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
                 level = level + 1;
                 contents(w.pos)[exec.p_tab() + 8 * level + 3] = 0;
                 contents(w.pos)[exec.p_tab() + 8 * level + 6] = 0;
+                let pr = probe.enter(w, e, kinds, level);
+                if pr < 0 {
+                    return pr;
+                }
             }
         }
     }

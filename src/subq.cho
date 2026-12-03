@@ -54,14 +54,17 @@ pub struct Sub {
     dx: Box[[int]],
     // a `with`'s text with its read-only CTEs written in (6dk 3)
     ct: Box[[byte]],
+    // the statement's text as src/corr.cho writes it again, its correlated subqueries joined to the room (6do 4)
+    cr: Box[[byte]],
 }
 
 pub fn new[&h](heap: &!h Heap) -> [heap] Sub {
-    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 16384, byte_of(0)), q2: box_slice(heap, 16384, byte_of(0)), rd: box_slice(heap, 32768, byte_of(0)), rf: box_slice(heap, 2, 0), nx: box_slice(heap, 16384, byte_of(0)), dq: box_slice(heap, 16384, byte_of(0)), dt: box_slice(heap, 4 * 16400, 0), dx: box_slice(heap, 8 + 256, 0), ct: box_slice(heap, 16384, byte_of(0)) };
+    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 16384, byte_of(0)), q2: box_slice(heap, 16384, byte_of(0)), rd: box_slice(heap, 32768, byte_of(0)), rf: box_slice(heap, 2, 0), nx: box_slice(heap, 16384, byte_of(0)), dq: box_slice(heap, 16384, byte_of(0)), dt: box_slice(heap, 4 * 16400, 0), dx: box_slice(heap, 8 + 256, 0), ct: box_slice(heap, 16384, byte_of(0)), cr: box_slice(heap, 16384, byte_of(0)) };
 }
 
 pub fn free[&h](heap: &!h Heap, b: Sub) -> [heap] int {
-    let Sub { tb, t2, nb, kb, vb, ob, rb, st, gb, cb, sc, schema, ir, text, vtx, lst, q2, rd, rf, nx, dq, dt, dx, ct } = b;
+    let Sub { tb, t2, nb, kb, vb, ob, rb, st, gb, cb, sc, schema, ir, text, vtx, lst, q2, rd, rf, nx, dq, dt, dx, ct, cr } = b;
+    unbox_slice(heap, cr);
     unbox_slice(heap, ct);
     unbox_slice(heap, nx);
     unbox_slice(heap, dq);
@@ -178,7 +181,7 @@ pub fn scalar[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub,
             }
             at = at + 4 + l;
         }
-        if ptype.any(w) {
+        if ptype.any_in(w, sql, contents(b.tb), n) {
             return exec.unsupported();
         }
         return nofrom.row(w, sql, contents(b.tb), contents(b.nb), contents(b.kb), top, root);
@@ -734,7 +737,7 @@ pub fn keyed_value[&z, &q, &b, &s, &t, &i, &u, &k, &o](pg: &!z pager.Pager, w: &
         }
         // where each row's keys end
         let cnt = exec.count_of(w);
-        if q >= 0 && cnt > 2048 {
+        if q >= 0 && cnt > text_values(sql, toks, n, 2048) {
             q = 0 - 1;
         }
         c = 0;
@@ -851,6 +854,15 @@ pub fn keyed_value[&z, &q, &b, &s, &t, &i, &u, &k, &o](pg: &!z pager.Pager, w: &
 }
 
 // Where the first `nc` values of the answer's row at `at` end, or -1.
+// How many values a SELECT's subquery is written with as constants (docs/m3-engine.md 6do 3): past 48, a SELECT's is joined to the room instead (src/corr.cho);
+// another statement's as many as `old`.
+pub fn text_values[&s, &t](sql: &s [byte], toks: &t [int], n: int, old: int) -> [] int {
+    if parse.kw(sql, toks, 0, n, "select") {
+        return 48;
+    }
+    return old;
+}
+
 pub fn keys_end[&q](w: &!q exec.Work, at: int, nc: int) -> [] int {
     var p = at;
     var c = 0;
@@ -938,7 +950,12 @@ pub fn type_name(ty: int) -> [] &static [byte] {
 // The value at `at` of the answer's rows as a constant of its type (`'v'::type`, a quote doubled) into `out` from `q`: where it ends; -1 if it does not fit,
 // -2 if it is null.
 pub fn put_const[&q, &b, &o](w: &!q exec.Work, b: &!b Sub, ty: int, at: int, out: &!o [byte], q: int) -> [] int {
-    let vn = answer.text(ty, exec.rows_of(w), at, contents(b.vtx), 0);
+    return put_const_as(w, b, ty, ty, at, out, q);
+}
+
+// As `put_const`, the value read as type `rt` and written as one of type `ty` (an integer widened, 6do 1).
+fn put_const_as[&q, &b, &o](w: &!q exec.Work, b: &!b Sub, rt: int, ty: int, at: int, out: &!o [byte], q: int) -> [] int {
+    let vn = answer.text(rt, exec.rows_of(w), at, contents(b.vtx), 0);
     if vn == 0 - 1 {
         return 0 - 2;
     }
@@ -963,6 +980,9 @@ pub fn put_const[&q, &b, &o](w: &!q exec.Work, b: &!b Sub, ty: int, at: int, out
 // The rows in `w` (one value for each correlation) written as `keyed_part` says: where it ends, or -1. A row with a null in it matches nothing and is left
 // out; with no row left, the comparisons are made over a null of each type, as PostgreSQL makes them over no value.
 pub fn keyed_write[&q, &b, &s, &t, &k, &o](w: &!q exec.Work, b: &!b Sub, sql: &s [byte], toks: &t [int], n: int, outer: &k [int], nc: int, out: &!o [byte], o: int) -> [] int {
+    if exec.count_of(w) > text_values(sql, toks, n, exec.count_of(w)) {
+        return 0 - 1;
+    }
     var c = 0;
     while c < nc {
         if len(type_name(exec.type_of(w, c))) == 0 {
@@ -1109,12 +1129,24 @@ pub fn in_list[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
         cut[2 * np + 1] = len(sql);
         np = np + 1;
         var p = 0;
+        // integers of two widths among the parts (6do 1): the parts run again, each value written as a bigint, as PostgreSQL widens them
+        var wide = false;
         while p < np && fill >= 0 {
             let r = part_run(pg, w, b, sql[cut[2 * p]..cut[2 * p + 1]], root);
-            if r != 0 || exec.columns_of(w) != 1 || len(type_name(exec.type_of(w, 0))) == 0 || ty >= 0 && exec.type_of(w, 0) != ty {
+            let pt = exec.type_of(w, 0);
+            if r == 0 && exec.columns_of(w) == 1 && !wide && ty >= 0 && pt != ty && is_int(pt) && is_int(ty) {
+                wide = true;
+                fill = 0;
+                values = 0;
+                nulls = false;
+                ty = 1;
+                p = 0 - 1;
+            } else if r != 0 || exec.columns_of(w) != 1 || len(type_name(pt)) == 0 || ty >= 0 && pt != ty && !(wide && is_int(pt)) {
                 fill = 0 - 1;
             } else {
-                ty = exec.type_of(w, 0);
+                if !wide {
+                    ty = pt;
+                }
                 var k = 0;
                 while k < exec.count_of(w) && fill >= 0 {
                     let at = exec.row_at(w, k);
@@ -1124,7 +1156,7 @@ pub fn in_list[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
                         if values > 0 {
                             fill = put_text(contents(b.lst), fill, ", ");
                         }
-                        fill = put_const(w, b, ty, at, contents(b.lst), fill);
+                        fill = put_const_as(w, b, pt, ty, at, contents(b.lst), fill);
                         values = values + 1;
                     }
                     k = k + 1;
@@ -1134,6 +1166,11 @@ pub fn in_list[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
         }
     }
     return (fill, values, nulls, ty);
+}
+
+// Whether type `ty` is an integer's (bigint, integer, smallint).
+fn is_int(ty: int) -> [] bool {
+    return ty == 1 || ty == 5 || ty == 6;
 }
 
 // One SELECT of an `in`'s UNION (6cy): a join of two tables in two steps (`joined`), anything else as 6ck runs it. 0 with its rows in `w`, or anything else.
@@ -1150,7 +1187,12 @@ fn part_run[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, s
         } else if tok_is(sql, contents(b.tb), i, n, ')') {
             depth = depth - 1;
         } else if depth == 0 && parse.kw(sql, contents(b.tb), i, n, "join") {
-            return joined(pg, w, b, sql, n, root);
+            // run as any SELECT first (docs/m3-engine.md 6do 1); the two steps where that does not answer
+            let r = scalar(pg, w, b, sql, root);
+            if r == 0 {
+                return 0;
+            }
+            return joined(pg, w, b, sql, lex.tokenize(sql, contents(b.tb)), root);
         }
         i = i + 1;
     }

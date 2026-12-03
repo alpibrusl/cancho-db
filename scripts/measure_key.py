@@ -40,6 +40,12 @@ of an array of 500 objects, and an ORDER BY of `lower(coalesce(...))` beside one
 The same, for docs/m3-engine.md 6dn: 2,000 draws `select nextval(...)` from a sequence `kq`, by the simple protocol and by the extended (Parse, Bind,
 Execute, Sync), each outside a transaction (a commit to the log a draw) and inside one (one commit at the end), beside 2,000 `select 1`; three times each, the
 draws a second printed.
+
+    python3 scripts/measure_key.py build/engine correlated
+
+The same, for docs/m3-engine.md 6do: tables `kc` and `kw` of 10,000 rows each; a correlated EXISTS, NOT EXISTS, count and `in` of each row of `kc` over `kw`,
+keyed (the room's rows found by halving) and unkeyed (every row of the room visited, under the bound), beside a count of `kc`; and the time of the statement the
+bound refuses (`engine-too-big`). Three times each, the mean printed with the first line of the answer.
 """
 import os
 import socket
@@ -173,6 +179,37 @@ def main():
                         if inside:
                             q("commit")
                         print("%9.0f a second  %s" % (n / (time.time() - t), label))
+                return
+            if sys.argv[2:] == ["correlated"]:
+                def first(sql):
+                    # the first row's or the error's text, as the answer begins
+                    c.sendall(message(b"Q", sql.encode() + b"\0"))
+                    out = None
+                    while True:
+                        while len(buf[0]) < 5 or len(buf[0]) < 1 + struct.unpack(">I", buf[0][1:5])[0]:
+                            buf[0] += c.recv(65536)
+                        n = struct.unpack(">I", buf[0][1:5])[0]
+                        t, body, buf[0] = buf[0][0:1], buf[0][5:1 + n], buf[0][1 + n:]
+                        if out is None and t in (b"D", b"E"):
+                            out = body[6:40] if t == b"D" else body.split(b"\0M")[1].split(b"\0")[0] if b"\0M" in body else body[:40]
+                        if t == b"Z":
+                            return out
+                q("create table kc (k integer primary key, y integer, s integer)")
+                q("create table kw (k integer primary key, j integer, z integer)")
+                for b in range(50):
+                    q("insert into kc values " + ",".join("(%d, %d, %d)" % (b * 200 + i, (b * 200 + i) % 5000, i % 7) for i in range(200)))
+                    q("insert into kw values " + ",".join("(%d, %d, %d)" % (b * 200 + i, (b * 200 + i) * 7 % 5000, i % 5) for i in range(200)))
+                for sql in ["select count(*) from kc",
+                            "select count(*) from kc o where exists (select 1 from kw w where w.j = o.y)",
+                            "select count(*) from kc o where not exists (select 1 from kw w where w.j = o.y and w.z = 3)",
+                            "select max(n) from (select (select count(*) from kw w where w.j = o.y) as n from kc o) d",
+                            "select count(*) from kc o where o.y in (select j from kw where z <> 2)",
+                            "select count(*) from kc o where exists (select 1 from kw w where w.j < o.y and w.z = 3 and w.k < 50)",
+                            "select count(*) from kc o where exists (select 1 from kw w where w.j < o.y and w.z = 3)"]:
+                    t = time.time()
+                    for _ in range(3):
+                        got = first(sql)
+                    print("%9.1f ms  %s  -> %s" % ((time.time() - t) / 3 * 1000, sql, got))
                 return
             if sys.argv[2:] == ["times"]:
                 q("create table kt (k integer primary key, t timestamptz not null)")

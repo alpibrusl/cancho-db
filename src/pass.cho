@@ -25,7 +25,7 @@ import cdb.btree;
 // ` as "<name>"` into `out` from `o`, the name PostgreSQL gives an item that is the subquery whose `select` is token `s0` (to `s1`, its closing parenthesis)
 // (docs/m3-engine.md 6cl): its item's alias, the name of a column or of a call it is (cast or not, 6dm), `?column?` for another expression. Where it ends, or
 // -1 (another cast, a CASE, whose names PostgreSQL takes from elsewhere, or a name with a quote in it).
-fn item_name[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, s0: int, s1: int, out: &!o [byte], o: int) -> [] int {
+pub fn item_name[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, s0: int, s1: int, out: &!o [byte], o: int) -> [] int {
     var f = 0 - 1;
     var cs = 0 - 1;
     var depth = 0;
@@ -129,13 +129,21 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
         if 4 * (l + 4) > 32768 || l + 256 > 16384 {
             return derived.refuse(b, exec.too_big());
         }
-        return prepared(pg, w, b, contents(b.ct)[0..l], root, true);
+        return prepared(pg, w, b, contents(b.ct)[0..l], root, true, true);
     }
-    return prepared(pg, w, b, sql, root, false);
+    return prepared(pg, w, b, sql, root, false, true);
 }
 
-// `prepare` of the text `sql` (`force`: written again by it already, and so returned whatever the passes find).
-fn prepared[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int, force: bool) -> [file_read] int {
+// `prepare` of the text src/corr.cho wrote again (docs/m3-engine.md 6do 4): the room it computed kept, the names of its tables in the text.
+pub fn prepare_again[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {
+    if 4 * (len(sql) + 4) > 32768 || len(sql) + 256 > 16384 {
+        return derived.refuse(b, exec.too_big());
+    }
+    return prepared(pg, w, b, sql, root, true, false);
+}
+
+// `prepare` of the text `sql` (`force`: written again by it already, and so returned whatever the passes find; `own`: no name of the room's in it).
+fn prepared[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int, force: bool, own: bool) -> [file_read] int {
     let n = lex.tokenize(sql, contents(b.t2));
     if n < 0 {
         return 0 - 1;
@@ -167,7 +175,7 @@ fn prepared[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.S
     if !any {
         return 0 - 1;
     }
-    if derived.spells_derived(sql, contents(b.t2), n) {
+    if own && derived.spells_derived(sql, contents(b.t2), n) {
         // (a name of the driver's own derived tables, 6dj)
         return derived.refuse(b, exec.unsupported());
     }
@@ -175,7 +183,8 @@ fn prepared[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.S
     if deep > derived.max_depth() {
         return derived.refuse(b, exec.too_big());
     }
-    var o = pass(pg, w, b, sql, root, false, force);
+    // (a text src/corr.cho wrote is a part of the statement it tested whole: some of its parameters are in the room's SELECTs)
+    var o = pass(pg, w, b, sql, root, !own, force);
     var k = 1;
     while o >= 0 && k < deep {
         exec.copy(contents(b.text), 0, o, contents(b.nx), 0);
@@ -495,7 +504,7 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
             let z = contents(b.t2)[4 * close + 1];
             // its SELECTs, joined by UNION or not, each computed, a join of two tables in two steps (6cy)
             let (lf, values, nulls, ty) = subq.in_list(pg, w, b, sql[a..z], root);
-            if lf < 0 {
+            if lf < 0 || values > subq.text_values(sql, contents(b.t2), n, values) {
                 return 0 - 2;
             }
             // the left side, for an empty subquery: a column, after a NOT if there is one

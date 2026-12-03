@@ -16,7 +16,9 @@ import cdb.eval;
 //     vti[2]   how many rows there are in all (at most `max_rows()`)
 //     vti[3]   the next row of the derived table a scan reads (`exec.scan_next`)
 //     vti[4] to vti[7], vti[160 ...]   an INSERT's row source (`set_source`)
-//     vti[8 + 8 * k]      table k's first row, its rows, the length of its definition, of its name
+//     vti[8 + 8 * k]      table k's first row, its rows, the length of its definition, of its name; then how a join reads it (`flags`, 6do) and where the
+//                         join's rows of it begin and how many there are (`join_rows`)
+//     vti[136]            how many rows of the room the joins of the statement have visited (6do: at most `max_visits()`)
 //     vti[head() + r]     where row r starts in `vt`; a table's rows are one after another, and a row ends where the next starts (the last, at `vti[1]`)
 //     vt[slot() * k]      table k's name, and from 64 its definition (src/row.cho, as a table's: at most 800 bytes)
 //     vt[rows_at() ...]   the rows, each a stored row inline, as an answer's are (`exec.enc`)
@@ -73,6 +75,7 @@ pub fn clear[&i](vi: &!i [int]) -> [] int {
     vi[2] = 0;
     vi[3] = 0;
     vi[4] = 0;
+    vi[136] = 0;
     return 0;
 }
 
@@ -195,8 +198,54 @@ pub fn begin[&i, &v, &d](vi: &!i [int], vt: &!v [byte], def: &d [byte]) -> [] in
     vi[8 + 8 * k + 1] = 0;
     vi[8 + 8 * k + 2] = len(def);
     vi[8 + 8 * k + 3] = nl;
+    vi[8 + 8 * k + 4] = 0;
     vi[0] = k + 1;
     return k;
+}
+
+// How a join reads table `k` (docs/m3-engine.md 6do 6): 0 as any table; `semi()`, at most one row of it for a row of the tables before it; `keyed()` as well, its
+// rows sorted by their first column, and those whose first column is the value its ON compares it with (`"#dN".k = (b) and ...`) found by halving.
+pub fn semi() -> [] int {
+    return 1;
+}
+
+pub fn keyed() -> [] int {
+    return 2;
+}
+
+pub fn flags[&i](vi: &i [int], k: int) -> [] int {
+    return vi[8 + 8 * k + 4];
+}
+
+pub fn set_flags[&i](vi: &!i [int], k: int, f: int) -> [] int {
+    vi[8 + 8 * k + 4] = f;
+    return 0;
+}
+
+// Where a join's rows of table `k` begin, and how many there are, as `src/execs.cho` loaded them.
+pub fn set_join_rows[&i](vi: &!i [int], k: int, first: int, count: int) -> [] int {
+    vi[8 + 8 * k + 5] = first;
+    vi[8 + 8 * k + 6] = count;
+    return 0;
+}
+
+pub fn join_first[&i](vi: &i [int], k: int) -> [] int {
+    return vi[8 + 8 * k + 5];
+}
+
+pub fn join_count[&i](vi: &i [int], k: int) -> [] int {
+    return vi[8 + 8 * k + 6];
+}
+
+// The rows of the room a statement's joins may visit (6do 6): past them it is refused, `engine-too-big`.
+pub fn max_visits() -> [] int {
+    return 1000000;
+}
+
+// `n` more rows visited: false past `max_visits()`.
+pub fn visit[&i](vi: &!i [int], n: int) -> [] bool {
+    vi[136] = vi[136] + n;
+    return vi[136] <= max_visits();
 }
 
 // Change the type of column `c` of the last derived table (a UNION's integers widened: their stored values are alike).

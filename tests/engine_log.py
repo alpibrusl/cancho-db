@@ -892,10 +892,10 @@ def functioned(work):
     counts = [len(t[5]) for t in told]
     effects = [sorted(t[3]) for t in told]
     # the transaction: the self-join (acct and the three columns it names through either alias) and the insert with its call; the insert ... select: itself and its
-    # SELECT, whose distinct count is a call of count; the update: itself and its subquery's self-join, of note's two columns, which an `in` over a join runs in two
-    # SELECTs (6cy), each a statement
+    # SELECT, whose distinct count is a call of count; the update: itself and its subquery's self-join, of note's two columns, which an `in` over a join runs as
+    # one SELECT (6do 1; 6cy ran it in two, each a statement)
     check("commits that read a table joined with itself and call md5, left, right and count(distinct ...) (%s statements)" % counts,
-          not said and counts == [2, 2, 3]
+          not said and counts == [2, 2, 2]
           and effects[0] == [(0, b"acct"), (0, b"acct.cents"), (0, b"acct.id"), (0, b"acct.owner"), (1, b"note"), (3, b"md5")]
           and effects[1] == [(0, b"acct"), (0, b"acct.cents"), (0, b"acct.owner"), (1, b"pair"), (3, b"count"), (3, b"left"), (3, b"max")]
           and effects[2] == [(0, b"note"), (0, b"note.body"), (0, b"note.k"), (1, b"note"), (3, b"right")], (said, counts, effects))

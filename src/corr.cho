@@ -1,0 +1,1167 @@
+edition 9;
+module cdb.corr;
+
+import cdb.lex;
+import cdb.build;
+import cdb.parse;
+import cdb.pager;
+import cdb.exec;
+import cdb.subq;
+import cdb.vtab;
+import cdb.derived;
+import cdb.probe;
+import cdb.pass;
+import cdb.eval;
+import cdb.draw;
+import cdb.ptype;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// Correlated subqueries as joins against the room (docs/m3-engine.md 6do 4): where the text pass (src/pass.cho) does not answer a statement, each correlated
+// EXISTS, `in` and scalar subquery with nothing inside it, and each `in`, is computed once, grouped by what it is correlated by, into a table of the statement's
+// room (src/derived.cho `compute`); the table is joined to the SELECT around it (`left join "#dN" on <the correlation>`), marked for the executor to read at most
+// one of its rows for a row of that SELECT, found by its key where there is one (src/probe.cho), and the subquery's place is written as what the joined row
+// says. Up to `derived.max_depth()` rounds, innermost first. What this file does not take it leaves as it is, and the pass refuses it as it did. Its mutants are
+// in tests/mutants.py, labelled `corr:`.
+
+fn is[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, c: int) -> [] bool {
+    return subq.tok_is(sql, toks, i, n, c);
+}
+
+fn kw[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, word: &static [byte]) -> [] bool {
+    return i >= 0 && parse.kw(sql, toks, i, n, word);
+}
+
+fn named[&t](toks: &t [int], i: int, n: int) -> [] bool {
+    return i >= 0 && i < n && (toks[4 * i] == lex.t_ident() || toks[4 * i] == lex.t_quoted());
+}
+
+fn low(c: int) -> [] int {
+    if c >= 'A' && c <= 'Z' {
+        return c + 32;
+    }
+    return c;
+}
+
+// Whether tokens `i` and `j` are one name (an unquoted one folded to lower case).
+fn same_name[&s, &t](sql: &s [byte], toks: &t [int], i: int, j: int, n: int) -> [] bool {
+    if !named(toks, i, n) || !named(toks, j, n) || toks[4 * i] != toks[4 * j] || toks[4 * i + 2] != toks[4 * j + 2] {
+        return false;
+    }
+    let fold = toks[4 * i] == lex.t_ident();
+    var k = 0;
+    while k < toks[4 * i + 2] {
+        var x = int_of(sql[toks[4 * i + 1] + k]);
+        var y = int_of(sql[toks[4 * j + 1] + k]);
+        if fold {
+            x = low(x);
+            y = low(y);
+        }
+        if x != y {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// The clauses of the SELECT of tokens `a` (its `select`) to `z` at its own depth, into `cl`: [0] FROM, [1] WHERE, [2] GROUP, [3] HAVING, [4] ORDER, [5]
+// LIMIT, [6] OFFSET (each a token, or -1), [7] where the FROM ends (the clause after it, or `z`). False if one is there twice, or another clause is.
+fn clauses[&s, &t, &c](sql: &s [byte], toks: &t [int], n: int, a: int, z: int, cl: &!c [int]) -> [] bool {
+    var k = 0;
+    while k < 8 {
+        cl[k] = 0 - 1;
+        k = k + 1;
+    }
+    var d = 0;
+    var i = a + 1;
+    while i < z {
+        if is(sql, toks, i, n, '(') {
+            d = d + 1;
+        } else if is(sql, toks, i, n, ')') {
+            d = d - 1;
+        } else if d == 0 {
+            var c = 0 - 1;
+            if kw(sql, toks, i, n, "from") {
+                c = 0;
+            } else if kw(sql, toks, i, n, "where") {
+                c = 1;
+            } else if kw(sql, toks, i, n, "group") {
+                c = 2;
+            } else if kw(sql, toks, i, n, "having") {
+                c = 3;
+            } else if kw(sql, toks, i, n, "order") {
+                c = 4;
+            } else if kw(sql, toks, i, n, "limit") {
+                c = 5;
+            } else if kw(sql, toks, i, n, "offset") {
+                c = 6;
+            } else if kw(sql, toks, i, n, "window") || kw(sql, toks, i, n, "for") || kw(sql, toks, i, n, "fetch") || kw(sql, toks, i, n, "union") || kw(sql, toks, i, n, "except") || kw(sql, toks, i, n, "intersect") {
+                return false;
+            }
+            if c >= 0 {
+                if cl[c] >= 0 {
+                    return false;
+                }
+                cl[c] = i;
+            }
+        }
+        i = i + 1;
+    }
+    if cl[0] < 0 {
+        return false;
+    }
+    cl[7] = clause_end(cl, cl[0], z);
+    return true;
+}
+
+// The first clause of `cl` after token `at`, or `z`.
+fn clause_end[&c](cl: &c [int], at: int, z: int) -> [] int {
+    var e = z;
+    var k = 0;
+    while k < 7 {
+        if cl[k] > at && cl[k] < e {
+            e = cl[k];
+        }
+        k = k + 1;
+    }
+    return e;
+}
+
+// The names a FROM of tokens `a` to `z` gives its tables (an alias, or the table's name), their tokens into `nm` from 1 (`nm[0]` how many): false if it is no
+// FROM this file reads, or has a comma or LATERAL (6do 4: a join appended to it would not see what comes before the comma, as PostgreSQL's does not).
+fn from_names[&s, &t, &m](sql: &s [byte], toks: &t [int], n: int, a: int, z: int, nm: &!m [int]) -> [] bool {
+    nm[0] = 0;
+    var want = true;
+    var i = a;
+    while i < z {
+        if want {
+            var tn = i;
+            if is(sql, toks, i, n, '(') {
+                let after = subq.after_close(sql, toks, i, n);
+                if after < 0 || after > z {
+                    return false;
+                }
+                tn = 0 - 1;
+                i = after;
+            } else if named(toks, i, n) && !kw(sql, toks, i, n, "lateral") {
+                i = i + 1;
+                if is(sql, toks, i, n, '.') && named(toks, i + 1, n) {
+                    // a schema's name before the table's
+                    tn = i + 1;
+                    i = i + 2;
+                }
+            } else {
+                return false;
+            }
+            var al = tn;
+            if kw(sql, toks, i, n, "as") && named(toks, i + 1, n) {
+                al = i + 1;
+                i = i + 2;
+            } else if i < z && named(toks, i, n) && !joinish(sql, toks, i, n) {
+                al = i;
+                i = i + 1;
+            }
+            if al < 0 || nm[0] + 1 >= len(nm) || is(sql, toks, i, n, '(') {
+                return false;
+            }
+            nm[0] = nm[0] + 1;
+            nm[nm[0]] = al;
+            want = false;
+        } else if is(sql, toks, i, n, ',') {
+            return false;
+        } else if is(sql, toks, i, n, '(') {
+            let after = subq.after_close(sql, toks, i, n);
+            if after < 0 || after > z {
+                return false;
+            }
+            i = after;
+        } else {
+            if kw(sql, toks, i, n, "join") {
+                want = true;
+            }
+            i = i + 1;
+        }
+    }
+    return !want && nm[0] > 0;
+}
+
+// Whether token `i` is a word of a join (and so no alias).
+fn joinish[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+    return kw(sql, toks, i, n, "on") || kw(sql, toks, i, n, "join") || kw(sql, toks, i, n, "left") || kw(sql, toks, i, n, "right") || kw(sql, toks, i, n, "inner") || kw(sql, toks, i, n, "full") || kw(sql, toks, i, n, "cross") || kw(sql, toks, i, n, "natural") || kw(sql, toks, i, n, "using") || kw(sql, toks, i, n, "outer") || kw(sql, toks, i, n, "where") || kw(sql, toks, i, n, "group") || kw(sql, toks, i, n, "order") || kw(sql, toks, i, n, "limit") || kw(sql, toks, i, n, "offset") || kw(sql, toks, i, n, "having") || kw(sql, toks, i, n, "union");
+}
+
+fn among[&s, &t, &m](sql: &s [byte], toks: &t [int], n: int, nm: &m [int], j: int) -> [] bool {
+    var k = 1;
+    while k <= nm[0] {
+        if same_name(sql, toks, nm[k], j, n) {
+            return true;
+        }
+        k = k + 1;
+    }
+    return false;
+}
+
+// What token `j` begins, among tokens to `z`: 3, a column of a table of `inner` (`t.c`); 4, one of `outer`'s; 1, a name with no table (a column of the
+// subquery's own, as PostgreSQL resolves it first); 0 nothing of these; -1 a column of a table neither names.
+fn ref_at[&s, &t, &i, &o](sql: &s [byte], toks: &t [int], n: int, j: int, inner: &i [int], outer: &o [int]) -> [] int {
+    if !named(toks, j, n) || is(sql, toks, j - 1, n, '.') || j > 0 && toks[4 * (j - 1)] == lex.t_cast() {
+        return 0;
+    }
+    if is(sql, toks, j + 1, n, '.') {
+        if !named(toks, j + 2, n) {
+            return 0;
+        }
+        if among(sql, toks, n, inner, j) {
+            return 3;
+        }
+        if among(sql, toks, n, outer, j) {
+            return 4;
+        }
+        return 0 - 1;
+    }
+    if is(sql, toks, j + 1, n, '(') || toks[4 * j] == lex.t_ident() && (parse.is_reserved(sql, toks[4 * j + 1], toks[4 * j + 2]) || kw(sql, toks, j, n, "is") || kw(sql, toks, j, n, "like") || kw(sql, toks, j, n, "ilike") || kw(sql, toks, j, n, "between") || kw(sql, toks, j, n, "distinct") || kw(sql, toks, j, n, "nulls") || kw(sql, toks, j, n, "first") || kw(sql, toks, j, n, "last") || kw(sql, toks, j, n, "asc") || kw(sql, toks, j, n, "desc") || kw(sql, toks, j, n, "interval") || kw(sql, toks, j, n, "timestamp") || kw(sql, toks, j, n, "date")) {
+        return 0;
+    }
+    return 1;
+}
+
+// What tokens `a` to `z` refer to: (whether to a column of `outer`'s, whether to one of the subquery's own; -1 for the first if to a table neither names).
+fn refs[&s, &t, &i, &o](sql: &s [byte], toks: &t [int], n: int, a: int, z: int, inner: &i [int], outer: &o [int]) -> [] (int, bool) {
+    var out = 0;
+    var own = false;
+    var j = a;
+    while j < z {
+        let r = ref_at(sql, toks, n, j, inner, outer);
+        if r < 0 {
+            return (0 - 1, own);
+        }
+        if r == 4 {
+            out = 1;
+        } else if r == 3 || r == 1 {
+            own = true;
+        }
+        j = j + 1;
+    }
+    return (out, own);
+}
+
+// The text being written: the edits of a round (`ed`, four ints each: where in the text, to where, where their text is in `et`, how long) and the state `st`:
+// [0] how many edits, [1] how much of `et` they fill, [2] how many frames were given their `*`s, [3 ...] those frames' FROMs.
+fn put[&e, &u](et: &!e [byte], st: &!u [int], text: &static [byte]) -> [] bool {
+    if st[1] < 0 || st[1] + len(text) > len(et) {
+        st[1] = 0 - 1;
+        return false;
+    }
+    st[1] = subq.put_text(et, st[1], text);
+    return true;
+}
+
+fn put_raw[&e, &u, &s, &t](et: &!e [byte], st: &!u [int], sql: &s [byte], toks: &t [int], n: int, a: int, z: int) -> [] bool {
+    if st[1] < 0 {
+        return false;
+    }
+    let ra = subq.raw_at(toks, a, n, len(sql));
+    var rz = subq.raw_at(toks, z, n, len(sql));
+    if z > a && z <= n {
+        // the last token's own end (a quoted one's closing quote), not the space after it
+        let last = z - 1;
+        rz = toks[4 * last + 1] + toks[4 * last + 2];
+        if toks[4 * last] == lex.t_string() || toks[4 * last] == lex.t_quoted() {
+            rz = rz + 1;
+        }
+    }
+    st[1] = subq.put_range(sql, ra, rz, et, st[1]);
+    return st[1] >= 0;
+}
+
+fn put_name[&e, &u, &q](et: &!e [byte], st: &!u [int], w: &q exec.Work, k: int) -> [] bool {
+    if st[1] < 0 || st[1] + 16 > len(et) {
+        st[1] = 0 - 1;
+        return false;
+    }
+    // (the name `vtab.begin` gives table `k`, which may not be begun yet)
+    st[1] = subq.put_text(et, st[1], "\"#d");
+    put_digits(et, st, k + 1);
+    st[1] = subq.put_text(et, st[1], "\"");
+    return st[1] >= 0;
+}
+
+// An edit: the text written since `t0` takes the place of bytes `a` to `z`.
+fn edit[&d, &u](ed: &!d [int], st: &!u [int], a: int, z: int, t0: int) -> [] bool {
+    if st[1] < 0 || 4 * st[0] + 4 > len(ed) {
+        return false;
+    }
+    ed[4 * st[0]] = a;
+    ed[4 * st[0] + 1] = z;
+    ed[4 * st[0] + 2] = t0;
+    ed[4 * st[0] + 3] = st[1] - t0;
+    st[0] = st[0] + 1;
+    return true;
+}
+
+// Tokens `a` to `z` written into `et`, each column of the subquery's own table (`ref_at` 3 or 1) as the column of the room `k` it was given (`ex`: its exports,
+// each two ints, a token and how many; their number in `ex[0]`), `"#dN".cK`. False if one is not among them and there is no room for it.
+fn put_moved[&e, &u, &s, &t, &x, &i, &o, &q](et: &!e [byte], st: &!u [int], sql: &s [byte], toks: &t [int], n: int, a: int, z: int, ex: &!x [int], inner: &i [int], outer: &o [int], w: &q exec.Work, k: int) -> [] bool {
+    var p = a;
+    var j = a;
+    while j < z {
+        let r = ref_at(sql, toks, n, j, inner, outer);
+        if r == 3 || r == 1 {
+            var nt = 1;
+            if r == 3 {
+                nt = 3;
+            }
+            let c = export(sql, toks, n, ex, j, nt);
+            if c < 0 || !put_raw(et, st, sql, toks, n, p, j) || !put(et, st, " ") || !put_name(et, st, w, k) || !put(et, st, ".\"#c") || !put_digits(et, st, c) || !put(et, st, "\" ") {
+                return false;
+            }
+            j = j + nt;
+            p = j;
+        } else {
+            j = j + 1;
+        }
+    }
+    return put_raw(et, st, sql, toks, n, p, z);
+}
+
+fn put_digits[&e, &u](et: &!e [byte], st: &!u [int], v: int) -> [] bool {
+    if st[1] < 0 || st[1] + 4 > len(et) || v < 0 || v > 99 {
+        return false;
+    }
+    if v >= 10 {
+        et[st[1]] = byte_of('0' + v / 10);
+        st[1] = st[1] + 1;
+    }
+    et[st[1]] = byte_of('0' + v % 10);
+    st[1] = st[1] + 1;
+    return true;
+}
+
+// The number (from 1) of the export of the column at token `j` (`nt` tokens), added if it is not there: -1 if there is no room (eight).
+fn export[&s, &t, &x](sql: &s [byte], toks: &t [int], n: int, ex: &!x [int], j: int, nt: int) -> [] int {
+    var c = 1;
+    while c <= ex[0] {
+        let at = ex[2 * c - 1];
+        if ex[2 * c] == nt && same_name(sql, toks, at, j, n) && (nt == 1 || same_name(sql, toks, at + 2, j + 2, n)) {
+            return c;
+        }
+        c = c + 1;
+    }
+    if ex[0] >= 8 {
+        return 0 - 1;
+    }
+    ex[0] = ex[0] + 1;
+    ex[2 * ex[0] - 1] = j;
+    ex[2 * ex[0]] = nt;
+    return ex[0];
+}
+
+// The statement's parameters before the pass added its own (how many, where the engine's begin, where their text ends), to be put back if it is written again.
+pub fn params[&q](w: &q exec.Work) -> [] (int, int, int) {
+    return (contents(w.cx)[eval.params_at()], contents(w.cx)[eval.inner_at()], w.pend);
+}
+
+pub fn restore[&q](w: &!q exec.Work, p0: int, i0: int, e0: int) -> [] int {
+    contents(w.cx)[eval.params_at()] = p0;
+    contents(w.cx)[eval.inner_at()] = i0;
+    w.pend = e0;
+    return 0;
+}
+
+// Whether the pass's answer `r` is a refusal this file may answer (not an error the statement raises, and no draw from a sequence made or waiting).
+pub fn again[&q, &b](w: &!q exec.Work, b: &b subq.Sub, r: int) -> [] bool {
+    if exec.draw_id(w) != 0 || draw.pending(w) != 0 {
+        return false;
+    }
+    return r == 0 - 2 || r == 0 - 3 && derived.why(b) < 0;
+}
+
+// The rewrite (6do 4) of the statement `sql`, after the pass answered it with a refusal: the text written again into `b.cr`, its length; -1 if nothing was
+// written again (the refusal stands); -3 if it is refused here (`derived.refuse`). The room is emptied first: what the pass computed is computed again.
+pub fn rewrite[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {
+    subq.reads_clear(b);
+    vtab.clear(contents(w.vti));
+    derived.reset(b);
+    if len(sql) + 256 > 16384 || len(sql) < 6 {
+        return 0 - 1;
+    }
+    region h {
+        // a SELECT's, the only statement this file writes again
+        let tk = alloc_slice[h](4 * (len(sql) + 8), 0);
+        let nt = lex.tokenize(sql, tk);
+        if nt < 1 || !kw(sql, tk, 0, nt, "select") {
+            return 0 - 1;
+        }
+        // its parameters, tested whole: the texts written from it are parts of it
+        if !ptype.params_fit(w, sql, tk, nt, false) {
+            return 0 - 1;
+        }
+    }
+    let l0 = exec.copy(sql, 0, len(sql), contents(b.cr), 0);
+    var l = l0;
+    var changed = false;
+    var round = 0;
+    while round < derived.max_depth() {
+        var q = 0;
+        var c = 0;
+        region r {
+            let text = alloc_slice[r](16384, byte_of(0));
+            exec.copy(contents(b.cr), 0, l, text, 0);
+            let toks = alloc_slice[r](4 * (l + 8), 0);
+            let n = lex.tokenize(text[0..l], toks);
+            if n < 0 {
+                return 0 - 1;
+            }
+            let out = alloc_slice[r](16384, byte_of(0));
+            let (q2, c2) = one_round(pg, w, b, text[0..l], toks, n, root, out);
+            q = q2;
+            c = c2;
+            if q >= 0 && c > 0 {
+                exec.copy(out, 0, q, contents(b.cr), 0);
+            }
+        }
+        if q < 0 {
+            return derived.refuse(b, q);
+        }
+        if c == 0 {
+            round = derived.max_depth();
+        } else {
+            l = q;
+            changed = true;
+            round = round + 1;
+        }
+    }
+    if !changed {
+        return 0 - 1;
+    }
+    return l;
+}
+
+// One round: each subquery with nothing inside it that this file takes, its room computed and its edits made; the text written into `out`. (its length, or a
+// refusal; how many were taken).
+fn one_round[&z, &q, &b, &s, &t, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], toks: &t [int], n: int, root: int, out: &!o [byte]) -> [file_read] (int, int) {
+    var taken = 0;
+    var q = 0;
+    region g {
+        let ed = alloc_slice[g](4 * 96, 0);
+        let et = alloc_slice[g](16384, byte_of(0));
+        let st = alloc_slice[g](40, 0);
+        var i = 0;
+        while i + 1 < n {
+            if is(sql, toks, i, n, '(') && kw(sql, toks, i + 1, n, "select") && derived.leaf(sql, toks, i, n) && derived.place(sql, toks, i, n) == 0 {
+                let s0 = st[0];
+                let s1 = st[1];
+                let s2 = st[2];
+                let r = candidate(pg, w, b, sql, toks, n, i, root, ed, et, st);
+                if r < 0 {
+                    return (r, 0);
+                }
+                if r == 0 {
+                    taken = taken + 1;
+                } else {
+                    st[0] = s0;
+                    st[1] = s1;
+                    st[2] = s2;
+                }
+            }
+            i = i + 1;
+        }
+        if taken > 0 {
+            q = apply(sql, ed, st[0], et, out);
+            if q < 0 {
+                return (exec.too_big(), 0);
+            }
+        }
+    }
+    return (q, taken);
+}
+
+// The text `sql` with the `ne` edits made, into `out`: its length, or -1.
+fn apply[&s, &d, &e, &o](sql: &s [byte], ed: &!d [int], ne: int, et: &e [byte], out: &!o [byte]) -> [] int {
+    // in the order they stand (an insertion before a replacement at one place; insertions at one place in the order made)
+    var i = 1;
+    while i < ne {
+        var j = i;
+        while j > 0 && (ed[4 * (j - 1)] > ed[4 * j] || ed[4 * (j - 1)] == ed[4 * j] && ed[4 * (j - 1) + 1] > ed[4 * j + 1]) {
+            var k = 0;
+            while k < 4 {
+                let x = ed[4 * (j - 1) + k];
+                ed[4 * (j - 1) + k] = ed[4 * j + k];
+                ed[4 * j + k] = x;
+                k = k + 1;
+            }
+            j = j - 1;
+        }
+        i = i + 1;
+    }
+    var o = 0;
+    var from = 0;
+    var e = 0;
+    while e < ne {
+        let a = ed[4 * e];
+        if a < from {
+            return 0 - 1;
+        }
+        o = subq.put_range(sql, from, a, out, o);
+        o = subq.put_range(et, ed[4 * e + 2], ed[4 * e + 2] + ed[4 * e + 3], out, o);
+        if o < 0 {
+            return 0 - 1;
+        }
+        from = ed[4 * e + 1];
+        e = e + 1;
+    }
+    o = subq.put_range(sql, from, len(sql), out, o);
+    if o < 0 || o + 256 > len(out) {
+        return 0 - 1;
+    }
+    return o;
+}
+
+// The subquery whose `(` is token `i`: 0 taken (its room computed, its edits in `ed`), 1 left as it is, or a refusal.
+fn candidate[&z, &q, &b, &s, &t, &d, &e, &u](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], toks: &t [int], n: int, i: int, root: int, ed: &!d [int], et: &!e [byte], st: &!u [int]) -> [file_read] int {
+    let after = subq.after_close(sql, toks, i, n);
+    if after < 0 {
+        return 1;
+    }
+    let c = after - 1;
+    var r = 1;
+    region g {
+        // the SELECT around it: the part of a UNION it is in, its clauses, and the names its FROM gives
+        // (parentheses that are no SELECT's, a call's, a grouping's, are passed through)
+        var fo = i - 1;
+        var d = 0;
+        while fo >= 0 && !(d == 0 && is(sql, toks, fo, n, '(') && kw(sql, toks, fo + 1, n, "select")) {
+            if is(sql, toks, fo, n, ')') {
+                d = d + 1;
+            } else if is(sql, toks, fo, n, '(') && d > 0 {
+                d = d - 1;
+            }
+            fo = fo - 1;
+        }
+        var fe = n;
+        if fo >= 0 {
+            fe = subq.after_close(sql, toks, fo, n) - 1;
+        }
+        var ps = fo + 1;
+        var pe = fe;
+        var j = fo + 1;
+        d = 0;
+        while j < fe {
+            if is(sql, toks, j, n, '(') {
+                d = d + 1;
+            } else if is(sql, toks, j, n, ')') {
+                d = d - 1;
+            } else if d == 0 && (kw(sql, toks, j, n, "union") || kw(sql, toks, j, n, "except") || kw(sql, toks, j, n, "intersect")) {
+                if j < i {
+                    ps = j + 1;
+                    if kw(sql, toks, ps, n, "all") || kw(sql, toks, ps, n, "distinct") {
+                        ps = ps + 1;
+                    }
+                } else if pe == fe {
+                    pe = j;
+                }
+            }
+            j = j + 1;
+        }
+        let fcl = alloc_slice[g](8, 0);
+        let onm = alloc_slice[g](18, 0);
+        if !kw(sql, toks, ps, n, "select") || !clauses(sql, toks, n, ps, pe, fcl) || !from_names(sql, toks, n, fcl[0] + 1, fcl[7], onm) {
+            return 1;
+        }
+        // where in it: its items, its WHERE, its ORDER BY (6do 4; not an ON, a GROUP BY, a HAVING, a LIMIT)
+        var place = 0;
+        if i < fcl[0] {
+            place = 1;
+        } else if fcl[1] >= 0 && i > fcl[1] && i < clause_end(fcl, fcl[1], pe) {
+            place = 2;
+        } else if fcl[4] >= 0 && i > fcl[4] && i < clause_end(fcl, fcl[4], pe) {
+            place = 3;
+        }
+        if place == 0 || place != 2 && (fcl[2] >= 0 || fcl[3] >= 0) {
+            return 1;
+        }
+        r = shape(pg, w, b, sql, toks, n, i, c, root, ed, et, st, fcl, onm, ps, place);
+        if r == 0 {
+            // the `*` of the items, each table's own, so the room's columns are none of them
+            if !stars(sql, toks, n, ps, fcl[0], onm, ed, et, st) {
+                r = 1;
+            }
+        }
+    }
+    return r;
+}
+
+// `select *` (or `, *`) of the SELECT of token `ps` (items to `fr`): written as `t.*` of each name of its FROM, once for each SELECT.
+fn stars[&s, &t, &m, &d, &e, &u](sql: &s [byte], toks: &t [int], n: int, ps: int, fr: int, nm: &m [int], ed: &!d [int], et: &!e [byte], st: &!u [int]) -> [] bool {
+    var k = 0;
+    while k < st[2] {
+        if st[3 + k] == fr {
+            return true;
+        }
+        k = k + 1;
+    }
+    var j = ps + 1;
+    var d = 0;
+    while j < fr {
+        if is(sql, toks, j, n, '(') {
+            d = d + 1;
+        } else if is(sql, toks, j, n, ')') {
+            d = d - 1;
+        } else if d == 0 && toks[4 * j] == lex.t_operator() && toks[4 * j + 2] == 1 && int_of(sql[toks[4 * j + 1]]) == '*' && (j == ps + 1 || kw(sql, toks, j - 1, n, "distinct") || is(sql, toks, j - 1, n, ',')) {
+            let t0 = st[1];
+            var x = 1;
+            while x <= nm[0] {
+                if x > 1 && !put(et, st, ", ") {
+                    return false;
+                }
+                if !put_raw(et, st, sql, toks, n, nm[x], nm[x] + 1) || !put(et, st, ".*") {
+                    return false;
+                }
+                x = x + 1;
+            }
+            if !edit(ed, st, toks[4 * j + 1], toks[4 * j + 1] + 1, t0) {
+                return false;
+            }
+        }
+        j = j + 1;
+    }
+    if st[2] + 4 > len(st) {
+        return false;
+    }
+    st[3 + st[2]] = fr;
+    st[2] = st[2] + 1;
+    return true;
+}
+
+// The kinds of subquery this file takes.
+fn k_exists() -> [] int {
+    return 1;
+}
+
+fn k_in() -> [] int {
+    return 2;
+}
+
+fn k_scalar() -> [] int {
+    return 3;
+}
+
+// The subquery of tokens `i` to `c` (its parentheses) in the SELECT of token `ps` (clauses `fcl`, names `onm`), where `place` says: taken (0), left (1), or a
+// refusal.
+fn shape[&z, &q, &b, &s, &t, &d, &e, &u, &f, &m](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], toks: &t [int], n: int, i: int, c: int, root: int, ed: &!d [int], et: &!e [byte], st: &!u [int], fcl: &f [int], onm: &m [int], ps: int, place: int) -> [file_read] int {
+    // what it is: EXISTS, `x [not] in`, or a value
+    var kind = k_scalar();
+    var a = toks[4 * i + 1];
+    var lead = i - 1;
+    var x0 = 0 - 1;
+    var x1 = 0 - 1;
+    var negated = false;
+    if kw(sql, toks, i - 1, n, "exists") {
+        kind = k_exists();
+        a = toks[4 * (i - 1) + 1];
+        lead = i - 2;
+    } else if kw(sql, toks, i - 1, n, "in") {
+        kind = k_in();
+        var nt = i - 1;
+        if kw(sql, toks, nt - 1, n, "not") {
+            nt = nt - 1;
+            negated = true;
+        }
+        if nt >= 3 && subq.is_column(sql, toks, nt - 3, nt, n) {
+            x0 = nt - 3;
+        } else if nt >= 1 && subq.is_column(sql, toks, nt - 1, nt, n) && !is(sql, toks, nt - 2, n, '.') {
+            x0 = nt - 1;
+        } else if nt >= 1 && toks[4 * (nt - 1)] == lex.t_param() {
+            x0 = nt - 1;
+        } else {
+            return 1;
+        }
+        x1 = nt;
+        a = subq.raw_at(toks, x0, n, len(sql));
+        lead = x0 - 1;
+    } else if !subq.value_place(sql, toks, i, n) && !kw(sql, toks, i - 1, n, "by") && !kw(sql, toks, i - 1, n, "select") && !kw(sql, toks, i - 1, n, "distinct") {
+        return 1;
+    }
+    if kind == k_scalar() && (c + 1 < n && toks[4 * (c + 1)] == lex.t_cast() || kw(sql, toks, i - 1, n, "else") || is(sql, toks, i - 1, n, '(') && kw(sql, toks, i - 2, n, "cast")) {
+        return 1;
+    }
+    // a whole item: named as PostgreSQL names it
+    let whole = place == 1 && (lead == ps || kw(sql, toks, lead, n, "distinct") && lead == ps + 1 || is(sql, toks, lead, n, ',')) && (c + 1 == fcl[0] || is(sql, toks, c + 1, n, ','));
+    var outer_names = 0;
+    region g {
+        let inner = alloc_slice[g](18, 0);
+        let ex = alloc_slice[g](20, 0);
+        let pcl = alloc_slice[g](8, 0);
+        let cj = alloc_slice[g](64, 0);
+        let rooms = alloc_slice[g](8, 0);
+        // the parts of an EXISTS's UNION; one part for the others
+        var nr = 0;
+        var pa = i + 1;
+        while pa < c {
+            var pz = derived.union_at(sql, toks, pa, c);
+            if pz > c {
+                pz = c;
+            }
+            if pz < c && kind != k_exists() || nr >= 4 {
+                return 1;
+            }
+            if !clauses(sql, toks, n, pa, pz, pcl) || !from_names(sql, toks, n, pcl[0] + 1, pcl[7], inner) {
+                return 1;
+            }
+            // where the outer SELECT is named: in its WHERE only (6do 4)
+            let (fo, u1) = refs(sql, toks, n, pa, pcl[0], inner, onm);
+            let (ff, u2) = refs(sql, toks, n, pcl[0], pcl[7], inner, onm);
+            if fo != 0 || ff != 0 || pcl[2] >= 0 || pcl[3] >= 0 || pcl[6] >= 0 {
+                return 1;
+            }
+            var wz = pz;
+            var nj = 0;
+            if pcl[1] >= 0 {
+                wz = clause_end(pcl, pcl[1], pz);
+                nj = subq.conjuncts(sql, toks, n, pcl[1] + 1, wz, cj, 0);
+                if nj < 0 || nj > 30 {
+                    return 1;
+                }
+            }
+            let (ow, u3) = refs(sql, toks, n, wz, pz, inner, onm);
+            if ow != 0 {
+                return 1;
+            }
+            var k = 0;
+            while k < nj {
+                let (o2, u4) = refs(sql, toks, n, cj[2 * k], cj[2 * k + 1], inner, onm);
+                if o2 < 0 {
+                    return 1;
+                }
+                outer_names = outer_names + o2;
+                k = k + 1;
+            }
+            if outer_names == 0 && kind != k_in() {
+                // nothing of the SELECT around it: the pass computes it once
+                return 1;
+            }
+            ex[0] = 0;
+            let rk = room(pg, w, b, sql, toks, n, kind, pa, pz, pcl, inner, onm, cj, nj, ex, x0, x1, root, ed, et, st, subq.raw_at(toks, fcl[7], n, len(sql)));
+            if rk < 0 - 1 {
+                return rk;
+            }
+            if rk < 0 {
+                return 1;
+            }
+            rooms[nr] = rk;
+            nr = nr + 1;
+            pa = pz + 1;
+            if kw(sql, toks, pa, n, "all") {
+                pa = pa + 1;
+            }
+        }
+        // its place: what the joined rows say
+        let t0 = st[1];
+        if negated && !put(et, st, "not ") {
+            return 1;
+        }
+        if kind == k_exists() {
+            var p = 0;
+            put(et, st, "(");
+            while p < nr {
+                if p > 0 {
+                    put(et, st, " or ");
+                }
+                put_name(et, st, w, rooms[p] % 64);
+                put(et, st, ".\"#m\" is not null");
+                p = p + 1;
+            }
+            put(et, st, ")");
+            if whole {
+                put(et, st, " as \"exists\"");
+            }
+        } else if kind == k_in() {
+            put(et, st, "(case when ");
+            put_name(et, st, w, rooms[0] % 64);
+            put(et, st, ".\"#m\" is not null then true when ");
+            put_name(et, st, w, rooms[0] / 64 % 64);
+            put(et, st, ".\"#m\" is not null then null::boolean else false end)");
+            if whole {
+                put(et, st, " as \"?column?\"");
+            }
+        } else {
+            if rooms[0] / 4096 == 1 {
+                put(et, st, "coalesce(");
+                put_name(et, st, w, rooms[0] % 64);
+                put(et, st, ".\"#v\", 0)");
+            } else {
+                put(et, st, "(");
+                put_name(et, st, w, rooms[0] % 64);
+                put(et, st, ".\"#v\")");
+            }
+            if whole {
+                let q = pass.item_name(sql, toks, n, i + 1, c, et, st[1]);
+                if q < 0 {
+                    return 1;
+                }
+                st[1] = q;
+            }
+        }
+        if !edit(ed, st, a, toks[4 * c + 1] + 1, t0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Where the first `=` at the depth of tokens `a` to `z` is, or -1.
+fn eq_at[&s, &t](sql: &s [byte], toks: &t [int], n: int, a: int, z: int) -> [] int {
+    var d = 0;
+    var j = a;
+    while j < z {
+        if is(sql, toks, j, n, '(') {
+            d = d + 1;
+        } else if is(sql, toks, j, n, ')') {
+            d = d - 1;
+        } else if d == 0 && toks[4 * j] == lex.t_operator() && toks[4 * j + 2] == 1 && int_of(sql[toks[4 * j + 1]]) == '=' {
+            return j;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+// Whether tokens `a` to `z` have a comma at their depth.
+fn comma_in[&s, &t](sql: &s [byte], toks: &t [int], n: int, a: int, z: int) -> [] bool {
+    var d = 0;
+    var j = a;
+    while j < z {
+        if is(sql, toks, j, n, '(') {
+            d = d + 1;
+        } else if is(sql, toks, j, n, ')') {
+            d = d - 1;
+        } else if d == 0 && is(sql, toks, j, n, ',') {
+            return true;
+        }
+        j = j + 1;
+    }
+    return false;
+}
+
+// 1 if the item of tokens `a` to `z` is a count, 2 another aggregate, 0 neither.
+fn aggregate[&s, &t](sql: &s [byte], toks: &t [int], n: int, a: int, z: int) -> [] int {
+    if z - a < 3 || !is(sql, toks, a + 1, n, '(') || subq.after_close(sql, toks, a + 1, n) != z {
+        return 0;
+    }
+    if kw(sql, toks, a, n, "count") {
+        return 1;
+    }
+    if kw(sql, toks, a, n, "sum") || kw(sql, toks, a, n, "max") || kw(sql, toks, a, n, "min") || kw(sql, toks, a, n, "avg") || kw(sql, toks, a, n, "bool_and") || kw(sql, toks, a, n, "bool_or") || kw(sql, toks, a, n, "every") {
+        return 2;
+    }
+    return 0;
+}
+
+// The room for one SELECT (tokens `pa` to `pz`, clauses `pcl`, its FROM's names `inner`, its WHERE's conjuncts `cj`) of a subquery of kind `kind` in the SELECT
+// whose FROM's names are `onm` and whose FROM ends at byte `at`: computed, marked, and joined there. The room's number (an `in`'s two: the second times 64; a
+// count's: and 4096), -1 if this file does not take it, or a refusal.
+fn room[&z, &q, &b, &s, &t, &p, &i, &o, &c, &x, &d, &e, &u](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], toks: &t [int], n: int, kind: int, pa: int, pz: int, pcl: &p [int], inner: &i [int], onm: &o [int], cj: &c [int], nj: int, ex: &!x [int], x0: int, x1: int, root: int, ed: &!d [int], et: &!e [byte], st: &!u [int], at: int) -> [file_read] int {
+    var ia = pa + 1;
+    if kw(sql, toks, ia, n, "distinct") {
+        if kind == k_scalar() {
+            return 0 - 1;
+        }
+        ia = ia + 1;
+    }
+    let iz = pcl[0];
+    if iz <= ia || kind != k_exists() && comma_in(sql, toks, n, ia, iz) {
+        return 0 - 1;
+    }
+    // the key: the first correlation `own = outer` (6do 4), its sides' tokens
+    var kk = 0 - 1;
+    var ka = 0;
+    var kz = 0;
+    var oa = 0;
+    var oz = 0;
+    var k = 0;
+    while k < nj {
+        let (o, u5) = refs(sql, toks, n, cj[2 * k], cj[2 * k + 1], inner, onm);
+        if o > 0 && kk < 0 {
+            let e = eq_at(sql, toks, n, cj[2 * k], cj[2 * k + 1]);
+            if e > cj[2 * k] {
+                let (lo, lown) = refs(sql, toks, n, cj[2 * k], e, inner, onm);
+                let (ro, rown) = refs(sql, toks, n, e + 1, cj[2 * k + 1], inner, onm);
+                if lo == 0 && lown && ro > 0 && !rown {
+                    kk = k;
+                    ka = cj[2 * k];
+                    kz = e;
+                    oa = e + 1;
+                    oz = cj[2 * k + 1];
+                } else if ro == 0 && rown && lo > 0 && !lown {
+                    kk = k;
+                    ka = e + 1;
+                    kz = cj[2 * k + 1];
+                    oa = cj[2 * k];
+                    oz = e;
+                }
+            }
+        } else if o > 0 && kind == k_scalar() {
+            // a value's or an aggregate's correlation is its key alone
+            return 0 - 1;
+        }
+        k = k + 1;
+    }
+    let agg = aggregate(sql, toks, n, ia, iz);
+    // ORDER BY ... LIMIT 1 of a value: the first row of each key in that order (6do 4); a LIMIT of an EXISTS that keeps a row
+    var oe0 = 0 - 1;
+    var oe1 = 0 - 1;
+    var desc = false;
+    if pcl[4] >= 0 || pcl[5] >= 0 {
+        let lim = pcl[5];
+        let one = lim >= 0 && lim + 2 == pz && toks[4 * (lim + 1)] == lex.t_number() && toks[4 * (lim + 1) + 2] == 1 && int_of(sql[toks[4 * (lim + 1) + 1]]) == '1';
+        let some = lim >= 0 && lim + 2 == pz && toks[4 * (lim + 1)] == lex.t_number() && int_of(sql[toks[4 * (lim + 1) + 1]]) != '0';
+        if kind == k_exists() && pcl[4] < 0 && some {
+            oe0 = 0 - 1;
+        } else if kind == k_scalar() && agg == 0 && pcl[4] >= 0 && one && kw(sql, toks, pcl[4] + 1, n, "by") && !comma_in(sql, toks, n, pcl[4] + 2, lim) {
+            oe0 = pcl[4] + 2;
+            oe1 = lim;
+            if kw(sql, toks, oe1 - 1, n, "desc") {
+                desc = true;
+                oe1 = oe1 - 1;
+            } else if kw(sql, toks, oe1 - 1, n, "asc") {
+                oe1 = oe1 - 1;
+            }
+            if oe1 <= oe0 || kw(sql, toks, oe1 - 1, n, "first") || kw(sql, toks, oe1 - 1, n, "last") {
+                return 0 - 1;
+            }
+        } else {
+            return 0 - 1;
+        }
+    }
+    if kind == k_scalar() && kk < 0 {
+        return 0 - 1;
+    }
+    let wz = clause_end(pcl, pcl[1], pz);
+    var out = 0;
+    var two = 0;
+    while two < 2 {
+        // an `in`'s first room is keyed by its item; its second by the key, if there is one, and says whether there is a null
+        var keyed = kk >= 0;
+        var ra = ka;
+        var rz = kz;
+        if kind == k_in() && two == 0 {
+            keyed = true;
+            ra = ia;
+            rz = iz;
+        }
+        let num = vtab.count(contents(w.vti));
+        let t0 = st[1];
+        put(et, st, " left join ");
+        put_name(et, st, w, num);
+        put(et, st, " on ");
+        var first = true;
+        if keyed {
+            put_name(et, st, w, num);
+            put(et, st, ".\"#k\" = (");
+            if kind == k_in() && two == 0 {
+                put_raw(et, st, sql, toks, n, x0, x1);
+            } else {
+                put_raw(et, st, sql, toks, n, oa, oz);
+            }
+            put(et, st, ")");
+            first = false;
+        }
+        k = 0;
+        while k < nj {
+            let (o, u6) = refs(sql, toks, n, cj[2 * k], cj[2 * k + 1], inner, onm);
+            if o > 0 && (k != kk || kind == k_in() && two == 0) {
+                if !first {
+                    put(et, st, " and ");
+                }
+                put(et, st, "(");
+                if !put_moved(et, st, sql, toks, n, cj[2 * k], cj[2 * k + 1], ex, inner, onm, w, num) {
+                    return 0 - 1;
+                }
+                put(et, st, ")");
+                first = false;
+            }
+            k = k + 1;
+        }
+        if kind == k_in() && two == 1 {
+            if !first {
+                put(et, st, " and ");
+            }
+            put(et, st, "(");
+            put_name(et, st, w, num);
+            put(et, st, ".\"#n\" or (");
+            put_raw(et, st, sql, toks, n, x0, x1);
+            put(et, st, ") is null)");
+            first = false;
+        }
+        if first {
+            put(et, st, "true");
+        }
+        put(et, st, " ");
+        if st[1] < 0 {
+            return 0 - 1;
+        }
+        let t1 = st[1];
+        // the room's SELECT, after the ON in `et` (it is not kept there)
+        let qs = alloc_q(et, st);
+        if agg == 0 && kind != k_scalar() {
+            put(et, st, "select distinct ");
+        } else {
+            put(et, st, "select ");
+        }
+        if keyed {
+            put(et, st, "(");
+            put_raw(et, st, sql, toks, n, ra, rz);
+            put(et, st, ") as \"#k\", ");
+        }
+        var c = 1;
+        while c <= ex[0] {
+            put_raw(et, st, sql, toks, n, ex[2 * c - 1], ex[2 * c - 1] + ex[2 * c]);
+            put(et, st, " as \"#c");
+            put_digits(et, st, c);
+            put(et, st, "\", ");
+            c = c + 1;
+        }
+        if kind == k_in() && two == 1 {
+            put(et, st, "((");
+            put_raw(et, st, sql, toks, n, ia, iz);
+            put(et, st, ") is null) as \"#n\", ");
+        } else if kind == k_scalar() {
+            put(et, st, "(");
+            put_raw(et, st, sql, toks, n, ia, iz);
+            put(et, st, ") as \"#v\", ");
+            if oe0 >= 0 {
+                put(et, st, "(");
+                put_raw(et, st, sql, toks, n, oe0, oe1);
+                put(et, st, ") as \"#x\", ");
+            }
+        }
+        put(et, st, "true as \"#m\" from ");
+        put_raw(et, st, sql, toks, n, pcl[0] + 1, pcl[7]);
+        var wh = false;
+        if pcl[1] >= 0 && nj > 0 {
+            k = 0;
+            while k < nj {
+                let (o, u7) = refs(sql, toks, n, cj[2 * k], cj[2 * k + 1], inner, onm);
+                if o == 0 {
+                    if wh {
+                        put(et, st, " and (");
+                    } else {
+                        put(et, st, " where (");
+                    }
+                    put_raw(et, st, sql, toks, n, cj[2 * k], cj[2 * k + 1]);
+                    put(et, st, ")");
+                    wh = true;
+                }
+                k = k + 1;
+            }
+        }
+        if keyed {
+            if wh {
+                put(et, st, " and (");
+            } else {
+                put(et, st, " where (");
+            }
+            put_raw(et, st, sql, toks, n, ra, rz);
+            put(et, st, ") is not null");
+            if agg != 0 {
+                put(et, st, " group by ");
+                put_raw(et, st, sql, toks, n, ra, rz);
+            }
+            put(et, st, " order by 1");
+            if oe0 >= 0 {
+                put(et, st, ", ");
+                put_raw(et, st, sql, toks, n, oe0, oe1);
+                if desc {
+                    put(et, st, " desc");
+                }
+            }
+        }
+        if st[1] < 0 || wz < 0 {
+            return 0 - 1;
+        }
+        let rc = derived.compute(pg, w, b, et[qs..st[1]], root, et[qs..st[1]], toks, 0, 0 - 1, 0 - 1);
+        st[1] = t1;
+        if rc == exec.too_big() {
+            return rc;
+        }
+        if rc > 0 {
+            // an error of a row: whether PostgreSQL meets that row is its plan's (6do 5)
+            return exec.order_dependent();
+        }
+        if rc != 0 || vtab.count(contents(w.vti)) != num + 1 {
+            return 0 - 1;
+        }
+        let ck = check(w, num, keyed, kind == k_scalar() && agg == 0, oe0 >= 0);
+        if ck < 0 {
+            return ck;
+        }
+        var fl = vtab.semi();
+        if ck == 1 {
+            fl = fl + vtab.keyed();
+        }
+        vtab.set_flags(contents(w.vti), num, fl);
+        if !edit(ed, st, at, at, t0) {
+            return 0 - 1;
+        }
+        if two == 0 {
+            out = num;
+        } else {
+            out = out + 64 * num;
+        }
+        two = two + 1;
+        if kind != k_in() {
+            two = 2;
+        }
+    }
+    if agg == 1 {
+        out = out + 4096;
+    }
+    return out;
+}
+
+// Where a room's SELECT is written: after what `et` holds (and taken back when it is computed).
+fn alloc_q[&e, &u](et: &e [byte], st: &u [int]) -> [] int {
+    return st[1];
+}
+
+// The rows of room `num`, as computed: 1 if they are sorted by their key (`keyed`: the first column), and read by it; 0 if not; a refusal if a value's key
+// has two rows (`one`: PostgreSQL raises 21000 where a row meets it, 6do 4), or (`ordered`) its first two rows tie in the order that takes the first.
+fn check[&q](w: &q exec.Work, num: int, keyed: bool, one: bool, ordered: bool) -> [] int {
+    if !keyed {
+        return 0;
+    }
+    let f = vtab.first(contents(w.vti), num);
+    let nr = vtab.rows(contents(w.vti), num);
+    var sorted = 1;
+    var r = f + 1;
+    while r < f + nr {
+        let x = vtab.row(contents(w.vti), contents(w.vt), r - 1);
+        let y = vtab.row(contents(w.vti), contents(w.vt), r);
+        let c = probe.compare(x, 0, y, 0);
+        if c == 2 || c > 0 {
+            sorted = 0;
+        }
+        if c == 0 && one && !ordered {
+            return exec.unsupported();
+        }
+        if c == 0 && ordered && (r == f + 1 || probe.compare(vtab.row(contents(w.vti), contents(w.vt), r - 2), 0, x, 0) != 0) {
+            // the first two rows of a key: their order's values, after the key and the value
+            let xa = probe.value_end(x, probe.value_end(x, 0));
+            let ya = probe.value_end(y, probe.value_end(y, 0));
+            if xa < 0 || ya < 0 {
+                return exec.unsupported();
+            }
+            let xz = probe.value_end(x, xa);
+            let yz = probe.value_end(y, ya);
+            if xz < 0 || yz < 0 {
+                return exec.unsupported();
+            }
+            if exec.same(x, xa, xz - xa, y, ya, yz - ya) {
+                return exec.order_dependent();
+            }
+        }
+        r = r + 1;
+    }
+    return sorted;
+}
