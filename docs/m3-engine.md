@@ -5384,9 +5384,14 @@ client commit: 49 of 49 migration statements, **96 of 134 queries**, 12 more sto
 constraint; refused: 10 `engine-unsupported`, 3 `syntax`, 2 `subquery`, 1 `unknown-table`. The end-to-end check: 1,599 of 1,599.)* *(And with 6dm built: **109 of 134**, 13 stopped by a placeholder's
 constraint; refused: 7 `engine-unsupported`, 2 `syntax`, 2 `subquery`, 1 `unknown-table`. The end-to-end check: 1,599 of 1,599.)* *(And with 6dn built: **110 of 134**, 13 stopped by a placeholder's
 constraint; refused: 6 `engine-unsupported`, 2 `syntax`, 2 `subquery`, 1 `unknown-table`. The end-to-end check: 1,599 of 1,599.)*
-*(With 6do built, not a count of this measure but 6do's own claim: the ten shapes bisected from these refusals, written again over this
-repository's tables, are answered as PostgreSQL 16 answers them, and the `syntax` was not reproduced; the counts above are measured again
-by the owner, not here.)*
+*(And with 6do built: **111 of 134**, 13 stopped by a placeholder's constraint; refused: 6 `engine-unsupported`, 2 `syntax`,
+1 `subquery`, 1 `unknown-table`. The end-to-end check: 1,599 of 1,599. Of these refusals, measure (a) made eight itself. The
+`unknown-table` is a table the client's migration tool makes before the migrations, and measure (a) does not; made first, it is
+**112 of 134**, and 50 of 50 migration statements. Seven are pieces of a statement that the client completes before it sends it
+(measure (a) reads each literal alone; this is why 6do could not reproduce the `syntax`): completed as the client completes them
+(by hand, on the engine, with the client's schema), 5 of the 7 are answered. Refused as complete statements: **4**, 3
+`engine-unsupported` and 1 `subquery`. 6do's ten shapes were bisected from the pieces, so most of them were answered before 6do;
+6do's own claim, that those shapes written again over this repository's tables agree with PostgreSQL 16, stands.)*
 (b) **Its own end-to-end check, with its database on the engine's server** (new, and the measure that counts): **1,592 of 1,599** checks
 pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`. *(Measured again with 6dh built, the engine at
 the commit that builds it: **1,599 of 1,599**.)*
