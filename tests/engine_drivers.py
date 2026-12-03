@@ -157,6 +157,10 @@ def described(eng, pg):
     for c in (eng, pg):
         c.query("create table tr (k integer primary key, w text)")
         c.query("insert into tr values (1, 'one'), (4, 'four')")
+        c.query("create sequence dz1")
+        c.query("create sequence dz2 maxvalue 2")
+        c.query("select nextval('dz2')")
+        c.query("select nextval('dz2')")
     before = [c.query("select * from tp order by k")[4] for c in (eng, pg)]
     cases = [
         ("select k, t, ts from tp where k = $1", []),
@@ -169,6 +173,10 @@ def described(eng, pg):
         ("delete from tp where k = $1", []),
         ("create table tq (k integer primary key)", []),
         ("begin", []),
+        # a SELECT that draws (6dn 7): described, and nothing drawn
+        ("select nextval('dz1')", []),
+        ("select nextval('dz1'), $1::int as a, nextval('dz1')::text, (nextval('dz1')), nextval('dz1') - 1", []),
+        ("select nextval('dz2')", []),
     ]
     for sql, oids in cases:
         got = []
@@ -191,7 +199,12 @@ def described(eng, pg):
     check("the parameters are described by their cast or declaration, else as text", eng.last_params == [20, 25, 16], (eng.last_params, raw))
     after = [c.query("select * from tp order by k")[4] for c in (eng, pg)]
     check("nothing described was run: the rows are as they were", before == after and before[0] == before[1], (before, after))
-    for sql in ("insert into tp (k) values ($1) returning k", "select nextval('sq')", "select pg_advisory_unlock_all()", "select pg_advisory_lock($1)",
+    drawn = [c.query("select nextval('dz1')")[4] + c.query("select nextval('dz1')")[4] for c in (eng, pg)]
+    check("nothing described was drawn: the sequence gives its first value, then the next", drawn == [[[b"1"], [b"2"]], [[b"1"], [b"2"]]], drawn)
+    # as a driver sends it: the Describe draws nothing and the Execute after it draws (the quiet run ends with the Describe)
+    drawn = [run(c, [parse(b"", "select nextval('dz1')", []), STMT, bind(b"", [], []), EXEC])[4] + c.query("select nextval('dz1')")[4] for c in (eng, pg)]
+    check("a draw described and run in one Sync draws once, as PostgreSQL's", drawn == [[[b"3"], [b"4"]], [[b"3"], [b"4"]]], drawn)
+    for sql in ("insert into tp (k) values ($1) returning k", "select setval('dz1', 5)", "select pg_advisory_unlock_all()", "select pg_advisory_lock($1)",
                 "select k from tp where k = $65", "values (1, 2)", "show server_version"):
         a = run(eng, [parse(b"", sql, []), STMT])
         check("a Describe of %r is refused describe-statement" % sql, a[:2] == ("0A000", "cancho-db: refused describe-statement"), a[:2])

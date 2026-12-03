@@ -13,6 +13,8 @@ import cdb.vtab;
 import cdb.derived;
 import cdb.insel;
 import cdb.cte;
+import cdb.draw;
+import cdb.btree;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -173,11 +175,11 @@ fn prepared[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.S
     if deep > derived.max_depth() {
         return derived.refuse(b, exec.too_big());
     }
-    var o = pass(pg, w, b, sql, root, false);
+    var o = pass(pg, w, b, sql, root, false, force);
     var k = 1;
     while o >= 0 && k < deep {
         exec.copy(contents(b.text), 0, o, contents(b.nx), 0);
-        o = pass(pg, w, b, contents(b.nx)[0..o], root, true);
+        o = pass(pg, w, b, contents(b.nx)[0..o], root, true, force);
         k = k + 1;
     }
     if o >= 0 {
@@ -196,6 +198,16 @@ fn prepared[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.S
     }
     if o >= 0 && ins {
         o = insel.rewrite(pg, w, b, o, root);
+    }
+    return drawn(w, b, o);
+}
+
+// After the passes (6dn 3): a statement that raises an error, or may raise 21000 (6dj 4), after a draw, or after a call that stands for an error of its own, is
+// refused (PostgreSQL may raise it before the draw or after). (A statement not run as they wrote it makes no draw: what is run then is the text with its
+// `nextval`s, which no lowering takes.)
+fn drawn[&q, &b](w: &!q exec.Work, b: &!b subq.Sub, o: int) -> [] int {
+    if (exec.draw_id(w) != 0 || draw.pending(w) != 0) && (o == 0 - 3 && derived.why(b) > 0 || o >= 0 && derived.more_rows(b)) {
+        return derived.refuse(b, exec.order_dependent());
     }
     return o;
 }
@@ -221,8 +233,9 @@ fn top_distinct_on[&s, &t](sql: &s [byte], toks: &t [int], n: int) -> [] bool {
 }
 
 // One pass of `prepare` over `sql` (the statement, or what the pass before wrote: `again`): each subquery with no `(select` inside it is computed and its place written
-// into `b.text`; one with others inside is left as it is, for a later pass. The length written, or -2, -3 as `prepare` answers.
-fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int, again: bool) -> [file_read] int {
+// into `b.text`; one with others inside is left as it is, for a later pass. The length written, or -2, -3 as `prepare` answers. (`top_with`: the text is what a
+// `with` left, whose SELECT does not draw: 6dn 1.)
+fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int, again: bool, top_with: bool) -> [file_read] int {
     let n = lex.tokenize(sql, contents(b.t2));
     if n < 0 {
         return 0 - 2;
@@ -315,9 +328,12 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
             // (the subquery's own parentheses are no longer the statement's)
             i = after;
         } else if parse.kw(sql, contents(b.t2), i, n, "nextval") && subq.tok_is(sql, contents(b.t2), i + 1, n, '(') {
-            // nextval('name') (docs/m3-engine.md 6ad): in an INSERT, once, in its first row, with nothing before it that may leave it uncomputed (a CASE, a COALESCE, an AND, an OR, an IN);
-            // the value it will draw takes its place, and the INSERT makes the draw when its row is reached
-            var ok = parse.kw(sql, contents(b.t2), 0, n, "insert") && exec.draw_id(w) == 0 && i >= 2 && i + 3 < n && contents(b.t2)[4 * (i + 2)] == lex.t_string() && subq.tok_is(sql, contents(b.t2), i + 3, n, ')');
+            // nextval('name') (docs/m3-engine.md 6ad, 6dn): in an INSERT, once, in its first row; in a SELECT that is nothing but its items, outside its subqueries
+            // (6dn 1); with nothing before it that may leave it uncomputed (a CASE, a COALESCE, an AND, an OR, an IN). The value it will draw takes its place, and the
+            // statement makes the draw when its row is reached (an INSERT) or computed (a SELECT: src/draw.cho)
+            let ins = parse.kw(sql, contents(b.t2), 0, n, "insert");
+            let sel = !ins && !top_with && draw.select_shape(sql, contents(b.t2), n) && !draw.in_subquery(sql, contents(b.t2), i, n);
+            var ok = (ins && exec.draw_id(w) == 0 && i >= 2 || sel) && i + 3 < n && contents(b.t2)[4 * (i + 2)] == lex.t_string() && subq.tok_is(sql, contents(b.t2), i + 3, n, ')');
             var k = 0;
             while k < n {
                 if parse.kw(sql, contents(b.t2), k, n, "case") {
@@ -333,6 +349,15 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
                 }
                 k = k + 1;
             }
+            // a SELECT's item: one PostgreSQL computes whole, and the name of its column (6dn 4)
+            let (s0, e0) = draw.item_of(sql, contents(b.t2), i, n);
+            var wh = 0;
+            if sel && ok {
+                wh = draw.whole(sql, contents(b.t2), i, s0, e0, n);
+                if wh < 0 || !draw.item_ok(sql, contents(b.t2), s0, e0, n) {
+                    ok = false;
+                }
+            }
             if !ok {
                 return 0 - 2;
             }
@@ -347,35 +372,42 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
                 }
                 k = k + 1;
             }
-            let id = exec.seq_find(pg, w, root, sql[na..nz]);
-            if id < 0 {
+            let (id, high) = draw.find(pg, w, root, sql[na..nz]);
+            // the value it gives; -1: a null in its place, it draws nothing (6dn 5)
+            var v = 0 - 1;
+            if id >= 0 {
+                let last = exec.seq_last(pg, w, root, id);
+                if last < 0 {
+                    return 0 - 2;
+                }
+                v = draw.next(w, id, last);
+            } else if id != btree.not_found() || !sel {
                 return 0 - 2;
             }
-            let last = exec.seq_last(pg, w, root, id);
-            if last < 0 {
+            let past = id >= 0 && high >= 0 && v > high;
+            if past && ins {
                 return 0 - 2;
             }
-            let v = last;
-            exec.draw_set(w, id, v + 1);
-            // the digits of `v` (it is at least a sequence's least value, which is not negative)
-            var digits = 1;
-            var div = 1;
-            while v / div >= 10 {
-                div = div * 10;
-                digits = digits + 1;
+            if sel && draw.pending(w) == 0 && (id < 0 || past && !draw.quiet(w)) {
+                // a sequence that is not there (42P01), or past its maximum (2200H): answered where PostgreSQL raises it before anything else, settled after the
+                // run (src/drive.cho); refused anywhere else
+                if !draw.first_alone(sql, contents(b.t2), i, n, id >= 0) {
+                    return derived.refuse(b, exec.order_dependent());
+                }
+                if id < 0 {
+                    draw.set_pending(w, draw.none_such());
+                } else {
+                    draw.set_pending(w, draw.past_max());
+                }
             }
-            k = 0;
-            while k < digits {
-                contents(b.vtx)[k] = byte_of('0' + v / div % 10);
-                div = div / 10;
-                k = k + 1;
+            if id < 0 || past || draw.pending(w) != 0 {
+                v = 0 - 1;
             }
-            let num = exec.params_inner(w);
-            if v < 0 || num > 99 || !exec.param_add(w, contents(b.vtx)[0..digits], false) {
-                return 0 - 2;
+            if v >= 0 && !draw.quiet(w) && (!draw.add(w, id, v + 1) || !draw.keep_call(b, sql[na..nz])) {
+                return derived.refuse(b, exec.too_big());
             }
             let start = contents(b.t2)[4 * i + 1];
-            if o + (start - from) + 32 > 16384 {
+            if o + (start - from) + 64 > 16384 {
                 return 0 - 2;
             }
             k = from;
@@ -384,16 +416,45 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
                 o = o + 1;
                 k = k + 1;
             }
-            o = subq.put_text(contents(b.text), o, "($");
-            if num >= 10 {
-                contents(b.text)[o] = byte_of('0' + num / 10);
-                o = o + 1;
+            if v < 0 {
+                o = subq.put_text(contents(b.text), o, "(null::bigint)");
+            } else {
+                // the digits of `v` (it is at least a sequence's least value, which is not negative)
+                var digits = 1;
+                var div = 1;
+                while v / div >= 10 {
+                    div = div * 10;
+                    digits = digits + 1;
+                }
+                k = 0;
+                while k < digits {
+                    contents(b.vtx)[k] = byte_of('0' + v / div % 10);
+                    div = div / 10;
+                    k = k + 1;
+                }
+                let num = exec.params_inner(w);
+                if num > 99 || !exec.param_add(w, contents(b.vtx)[0..digits], false) {
+                    return 0 - 2;
+                }
+                o = subq.put_param(contents(b.text), o, num, "::bigint");
             }
-            contents(b.text)[o] = byte_of('0' + num % 10);
-            o = o + 1;
-            o = subq.put_text(contents(b.text), o, "::bigint)");
             from = contents(b.t2)[4 * (i + 3) + 1] + 1;
             i = i + 4;
+            if wh == 1 {
+                // the item is the call, through parentheses and casts: named `nextval` after them, as PostgreSQL names it
+                let ze = subq.raw_at(contents(b.t2), e0, n, len(sql));
+                if o + (ze - from) + 16 > 16384 {
+                    return 0 - 2;
+                }
+                while i < e0 {
+                    if subq.tok_is(sql, contents(b.t2), i, n, ')') {
+                        depth0 = depth0 - 1;
+                    }
+                    i = i + 1;
+                }
+                o = subq.put_text(contents(b.text), subq.put_range(sql, from, ze, contents(b.text), o), " as \"nextval\"");
+                from = ze;
+            }
         } else if subq.tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") && !derived.leaf(sql, contents(b.t2), i, n) {
             // a subquery with others inside it: for a later pass, once they are computed (6dj); its `select` is read next, at its depth
             i = i + 1;

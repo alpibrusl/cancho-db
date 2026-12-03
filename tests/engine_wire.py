@@ -1989,6 +1989,49 @@ def jsons(d):
     verified(d, path, ["create table jw ", "create table jx "], "a server whose commits read and write json built by the engine", login=True)
 
 
+def drawn(d):
+    """SELECTs that draw from sequences through the server (docs/m3-engine.md 6dn): by the simple and the extended protocol, a Describe of the statement (one
+    column `nextval`, bigint, drawing nothing), two connections, a transaction rolled back (its draws not given back), 2200H and 42P01, a token without the call
+    refused 42501; the server stopped and started again goes on from the value after the last drawn; and its log, whose commits are the draws, verified."""
+    path = os.path.join(d, "drawn.db")
+    srv = Server(path, login=True)
+    c = Client(srv.port, password=mint("password", "--effects", ALL), database="main")
+    e = Client(srv.port, password=mint("password", "--effects", ALL), database="main")
+    made = [c.query("create sequence dw1"), c.query("create sequence dw2 minvalue 0 start 0 maxvalue 1"), c.query("create table dwt (k bigint primary key, v text)")]
+    desc = c.raw(message(b"P", b"\0select nextval('dw1')\0" + struct.pack(">H", 0)) + message(b"D", b"S\0") + message(b"S", b""))
+    got = [c.query("select nextval('dw1')"), c.extended("select nextval('dw1'), $1::int as a", ["5"]), e.query("select nextval('dw1'), nextval('dw2')"),
+           e.extended("select (nextval('dw1'))::text, nextval('dw2')", []), c.query("select nextval('dw2')"), c.query("select nextval('nope')"),
+           c.query("insert into dwt values (nextval('dw1'), 'a') returning k")]
+    # (the other connection's draw waits for the transaction, as a write does: 6bs)
+    tx = [c.query("begin"), c.query("select nextval('dw1')")]
+    e.ask("select nextval('dw1')")
+    waited = e.answered(0.5) is None
+    tx += [c.query("rollback"), e.answered(10), c.query("select nextval('dw1')")]
+    ro = Client(srv.port, password=mint("password", "--effects", "r:*,w:*,d:*"), database="main")
+    denied = ro.query("select nextval('dw1')")
+    ro.close()
+    c.close()
+    e.close()
+    srv.stop()
+    srv = Server(path, login=True)
+    c = Client(srv.port, password=mint("password", "--effects", ALL), database="main")
+    again = c.extended("select nextval('dw1')", [])
+    c.close()
+    srv.stop()
+    rows = lambda a: [[None if v is None else v.decode() for v in r] for r in a[4]]
+    check("SELECTs that draw from sequences through the server: a Describe of the statement is one column nextval of type 20 and draws nothing; by the simple and "
+          "the extended protocol and from two connections, the values in order; 2200H past the maximum, 42P01 of a sequence that is not there; a transaction's draws "
+          "not given back by its rollback, and another connection's draw waiting for it; a token without the call refused 42501; and after a restart the next value",
+          [m[0] for m in made] == [None] * 3 and desc[0] is None and desc[2] == [b"nextval"] and desc[3] == [20]
+          and rows(got[0]) == [["1"]] and got[0][2] == [b"nextval"] and got[0][3] == [20]
+          and rows(got[1]) == [["2", "5"]] and got[1][3] == [20, 23] and rows(got[2]) == [["3", "0"]] and rows(got[3]) == [["4", "1"]] and got[3][3] == [25, 20]
+          and got[4][0] == "2200H" and got[5][0] == "42P01" and rows(got[6]) == [["5"]]
+          and waited and [t[0] for t in tx] == [None] * 5 and rows(tx[1]) == [["6"]] and rows(tx[3]) == [["7"]] and rows(tx[4]) == [["8"]]
+          and denied[0] == "42501" and rows(again) == [["9"]],
+          (made, desc[:4], [(x[0], x[2], x[3], x[4]) for x in got], waited, [(x[0], x[4]) for x in tx], denied[:2], again[:5]))
+    verified(d, path, ["create table dwt "], "a server whose commits drew from sequences", login=True)
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         differential(d)
@@ -2012,6 +2055,7 @@ def main():
         subqueries(d)
         functions(d)
         jsons(d)
+        drawn(d)
         with_psql(d)
         with_cancho_pg(d)
     if FAILED:

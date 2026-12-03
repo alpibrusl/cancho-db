@@ -59,6 +59,7 @@ def main_cases(d):
     m = client(srv, "main")
     m.query("create table t (k integer primary key, v text)")
     m.query("insert into t values (1, 'a'), (2, 'b')")
+    m.query("create sequence bq")
     before = m.query("select cancho_last_commit()")[4][0][1].decode()
     fork = m.query("select cancho_fork('feat')")
     check("a fork of main answers its name, one row", fork[0] is None and fork[2] == [b"cancho_fork"] and fork[4] == [[b"feat"]] and fork[5] == "SELECT 1", fork[:6])
@@ -89,6 +90,9 @@ def main_cases(d):
     past = rows(f, "select k, v from t as of '%s' order by k" % before)
     own = rows(f, "select k, v from t as of '%s' order by k" % after[1].decode())
     check("AS OF on a branch, at a commit before the fork and at its own", past == [[b"1", b"a"], [b"2", b"b"]] and own == [[b"1", b"a"], [b"2", b"B"], [b"3", b"c"]], (past, own))
+    # a sequence made before the fork: a SELECT draws from its branch's own counter (docs/m3-engine.md 6dn 8; 6y's limit of a fork: the two give the same numbers)
+    drawn = [rows(f, "select nextval('bq')"), rows(m, "select nextval('bq')"), rows(f, "select nextval('bq')")]
+    check("a sequence made before the fork: each branch's SELECT draws from its own counter", drawn == [[[b"1"]], [[b"1"]], [[b"2"]]], drawn)
     # a branch of a branch
     sub = f.query("select cancho_fork('sub')")
     # (a token used on this branch only: what it is kept with is this branch's tree)

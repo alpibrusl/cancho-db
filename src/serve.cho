@@ -10,6 +10,7 @@ import cdb.pstore;
 import cdb.exec;
 import cdb.codes;
 import cdb.drive;
+import cdb.draw;
 import cdb.execd;
 import cdb.messages;
 import cdb.branches;
@@ -1234,7 +1235,9 @@ fn describe_statement[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](he
     }
     let np = wire.param_count(ar[sa..sa + sl]);
     let kind = wire.rows_kind(ar[sa..sa + sl]);
-    if np < 0 || kind == 2 || kind == 1 && (!drive.reads_only(sub, ar[sa..sa + sl]) || drive.locks(sub, ar[sa..sa + sl])) {
+    // (a SELECT that draws is described as one that reads, its draws not made: 6dn 7)
+    let quiet = kind == 1 && drive.draws_only(sub, ar[sa..sa + sl]);
+    if np < 0 || kind == 2 || kind == 1 && (!drive.reads_only(sub, ar[sa..sa + sl]) && !quiet || drive.locks(sub, ar[sa..sa + sl])) {
         return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "describe-statement");
     }
     let p = wire.parameter_description(out, at, ar[sa..sa + sl], np);
@@ -1245,7 +1248,9 @@ fn describe_statement[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](he
     region nv {
         // every value a null: a length of -1
         let vals = alloc_slice[nv](4 * np, byte_of(255));
+        draw.set_quiet(w, quiet);
         q = answer(heap, tab, eng, slot, gs, pg, w, sub, ar[sa..sa + sl], vals, np, ar[layout.token_at()..layout.token_at() + xi[layout.token_len()]], 4, out, p, roots, st, sq);
+        draw.set_quiet(w, false);
     }
     return q;
 }

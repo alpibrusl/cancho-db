@@ -551,8 +551,8 @@ fn tok_number[&s, &t](sql: &s [byte], toks: &t [int], tok: int) -> [] int {
 }
 
 // CREATE SEQUENCE (docs/m3-engine.md 6ad): a name among the tables' and the indexes', a number of its own, a least value (1 if none is said) and a counter that starts one below its
-// first value (the least, if none is said).
-pub fn create_sequence[&q, &z, &s, &t, &n](p: &!z pager.Pager, w: &!q exec.Work, root: int, sql: &s [byte], toks: &t [int], nodes: &n [int], stmt: int) -> [file_read, file_write] int {
+// first value (the least, if none is said). A greatest value (6dn 5) only if one is said: the entry is then 8 bytes longer.
+pub fn create_sequence[&q, &z, &s, &t, &n, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], stmt: int) -> [file_read, file_write] int {
     exec.start(w, root);
     if nodes[6 * stmt] != parse.n_create_seq() {
         return exec.malformed();
@@ -569,8 +569,23 @@ pub fn create_sequence[&q, &z, &s, &t, &n](p: &!z pager.Pager, w: &!q exec.Work,
     if nodes[6 * stmt + 5] >= 0 {
         first = tok_number(sql, toks, nodes[6 * stmt + 5]);
     }
-    if low < 0 || first < low {
-        // a number that is no integer; a start below the least value (PostgreSQL: 22023)
+    var high = 0 - 1;
+    var ine = false;
+    var j = 0;
+    while j < nodes[6 * stmt + 3] {
+        let kd = kids[nodes[6 * stmt + 2] + j];
+        if nodes[6 * kd] == parse.n_num() {
+            high = tok_number(sql, toks, nodes[6 * kd + 1]);
+            if high < 0 {
+                return exec.unsupported();
+            }
+        } else if nodes[6 * kd] == parse.n_name() {
+            ine = true;
+        }
+        j = j + 1;
+    }
+    if low < 0 || first < low || high >= 0 && (first > high || low >= high) {
+        // a number that is no integer; a start below the least value, or above the greatest, a least value not below the greatest (PostgreSQL: 22023)
         return exec.unsupported();
     }
     // the name is free: no sequence, no table and no index has it
@@ -596,7 +611,7 @@ pub fn create_sequence[&q, &z, &s, &t, &n](p: &!z pager.Pager, w: &!q exec.Work,
         return exec.tree_err(g2);
     }
     if there {
-        if nodes[6 * stmt + 3] == 1 {
+        if ine {
             // IF NOT EXISTS: a notice
             return 0;
         }
@@ -618,8 +633,13 @@ pub fn create_sequence[&q, &z, &s, &t, &n](p: &!z pager.Pager, w: &!q exec.Work,
     }
     build.put_be(contents(w.cur), 0, id, 4);
     exec.put_i64(contents(w.cur), 4, low);
+    var el = 12;
+    if high >= 0 {
+        exec.put_i64(contents(w.cur), 12, high);
+        el = 20;
+    }
     let skl2 = tables.sequence_key(contents(w.nrow)[0..nl], contents(w.key2));
-    nroot = btree.put(p, contents(w.sc), nroot, contents(w.key2)[0..skl2], contents(w.cur)[0..12]);
+    nroot = btree.put(p, contents(w.sc), nroot, contents(w.key2)[0..skl2], contents(w.cur)[0..el]);
     if nroot < 0 {
         return exec.tree_err(nroot);
     }

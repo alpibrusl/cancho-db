@@ -1,0 +1,316 @@
+edition 9;
+module cdb.draw;
+
+import cdb.lex;
+import cdb.build;
+import cdb.parse;
+import cdb.pager;
+import cdb.btree;
+import cdb.tables;
+import cdb.commit;
+import cdb.row;
+import cdb.exec;
+import cdb.subq;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// Draws from sequences by `nextval` (docs/m3-engine.md 6ad, 6dn). The text pass (src/pass.cho) puts in the place of each call the value it will draw and adds the
+// draw here; the INSERT whose row is reached (src/execw.cho) and the SELECT with no FROM whose row is computed (src/drive.cho, `apply`) make the draws. What is
+// kept is `exec.draws`: how many counters, whether the draws are not to be made (`quiet`: a Describe's run, 6dn 7), what stands in for a call that cannot draw
+// (`pending`, 6dn 5), how many calls, then each counter and its value after the draws. Its mutants are in tests/mutants.py, `nextval:`.
+
+// At most this many `nextval` calls in a statement (6dn 1: the room of `exec.draws`).
+pub fn max_calls() -> [] int {
+    return 8;
+}
+
+// What stands in for a call that does not draw (6dn 5): none, a sequence that is not there (42P01), one past its maximum (2200H).
+pub fn none_such() -> [] int {
+    return 1;
+}
+
+pub fn past_max() -> [] int {
+    return 2;
+}
+
+pub fn pending[&q](w: &!q exec.Work) -> [] int {
+    return exec.draws(w)[2];
+}
+
+pub fn set_pending[&q](w: &!q exec.Work, k: int) -> [] int {
+    exec.draws(w)[2] = k;
+    return 0;
+}
+
+pub fn quiet[&q](w: &!q exec.Work) -> [] bool {
+    return exec.draws(w)[1] == 1;
+}
+
+pub fn set_quiet[&q](w: &!q exec.Work, on: bool) -> [] int {
+    exec.draws(w)[1] = 0;
+    if on {
+        exec.draws(w)[1] = 1;
+    }
+    return 0;
+}
+
+// How many counters the statement draws from.
+pub fn count[&q](w: &!q exec.Work) -> [] int {
+    return exec.draws(w)[0];
+}
+
+pub fn calls[&q](w: &!q exec.Work) -> [] int {
+    return exec.draws(w)[3];
+}
+
+// A sequence (6ad): its number in the tree `root` and its greatest value (-1: none said, 6dn 5), with its least value left in `uval` at 4; `btree.not_found()`;
+// or an error.
+pub fn find[&q, &z, &n](p: &!z pager.Pager, w: &!q exec.Work, root: int, name: &n [byte]) -> [file_read] (int, int) {
+    let kl = tables.sequence_key(name, contents(w.key2));
+    if kl < 0 {
+        return (btree.not_found(), 0 - 1);
+    }
+    let g = btree.get(p, contents(w.sc), root, contents(w.key2)[0..kl], contents(w.uval));
+    if g == btree.not_found() {
+        return (g, 0 - 1);
+    }
+    if g != 12 && g != 20 {
+        return (exec.damaged(), 0 - 1);
+    }
+    var high = 0 - 1;
+    if g == 20 {
+        high = row.int_at(contents(w.uval), 12);
+    }
+    return (commit.be(contents(w.uval), 0, 4), high);
+}
+
+// The value the statement's next `nextval` of the sequence `id` gives, its counter being `last`: the value after the statement's draws from it, if it has made any.
+pub fn next[&q](w: &!q exec.Work, id: int, last: int) -> [] int {
+    let d = exec.draws(w);
+    var i = 0;
+    while i < d[0] {
+        if d[4 + 2 * i] == id {
+            return d[5 + 2 * i];
+        }
+        i = i + 1;
+    }
+    return last;
+}
+
+// A draw: the counter of `id` is `v` after it. False if there is no room (6dn 1).
+pub fn add[&q](w: &!q exec.Work, id: int, v: int) -> [] bool {
+    let d = exec.draws(w);
+    if d[3] >= max_calls() {
+        return false;
+    }
+    d[3] = d[3] + 1;
+    var i = 0;
+    while i < d[0] {
+        if d[4 + 2 * i] == id {
+            d[5 + 2 * i] = v;
+            return true;
+        }
+        i = i + 1;
+    }
+    if 6 + 2 * d[0] > len(d) {
+        return false;
+    }
+    d[4 + 2 * d[0]] = id;
+    d[5 + 2 * d[0]] = v;
+    d[0] = d[0] + 1;
+    return true;
+}
+
+// The draws of a SELECT whose row was computed (6dn 3), made: each written into the statement's tree and noted, so that a failure or a rollback after it does not
+// give it back (6y). 0, or a refusal.
+pub fn apply[&q, &z](p: &!z pager.Pager, w: &!q exec.Work) -> [file_read, file_write] int {
+    let n = exec.draws(w)[0];
+    var i = 0;
+    while i < n {
+        let id = exec.draws(w)[4 + 2 * i];
+        let v = exec.draws(w)[5 + 2 * i];
+        let r1 = w.root;
+        let pr = exec.seq_put(p, w, r1, id, v);
+        if pr < 0 {
+            return pr;
+        }
+        w.root = pr;
+        i = i + 1;
+    }
+    i = 0;
+    while i < n {
+        let id = exec.draws(w)[4 + 2 * i];
+        let v = exec.draws(w)[5 + 2 * i];
+        if !exec.seq_note(w, id, v) {
+            return exec.too_big();
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The statement `Call nextval('<name>')` of a draw (6dn 6), kept among the statement's reads (src/subq.cho): held to the token, and recorded with the statement.
+// False if there is no room.
+pub fn keep_call[&b, &n](b: &!b subq.Sub, name: &n [byte]) -> [] bool {
+    var kept = false;
+    region g {
+        let ir = alloc_slice[g](len(name) + 32, byte_of(0));
+        ir[0] = byte_of(5);
+        var at = build.put_bytes(ir, build.put_be(ir, 1, 7, 2), "nextval");
+        at = build.put_be(ir, at, 1, 4);
+        ir[at] = byte_of(1);
+        ir[at + 1] = byte_of(2);
+        at = build.put_bytes(ir, build.put_be(ir, at + 2, len(name), 4), name);
+        if at > 0 {
+            kept = subq.keep_bytes(b, ir[0..at]);
+        }
+    }
+    return kept;
+}
+
+// Whether the statement is a SELECT that may draw (6dn 1): nothing but its items at its own depth (no FROM, WHERE, GROUP BY, HAVING, ORDER BY, LIMIT, OFFSET,
+// DISTINCT, set operation, INTO, FOR, WINDOW, FETCH, nor a second statement).
+pub fn select_shape[&s, &t](sql: &s [byte], toks: &t [int], n: int) -> [] bool {
+    if !parse.kw(sql, toks, 0, n, "select") {
+        return false;
+    }
+    var d = 0;
+    var i = 1;
+    while i < n {
+        if subq.tok_is(sql, toks, i, n, '(') {
+            d = d + 1;
+        } else if subq.tok_is(sql, toks, i, n, ')') {
+            d = d - 1;
+        } else if parse.tkind(toks, i) == lex.t_semicolon() {
+            return false;
+        } else if d == 0 && (parse.kw(sql, toks, i, n, "from") || parse.kw(sql, toks, i, n, "where") || parse.kw(sql, toks, i, n, "group") || parse.kw(sql, toks, i, n, "having") || parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "limit") || parse.kw(sql, toks, i, n, "offset") || parse.kw(sql, toks, i, n, "distinct") || parse.kw(sql, toks, i, n, "all")) {
+            return false;
+        } else if d == 0 && (parse.kw(sql, toks, i, n, "union") || parse.kw(sql, toks, i, n, "intersect") || parse.kw(sql, toks, i, n, "except") || parse.kw(sql, toks, i, n, "into") || parse.kw(sql, toks, i, n, "for") || parse.kw(sql, toks, i, n, "window") || parse.kw(sql, toks, i, n, "fetch")) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return d == 0;
+}
+
+// Whether token `i` is inside a subquery: a `(select` not closed before it.
+pub fn in_subquery[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+    var d = 0;
+    var k = i - 1;
+    while k >= 0 {
+        if subq.tok_is(sql, toks, k, n, ')') {
+            d = d + 1;
+        } else if subq.tok_is(sql, toks, k, n, '(') {
+            if d == 0 && parse.kw(sql, toks, k + 1, n, "select") {
+                return true;
+            }
+            if d > 0 {
+                d = d - 1;
+            }
+        }
+        k = k - 1;
+    }
+    return false;
+}
+
+// The item of the SELECT that token `i` is in: its first token, and the one after its last.
+pub fn item_of[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] (int, int) {
+    var s0 = 1;
+    var e0 = n;
+    var d = 0;
+    var k = 1;
+    while k < n && e0 == n {
+        if subq.tok_is(sql, toks, k, n, '(') {
+            d = d + 1;
+        } else if subq.tok_is(sql, toks, k, n, ')') {
+            d = d - 1;
+        } else if d == 0 && subq.tok_is(sql, toks, k, n, ',') {
+            if k < i {
+                s0 = k + 1;
+            } else {
+                e0 = k;
+            }
+        }
+        k = k + 1;
+    }
+    return (s0, e0);
+}
+
+// Whether the item [`s0`, `e0`) is one in which PostgreSQL computes each of its `nextval`s once (6dn 1): no null, no parameter (a null constant, or one a
+// parameter is bound to, makes PostgreSQL fold a strict operator or function over the call away, measured: `nextval('s') + null` draws nothing), no call but
+// `nextval`, `greatest` and `least` (one may give a null constant: `nullif(1, 1)`), no subscript, no operator of JSON, no AND, OR or BETWEEN. Its subqueries
+// are not looked into.
+pub fn item_ok[&s, &t](sql: &s [byte], toks: &t [int], s0: int, e0: int, n: int) -> [] bool {
+    var k = s0;
+    while k < e0 {
+        let t = parse.tkind(toks, k);
+        if subq.tok_is(sql, toks, k, n, '(') && parse.kw(sql, toks, k + 1, n, "select") {
+            let a = subq.after_close(sql, toks, k, n);
+            if a < 0 {
+                return false;
+            }
+            k = a;
+        } else {
+            // (an AND, an OR anywhere: PostgreSQL folds `nextval('s') > 0 and false` to false, and a BETWEEN computes its operand twice)
+            if t == lex.t_param() || parse.kw(sql, toks, k, n, "null") || subq.tok_is(sql, toks, k, n, '[') || parse.kw(sql, toks, k, n, "and") || parse.kw(sql, toks, k, n, "or") || parse.kw(sql, toks, k, n, "between") {
+                return false;
+            }
+            if t == lex.t_operator() && parse.tlen(toks, k) > 1 && (int_of(sql[parse.tstart(toks, k)]) == '-' || int_of(sql[parse.tstart(toks, k)]) == '#') {
+                return false;
+            }
+            if t == lex.t_ident() && subq.tok_is(sql, toks, k + 1, n, '(') && !parse.kw(sql, toks, k, n, "nextval") && !parse.kw(sql, toks, k, n, "greatest") && !parse.kw(sql, toks, k, n, "least") {
+                return false;
+            }
+            k = k + 1;
+        }
+    }
+    return true;
+}
+
+// How the item [`s0`, `e0`) stands to the call at `i` (its four tokens), for its column's name (6dn 4): 1 it is the call, through parentheses and casts to a
+// type of one word (PostgreSQL names it `nextval`; the parameter in its place would be named by its cast), its last token `e0 - 1`; 0 something else, named as
+// it is; -1 a cast this does not follow (a type of more than one word, a modifier, an array).
+pub fn whole[&s, &t](sql: &s [byte], toks: &t [int], i: int, s0: int, e0: int, n: int) -> [] int {
+    var a = i;
+    var z = i + 4;
+    var more = true;
+    while more {
+        if z < e0 && parse.tkind(toks, z) == lex.t_cast() {
+            if z + 1 >= e0 || parse.tkind(toks, z + 1) != lex.t_ident() {
+                return 0 - 1;
+            }
+            if z + 2 < e0 && (subq.tok_is(sql, toks, z + 2, n, '(') || subq.tok_is(sql, toks, z + 2, n, '[') || parse.tkind(toks, z + 2) == lex.t_ident() && !parse.kw(sql, toks, z + 2, n, "as")) {
+                return 0 - 1;
+            }
+            z = z + 2;
+        } else if a - 1 >= s0 && subq.tok_is(sql, toks, a - 1, n, '(') && z < e0 && subq.tok_is(sql, toks, z, n, ')') && !(a - 2 >= s0 && parse.tkind(toks, a - 2) == lex.t_ident()) {
+            a = a - 1;
+            z = z + 1;
+        } else {
+            more = false;
+        }
+    }
+    if a == s0 && z == e0 {
+        return 1;
+    }
+    return 0;
+}
+
+// Whether the call at `i` is where PostgreSQL raises its error (6dn 5) before anything else of the statement is computed or drawn: the first thing of the first
+// item, followed by the item's end, a comma, an alias or an operator (not a cast); and, for `only`, the statement's only `nextval`.
+pub fn first_alone[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, only: bool) -> [] bool {
+    let z = i + 4;
+    if i != 1 || z < n && !subq.tok_is(sql, toks, z, n, ',') && parse.tkind(toks, z) != lex.t_ident() && parse.tkind(toks, z) != lex.t_operator() {
+        return false;
+    }
+    if only {
+        var k = z;
+        while k < n {
+            if parse.kw(sql, toks, k, n, "nextval") {
+                return false;
+            }
+            k = k + 1;
+        }
+    }
+    return true;
+}
