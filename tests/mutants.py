@@ -1820,7 +1820,7 @@ ENGINE = [
     ('lock: a void is null', 'src/execd.cho', '    } else if !null {\n        // an empty text', '    } else if false {\n        // an empty text'),
     # a join in an `in`, a UNION in an `in`, a subquery in a join's WHERE (docs/m3-engine.md 6cy)
     ('quiet: a cast of constants is not quiet', 'src/execs.cho', '        if tag == 10 {\n            end = constant_end(e, at);', '        if false {\n            end = constant_end(e, at);'),
-    ('quiet: coalesce is not quiet', 'src/execs.cho', ' || to_text || co;', ' || to_text;'),
+    ('quiet: coalesce is not quiet', 'src/execs.cho', ' || to_text || co || tag == 4', ' || to_text || tag == 4'),
     ('quiet: a column is a constant', 'src/execs.cho', 'if p >= len(e) || int_of(e[p]) == 0 || int_of(e[p]) == 3', 'if p >= len(e) || int_of(e[p]) == 3'),
     ('quiet: a call is a constant', 'src/execs.cho', ' || int_of(e[p]) == 3 || int_of(e[p]) == 4 {', ' || int_of(e[p]) == 3 {'),
     ('in: a UNION is not cut', 'src/subq.cho', '} else if depth == 0 && parse.kw(sql, contents(b.tb), i, n, "union") {', '} else if false {'),
@@ -1864,7 +1864,7 @@ ENGINE = [
     ('nofrom: a refusal of a constant is answered', 'src/execd.cho', '            let s = exec.stat(w, r);\n            if s < 0 {\n                return s;\n            }\n        } else if contents(w.ws)[b + 1] == 2 {', '            let s = exec.stat(w, r);\n        } else if contents(w.ws)[b + 1] == 2 {'),
     ('nofrom: no row', 'src/execd.cho', '    w.count = 1;\n    w.nitems = ni;', '    w.count = 0;\n    w.nitems = ni;'),
     # ---- a cast to text is quiet (docs/m3-engine.md 6cd)
-    ('quiet: a cast to text is not quiet', 'src/execs.cho', ' || tag == 7 && int_of(e[at + 1]) != 1 || to_text || co;', ' || tag == 7 && int_of(e[at + 1]) != 1 || co;'),
+    ('quiet: a cast to text is not quiet', 'src/execs.cho', ' || tag == 7 && int_of(e[at + 1]) != 1 || to_text || co || tag == 4', ' || tag == 7 && int_of(e[at + 1]) != 1 || co || tag == 4'),
     ('quiet: every cast is quiet', 'src/execs.cho', "        let to_text = tag == 10 && at + 7 <= len(e) && commit.be(e, at + 1, 2) == 4 && int_of(e[at + 3]) == 't'", "        let to_text = tag == 10 && at + 7 <= len(e) && int_of(e[at + 3]) == 't' || tag == 10"),
     ('scalar: an aggregate over no row is null', 'src/subq.cho', '            if agg {\n                m = put_const(w, b, uty, exec.row_at(w, 0), dflt, 0);', '            if false {\n                m = put_const(w, b, uty, exec.row_at(w, 0), dflt, 0);'),
     ('scalar: an aggregate is not grouped by the keys', 'src/subq.cho', '        if agg {\n            ng = nc;', '        if agg {\n            ng = 0;'),
@@ -3948,6 +3948,14 @@ ENGINE = [
     ('shape: a boolean literal gives a parameter text', 'src/ptype.cho', ' && int_of(e[other + 1]) == 2 && eval.noted(kinds, other) == 0 {', ' && int_of(e[other + 1]) == 2 {'),
     ("shape: lower's argument gives no type", 'src/ptype.cho', '                            // an argument of `lower`, `upper` or `strpos`, a text to PostgreSQL (6dp 8)\n                            ty = 3;', '                            ty = 0;'),
     ("shape: any call's argument is a text", 'src/ptype.cho', 'eval.scalar_fn(e, par) >= 21 && eval.scalar_fn(e, par) <= 23', 'eval.scalar_fn(e, par) >= 1'),
+    # found after the build (6dp 9): the calls that are quiet in a join's WHERE
+    ("shape: no call is quiet", 'src/execs.cho', ' || co || tag == 4 && quiet_call(e, at);', ' || co;'),
+    ('shape: strpos is not quiet', 'src/execs.cho', '    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 23 {', '    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 {'),
+    ('shape: chr is quiet', 'src/execs.cho', '    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 23 {', '    if f == 6 || f == 7 || f == 12 || f == 16 || f == 21 || f == 22 || f == 23 {'),
+    ('shape: a field 0 is quiet', 'src/execs.cho', '    return f != 13 || row.int_at(e, p + 2) > 0;', '    return true;'),
+    ("shape: a count of a column is quiet", 'src/execs.cho', '    if p < 0 || p + 10 > len(e) || int_of(e[p]) != 1 || int_of(e[p + 1]) != 1 {', '    if p < 0 {'),
+    ("shape: the count read is the first argument", 'src/execs.cho', '    while k < ops && p > 0 {', '    while k < 1 && p > 0 {'),
+    ("shape: an argument is one node", 'src/execs.cho', '        owed = owed - 1 + ops;\n        p = p + size;\n    }\n    return p;\n}\n\n// Where the expression at `at` ends if', '        owed = owed - 1 + 0 * ops;\n        p = p + size;\n    }\n    return p;\n}\n\n// Where the expression at `at` ends if'),
 ]
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.

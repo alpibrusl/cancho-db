@@ -7299,7 +7299,7 @@ frames further out take its place in `S1`'s WHERE:
 operands (texts, a text and an integer), it raises no error, for any row. So `l.nm = o.nm || '.x'` is a key (its ON `"#dN"."#k" = (o.nm || '.x')`, searched by
 halving), and `l.nm in (o.nm || '.p', ...)` a correlation that is not an equality (its room read whole for each row, up to the bound). The rule is 6k's, so a join's
 ON or WHERE with `||` is quiet everywhere, not only in the room's. Arithmetic, a cast to anything but `text`, a call (but `coalesce`), LIKE and `~` stay not
-quiet: `= o.y + 0` may overflow, and stays refused (6do, as built).
+quiet *(corrected after the build: a call that can raise nothing of its own for the types it takes is quiet too, 9 below)*: `= o.y + 0` may overflow, and stays refused (6do, as built).
 
 **4. Ordered aggregates of several keys (choice).** `string_agg(x, sep order by k1 [dir], k2 [dir], ...)` and `json_agg(x order by k1, k2, ...)`.
 - *Parsed*: each key of a call's ORDER BY is wrapped in a node of its own, `n_okey`, whose data is its direction (1 DESC, 2 NULLS FIRST, 4 NULLS LAST, as 6cj's),
@@ -7521,9 +7521,36 @@ a text). With 6dp's 37 earlier, 52 run (`MUTANT_ONLY='shape: '`): one survived, 
 either way; `select id, *, id ...`, which the mutant answers with three columns, was added to `SHAPEUNSUP` and kills it. Older mutants of the files
 touched (`MUTANT_FILES=src/pass.cho,src/eval.cho,src/bytefn.cho,src/ptype.cho,src/drive.cho,src/subq.cho`, 298 with the new): three were stale where
 `ptype.record` and `expr` take the kinds, re-anchored and killed; the rest killed. The evaluator's own (`tests/mutants.py eval`): 24, all killed. The server's of the same files (`wire`): 39, all killed.
+9. *A call in the WHERE of a join.* The client's last statement (a derived table of `select distinct on (...)` over a LEFT JOIN whose WHERE holds
+   `(p = '' or strpos(lower(col), lower(p)) > 0 or col2 = upper(p))` and `between`, under correlated counts) was refused `engine-unsupported`: a join's WHERE
+   must be quiet (6k: the engine reads the joined rows in its own order, so an error a row raises could be another than PostgreSQL's, or none), and
+   `execs.quiet` took every call but `coalesce` as one that may raise. `lower(d.t) = 'ab'` alone was answered; through a join, a left join, or a derived
+   table over one, refused. *The rule (a choice, from what each call can raise for the types it takes, read from `eval.bytes_fn`, `text_fn` and
+   `json.call` and measured on PostgreSQL 16.15):* a type that is not the call's is `42883`, the same for every row and raised before any (measured: the
+   engine's `error 42883` over an empty join too, as PostgreSQL's), so only what a value can raise counts.
+   - *Quiet:* `lower`, `upper` (6dm: a text to a text), `strpos` (8), `length` and `char_length` (a count), `octet_length`, `md5` (a text or a bytea:
+     32 digits), none of which raise for any value; `left` and `right` with a count written as an integer in the statement (no count raises; a count
+     of a column or an expression is not looked into, and a negative count is a minus over a constant, so not taken: refused as before, though
+     PostgreSQL answers it); `split_part` with a field written as an integer over 0 (a field 0 is `22023`); `coalesce` of quiet arguments (6cy, as
+     before). Each argument must itself be quiet (`quiet` reads every node).
+   - *Not quiet, refused as before:* a cast from a text (`22P02`), arithmetic (overflow, `22012`), `chr` (a negative code `22023`), `substr` (a
+     negative count `22011`), `encode` and `decode` (a format, a malformed text), `~` (a pattern the engine does not take), `to_char`, `timezone`,
+     `json_build_object` (a null key), `greatest` and `least`, `split_part` or `left` and `right` with a field or count that is not a constant integer.
+   *Built:* `execs.quiet_call`, and `quiet` takes a call it says is quiet. *Measured:* the coordinator's six forms answered as PostgreSQL's
+   (`lower`, `upper`, `length`, `strpos` through a join and a left join); the client's composition, by the test program and by the extended
+   protocol through the server, with `''`, `X`, `y` and a null for `p`: rows, types and names (`k`, `n`, `c1`, `c2`) as PostgreSQL's. Pinned as
+   refusals beside PostgreSQL's answer: `left` by a column and by `-1`, `split_part` of a field that is an expression and of 0 (`22023`), `chr`, a cast
+   from a text (`22P02`), `substr` of a negative count (`22011`).
+   *Tests:* 14 statements added to `SHAPEFIXED` (144), 7 to `SHAPEUNSUP` (52), 6 forms to `shapes_long` (81: quiet calls nested 1, 30 and 200 deep, and
+   1, 30 and 200 of them joined by OR), two statements of the client's composition in `tests/engine_corr.py`. *Mutants:* 7 written, labelled `shape:`
+   (no call quiet, strpos not quiet, chr quiet, a field 0 quiet, a count of a column quiet, the count read at the first argument, an argument one
+   node), all killed; the older mutants of `src/execs.cho` (117 with these): two were stale where `quiet`'s line grew, re-anchored and killed, the
+   rest killed; the server's (`wire`) have none of that file. The gate: all green again.
+
 *The gate* (`sh scripts/check.sh checks`, all green): one older list changed with 8, `UNSUP`'s `select k from fz where $1 = $2` (6w: refused, a parameter
 that met no type) is answered now, as PostgreSQL types both `text`, and moved to `UNSUPNOW`. The histories' SELECTs of the five, seeds 1 to 3: 51 of 53,
-57 of 57, 35 of 48 answered, as before. *Seen while measuring, not changed:* `offset n limit m` (OFFSET first) is refused `syntax` by the engine's parser in any SELECT, though 1's scanner takes
+57 of 57, 35 of 48 answered, as before. *Seen while measuring, not changed:* an expression of more than the evaluator's 1,024 nodes (200 `strpos(lower(c), '...') > 0` joined by OR) is refused
+`engine-malformed`, at eceaea0 too: a tag, no panic, but a misleading one (open). `offset n limit m` (OFFSET first) is refused `syntax` by the engine's parser in any SELECT, though 1's scanner takes
 either order; through the test program, an empty first parameter beside a second is refused (`where nm <> $1 and id > $2` with `''` and `1`, at eceaea0 too),
 which the server answers as PostgreSQL does; its cause is not traced here (open).
 

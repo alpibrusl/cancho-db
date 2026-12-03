@@ -48,7 +48,13 @@ SHAPED = [("select id, nm from sha where g = $1 union all select id, nm from shb
           # found after the build (6dp 7, 8): a UNION ordered as a whole whose items share a name; strpos with a parameter used twice, empty and not
           ("select id, nm, nm from sha where g = $1 union all select id, 'y', 'z' from shb order by 1, 2 limit $2", ["1", "6"], [b"id", b"nm", b"nm"]),
           ("select id from shb where ($1 = '' or strpos(lower(nm), lower($1)) > 0) and w = $2 order by id", ["", "1"], [b"id"]),
-          ("select id, strpos(nm, $2) from shb where ($1 = '' or strpos(lower(nm), lower($1)) > 0) order by id", ["X", "."], [b"id", b"strpos"])]
+          ("select id, strpos(nm, $2) from shb where ($1 = '' or strpos(lower(nm), lower($1)) > 0) order by id", ["X", "."], [b"id", b"strpos"]),
+          # (6dp 9: quiet calls in a left join's WHERE, in a derived table of DISTINCT ON under correlated counts, ordered by the items' aliases)
+          ("select x.id as k, x.nm as n, (select count(*) from shb f where f.p = x.id) as c1, (select count(*) from shc c where c.g = x.g) as c2 from (select distinct on (a.id) a.id, a.nm, a.g, b.nm as bn"
+           " from sha a left join shb b on b.id = a.p where ($1 = '' or strpos(lower(a.nm), lower($1)) > 0 or b.nm = upper($1)) and a.id between $2 and $3 order by a.id, b.nm) x order by n, k",
+           ["", "2", "7"], [b"k", b"n", b"c1", b"c2"]),
+          ("select x.id as k, x.nm as n, (select count(*) from shb f where f.p = x.id) as c1 from (select distinct on (a.id) a.id, a.nm, a.g from sha a left join shb b on b.id = a.p"
+           " where ($1 = '' or strpos(lower(a.nm), lower($1)) > 0 or b.nm = upper($1)) and a.id between $2 and $3 order by a.id, b.nm) x order by c1 desc, k", ["X", "1", "8"], [b"k", b"n", b"c1"])]
 # (6dp 7: a name two output columns have is PostgreSQL's 42702, and refused by its name, as any ambiguous name is by the engine's server)
 AMBIG = "select id, nm, nm from sha union all select id, nm, nm from shb order by nm"
 BOUND = "select count(*) from cq1 o where not exists (select 1 from cq2 w join cq2 v on v.z = w.z where w.j > o.s and v.k > o.k)"
@@ -129,7 +135,7 @@ def main():
         tried(lambda: c.close())
         tried(lambda: srv.stop())
         check("6dp's shapes by the extended protocol with parameters (a UNION ordered and cut by a parameter, a two-level count, a json_agg of two keys, a cast of a "
-              "scalar subquery and one in parentheses, inside jsonb_pretty, an EXISTS keyed by `||`; a UNION ordered whose items share a name, strpos with a parameter used twice): the rows, the types and the names PostgreSQL gives",
+              "scalar subquery and one in parentheses, inside jsonb_pretty, an EXISTS keyed by `||`; a UNION ordered whose items share a name, strpos with a parameter used twice, quiet calls in a left join's WHERE under DISTINCT ON and correlated counts): the rows, the types and the names PostgreSQL gives",
               all(m[0] is None for m in made_s) and all(g[0] is None and w[0] is None and g[4] == w[2] and g[3] == w[1] and g[2] == names for g, w, (_, _, names) in zip(sgot, swant, SHAPED)),
               [(g[0], g[1], g[2], g[3], w[1], g[4][:3], w[2][:3]) for g, w in zip(sgot, swant)])
         check("a UNION ordered as a whole by a name two of its columns have: refused `ambiguous-column`, where PostgreSQL says 42702",

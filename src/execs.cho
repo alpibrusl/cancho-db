@@ -320,7 +320,7 @@ fn quiet[&x](e: &x [byte], from: int, to: int) -> [] bool {
         // `coalesce` raises nothing of its own (6cy): it is as quiet as what it is given
         let co = tag == 4 && at + 11 <= len(e) && commit.be(e, at + 1, 2) == 8 && exec.same(e, at + 3, 8, "coalesce", 0, 8);
         // `||` (16) neither: it joins a text to a text or to an integer's text, and refuses a json (docs/m3-engine.md 6dp 3)
-        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16) || tag == 7 && int_of(e[at + 1]) != 1 || to_text || co;
+        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16) || tag == 7 && int_of(e[at + 1]) != 1 || to_text || co || tag == 4 && quiet_call(e, at);
         let n = eval.node_size(e, at);
         if end > at {
             at = end;
@@ -331,6 +331,50 @@ fn quiet[&x](e: &x [byte], from: int, to: int) -> [] bool {
         }
     }
     return true;
+}
+
+// Whether the call at `at` raises nothing of its own, whatever the row (docs/m3-engine.md 6dp 9): what each can raise for the types it takes. `lower`, `upper`,
+// `strpos`, `length`, `char_length`, `octet_length`, `md5` of a text raise nothing; `left` and `right` nothing for any count, taken only with a count that is an
+// integer written in the statement; `split_part` 22023 for a field 0, taken only with a field written as an integer over 0. A type that is not the call's is
+// 42883, the same for every row and raised before them (as `coalesce`'s, 6cy). Any other call (a cast from a text, `chr`, `decode`, `~`, `substr`, ...) is not.
+fn quiet_call[&x](e: &x [byte], at: int) -> [] bool {
+    let f = eval.scalar_fn(e, at);
+    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 23 {
+        return true;
+    }
+    if f != 13 && f != 17 && f != 18 {
+        return false;
+    }
+    let (size, ops) = eval.node(e, at);
+    if size < 1 || ops < 2 {
+        return false;
+    }
+    // the last argument
+    var p = at + size;
+    var k = 1;
+    while k < ops && p > 0 {
+        p = expr_end(e, p);
+        k = k + 1;
+    }
+    if p < 0 || p + 10 > len(e) || int_of(e[p]) != 1 || int_of(e[p + 1]) != 1 {
+        return false;
+    }
+    return f != 13 || row.int_at(e, p + 2) > 0;
+}
+
+// Where the expression at `at` ends, or -1.
+fn expr_end[&x](e: &x [byte], at: int) -> [] int {
+    var owed = 1;
+    var p = at;
+    while owed > 0 {
+        let (size, ops) = eval.node(e, p);
+        if size < 1 {
+            return 0 - 1;
+        }
+        owed = owed - 1 + ops;
+        p = p + size;
+    }
+    return p;
 }
 
 // Where the expression at `at` ends if it is made of constants, parameters and what computes over them without a call (6cy): no column, nothing the server

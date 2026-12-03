@@ -160,6 +160,21 @@ def lists(P):
         (P("select id, strpos(nm, $1) from shb order by id", "."), "order"),
         (P("select id from sha where $1 = 'x' order by id", "x"), "order"),
         (P("select id from sha where nm = $1 or upper($1) = 'Q' order by id", "q"), "order"),
+        # 9 (found after the build): calls that raise nothing of their own in the WHERE of a join, a left join and a derived table
+        ("select a.id from sha a left join shb b on b.id = a.p where lower(a.nm) = 'x' order by 1", "order"),
+        ("select a.id from sha a join shb b on b.id = a.p where upper(a.nm) = 'X' order by 1", "order"),
+        ("select a.id from sha a left join shb b on b.id = a.p where length(a.nm) = 1 and strpos(coalesce(b.nm, ''), '.') > 0 order by 1", "order"),
+        ("select a.id, b.id from sha a left join shb b on b.id = a.p where char_length(b.nm) = 3 or octet_length(a.nm) is null order by 1", "order"),
+        ("select a.id from sha a left join shb b on b.id = a.p where left(b.nm, 1) = 'x' or right(b.nm, 2) = '.x' order by 1", "order"),
+        ("select a.id from sha a left join shb b on b.id = a.p where split_part(b.nm, '.', 2) = 'x' order by 1", "order"),
+        ("select a.id from sha a left join shb b on b.id = a.p where split_part(upper(b.nm), '.', 1) = 'Y' or left(lower(a.nm), 1) = 'q' order by 1", "order"),
+        ("select a.id, md5(a.nm) from sha a left join shb b on b.id = a.p where md5(a.nm) <> md5(coalesce(b.nm, '')) order by 1", "order"),
+        ("select count(*) from (select a.id from sha a left join shb b on b.id = a.p where lower(a.nm) = 'x' or strpos(b.nm, 'q') > 0) d", "set"),
+        ("select a.id from sha a left join shb b on b.id = a.p where lower(a.id) = 'x'", "set"),
+        (P("select x.id as k, x.nm as n, (select count(*) from shb f where f.p = x.id) as c1, (select count(*) from shc c where c.g = x.g) as c2 from (select distinct on (a.id) a.id, a.nm, a.g, b.nm as bn from sha a left join shb b on b.id = a.p where ($1 = '' or strpos(lower(a.nm), lower($1)) > 0 or b.nm = upper($1)) and a.id between $2 and $3 order by a.id, b.nm) x order by n, k", "", "2", "7"), "order"),
+        (P("select x.id as k, x.nm as n, (select count(*) from shb f where f.p = x.id) as c1, (select count(*) from shc c where c.g = x.g) as c2 from (select distinct on (a.id) a.id, a.nm, a.g, b.nm as bn from sha a left join shb b on b.id = a.p where ($1 = '' or strpos(lower(a.nm), lower($1)) > 0 or b.nm = upper($1)) and a.id between $2 and $3 order by a.id, b.nm) x order by n, k", "X", "1", "8"), "order"),
+        (P("select x.id as k, x.nm as n, (select count(*) from shb f where f.p = x.id) as c1, (select count(*) from shc c where c.g = x.g) as c2 from (select distinct on (a.id) a.id, a.nm, a.g, b.nm as bn from sha a left join shb b on b.id = a.p where ($1 = '' or strpos(lower(a.nm), lower($1)) > 0 or b.nm = upper($1)) and a.id between $2 and $3 order by a.id, b.nm) x order by n, k", "y", "1", "8"), "order"),
+        (P("select x.id as k, x.nm as n, (select count(*) from shb f where f.p = x.id) as c1, (select count(*) from shc c where c.g = x.g) as c2 from (select distinct on (a.id) a.id, a.nm, a.g, b.nm as bn from sha a left join shb b on b.id = a.p where ($1 = '' or strpos(lower(a.nm), lower($1)) > 0 or b.nm = upper($1)) and a.id between $2 and $3 order by a.id, b.nm) x order by n, k", None, "1", "8"), "order"),
     ]
     unsup = [
         # 1: the ORDER BY forms PostgreSQL refuses or the engine does not take, a UNION ordered inside a derived table or a subquery
@@ -220,6 +235,14 @@ def lists(P):
         (P("select id from sha where id = $1 or lower($1) = 'x'", "1"), "42883", "engine-unsupported"),
         (P("select id from sha where $1 = true or lower($1) = 'a'", "t"), "42883", "engine-unsupported"),
         (P("select id from sha where $1 = '' or chr($1) = 'a'", "1"), "42883", "engine-unsupported"),
+        # 9 (found after the build): calls that may raise at a row, in the WHERE of a join (6do: refused)
+        ("select a.id from sha a left join shb b on b.id = a.p where left(b.nm, a.g) = 'x'", None, "engine-unsupported"),
+        ("select a.id from sha a left join shb b on b.id = a.p where left(b.nm, -1) = 'x'", None, "engine-unsupported"),
+        ("select a.id from sha a left join shb b on b.id = a.p where split_part(b.nm, '.', a.g - 1) = 'x'", "22023", "engine-unsupported"),
+        ("select a.id from sha a left join shb b on b.id = a.p where split_part(b.nm, '.', 0) = 'x'", "22023", "engine-unsupported"),
+        ("select a.id from sha a left join shb b on b.id = a.p where chr(a.g) = 'x'", None, "engine-unsupported"),
+        ("select a.id from sha a left join shb b on b.id = a.p where lower(b.nm::integer::text) = 'x'", "22P02", "engine-unsupported"),
+        ("select a.id from sha a join shb b on b.id = a.p where substr(b.nm, 1, a.g - 3) = 'x'", "22011", "engine-unsupported"),
     ]
     return fixed, unsup
 
@@ -259,6 +282,10 @@ def shapes_long():
         # strpos of long texts, nested (6dp 8)
         out.append("select strpos('%s', 'x'), strpos('%s', '%s')" % ("\u00e9" * n + "x", "ab" * n, "ab" * (n // 2) + "b"))
         out.append("select " + "strpos(" * min(n, 60) + "'a'" + ", 'a')" * min(n, 60))
+    for n in (1, 30, 200):
+        # quiet calls nested deep and many in a left join's WHERE (6dp 9)
+        out.append("select a.id from sha a left join shb b on b.id = a.p where " + "lower(upper(" * n + "a.nm" + "))" * n + " = 'x' order by 1")
+        out.append("select a.id from sha a left join shb b on b.id = a.p where " + " or ".join("strpos(lower(b.nm), '%d') > 0" % i for i in range(n)) + " order by 1")
     for n in (1, 2, 10, 60, 200):
         # nested casts, and parentheses deep
         out.append("select (select count(*) from sha)" + "::text::integer" * n)
