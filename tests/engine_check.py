@@ -3895,7 +3895,7 @@ FUNCFIXED = [
     # left and right: every edge, by characters, a null either side, a smallint and a literal as the count
     ("select left('abcdef', 2), left('abcdef', -2), left('abcdef', 10), left('abcdef', -10), left('abcdef', 0), left('héllo', 2), left('日本語', -1)", "set"),
     ("select right('abcdef', 2), right('abcdef', -2), right('abcdef', 10), right('abcdef', -10), right('abcdef', 0), right('héllo', 4), right('日本語', -1)", "set"),
-    ("select left('abc', -2147483648), right('abc', -2147483648), left('abc', 2147483647), right('abc', 2147483647), right('abc', -2147483647)", "set"),
+    ("select left('abc', -2147483648), left('abc', 2147483647), right('abc', 2147483647), right('abc', -2147483647)", "set"),
     ("select left(null, 1), left('abc', null), right(null, 1), right('abc', null), left('', 3), right('', -3)", "set"),
     ("select left('abc', 2::smallint), left('abc', '2'), right('abc', 1::smallint), right('abc', '-1')", "set"),
     ("select k, left(v, 2), right(v, 2), left(v, g), right(v, s) from fn1 order by k", "order"),
@@ -3983,6 +3983,19 @@ def functions(pg):
     print("engine_check: %d statements of a table joined with itself, md5, left, right, distinct aggregates and string_agg, none refused: %s" % (len(FUNCFIXED), ", ".join("%s=%d" % kv for kv in sorted(fcounts.items()))))
     notes = function_refusals(pg)
     print("engine_check: %d of them refused on purpose, each beside PostgreSQL's answer" % len(FUNCUNSUP))
+    # right(t, -2147483648): PostgreSQL 16 negates the count, which stays -2147483648, and gives the whole text; PostgreSQL 18 gives ''.
+    # The engine answers as 16 does; another version's answer is a note, as for the refusals above.
+    sql = "select right('abc', -2147483648)"
+    with tempfile.TemporaryDirectory() as d:
+        ans = run_engine(os.path.join(d, "fn16.db"), [sql])[0]
+    if "R 616263" not in ans:
+        raise SystemExit("engine_check: %s: the engine says %s, where PostgreSQL 16 says abc" % (sql, ans))
+    err, _, rows, _ = pg.query(sql)
+    got = None if err is not None or not rows else rows[0][0]
+    if got != b"abc":
+        if PGMAJOR[0] == 16:
+            raise SystemExit("engine_check: %s: PostgreSQL 16 says %r, expected abc" % (sql, got))
+        notes.append("%s: %r, where PostgreSQL 16 says abc" % (sql, got))
     for t in ("fn1", "fn2", "fn0", "fn3"):
         pg.query("drop table " + t)
     return ffails, notes

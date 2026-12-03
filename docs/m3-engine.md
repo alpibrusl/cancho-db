@@ -6286,7 +6286,8 @@ steps.) The largest blocker by count.
   bytes (the padding's edges) are in the gate.
 - `left('abcdef', 2)` `ab`, `left('abcdef', -2)` `abcd`, `left('abcdef', 10)` `abcdef`, `left('abcdef', -10)` empty, `left('héllo', 2)` `hé` (characters,
   not bytes), `right('abcdef', 2)` `ef`, `right('abcdef', -2)` `cdef`, `right('héllo', 4)` `éllo`, a null either side null; `left('abc', 2::bigint)` and
-  `left(5, 1)` `42883`; `left('abc', 2::smallint)` and `left('abc', '2')` answered; `left('abc', -2147483648)` empty and `right('abc', -2147483648)` `abc`.
+  `left(5, 1)` `42883`; `left('abc', 2::smallint)` and `left('abc', '2')` answered; `left('abc', -2147483648)` empty and `right('abc', -2147483648)` `abc` *(Corrected by 6dl, after CI: that `abc` is PostgreSQL 16's, which negates the count and keeps -2147483648; PostgreSQL 18.7, CI's, gives
+  ''. The engine answers as 16 does, and `tests/engine_check.py` checks it alone, a note on any other version, as it does the refusals.)*
 - `count(distinct g)`, `count(distinct v)`, `sum(distinct g)`, `min(distinct g)`, `max(distinct v)` over `t` are 2, 4, 3, 1, `d`; a null is not counted;
   over no row `count(distinct g)` is 0; with GROUP BY, in a HAVING, a scalar subquery and a derived table, answered; `sum(distinct g)` of an `integer` is a
   `bigint`. `count(distinct *)` is `42601`, `count(distinct g, k)` `42883`, `upper(distinct v)` `42809`, `string_agg(distinct v, ',' order by k)` `42P10`,
