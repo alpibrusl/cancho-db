@@ -22,6 +22,7 @@ No PostgreSQL is needed: nothing here asks whether the answers are right (tests/
 """
 import base64
 import hashlib
+import json
 import os
 import random
 import struct
@@ -904,6 +905,42 @@ def functioned(work):
         v = verdict(cmd, work, log, store, live)
         check("%s, commits that read a table joined with itself: ok, the rows at the end compared (%d rows)" % (cmd, n), v.startswith("ok commits=%d " % len(recs)) and v.endswith(" final"), v)
 
+
+def jsoned(work):
+    """Commits made by statements that build JSON (docs/m3-engine.md 6dm): json_build_object, json_agg(... ORDER BY ...), lower and upper read, a built object of
+    to_char(now() ...) with no FROM, and a built object written into a text column; a cast to `json` or `jsonb` is no effect, and `jsonb_pretty`, `lower` and `upper` are calls as any. Their effects exactly those
+    written here, at L2 with statements by the three verifiers of L2, and the changes and the rows by the three of L3a."""
+    path = str(work / "jsons")
+    out = run(path, WHO + ["!clock 849088800123000", "create table acct (id integer primary key, owner text not null, cents bigint not null)", "create table note (k text primary key, body text)",
+                           "insert into acct values (1, 'Ana', 100), (2, 'bo', 250), (3, 'Cy', 100)", "insert into note values ('first', 'hello'), ('second', 'x')",
+                           "begin", "select json_build_object('id', id, 'who', lower(owner)) from acct where id = 1", "select json_build_object('y', to_char(now() at time zone 'utc', 'YYYY'))",
+                           "insert into note values ('j', (select json_agg(upper(owner) order by id desc)::text from acct where cents = 100))", "commit",
+                           "update note set body = json_build_object('n', (select count(*) from acct) + (select count(*) from note), 'p', jsonb_pretty('{\"a\": [1]}'::jsonb))::text where k = 'first'",
+                           "insert into note select 'o' || id, json_build_object('c', cents, 'w', owner)::jsonb::text from acct where id = 2", "!commit", "!rows note"])
+    said = [l for l in out if l.startswith(("refused", "err", "error"))]
+    log, recs, lines, live, n, _ = read_back(path, tables=["acct", "note"])
+    told = [l1v.decode(r[4:4 + int.from_bytes(r[:4], "big")])[3] for r in recs[-3:]]
+    counts = [len(t[5]) for t in told]
+    effects = [sorted(t[3]) for t in told]
+    bodies = sorted(json.loads(bytes.fromhex(l.split()[3]))["body"] for l in out if l.startswith("D "))
+    # the transaction: the SELECT (acct, its two columns, two calls), the SELECT with no FROM that reads the clock inside a call (a `Call` statement: to_char, at time
+    # zone's timezone, nondet now, 6dm 10) and the insert with its subquery (owner, cents and id read; json_agg, upper); the update: itself,
+    # the two counts (of acct and of note, no column) and its calls, the casts none; the insert ... select: itself and its SELECT, the calls json_build_object alone
+    check("commits that build JSON name json_build_object, json_agg, lower, upper and jsonb_pretty as calls, a cast to json or jsonb none (%s statements); the text written "
+          "is PostgreSQL's" % counts,
+          not said and counts == [4, 3, 2]
+          and effects[0] == [(0, b"acct"), (0, b"acct.cents"), (0, b"acct.id"), (0, b"acct.owner"), (1, b"note"), (3, b"json_agg"), (3, b"json_build_object"), (3, b"lower"),
+                             (3, b"timezone"), (3, b"to_char"), (3, b"upper"), (4, b"now")]
+          and effects[1] == [(0, b"acct"), (0, b"note"), (0, b"note.k"), (1, b"note"), (3, b"count"), (3, b"json_build_object"), (3, b"jsonb_pretty")]
+          and effects[2] == [(0, b"acct"), (0, b"acct.cents"), (0, b"acct.id"), (0, b"acct.owner"), (1, b"note"), (3, b"json_build_object")]
+          and bodies == ['["CY", "ANA"]', 'x', '{"c": 250, "w": "bo"}', '{"n" : 6, "p" : "{\\n    \\"a\\": [\\n        1\\n    ]\\n}"}'], (said, counts, effects, bodies))
+    authority(work, log, KEPT[0], KEPT[1], "commits that build JSON")
+    store = ("\n".join(["CHODBDL2"] + lines) + "\n").encode()
+    for cmd in VERIFIERS:
+        v = verdict(cmd, work, log, store, live)
+        check("%s, commits that build JSON: ok, the rows at the end compared (%d rows)" % (cmd, n), v.startswith("ok commits=%d " % len(recs)) and v.endswith(" final"), v)
+
+
 def main():
     rng = random.Random(SEED)
     history = FIXED + random_history(rng, COUNT)
@@ -957,6 +994,7 @@ def main():
         subqueried(work)
         statemented(work)
         functioned(work)
+        jsoned(work)
         print("commits %d, changes %d, rows at the end %d" % (len(files.records), len(files.deltas), nrows))
     if FAILED:
         print("FAIL engine log: %d failed" % len(FAILED))

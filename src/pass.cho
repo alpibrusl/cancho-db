@@ -21,10 +21,11 @@ import cdb.cte;
 // the statement's room (src/derived.cho). Its mutants are in tests/mutants.py, group `engine`.
 
 // ` as "<name>"` into `out` from `o`, the name PostgreSQL gives an item that is the subquery whose `select` is token `s0` (to `s1`, its closing parenthesis)
-// (docs/m3-engine.md 6cl): its item's alias, the name of a column or of a call it is, `?column?` for another expression. Where it ends, or -1 (a cast, a
-// CASE, whose names PostgreSQL takes from elsewhere, or a name with a quote in it).
+// (docs/m3-engine.md 6cl): its item's alias, the name of a column or of a call it is (cast or not, 6dm), `?column?` for another expression. Where it ends, or
+// -1 (another cast, a CASE, whose names PostgreSQL takes from elsewhere, or a name with a quote in it).
 fn item_name[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, s0: int, s1: int, out: &!o [byte], o: int) -> [] int {
     var f = 0 - 1;
+    var cs = 0 - 1;
     var depth = 0;
     var i = s0 + 1;
     while i < s1 && f < 0 {
@@ -32,8 +33,8 @@ fn item_name[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, s0: int, s1: in
             depth = depth + 1;
         } else if subq.tok_is(sql, toks, i, n, ')') {
             depth = depth - 1;
-        } else if depth == 0 && toks[4 * i] == lex.t_cast() {
-            return 0 - 1;
+        } else if depth == 0 && cs < 0 && toks[4 * i] == lex.t_cast() {
+            cs = i;
         } else if depth == 0 && parse.kw(sql, toks, i, n, "from") {
             f = i;
         }
@@ -49,6 +50,23 @@ fn item_name[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, s0: int, s1: in
     var nt = 0 - 1;
     if f - a >= 3 && parse.kw(sql, toks, f - 2, n, "as") {
         nt = f - 1;
+    } else if cs >= 0 {
+        // a column or a call cast (each `::` then a name of one word, to the item's end) is named as the column or the call (6dm, PostgreSQL's FigureColname); any
+        // other cast takes its name from the type, which is not written here
+        var e = cs;
+        while e + 1 < f && toks[4 * e] == lex.t_cast() && toks[4 * (e + 1)] == lex.t_ident() {
+            e = e + 2;
+        }
+        if e != f {
+            return 0 - 1;
+        }
+        if subq.is_column(sql, toks, a, cs, n) {
+            nt = cs - 1;
+        } else if toks[4 * a] == lex.t_ident() && subq.tok_is(sql, toks, a + 1, n, '(') && subq.after_close(sql, toks, a + 1, n) == cs {
+            nt = a;
+        } else {
+            return 0 - 1;
+        }
     } else if subq.is_column(sql, toks, a, f, n) {
         nt = f - 1;
     } else if toks[4 * a] == lex.t_ident() && subq.tok_is(sql, toks, a + 1, n, '(') && subq.after_close(sql, toks, a + 1, n) == f {
@@ -226,24 +244,29 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
             if depth0 >= 256 {
                 return 0 - 2;
             }
-            // (parentheses that are no subquery's, a call's, a cast's, are in the list they stand in; a subquery's `select` begins its own)
+            // (parentheses that are no subquery's, a call's, a cast's, are in the list they stand in; a subquery's `select` begins its own. 2 is the list's own
+            // depth, 1 one inside it, whose commas part no items: 6dm, as built)
             contents(b.dx)[8 + depth0] = contents(b.dx)[8 + depth0 - 1];
+            if contents(b.dx)[8 + depth0] == 2 {
+                contents(b.dx)[8 + depth0] = 1;
+            }
         } else if subq.tok_is(sql, contents(b.t2), i, n, ')') {
             depth0 = depth0 - 1;
             if depth0 < 0 {
                 return 0 - 2;
             }
         } else if parse.kw(sql, contents(b.t2), i, n, "select") && !(depth0 == 0 && parse.kw(sql, contents(b.t2), 0, n, "insert")) || depth0 == 0 && parse.kw(sql, contents(b.t2), i, n, "returning") {
-            contents(b.dx)[8 + depth0] = 1;
+            contents(b.dx)[8 + depth0] = 2;
         } else if parse.kw(sql, contents(b.t2), i, n, "from") || parse.kw(sql, contents(b.t2), i, n, "where") || parse.kw(sql, contents(b.t2), i, n, "set") {
             contents(b.dx)[8 + depth0] = 0;
         }
-        named = contents(b.dx)[8 + depth0] == 1;
+        named = contents(b.dx)[8 + depth0] != 0;
+        let level = contents(b.dx)[8 + depth0] == 2;
         if parse.kw(sql, contents(b.t2), i, n, "exists") && subq.tok_is(sql, contents(b.t2), i + 1, n, '(') && parse.kw(sql, contents(b.t2), i + 2, n, "select") && derived.leaf(sql, contents(b.t2), i + 1, n) {
             // EXISTS (select ...) with nothing of the statement around it (docs/m3-engine.md 6cf): computed once, and a boolean parameter in its place
             let after = subq.after_close(sql, contents(b.t2), i + 1, n);
             // among the items (a SELECT's, a RETURNING's): where a value stands, or a whole item, whose column PostgreSQL names `exists`
-            let lead = i > 0 && (subq.tok_is(sql, contents(b.t2), i - 1, n, ',') || parse.kw(sql, contents(b.t2), i - 1, n, "select") || parse.kw(sql, contents(b.t2), i - 1, n, "distinct") || parse.kw(sql, contents(b.t2), i - 1, n, "returning"));
+            let lead = i > 0 && (level && subq.tok_is(sql, contents(b.t2), i - 1, n, ',') || parse.kw(sql, contents(b.t2), i - 1, n, "select") || parse.kw(sql, contents(b.t2), i - 1, n, "distinct") || parse.kw(sql, contents(b.t2), i - 1, n, "returning"));
             let whole = named && lead && after >= 0 && (after >= n || subq.tok_is(sql, contents(b.t2), after, n, ',') || parse.kw(sql, contents(b.t2), after, n, "from") || parse.kw(sql, contents(b.t2), after, n, "where"));
             // (with its own name, `exists (...) as e`, it keeps it: 6dk)
             let aliased = named && lead && after >= 0 && parse.kw(sql, contents(b.t2), after, n, "as");
@@ -478,7 +501,8 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
             i = after;
         } else if subq.tok_is(sql, contents(b.t2), i, n, '(') && parse.kw(sql, contents(b.t2), i + 1, n, "select") {
             depth0 = depth0 - 1;
-            named = contents(b.dx)[8 + depth0] == 1;
+            named = contents(b.dx)[8 + depth0] != 0;
+            let level2 = contents(b.dx)[8 + depth0] == 2;
             // where a value stands: not after IN, EXISTS, a function's name, FROM; or a whole item, whose column PostgreSQL names after the subquery's item
             var depth = 1;
             var j = i + 1;
@@ -491,13 +515,15 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
                 j = j + 1;
             }
             let close = j - 1;
-            let lead = parse.kw(sql, contents(b.t2), i - 1, n, "select") || parse.kw(sql, contents(b.t2), i - 1, n, "distinct") || parse.kw(sql, contents(b.t2), i - 1, n, "returning") || subq.tok_is(sql, contents(b.t2), i - 1, n, ',');
+            let lead = parse.kw(sql, contents(b.t2), i - 1, n, "select") || parse.kw(sql, contents(b.t2), i - 1, n, "distinct") || parse.kw(sql, contents(b.t2), i - 1, n, "returning") || level2 && subq.tok_is(sql, contents(b.t2), i - 1, n, ',');
             let whole = named && lead && depth == 0 && (j >= n || subq.tok_is(sql, contents(b.t2), j, n, ',') || parse.kw(sql, contents(b.t2), j, n, "from") || parse.kw(sql, contents(b.t2), j, n, "where"));
             // (among the items, under a cast or as a CASE's ELSE the column takes the subquery's name through them: 6cl)
             let through = named && (j < n && contents(b.t2)[4 * j] == lex.t_cast() || parse.kw(sql, contents(b.t2), i - 1, n, "else") || subq.tok_is(sql, contents(b.t2), i - 1, n, '(') && parse.kw(sql, contents(b.t2), i - 2, n, "cast"));
             // (an item with its own name, `(select ...) as x`, keeps it)
             let named_item = named && lead && depth == 0 && parse.kw(sql, contents(b.t2), j, n, "as");
-            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || named_item;
+            // (an item that begins with it and goes on by an operator, `(select ...) + 1`, is an expression the subquery is a value of, named `?column?`: 6dm 9)
+            let arith = named && lead && depth == 0 && j < n && contents(b.t2)[4 * j] == lex.t_operator();
+            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || named_item || arith;
             if !ok || depth != 0 || through {
                 return 0 - 2;
             }

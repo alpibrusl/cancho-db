@@ -957,7 +957,7 @@ fn union_run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w:
                             var c = 0;
                             while c < ni {
                                 types[c] = exec.type_of(w, c);
-                                if types[c] == row.t_interval() {
+                                if types[c] == row.t_interval() || row.is_json(types[c]) {
                                     // (an interval is answered as its text, which a UNION would compare as a text: docs/m3-engine.md 6di)
                                     go = false;
                                 }
@@ -1474,8 +1474,8 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
             done(hw, o_denied(), 6);
             return root;
         }
-        if ptype.any(w) {
-            // (a parameter used twice with no cast meets no column here, 6cg)
+        if ptype.any(w) && !ptype.settled(w) {
+            // (a parameter used twice with no cast meets no column here, 6cg; one whose every use is in the subqueries computed before met its type there: 6dm)
             rc = exec.unsupported();
         } else {
             rc = nofrom.row(w, sql, contents(m.tb), contents(m.nb), contents(m.kb), top, root);

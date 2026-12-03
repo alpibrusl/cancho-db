@@ -1,0 +1,307 @@
+edition 9;
+module cdb.oagg;
+
+import cdb.commit;
+import cdb.build;
+import cdb.exec;
+import cdb.row;
+import cdb.eval;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// The ordered aggregates (docs/m3-engine.md 6cj, 6dm 5): `string_agg(x, sep order by key)` and `json_agg(x order by key)`, whose rows' records a grouped SELECT
+// (src/execs.cho `grouped`) keeps in `ck` and which are sorted by their key and joined when the group is complete. Moved unchanged from src/execs.cho by 6dm,
+// the two marks `finish_strings` read given to it.
+
+// Where src/execs.cho keeps how many aggregates there are (its `p_marks()`).
+fn execs_marks() -> [] int {
+    return 3000;
+}
+
+// The position after the stored value at `at`.
+fn after[&r](rows: &r [byte], at: int) -> [] int {
+    let tag = int_of(rows[at]);
+    if tag == 0 {
+        return at + 1;
+    }
+    if tag == 1 {
+        return at + 9;
+    }
+    if tag == 2 {
+        return at + 2;
+    }
+    return at + 3 + commit.be(rows, at + 1, 2);
+}
+
+// After a string_agg was made aggregate `na - 1` with its value at `arg` (6cj): its separator and its key are two parts of a row's record after it, kinds 6
+// and 7, of no slot; the key's direction (the constant between them: 1 DESC, 2 NULLS FIRST, 4 NULLS LAST) is kept in the key's part. 0 or a refusal.
+pub fn string_parts[&q, &x](w: &!q exec.Work, e: &x [byte], arg: int, end: int, marks: int) -> [] int {
+    let (c1, sep) = eval.scan(e, arg, contents(w.ws));
+    if c1 < 0 {
+        return exec.malformed();
+    }
+    let (c2, dir) = eval.scan(e, sep, contents(w.ws));
+    if c2 < 0 || int_of(e[dir]) != 1 || dir + 10 > end {
+        return exec.malformed();
+    }
+    let key = dir + 10;
+    let na = marks;
+    if na + 2 > exec.max_parts() {
+        return exec.too_big();
+    }
+    var k = 0;
+    while k < 2 {
+        let a = exec.p_agg() + 8 * (na + k);
+        contents(w.pos)[a] = sep;
+        contents(w.pos)[a + 1] = end;
+        contents(w.pos)[a + 2] = 6 + k;
+        if k == 0 {
+            contents(w.pos)[a + 3] = sep;
+            contents(w.pos)[a + 4] = 0;
+        } else {
+            contents(w.pos)[a + 3] = key;
+            contents(w.pos)[a + 4] = row.int_at(e, dir + 2);
+        }
+        k = k + 1;
+    }
+    contents(w.pos)[execs_marks()] = na + 2;
+    return 0;
+}
+
+// After a json_agg was made aggregate `na - 1` with its value at `arg` (6dm 5): its key is one part of a row's record after it, kind 7, of no slot, the key's
+// direction kept in it as string_agg's is. 0 or a refusal.
+pub fn json_parts[&q, &x](w: &!q exec.Work, e: &x [byte], arg: int, end: int, marks: int) -> [] int {
+    let (c1, dir) = eval.scan(e, arg, contents(w.ws));
+    if c1 < 0 || int_of(e[dir]) != 1 || dir + 10 > end {
+        return exec.malformed();
+    }
+    let na = marks;
+    if na + 1 > exec.max_parts() {
+        return exec.too_big();
+    }
+    let a = exec.p_agg() + 8 * na;
+    contents(w.pos)[a] = dir;
+    contents(w.pos)[a + 1] = end;
+    contents(w.pos)[a + 2] = 7;
+    contents(w.pos)[a + 3] = dir + 10;
+    contents(w.pos)[a + 4] = row.int_at(e, dir + 2);
+    contents(w.pos)[execs_marks()] = na + 1;
+    return 0;
+}
+
+// How many rows' entries a group's ordered aggregate keeps (6dm 5: 4,096 before).
+pub fn max_entries() -> [] int {
+    return 32768;
+}
+
+// How two stored values that are not null, of one type, in two buffers, compare.
+pub fn cmp2[&a, &b](x: &a [byte], xa: int, y: &b [byte], ya: int) -> [] int {
+    let tag = int_of(x[xa]);
+    if tag == 1 {
+        let p = row.int_at(x, xa + 1);
+        let q = row.int_at(y, ya + 1);
+        if p < q {
+            return 0 - 1;
+        }
+        if p > q {
+            return 1;
+        }
+        return 0;
+    }
+    if tag == 2 {
+        return int_of(x[xa + 1]) - int_of(y[ya + 1]);
+    }
+    let xn = commit.be(x, xa + 1, 2);
+    let yn = commit.be(y, ya + 1, 2);
+    var i = 0;
+    while i < xn && i < yn {
+        let d = int_of(x[xa + 3 + i]) - int_of(y[ya + 3 + i]);
+        if d != 0 {
+            return d;
+        }
+        i = i + 1;
+    }
+    return xn - yn;
+}
+
+// How the keys at `x` and `y` of `ck` (two stored values of one type) order under `dir` (1 DESC, 2 NULLS FIRST, 4 NULLS LAST; a null is last ascending and
+// first descending, as an ORDER BY's).
+fn key_cmp[&c](ck: &c [byte], x: int, y: int, dir: int) -> [] int {
+    let xn = int_of(ck[x]) == 0;
+    let yn = int_of(ck[y]) == 0;
+    let desc = dir % 2 == 1;
+    let first = dir / 2 % 2 == 1 || desc && dir / 4 % 2 == 0;
+    if xn && yn {
+        return 0;
+    }
+    // a null after the others, or before them when they come first
+    if xn {
+        if first {
+            return 0 - 1;
+        }
+        return 1;
+    }
+    if yn {
+        if first {
+            return 1;
+        }
+        return 0 - 1;
+    }
+    let c = cmp2(ck, x, ck, y);
+    if desc {
+        return 0 - c;
+    }
+    return c;
+}
+
+// The groups' string_aggs (6cj), before the group is emitted: each one's entries in `ck` sorted by their key and joined, the value before the first with no
+// separator, a null separator none, into a stored text after the entries, whose place is kept in the aggregate (`ab + 6`). Two equal keys of different values
+// or separators are an order PostgreSQL does not promise. 0 or a refusal.
+pub fn finish_strings[&q](w: &!q exec.Work, na: int, fill: int) -> [] int {
+    var out = fill;
+    var j = 0;
+    while j < na {
+        let ab = exec.p_agg() + 8 * j;
+        let kind = contents(w.pos)[ab + 2];
+        if (kind == 5 || kind == 10) && contents(w.pos)[ab + 5] > 0 {
+            // (json_agg's key is the part after it, string_agg's the second, 6dm 5)
+            var dir = contents(w.pos)[exec.p_agg() + 8 * (j + 2) + 4];
+            if kind == 10 {
+                dir = contents(w.pos)[exec.p_agg() + 8 * (j + 1) + 4];
+            }
+            var bad = 0;
+            // (the lists are the statement's `gix` and `jix`, which nothing uses once the rows are read, before src/aggd.cho's `finish` uses them for the group)
+            var m = 0;
+            var q = 0;
+            while q < fill && bad == 0 {
+                let kp = q + 1;
+                let vp = after(contents(w.ck), kp);
+                let sp = after(contents(w.ck), vp);
+                if int_of(contents(w.ck)[q]) == j && m < max_entries() {
+                    contents(w.gix)[m] = q;
+                    m = m + 1;
+                }
+                q = after(contents(w.ck), sp);
+            }
+            // by the kp, a stable merge sort (6dm 5: an insertion sort before); equal neighbours must be the same value and separator
+            sort_entries(contents(w.ck), contents(w.gix), contents(w.jix), m, dir);
+            var i = 1;
+            while i < m {
+                let pk = contents(w.gix)[i - 1] + 1;
+                let ck2 = contents(w.gix)[i] + 1;
+                if key_cmp(contents(w.ck), pk, ck2, dir) == 0 {
+                    let pv = after(contents(w.ck), pk);
+                    let pe = after(contents(w.ck), after(contents(w.ck), pv));
+                    let cv = after(contents(w.ck), ck2);
+                    let ce = after(contents(w.ck), after(contents(w.ck), cv));
+                    if !exec.same(contents(w.ck), pv, pe - pv, contents(w.ck), cv, ce - cv) {
+                        w.orderdep = true;
+                    }
+                }
+                i = i + 1;
+            }
+            // joined
+            let start = out;
+            var room = 3;
+            if kind == 10 {
+                room = 4;
+            }
+            if start + room > len(contents(w.ck)) {
+                bad = exec.too_big();
+            } else {
+                var o = start + 3;
+                var any = false;
+                if kind == 10 {
+                    contents(w.ck)[o] = byte_of('[');
+                    o = o + 1;
+                }
+                i = 0;
+                while i < m && bad == 0 {
+                    let kp = contents(w.gix)[i] + 1;
+                    let vp = after(contents(w.ck), kp);
+                    let sp = after(contents(w.ck), vp);
+                    let vn = commit.be(contents(w.ck), vp + 1, 2);
+                    var sn = 0;
+                    if int_of(contents(w.ck)[sp]) != 0 {
+                        sn = commit.be(contents(w.ck), sp + 1, 2);
+                    }
+                    if kind == 10 {
+                        // `, ` between json_agg's elements, and room for its `]`
+                        sn = 1;
+                        if any {
+                            sn = 3;
+                        }
+                    }
+                    if o + sn + vn > len(contents(w.ck)) || o + sn + vn - start - 3 > 65535 {
+                        bad = exec.too_big();
+                    } else {
+                        if any && kind == 10 {
+                            contents(w.ck)[o] = byte_of(',');
+                            contents(w.ck)[o + 1] = byte_of(' ');
+                            o = o + 2;
+                        } else if any && sn > 0 {
+                            o = exec.copy(contents(w.ck), sp + 3, sn, contents(w.ck), o);
+                        }
+                        o = exec.copy(contents(w.ck), vp + 3, vn, contents(w.ck), o);
+                        any = true;
+                    }
+                    i = i + 1;
+                }
+                if bad == 0 && kind == 10 {
+                    contents(w.ck)[o] = byte_of(']');
+                    o = o + 1;
+                }
+                if bad == 0 {
+                    contents(w.ck)[start] = byte_of(3);
+                    build.put_be(contents(w.ck), start + 1, o - start - 3, 2);
+                    contents(w.pos)[ab + 6] = start;
+                    out = o;
+                }
+            }
+            if bad < 0 {
+                return bad;
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Sort the `m` entries of `ck` listed in `ix` by their keys under `dir`, stably: a merge sort through `tmp`.
+fn sort_entries[&c, &x, &t](ck: &c [byte], ix: &!x [int], tmp: &!t [int], m: int, dir: int) -> [] int {
+    var width = 1;
+    while width < m {
+        var lo = 0;
+        while lo < m {
+            var mid = lo + width;
+            if mid > m {
+                mid = m;
+            }
+            var hi = mid + width;
+            if hi > m {
+                hi = m;
+            }
+            var i = lo;
+            var j = mid;
+            var k = lo;
+            while k < hi {
+                if j >= hi || i < mid && key_cmp(ck, ix[i] + 1, ix[j] + 1, dir) <= 0 {
+                    tmp[k] = ix[i];
+                    i = i + 1;
+                } else {
+                    tmp[k] = ix[j];
+                    j = j + 1;
+                }
+                k = k + 1;
+            }
+            lo = hi;
+        }
+        var c = 0;
+        while c < m {
+            ix[c] = tmp[c];
+            c = c + 1;
+        }
+        width = width * 2;
+    }
+    return 0;
+}

@@ -44,6 +44,9 @@ transaction):
   - a table joined with itself, by two aliases (`from t a join t b`), three times or beside other tables; `count`, `sum`, `min` and `max` of
     `distinct` values; `md5` (lowercase hex, PostgreSQL's digest), `left` and `right`, `split_part`, `string_agg` with its own `order by`, and a
     text joined to an integer with `||`;
+  - building JSON: `json_build_object`, `json_agg` with its own `order by`, the casts `::json` and `::jsonb` (a `jsonb` value in
+    PostgreSQL's canonical text), `json::text`, `jsonb_pretty`, `lower` and `upper` (ASCII letters, the C locale), all of them composed with
+    scalar subqueries and `coalesce`; scalar subqueries added, multiplied and compared with each other;
   - `returning`, `on conflict do nothing` and `do update` by the key, `truncate`, `alter table add column` and `rename`;
   - indexes, unique ones too, used by `select`, `update` and `delete`;
   - identity columns, `serial` and sequences;
@@ -84,7 +87,7 @@ private):
 
 - its 49 migration statements: all 49 run as written, and its own migration tool applies its 17 migrations to the
   server;
-- its 134 queries, one at a time: 105 run on that schema, and 13 more are stopped only by a constraint on the values the
+- its 134 queries, one at a time: 109 run on that schema, and 13 more are stopped only by a constraint on the values the
   measure binds; that says a statement was answered, not that its answer is right;
 - its own end-to-end check, with its database on the engine's server: all 1,599 checks pass, as they do against
   PostgreSQL 16 (1,592 before large values, 6dh).
@@ -93,6 +96,9 @@ private):
 - a correlated subquery in `from` (`lateral`), `with recursive`, two CTEs that write, `intersect` and `except`, window functions;
 - a table joined with itself `AS OF` a commit, `string_agg(distinct ...)`, a `sum(distinct ...)` of `bigint`, and a correlated scalar subquery
   whose body holds further subqueries (6dl);
+- a `json` or `jsonb` column, `jsonb` compared, sorted or grouped, `json_agg` with no `order by`, `json_build_object` of an interval or a bytea,
+  JSON operators (`->`, `->>`, `@>`) and the other JSON functions, `lower` and `upper` beyond ASCII, `nulls first` and `nulls last` in a
+  statement's `order by` (6dm);
 - `on conflict do update` by a unique index other than the key, or in an `insert ... select`;
 - a reference of several columns, `on update` actions;
 - a merge that carries a schema change, or merges counters;

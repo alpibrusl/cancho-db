@@ -820,6 +820,12 @@ pub fn type_name(code: int) -> [] &static [byte] {
     if code == 12 {
         return "interval";
     }
+    if code == 13 {
+        return "json";
+    }
+    if code == 14 {
+        return "jsonb";
+    }
     return "real";
 }
 

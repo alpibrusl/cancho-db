@@ -991,8 +991,8 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
                 return 0;
             }
             let ordered = nodes[6 * node + 5] >= 0;
-            if ordered && !(parse.word_is(sql, a, l, "string_agg") && count == 3) {
-                // an ORDER BY in a call (6cj): string_agg's, of one key
+            if ordered && !(parse.word_is(sql, a, l, "string_agg") && count == 3 || parse.word_is(sql, a, l, "json_agg") && count == 2) {
+                // an ORDER BY in a call (6cj): string_agg's and json_agg's (6dm 5), of one key
                 return fail(sc, data, e_cannot_lower());
             }
             if nodes[6 * node + 4] == 2 && (count != 1 || ordered) {
@@ -1009,7 +1009,7 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
                     argc = 1;
                 }
                 if ordered {
-                    // `string_agg(x, sep, dir, key)`: the direction a constant before the key
+                    // `string_agg(x, sep, dir, key)`, `json_agg(x, dir, key)`: the direction a constant before the key
                     argc = count + 1;
                 }
                 r = w32(out, sc, argc);

@@ -42,6 +42,13 @@ pub fn oid(ty: int) -> [] int {
         // (answered as its text, docs/m3-engine.md 6di)
         return 1186;
     }
+    if ty == row.t_json() {
+        // (answered as its text, docs/m3-engine.md 6dm 1)
+        return 114;
+    }
+    if ty == row.t_jsonb() {
+        return 3802;
+    }
     // a literal that never met a type: PostgreSQL's `unknown`, which it does not send for a column (the executor makes it text first)
     return 705;
 }

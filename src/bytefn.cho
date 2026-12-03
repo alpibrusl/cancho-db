@@ -747,3 +747,100 @@ pub fn left_right[&s](s: &s [byte], a: int, b: int, n: int, right: bool) -> [] (
     }
     return substr_at(s, a, b, skip + 1, 0 - 1);
 }
+
+// A text read as an integer and an integer written as one (moved unchanged from src/eval.cho, docs/m3-engine.md 6dm 14).
+
+fn is_ws(c: int) -> [] bool {
+    return c == ' ' || c == 9 || c == 10 || c == 13 || c == 11 || c == 12;
+}
+
+fn min8() -> [] int {
+    return 0 - 9223372036854775807 - 1;
+}
+
+// The integer the text `ar[at..at + n]` is, PostgreSQL's plain form only (blanks, a sign, digits, blanks): (status, value). status 0 it is one; 1 it is not a number (22P02); 2 it does not fit 64 bits
+// (22003); 3 it is some form this file does not read (a `0x`, an underscore): unsupported.
+pub fn parse_int[&a](ar: &a [byte], at: int, n: int) -> [] (int, int) {
+    var i = at;
+    let end = at + n;
+    while i < end && is_ws(int_of(ar[i])) {
+        i = i + 1;
+    }
+    var neg = false;
+    if i < end && (int_of(ar[i]) == '-' || int_of(ar[i]) == '+') {
+        neg = int_of(ar[i]) == '-';
+        i = i + 1;
+    }
+    var digits = 0;
+    var v = 0;
+    var over = false;
+    while i < end && int_of(ar[i]) >= '0' && int_of(ar[i]) <= '9' {
+        let d = int_of(ar[i]) - '0';
+        // accumulate on the negative side, which holds one more value
+        if v < (min8() + d) / 10 {
+            over = true;
+        } else {
+            v = v * 10 - d;
+        }
+        digits = digits + 1;
+        i = i + 1;
+    }
+    if i < end && (int_of(ar[i]) == '_' || int_of(ar[i]) == 'x' || int_of(ar[i]) == 'X' || int_of(ar[i]) == 'o' || int_of(ar[i]) == 'O' || int_of(ar[i]) == 'b' || int_of(ar[i]) == 'B') {
+        return (3, 0);
+    }
+    while i < end && is_ws(int_of(ar[i])) {
+        i = i + 1;
+    }
+    if i != end && digits >= 5 {
+        // digits and then something else: PostgreSQL reads the digits first and says "out of range" (22003) as soon as they pass what the type holds, before it sees what follows; fewer than five
+        // digits are in range of every integer type, so then it is the text that is wrong (22P02). Which of the two it is for more digits depends on the type, and is not answered
+        return (3, 0);
+    }
+    if i != end || digits == 0 {
+        return (1, 0);
+    }
+    if over {
+        return (2, 0);
+    }
+    if neg {
+        return (0, v);
+    }
+    if v == min8() {
+        return (2, 0);
+    }
+    return (0, 0 - v);
+}
+
+// The decimal text of `v` into the arena: (where, length), or (-1, 0).
+pub fn int_text[&a, &i](v: int, ar: &!a [byte], info: &!i [int]) -> [] (int, int) {
+    var digits = 1;
+    var t = v;
+    while t >= 10 || t <= 0 - 10 {
+        t = t / 10;
+        digits = digits + 1;
+    }
+    var n = digits;
+    if v < 0 {
+        n = n + 1;
+    }
+    let start = info[0];
+    if start + n > len(ar) {
+        return (0 - 1, 0);
+    }
+    if v < 0 {
+        ar[start] = byte_of('-');
+    }
+    var k = digits;
+    t = v;
+    while k > 0 {
+        var d = t % 10;
+        if d < 0 {
+            d = 0 - d;
+        }
+        ar[start + n - digits + k - 1] = byte_of('0' + d);
+        t = t / 10;
+        k = k - 1;
+    }
+    info[0] = start + n;
+    return (start, n);
+}

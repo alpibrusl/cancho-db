@@ -537,6 +537,13 @@ pub fn type_code[&s](sql: &s [byte], start: int, length: int) -> [] int {
     if word_is(sql, start, length, "interval") {
         return 12;
     }
+    // docs/m3-engine.md 6dm: types of a value, never of a column
+    if word_is(sql, start, length, "json") {
+        return 13;
+    }
+    if word_is(sql, start, length, "jsonb") {
+        return 14;
+    }
     return 11;
 }
 

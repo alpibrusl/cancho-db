@@ -27,6 +27,13 @@ statement each in one transaction (a round trip a statement, as a client that re
 
 The same, for docs/m3-engine.md 6dl: tables `kf` and `kh` of the same 10,000 rows, a self-join of `kf` beside the same join of `kf` with `kh`; `md5`, `left` and
 `right` over 10,000 rows beside the plain SELECT; `count(distinct ...)` beside `count(...)`; `string_agg` in groups, and the composition of them a client writes.
+
+    python3 scripts/measure_key.py build/engine json
+
+The same, for docs/m3-engine.md 6dm: a table `kj` of 10,000 rows; `json_build_object` of each row beside the plain SELECT, `lower` and `upper`, a cast to `jsonb`
+and `jsonb_pretty` of each row's object, `json_agg(... order by ...)` in groups and over 2,000 rows beside `string_agg`, the composition a client writes (an
+object of scalar subqueries around an ordered `json_agg`), the statement's time when it is refused as too big (the answer past 65,535 bytes), `jsonb_pretty`
+of an array of 500 objects, and an ORDER BY of `lower(coalesce(...))` beside one of the column.
 """
 import os
 import socket
@@ -101,6 +108,26 @@ def main():
                                   ("select g, count(s) from kf group by g", 20), ("select g, count(distinct s) from kf group by g", 20),
                                   ("select g, string_agg(s, ',' order by k) from kf group by g", 20),
                                   ("select g, coalesce(left(md5(string_agg(k::text || ':' || s, ',' order by k)), 14), '') from kf group by g", 20)]:
+                    t = time.time()
+                    for _ in range(reps):
+                        q(sql)
+                    print("%8.2f ms  %s" % ((time.time() - t) / reps * 1000, sql))
+                return
+            if sys.argv[2:] == ["json"]:
+                q("create table kj (k integer primary key, g integer, s text, t timestamptz)")
+                for b in range(50):
+                    q("insert into kj values " + ",".join("(%d, %d, 'S%d', '2026-%02d-%02d 10:00:00+00')" % (b * 200 + i, (b * 200 + i) % 97, (b * 200 + i) % 1000, 1 + i % 12, 1 + i % 28)
+                                                          for i in range(200)))
+                for sql, reps in [("select k, s from kj", 20), ("select json_build_object('k', k, 's', s, 't', t) from kj", 20), ("select k, lower(s), upper(s) from kj", 20),
+                                  ("select json_build_object('k', k, 's', s)::jsonb from kj", 20), ("select jsonb_pretty(json_build_object('k', k, 's', s)::jsonb) from kj", 20),
+                                  ("select g, string_agg(s, ',' order by k) from kj group by g", 20), ("select g, json_agg(s order by k) from kj group by g", 20),
+                                  ("select string_agg(s, ',' order by k desc) from kj where k < 2000", 20), ("select json_agg(s order by k desc) from kj where k < 2000", 20),
+                                  ("select json_agg(json_build_object('k', k, 's', s) order by k) from kj where k < 2000", 20),
+                                  ("select json_build_object('n', (select count(*) from kj), 'm', (select max(k) from kj) - (select min(k) from kj), 'items', "
+                                   "coalesce((select json_agg(json_build_object('k', k, 's', lower(s)) order by k) from kj where g = 5), '[]'::json))", 20),
+                                  ("select json_agg(json_build_object('k', k, 's', s) order by k) from kj", 5),
+                                  ("select jsonb_pretty(json_agg(json_build_object('k', k, 's', s, 't', t) order by k)::jsonb) from kj where k < 500", 20),
+                                  ("select k from kj order by s, k", 20), ("select k from kj order by lower(coalesce(s, '')), k", 20)]:
                     t = time.time()
                     for _ in range(reps):
                         q(sql)

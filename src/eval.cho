@@ -8,12 +8,13 @@ import cdb.regex;
 import cdb.bytefn;
 import cdb.interval;
 import cdb.tochar;
+import cdb.json;
 
 // The expression evaluator of the engine (docs/m3-engine.md, slice M3d): one IR expression (docs/spec/ir.md sections 2 and 6), with the literal kinds the lowering noted beside it (6e), over the rows that are
 // bound, to one typed value. What PostgreSQL would answer for the same expression is the oracle (tests/eval_check.py); where this file is not sure to answer as PostgreSQL does it REFUSES (`unsupported`): a
 // flag or a gap may change whether there is an answer, never what the answer is.
 //
-// Types: 0 unknown (a string literal that has not met a type yet), 1 bigint, 5 integer, 6 smallint, 2 boolean, 3 text, 4 bytea, 7 timestamp, 8 timestamptz, 15 interval
+// Types: 0 unknown (a string literal that has not met a type yet), 1 bigint, 5 integer, 6 smallint, 2 boolean, 3 text, 4 bytea, 7 timestamp, 8 timestamptz, 15 interval, 16 json, 17 jsonb
 // (the codes of src/row.cho; an interval's fields are `cdb.interval`'s, 6di). A time is in `a`, as an integer is: the microseconds since 2000-01-01 (docs/m3-engine.md 6bp).
 // A value is six ints: [type, state, a, b, constant, spare]. state 0 is a value, 1 null, 2 an error that happened while computing it (a is its code): an error value is only an error of the statement if it is
 // the value that is used, which is how CASE, AND and OR skip what PostgreSQL skips. An integer or boolean is in `a`; text and bytea are `b` bytes of the arena at `a`.
@@ -21,7 +22,7 @@ import cdb.tochar;
 // Errors that do not depend on a row are answers of `eval` itself, negative: `unsupported()`, `no_operator()` (42883), `mismatch()` (42804), `no_cast()` (42846), `malformed()`.
 // Errors of a value (state 2): 2 division by zero (22012), 3 out of range (22003), 4 not a number or a boolean (22P02), 5 a LIKE pattern that ends in its escape (22025),
 // 21 a text of the form of a time with a field out of range, or a time or an interval out of range (22008), 23 a value a function's parameter does not take (22023),
-// 24 a negative substring length (22011), 25 a text that is no interval (22007), 26 a field of one out of range (22015).
+// 24 a negative substring length (22011), 25 a text that is no interval (22007), 26 a field of one out of range (22015), 29 a null key of json_build_object (22004, 6dm).
 // An error computed from constants alone is refused as `unsupported`: PostgreSQL folds constants when it plans, and whether it then raises depends on where the constant sits.
 //
 // No recursion: the expression is in prefix order, so its nodes are listed once going forward and computed going backward, each node finding its operands on a stack (the first operand on top).
@@ -247,6 +248,12 @@ fn type_of_name[&x](e: &x [byte], at: int, n: int) -> [] int {
     if name_is(e, at, n, "interval") {
         return 15;
     }
+    if name_is(e, at, n, "json") {
+        return 16;
+    }
+    if name_is(e, at, n, "jsonb") {
+        return 17;
+    }
     return 0 - 1;
 }
 
@@ -279,59 +286,6 @@ fn is_ws(c: int) -> [] bool {
     return c == ' ' || c == 9 || c == 10 || c == 13 || c == 11 || c == 12;
 }
 
-// The integer the text `ar[at..at + n]` is, PostgreSQL's plain form only (blanks, a sign, digits, blanks): (status, value). status 0 it is one; 1 it is not a number (22P02); 2 it does not fit 64 bits
-// (22003); 3 it is some form this file does not read (a `0x`, an underscore): unsupported.
-fn parse_int[&a](ar: &a [byte], at: int, n: int) -> [] (int, int) {
-    var i = at;
-    let end = at + n;
-    while i < end && is_ws(int_of(ar[i])) {
-        i = i + 1;
-    }
-    var neg = false;
-    if i < end && (int_of(ar[i]) == '-' || int_of(ar[i]) == '+') {
-        neg = int_of(ar[i]) == '-';
-        i = i + 1;
-    }
-    var digits = 0;
-    var v = 0;
-    var over = false;
-    while i < end && int_of(ar[i]) >= '0' && int_of(ar[i]) <= '9' {
-        let d = int_of(ar[i]) - '0';
-        // accumulate on the negative side, which holds one more value
-        if v < (min8() + d) / 10 {
-            over = true;
-        } else {
-            v = v * 10 - d;
-        }
-        digits = digits + 1;
-        i = i + 1;
-    }
-    if i < end && (int_of(ar[i]) == '_' || int_of(ar[i]) == 'x' || int_of(ar[i]) == 'X' || int_of(ar[i]) == 'o' || int_of(ar[i]) == 'O' || int_of(ar[i]) == 'b' || int_of(ar[i]) == 'B') {
-        return (3, 0);
-    }
-    while i < end && is_ws(int_of(ar[i])) {
-        i = i + 1;
-    }
-    if i != end && digits >= 5 {
-        // digits and then something else: PostgreSQL reads the digits first and says "out of range" (22003) as soon as they pass what the type holds, before it sees what follows; fewer than five
-        // digits are in range of every integer type, so then it is the text that is wrong (22P02). Which of the two it is for more digits depends on the type, and is not answered
-        return (3, 0);
-    }
-    if i != end || digits == 0 {
-        return (1, 0);
-    }
-    if over {
-        return (2, 0);
-    }
-    if neg {
-        return (0, v);
-    }
-    if v == min8() {
-        return (2, 0);
-    }
-    return (0, 0 - v);
-}
-
 // The boolean the text is, as PostgreSQL reads one: 1, 0, or -1 if it is not one.
 fn parse_bool[&a](ar: &a [byte], at0: int, n0: int) -> [] int {
     var at = at0;
@@ -350,40 +304,6 @@ fn parse_bool[&a](ar: &a [byte], at0: int, n0: int) -> [] int {
         return 0;
     }
     return 0 - 1;
-}
-
-// The decimal text of `v` into the arena: (where, length), or (-1, 0).
-fn int_text[&a, &i](v: int, ar: &!a [byte], info: &!i [int]) -> [] (int, int) {
-    var digits = 1;
-    var t = v;
-    while t >= 10 || t <= 0 - 10 {
-        t = t / 10;
-        digits = digits + 1;
-    }
-    var n = digits;
-    if v < 0 {
-        n = n + 1;
-    }
-    let start = info[0];
-    if start + n > len(ar) {
-        return (0 - 1, 0);
-    }
-    if v < 0 {
-        ar[start] = byte_of('-');
-    }
-    var k = digits;
-    t = v;
-    while k > 0 {
-        var d = t % 10;
-        if d < 0 {
-            d = 0 - d;
-        }
-        ar[start + n - digits + k - 1] = byte_of('0' + d);
-        t = t / 10;
-        k = k - 1;
-    }
-    info[0] = start + n;
-    return (start, n);
 }
 
 fn lit[&a, &i](text: &static [byte], ar: &!a [byte], info: &!i [int]) -> [] int {
@@ -407,6 +327,10 @@ fn convert[&w, &a, &i](ws: &!w [int], v: int, to: int, explicit: bool, ar: &!a [
         return 0;
     }
     met(ws, v, info);
+    if row.is_json(from) || row.is_json(to) {
+        // json and jsonb (docs/m3-engine.md 6dm 2 and 6)
+        return json.convert(ws, v, to, explicit, ar, info);
+    }
     if is_time(from) && is_time(to) {
         // the two types of time are one number in a session whose zone is UTC (6bp)
         ws[v] = to;
@@ -463,7 +387,7 @@ fn convert[&w, &a, &i](ws: &!w [int], v: int, to: int, explicit: bool, ar: &!a [
             return 0;
         }
         if is_int(to) {
-            let (st, num) = parse_int(ar, a, b);
+            let (st, num) = bytefn.parse_int(ar, a, b);
             if st == 3 || st != 0 && constant {
                 return unsupported();
             }
@@ -534,7 +458,7 @@ fn convert[&w, &a, &i](ws: &!w [int], v: int, to: int, explicit: bool, ar: &!a [
         return set(ws, v, 3, 0, start, end - start, ws[v + 4]);
     }
     if is_int(from) && to == 3 {
-        let (at, n) = int_text(a, ar, info);
+        let (at, n) = bytefn.int_text(a, ar, info);
         if at < 0 {
             return unsupported();
         }
@@ -633,6 +557,13 @@ pub fn assign[&w, &a, &i](ws: &!w [int], v: int, to: int, ar: &!a [byte], info: 
 fn unify[&w, &a, &i](ws: &!w [int], x: int, y: int, ar: &!a [byte], info: &!i [int]) -> [] int {
     var tx = ws[x];
     var ty = ws[y];
+    if row.is_json(tx) || row.is_json(ty) {
+        // json has no comparison (42883); jsonb's is its own, not here (6dm 1)
+        if tx == 17 || ty == 17 {
+            return unsupported();
+        }
+        return no_operator();
+    }
     if tx == 0 && ty == 0 {
         ws[x] = 3;
         ws[y] = 3;
@@ -1222,6 +1153,10 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
         } else if op >= 8 && op <= 11 || op == 17 {
             var tx = ws[x];
             var ty = ws[y];
+            if tx == 17 || ty == 17 {
+                // jsonb has operators of these names (`-`), not here
+                return unsupported();
+            }
             if is_time(tx) || is_time(ty) || tx == 15 || ty == 15 {
                 // a time or an interval (docs/m3-engine.md 6di)
                 return interval.op(op, x, y, out, all_const, ws);
@@ -1278,7 +1213,7 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
             }
         } else if op >= 12 && op <= 15 {
             var r = 0;
-            if ws[x] == 4 || ws[y] == 4 {
+            if ws[x] == 4 || ws[y] == 4 || ws[x] == 17 || ws[y] == 17 {
                 return unsupported();
             }
             if ws[x] == 0 {
@@ -1463,6 +1398,9 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
         var text = false;
         while m < ops {
             let mt = ws[top - 6 * m];
+            if row.is_json(mt) {
+                return unsupported();
+            }
             if mt != 0 {
                 if t == 0 {
                     t = mt;
@@ -1641,6 +1579,10 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
     } else if tag == 4 {
         // COALESCE, GREATEST, LEAST (docs/m3-engine.md 6ab); any other call is not here
         let which = scalar_fn(e, p);
+        if which >= 19 {
+            // json_build_object, jsonb_pretty, lower, upper (docs/m3-engine.md 6dm)
+            return json.call(which, ops, top, out, all_const, ws, ar, info);
+        }
         if which == 0 || ops < 1 {
             return unsupported();
         }
@@ -1681,6 +1623,13 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
         }
         if t == 0 {
             t = 3;
+        }
+        if which != 1 && row.is_json(t) {
+            // GREATEST and LEAST compare: json cannot (42883), jsonb by its own order (6dm 1)
+            if t == 17 {
+                return unsupported();
+            }
+            return no_operator();
         }
         m = 0;
         while m < ops {
@@ -1811,6 +1760,19 @@ pub fn scalar_fn[&x](e: &x [byte], at: int) -> [] int {
     }
     if name_is(e, at + 3, nl, "right") {
         return 18;
+    }
+    // docs/m3-engine.md 6dm
+    if name_is(e, at + 3, nl, "json_build_object") {
+        return 19;
+    }
+    if name_is(e, at + 3, nl, "jsonb_pretty") {
+        return 20;
+    }
+    if name_is(e, at + 3, nl, "lower") {
+        return 21;
+    }
+    if name_is(e, at + 3, nl, "upper") {
+        return 22;
     }
     return 0;
 }
