@@ -30,6 +30,7 @@ import cdb.codes;
 import cdb.vtab;
 import cdb.derived;
 import cdb.pass;
+import cdb.corr;
 import cdb.nofrom;
 import cdb.draw;
 import cdb.cte;
@@ -47,8 +48,26 @@ pub fn free[&h](heap: &!h Heap, b: subq.Sub) -> [heap] int {
 }
 
 // The subqueries of the statement `sql`, computed and written in its text (src/pass.cho, docs/m3-engine.md 6ac to 6dj): as `pass.prepare` answers.
+// Where the pass refuses a SELECT, its correlated subqueries and its `in`s joined to the room (src/corr.cho, 6do 4), and the text that writes prepared again.
 pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {
-    return pass.prepare(pg, w, b, sql, root);
+    let (p0, i0, e0) = corr.params(w);
+    let r = pass.prepare(pg, w, b, sql, root);
+    if !corr.again(w, b, r) {
+        return r;
+    }
+    let y = derived.why(b);
+    corr.restore(w, p0, i0, e0);
+    let l = corr.rewrite(pg, w, b, sql, root);
+    if l == 0 - 1 {
+        if r == 0 - 3 {
+            return derived.refuse(b, y);
+        }
+        return r;
+    }
+    if l < 0 {
+        return l;
+    }
+    return pass.prepare_again(pg, w, b, contents(b.cr)[0..l], root);
 }
 
 // What an erase is refused for before anything runs (docs/m3-engine.md 6bf): the statement is the call and its arguments are not a table and a key the engine

@@ -4198,7 +4198,9 @@ conjunct before and after the equality and on either side of it, with a paramete
 it, a bigint beside an integer, a time, no value, a null on each side, in an update with `returning` and a delete), and 9 refused on
 purpose with PostgreSQL's outcome beside each (the correlation under an `or`, two of them, not an equality, a `limit` after it and
 after another conjunct, in a join's `on`, among the items, integer = text with values and with none). The case that 6cf pinned as
-refused (a correlated `exists`) is answered now. No disagreement on seeds 1 to 3. 7 mutants (no value an untyped null, a null value
+refused (a correlated `exists`) is answered now. *(Corrected by 6do: in a SELECT, the correlation under an `or`, one that is not an
+equality and a `limit` (after the equality and after another conjunct) are answered now, as joins against the room, and were moved to
+6do's answered statements; in a join's `on` and integer = text are refused still.)* No disagreement on seeds 1 to 3. 7 mutants (no value an untyped null, a null value
 kept, no `coalesce`, a quote not doubled, a `limit` taken, the conjunct before and the one after dropped), all killed, and 6cf's two
 rewritten to the new branch; a first run left two alive: a `limit` after a later conjunct, which was added, and the handling of
 `between`'s `and`, which changed nothing (the text around the conjunct taken out is copied whole) and was removed. *The sibling:*
@@ -4353,7 +4355,9 @@ cast or a CASE as its item is refused. A subquery under a cast or as a CASE's EL
 and with a null key; a value of a unique key; the names of each kind, an alias with no AS, folded case; under `coalesce`, beside `+`, in
 a `where`, with a conjunct kept, two correlations, a text key, no key; uncorrelated ones as each item, the first, named; in an update),
 and 7 refused on purpose with PostgreSQL's outcome beside each (an expression of the outer row, the correlation under an `or`, under a
-cast, as a CASE's ELSE, a LIMIT, DISTINCT, a key two rows have). Three cases 6ac pinned as refused are answered now. No disagreement on
+cast, as a CASE's ELSE, a LIMIT, DISTINCT, a key two rows have). Three cases 6ac pinned as refused are answered now. *(Added by 6do:
+in a SELECT, a value with `order by ... limit 1` is answered now, as a join against the room; the seven above are refused still, and a LIMIT
+with no ORDER BY among them.)* No disagreement on
 seeds 1 to 3. 10 mutants (an aggregate's default null, not grouped by the keys, a key twice taken, a null key a value, a call named
 after its last token, a name not folded, a correlated and an uncorrelated whole item not named, under a cast answered, an item with its
 own name refused), all killed after one case was added (an item with its own name first among the items, where the comma before it no
@@ -4868,8 +4872,8 @@ alone is refused already (`src/eval.cho`: PostgreSQL folds constants when it pla
 
 **(b) An `in` of SELECTs joined by UNION.** `y in (S1 union S2 ...)`, `union all` too, no `Si` naming the statement around it: each is computed as
 6ck computes one, and the lists are put together. Exact: `in` asks whether a value is among them, so removing duplicates changes nothing, and a null
-in any part is a null in the list. Each part has one column, all of one type (integers of two widths, which PostgreSQL widens, are refused here);
-an empty part adds nothing, and all empty is 6ck's empty subquery.
+in any part is a null in the list. Each part has one column, all of one type (integers of two widths, which PostgreSQL widens, are refused here.
+*Corrected by 6do: they are widened to `bigint`, as PostgreSQL widens them*); an empty part adds nothing, and all empty is 6ck's empty subquery.
 
 **(c) A join of two tables in an `in`, a table with itself among them.** `y in (select a.c from t a join v b on a.x = b.z where ...)`: the item
 names one of the two (`a`), the ON is one equality of a column of each, and each conjunct of the WHERE names one of them only. Computed in two
@@ -4877,7 +4881,9 @@ steps, each a SELECT of one table: `select distinct b.z from v b where <b's conj
 in (<those values>)`. Exact because the outer `in` asks only membership: the join gives `a.c` once for each `b` that meets it, the two steps once,
 and `in` cannot tell. (A null `a.x` or `b.z` meets nothing either way; a null among `b`'s values makes the inner `in` null where it would be false,
 which a WHERE drops as it drops false.) `inner join` is the same join; a `left` join, a third table, an item of both, an ON of more than one
-equality, or a conjunct naming both, is refused as before. A part of (b) may be a join of (c).
+equality, or a conjunct naming both, is refused as before. A part of (b) may be a join of (c). *(Corrected by 6do 1: each part of an `in`
+is run first as the engine runs any SELECT, so a left join, a third table, an item of both, an ON of two conditions and a conjunct naming
+both are answered now; this two-step form is what is tried after it.)*
 
 **Gate, written before the code** (`tests/engine_check.py`, beside PostgreSQL 16, over `fc58` to `fc61`):
 
@@ -5378,6 +5384,14 @@ client commit: 49 of 49 migration statements, **96 of 134 queries**, 12 more sto
 constraint; refused: 10 `engine-unsupported`, 3 `syntax`, 2 `subquery`, 1 `unknown-table`. The end-to-end check: 1,599 of 1,599.)* *(And with 6dm built: **109 of 134**, 13 stopped by a placeholder's
 constraint; refused: 7 `engine-unsupported`, 2 `syntax`, 2 `subquery`, 1 `unknown-table`. The end-to-end check: 1,599 of 1,599.)* *(And with 6dn built: **110 of 134**, 13 stopped by a placeholder's
 constraint; refused: 6 `engine-unsupported`, 2 `syntax`, 2 `subquery`, 1 `unknown-table`. The end-to-end check: 1,599 of 1,599.)*
+*(And with 6do built: **111 of 134**, 13 stopped by a placeholder's constraint; refused: 6 `engine-unsupported`, 2 `syntax`,
+1 `subquery`, 1 `unknown-table`. The end-to-end check: 1,599 of 1,599. Of these refusals, measure (a) made eight itself. The
+`unknown-table` is a table the client's migration tool makes before the migrations, and measure (a) does not; made first, it is
+**112 of 134**, and 50 of 50 migration statements. Seven are pieces of a statement that the client completes before it sends it
+(measure (a) reads each literal alone; this is why 6do could not reproduce the `syntax`): completed as the client completes them
+(by hand, on the engine, with the client's schema), 5 of the 7 are answered. Refused as complete statements: **4**, 3
+`engine-unsupported` and 1 `subquery`. 6do's ten shapes were bisected from the pieces, so most of them were answered before 6do;
+6do's own claim, that those shapes written again over this repository's tables agree with PostgreSQL 16, stands.)*
 (b) **Its own end-to-end check, with its database on the engine's server** (new, and the measure that counts): **1,592 of 1,599** checks
 pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`. *(Measured again with 6dh built, the engine at
 the commit that builds it: **1,599 of 1,599**.)*
@@ -6943,6 +6957,258 @@ untouched, and `tests/authority.sh` passes as before.
   than a lower-case literal; `cast(... as ...)` around the call; `increment` and the other options of `create sequence` but `maxvalue`; `minvalue`
   below zero; more than 8 calls in a statement (`engine-too-big`); a draw beside any error (`engine-order-dependent`); two branches give the
   same numbers (6y). *What no verifier re-derives* (6): the value drawn and the counter.
+
+## 6do. The remaining shapes: correlated subqueries as joins against the room, an `in` that is any SELECT (design, written before the code)
+
+**Why.** The last slice of 6df's plan: its "Done is" asks that every statement of measure (a) run. The owner bisected the ten refused there and sent
+their shapes with names of his own (`docs/m3-engine.md` keeps the client's statements out, 6bx). Each was written here again over tables of this
+repository's own (`acct`, `prof`, `team`, `link`, `blk`, `grp`, `doc`, `pub`, `inst`, `orig`), with their parameters bound by the extended protocol as
+a driver binds them, through the server (`build/engine` at 9a5f24a) and through the test program, on tables with rows and on empty ones (measure (a)'s
+database has no rows), beside PostgreSQL 16.15.
+
+*What each shape trips on, measured* (the constructs in general terms):
+
+| | the shape | the engine at 9a5f24a |
+|---|---|---|
+| 1 | an `in` whose SELECTs are self-joins joined by UNION, under an OR under an AND, beside a correlated NOT EXISTS; after a left join, and after an inner join with a second ON condition | **answered as written**. Refused `subquery` as soon as the `in`'s join is anything but 6cy's two-step form: a second ON condition (`and y.k <> x.k`), a conjunct naming both tables, `distinct`, a third table, an ON in parentheses, `using`; and when the UNION's parts are integers of two widths. The `syntax` the owner measured was **not reproduced** |
+| 2 | a correlated NOT EXISTS whose WHERE is an OR of two conjunctions, each a parameter and an outer column | answered while the inner table is small. With more than 63 distinct keys the keyed form (6ci, 6cl) is an `in` list longer than the parser's value stack takes (64 values, the list's and what stands before it; measured: 63 constants answered, 64 refused): refused `nested-too-deep`; past the 16 KiB text, `reserved-word` or `subquery` |
+| 3 | a correlated EXISTS over a three-way join with a bare boolean in an ON, or'd with one over a self-join, beside `$2::boolean` and `is not null` | answered |
+| 4 | a WHERE of a column equal to an uncorrelated scalar subquery and the rule of 2 or 3 | answered |
+| 5 | a derived table of one parameter, `(select $2::bigint as k) p`, with a correlated NOT EXISTS and the rule of 1 on `p` | **refused `engine-unsupported`**: a SELECT with no FROM is refused whenever any parameter of the statement is used twice with no cast (`subq.scalar` asks `ptype.any`, which is the statement's, not the SELECT's) |
+| 6 | `string_agg ... order by` hashed by `md5` over a derived table that is a join with the rule of 1 and its own `order by ... limit` | answered |
+| 7 | an `in` whose WHERE holds an uncorrelated scalar subquery and the rule of 3 (correlated EXISTS naming the `in`'s own table) | answered |
+| 8 | a correlated `count(*)` naming the outer table by its bare name under `coalesce`, beside other scalar subqueries | the count answered; a correlated scalar subquery **with `order by ... limit 1`** (the latest value of a key) refused `subquery` (6cl's "not yet") |
+| 9 | a sum of two scalar counts, the first over an `in` whose WHERE holds a scalar subquery | answered |
+| 10 | `json_build_object` (and `jsonb_pretty`) of scalar counts and of a scalar subquery of a `timestamptz` | answered |
+
+So of the ten, two trip on something reproduced (5, and the LIMIT of 8), one on a size (2, on real data), and the `in` of 1 on a narrow form
+nearby; the rest are answered as written. What the client's own text has that these do not, this repository cannot see; the owner measures it
+again after this slice (6df's counts are his to write).
+
+*Found beside them* (each a statement of the gate below, refused today where PostgreSQL answers): a correlated EXISTS whose WHERE holds a correlation
+that is not an equality (`i.doc < d.id`), an expression of the outer row (`= d.id + 0`), `is not distinct from`, a LIMIT, a UNION in its body, a
+correlation in an ON of its own join; a correlated `in`; a correlated count whose WHERE is an OR; an `in (select ...)` of more than 63 values.
+
+**What the engine has to work with** (read: `src/pass.cho`, `src/subq.cho` `keyed`, `keyed_list`, `keyed_value`, `keyed_write`, `in_list`, `part_run`;
+`src/derived.cho` `compute`, `part`, `distinct_on`, `keep_first`; `src/vtab.cho`; `src/execs.cho` `join_load`, `rows_next`, `quiet`; `src/ptype.cho`;
+`src/parse.cho` `vpush`; `src/lower.cho` the star):
+
+- A correlated subquery is computed once, grouped by its keys, and written into the statement's text as constants (6ci, 6cl). The text and the parser
+  bound it: a list is at most 63 values (`vpush`, the value stack of 64), the text 16 KiB.
+- The room (6dj) holds up to 16 derived tables of the statement, 262,144 rows, 16 MiB, read by the executor as tables; a join is a nested loop in
+  the order the FROM is written (`rows_next`), a left join gives a row of nulls where no row met its ON, a join's every condition must be quiet (6k).
+- `src/execs.cho` is 1,802 lines, `src/exec.cho` 1,943, `src/lower.cho` 1,983, `src/subq.cho` 1,447, `src/pass.cho` 689.
+
+**1. An `in`'s SELECT is any SELECT (choice).** Each part of an `in`'s UNION is run as the engine runs a SELECT (`subq.scalar`: joins of any kind it
+runs, self-joins since 6dl, DISTINCT); 6cy's two-step form is tried after it, for what it alone answers. Exact as 6ck is: `in` asks membership only.
+
+**2. A SELECT with no FROM and a parameter used twice (choice).** It is refused only if one of *its own* parameters is one `src/ptype.cho` decides
+(used twice with no cast); a cast parameter in it, beside such a parameter elsewhere, is answered.
+
+**3. The text forms keep a bound (choice).** 6ci's list, 6cl's CASE and 6ck's list take at most **48 values** (the parser's stack of 64 values, with room
+for what stands around them); beyond, a SELECT takes the room (4); a write is refused `engine-too-big`. *A narrowing, stated:* a write's `in` or
+keyed EXISTS of 49 to 63 values was answered and is now refused. *(Corrected as built: the bound of 48 is a SELECT's only. A write has no room
+to fall to, so it keeps the bounds it had (63 values, 2,048 for 6cl's CASE), and nothing is narrowed.)*
+
+**4. A correlated subquery as a join against the room (choice).** Where 6ci, 6cl, 6cr and 6ck do not answer (a form they refuse, or more than 48
+values), a subquery that stands in a SELECT with a FROM (the *frame*: the statement, a derived table's SELECT, a subquery's, a UNION's part) is
+computed once into a table of the room, `D`, and the frame is given `left join "#dN" on <its correlation>` at the end of its FROM; the subquery's
+place becomes an expression of `D`'s columns. Its WHERE's conjuncts are cut at the ANDs of its own depth; a conjunct that lowers over the
+subquery's own FROM alone is *kept* (it filters `D`), any other is a *correlation*. A correlation's names that lower over the subquery's FROM are
+its own columns: each becomes a column of `D` (`c1`, `c2`, ...), and the correlation, written over them, is a conjunct of the ON. A correlation `a = b`
+with `a` the subquery's own and `b` naming none of its columns is a *key*: the first key is `D`'s first column `k`, its nulls left out of `D`
+(they equal nothing), `D` sorted by it, and the ON written `"#dN".k = (b) and (...)`.
+
+- *EXISTS, NOT EXISTS*: `D` is `select distinct` its columns and `true as m`; the join is *semi* (6); the place is `("#dN".m is not null)`, never
+  null, as EXISTS is. Of a UNION: `exists (A union B)` is `exists (A) or exists (B)`, each part its own `D`, or a constant where it names nothing
+  around.
+- *A scalar subquery*: its item over no row says what it is (6cl): an **aggregate** is computed `group by` its keys into `D(k, ..., v, m)`; every
+  correlation must be a key (else refused); the place is `(case when "#dN".m is null then <the item over no row> else "#dN".v end)`. A **value** is
+  computed beside its keys, every correlation a key; a key two rows have is PostgreSQL's 21000 at the rows that reach it: refused (as 6cl). A value
+  with **`order by ... limit 1`** is `distinct on` its keys, ordered by them and then its ORDER BY (6dj 5: a tie of two different values refused
+  `engine-order-dependent`); another LIMIT, an OFFSET, refused. The place is `"#dN".v`, null where no row met it.
+- *`x in (select y ...)`*, correlated, or not and of more than 48 values: three-valued as PostgreSQL's (true if a row has `y = x`; null if not and
+  one has a null `y`, or `x` is null and a row is there; false otherwise): two tables, `DA` keyed on `y` with the correlation, and `DB` with
+  the correlation and `(y is null or x is null)`, both semi; the place `(case when "#dA".m is not null then true when "#dB".m is not null then
+  null::boolean else false end)`, `not` before it for NOT IN. Not correlated, `DB` is two constants (a null among the values; any value at all). `x`
+  is a column or a parameter.
+- *Where it stands*: the frame's WHERE; its items and ORDER BY when the frame has no GROUP BY, HAVING or aggregate. In an ON, a HAVING, a GROUP BY, a
+  LIMIT, under a frame whose FROM has a comma (an ON after a comma cannot name what is before it), or in an UPDATE's, DELETE's or INSERT's own
+  clauses: refused as before. A frame's bare `*` is written as each FROM entry's `q.*`, so `D`'s columns are none of its output.
+- *Outer names*: whatever does not lower over the subquery's FROM, so a column of the frame by its alias or by its table's bare name (SQL's rule:
+  the nearest scope first); one two frames out (a subquery's own correlated subquery naming the statement) is refused when the frame between is
+  computed.
+
+**5. Errors (choice).** `D` is computed whole before the statement, as a derived table: an error computing it refuses the statement
+`engine-order-dependent` (PostgreSQL computes a correlated subquery only for the rows that reach it), a refusal with its own tag. The ON must be
+quiet (6k), as any join's. The frame's WHERE is not held to 6k's rule when the only tables joined are rooms of this kind (each row of the frame
+meets one joined row, so its WHERE sees the rows it saw before); it is when the frame joins tables of its own.
+
+**6. The executor (choice).** A table of the room is marked *semi* (the first row whose ON is true is the only one) and *keyed* (sorted by its first
+column). For a keyed table whose ON's first conjunct is `k = e`, `e` naming the tables before it, each row before it evaluates `e` once and the
+rows of `D` whose `k` equals it are found by binary search (integers of any width, texts by their bytes, booleans, `timestamp` and `timestamptz`,
+whose equality is their stored bytes'; any other pair of types reads every row); the ON is then computed over those rows only, so the answer is the
+ON's whatever the search found. **The bound**: at most **1,000,000 rows of the room** are visited by one statement's joins of this kind, past which
+it is refused `engine-too-big`, never cut short. So a keyed subquery costs its computing (the inner rows once) and a search per outer row; one that
+is not keyed costs the outer rows times `D`'s, and is answered up to the bound.
+
+**7. Recorded (choice: no IR or verifier change).** `D`'s SELECT is run by `subq.scalar`, held to the token and recorded (6co); the frame over the
+room is recorded as what it read of the stored tables (6dj 6). No IR, spec or verifier change.
+
+**8. Room (choice).** New `src/corr.cho` (the driver's part: the subquery read, `D` written and computed, the place, the joins put into their frames,
+`*` written out), new `src/probe.cho` (the executor's: semi, the search, the bound), `vtab` the marks, a hook in `execs.rows_next` and `join_load`,
+the fallbacks in `src/pass.cho`; each in every build list with `src/pass.cho` or `src/execs.cho`.
+
+**9. Not built (choice).** A correlated scalar subquery whose correlation is not a key (refused); a correlated subquery whose own body names a
+frame two out; a frame that is not a SELECT (an UPDATE's or a DELETE's WHERE keeps the text forms, to 48 values); one in an ON, a HAVING or a GROUP
+BY; LATERAL; `= any (select ...)` (refused as before).
+
+**Gate, written before the code.**
+
+1. *The differential* (`tests/engine_check.py`, `ENGINE_CHECK_ONLY=correlated`): `CORRFIXED`, each answer PostgreSQL 16's, none refused, on tables
+   with nulls among the keys, an empty one, and an inner table of 300 rows (past the text forms): the ten shapes in forms of this repository's own,
+   with parameters by the extended protocol and with constants; an `in` of self-joins with a second ON condition, DISTINCT, three tables, `on (...)`,
+   integers of two widths; a SELECT with no FROM beside a parameter used twice; EXISTS and NOT EXISTS keyed past 48 values, with a non-equality, an
+   expression of the outer row, `is not distinct from`, an OR of conjunctions, a UNION body, an ON of its own naming the outer row, a LIMIT; a count
+   and a max keyed past 48, under `coalesce`, by the bare table name; a value with `order by ... limit 1`, its none, its null; `in` and `not in`,
+   correlated and of 300 values, with nulls on each side; inside a derived table, an `in`, an EXISTS, a UNION's part; `select *` and `t.*` of a
+   frame; nested two deep. `CORRUNSUP`, refused on purpose, each beside PostgreSQL 16's answer: a tie of `order by ... limit 1`, a key two rows have,
+   a non-key correlation of a scalar, `limit 2`, an OFFSET, a frame's ON, a HAVING, an UPDATE's WHERE past 48 values, the bound, a frame two out, a
+   comma frame. Where PostgreSQL 18 could differ, the version-aware form.
+2. *Random histories*: SELECTs with correlated EXISTS, NOT EXISTS, `in` and counts over the history's tables, from a stream of their own
+   (`SEED * 709 + 43`); the histories' statements otherwise those they were (checked against 9a5f24a's, seeds 1 to 5); seeds 1 to 3 in full.
+3. *Through the server* (a new `tests/engine_corr.py`; `tests/engine_wire.py` is over 2,000 lines): by the extended protocol, shapes with
+   parameters, a token for one table refused a correlated subquery over another, the record of one naming what it read, its log at L2 with
+   statements and by the three verifiers of L3a.
+4. *Mutants*, one per change, labelled `corr:` and judged by `ENGINE_CHECK_ONLY=correlated`; then every older mutant of the files touched
+   (`MUTANT_FILES`), re-anchored where their text moved.
+5. *Measured* (`python3 scripts/measure_key.py build/engine correlated`): a correlated EXISTS over 10,000 outer rows and an inner table of
+   10,000 rows, keyed and not keyed, and the bound's refusal.
+
+**As built.** Commits: the design (16d114e), the gate before the code (e0beb83), the code with this section. Measured against PostgreSQL 16.15
+on port 5594 (`sh scripts/pg_throwaway.sh start 5594`).
+
+*The ten shapes, measured again* (the forms of this repository's own in `CORRFIXED`, each answered and the same as PostgreSQL's):
+
+| | the shape | 9a5f24a | as built |
+|---|---|---|---|
+| 1 | an `in` of self-joins by UNION, under an OR under an AND, beside a correlated NOT EXISTS | answered; refused `subquery` for any join but 6cy's form, and for integers of two widths | answered, with a second ON condition, DISTINCT, three tables, `on (...)`, a left join, a WHERE across the join, two widths (1) |
+| 2 | a correlated NOT EXISTS of an OR of two conjunctions | refused past 63 keys (`nested-too-deep`) | answered over 300 inner rows, as joins against the room (4) |
+| 3 | a correlated EXISTS over a three-way join with a bare boolean in an ON | answered | answered |
+| 4 | a column equal to an uncorrelated scalar subquery and the rules of 2 and 3 | answered | answered |
+| 5 | a derived table of one parameter beside a parameter used twice | refused `engine-unsupported` | answered (2) |
+| 6 | `string_agg` hashed over a derived table with its own ORDER BY ... LIMIT | answered | answered |
+| 7 | an `in` whose WHERE holds a scalar subquery and the rule of 3 | answered | answered |
+| 8 | a correlated count by the bare table name; the latest value of a key | the latest value refused `subquery` | answered (4) |
+| 9 | a sum of two scalar counts | answered | answered |
+| 10 | JSON of scalar counts and of a `timestamptz` | answered | answered |
+
+The `syntax` refusal measured on shape 1 was not reproduced here, before or after; what measure (a) of 6df gives now is the owner's to measure
+(its counts are not changed by this section).
+
+**Built.** `src/corr.cho` (1,167 lines: the subquery read, the rooms written and computed, the place, the joins put into their frames, `*`
+written out), `src/probe.cho` (219: the search, semi, the bound), `vtab` the marks and the count of visits (slots 8+8k+4 to +6, `vi[136]`),
+`execs.rows_next` and `join_load` a call each, `subq` (an `in`'s part run as any SELECT first; two widths widened; `text_values`), `ptype.any_in`,
+`pass.prepare_again`, and `drive.prepare` the fallback. `tests/engine_check.py` `CORRFIXED` (115 statements, 84 of them not tables or rows: 58 of
+those refused at 9a5f24a) and `CORRUNSUP` (20), the stream of histories, `tests/engine_corr.py`, `scripts/measure_key.py correlated`.
+
+**Decisions changed as built (corrections; each was written above as designed):**
+
+- *Where the fallback is.* 8 put it in `src/pass.cho`. It is in `drive.prepare`: the pass runs as before; when it refuses a statement that
+  begins with `select` (`-2`, or `-3` with no reason of its own), `corr.rewrite` writes the statement again with its rooms (at most
+  `derived.max_depth()` rounds, innermost subqueries first), and `pass.prepare_again` prepares that text, its parameters tested as a part's
+  (some moved into the rooms' SELECTs; the statement's are tested whole before). A statement the pass answers is never touched; when the
+  rewrite takes nothing, the pass's own refusal stands.
+- *The room's names.* 4 named `D`'s columns `k`, `c1`, `m`. They are `"#k"`, `"#c1"`, ..., `"#v"`, `"#n"`, `"#m"`, which no column of a frame
+  can be: a frame's unqualified column, and its `select *`, would otherwise meet a column of the room (both were found by the gate).
+- *The bound of 48 is a SELECT's* (3, corrected there).
+- *Not answered, though the gate before the code listed them as answered*, each moved to `CORRUNSUP` with its tag: a correlation inside the
+  subquery's own ON (`reserved-word`: the ON is in the room's FROM, where the frame is not); a key that is an expression of the outer row,
+  `= o.y + 0` (`engine-unsupported`: the key side is in the ON, and an ON must be quiet, 6k; arithmetic may overflow); `is not distinct from`
+  (`reserved-word`: the engine has no such operator, at 9a5f24a either). The other expression of the outer row in the gate, `coalesce(o.y, 0)`,
+  is quiet and answered.
+- *A LIMIT in an EXISTS.* `limit n` with n of 1 or more changes no EXISTS, and is dropped; `limit 0` is refused `subquery`.
+- *A correlation that is not an equality* (`w.j < o.y`): in an EXISTS or an `in`, answered, the room not keyed (every one of its rows is read
+  for each row before it, up to the bound); in a scalar subquery, refused `subquery`, as is a scalar's key with any other correlation beside it.
+- *A key the search cannot compare* (a stored value of another kind than the room's first column): refused `engine-unsupported`, where 6 said
+  the rows would all be read. Only an equality PostgreSQL rejects as a type error reaches it. A room whose first column is not sorted by
+  `probe.compare` (two kinds in it) is not keyed, as 6 said.
+- *An uncorrelated EXISTS* is left to the pass (computed once, 6ci); an uncorrelated `in` past 48 values takes the two rooms.
+- *What is recorded of an `in` over a join* (7): its SELECT, run whole, is one statement of the record where 6cy's two steps were two
+  (`tests/engine_log.py`'s self-join of `note`: 2 statements, not 3; the effects the same).
+
+**Bugs found.** (i) At 9a5f24a, a SELECT's text forms of 49 to 63 values were written by the pass and then refused by the parser
+(`nested-too-deep`); the cause of shape 2 on real data, now the bound of 3. (ii) Shape 5's: `subq.scalar` asked whether any parameter of the
+statement was one `src/ptype.cho` decides, where only its own matter. (iii) Found in this slice's own code before commit: a frame searched for
+at any parenthesis (a `coalesce(`'s); a room's name read before the room existed; a scalar subquery as the first item of a derived table not
+taken (measured as a refusal by `measure_key.py` before it was fixed).
+
+**Measured.**
+
+1. `ENGINE_CHECK_ONLY=correlated PG_E2E_PORT=5594 python3 tests/engine_check.py build/enginecheck`: 115 statements, none refused, the same as
+   PostgreSQL 16.15's (agree-changes=20, agree-ddl=14, agree-facts=17, agree-rows=81); 20 refused on purpose, each beside PostgreSQL's answer.
+   None of the 20 was answered at 9a5f24a (the same run against a build of it).
+2. `PG_E2E_PORT=5594 python3 tests/engine_check.py build/enginecheck 1500 N`, N = 1, 2, 3: `ok (PostgreSQL 16.15)`; SELECTs with a correlated
+   subquery put into the histories: 61, 56, 54, of which the engine answers 57, 51, 46, each the same as PostgreSQL's.
+3. `PG_E2E_PORT=5594 python3 tests/engine_corr.py build/engine build/enginecheck`: PASS (five statements by the extended protocol past the text
+   forms, the bound refused `engine-too-big`, 42501 for a token that may not read the subquery's table, the log verified at L2 and by L3a).
+4. `PG_E2E_PORT=5594 python3 scripts/measure_key.py build/engine correlated` (10,000 outer rows, 10,000 inner, through the server, one run;
+   each answer the same as PostgreSQL 16.15's):
+
+   | statement | time | answer |
+   |---|---|---|
+   | `count(*)` of the outer table alone | 3.9 ms | 10000 |
+   | EXISTS, keyed | 34.3 ms | 10000 |
+   | NOT EXISTS, keyed, a kept conjunct | 28.4 ms | 8000 |
+   | a correlated count among a derived table's items | 34.3 ms | 2 (its max) |
+   | `in` of 8,000 values | 34.8 ms | 8000 |
+   | EXISTS not keyed (`<`), a room of 10 rows | 6.2 ms | 9956 |
+   | EXISTS not keyed, a room of 2,000 rows: past the bound | 6.5 ms | refused `engine-too-big` (PostgreSQL: 9996) |
+
+   So the keyed path is linear in the outer rows (a search per row), and an unkeyed one over two tables of 10,000 is refused, not run: its
+   cost would be 10,000 times its room's rows.
+5. Mutants (`MUTANT_ONLY='corr: ' PG_E2E_PORT=5594 python3 tests/mutants.py engine`), labelled `corr:` and judged by
+   `ENGINE_CHECK_ONLY=correlated`: 46 written, one or more per change (the frame, each place, the grouped frame, the comma, the subquery's own FROM,
+   the key and its sides, a scalar's other correlation, LIMIT 1, 2 and 0, DESC, the `in`'s null, its second room, its null left side, the count of
+   no rows, each whole item's name, the stars, the kept conjuncts, a key two rows have, a tie, semi, the search's two halvings, its key side, the
+   bound, the quiet rule both ways, the first level, a match, the join rows, the count of visits, an `in`'s join as any SELECT, two widths, the
+   bound of 48, `any_in`, the parameters tested as a part, the room's name, the fallback, the parameters put back). 42 killed: 40 at the first
+   run, and two after a statement was added for each (two statements of ~637,000 visits, the bound a statement's; a parameter of an uncorrelated
+   subquery the pass computed before refusing). 4 equivalent, each built and run beside the build, and written down in `tests/mutants.py`: they
+   change which statements are refused or with which tag, never an answer (where they answer what the build refuses, the answer is
+   PostgreSQL's). Older mutants of the files touched (`MUTANT_FILES=src/subq.cho,src/pass.cho,src/drive.cho,src/vtab.cho,src/execs.cho,src/ptype.cho`):
+   four re-anchored where their text moved (an `in`'s parts of two types, the values computed after the statement, a WHERE that can raise, a
+   left join's row of nulls); of the engine's 284, 8 survived at first. 6do made them so: a SELECT the text forms refuse is now answered by
+   the rooms, the same, so only a write tells them apart. Three were killed by three UPDATEs added to `CORRFIXED` (a correlated EXISTS of an
+   OR of conjunctions, in and out of parentheses; a write keeps the text forms). Five are equivalent and written down: four of 6cy's two
+   steps, which 6do 1 reaches only where any SELECT is refused and which then answer nothing found (a join of 1,125,000 rows with an item of
+   10 values, by hand: refused `engine-too-big` by the build and by each of the four; so 6cy (c)'s form may be dead code, which is open);
+   and parts of two types put together, refused the same because each value is written as the first part's type (`CORRUNSUP`'s integer and
+   text UNION, PostgreSQL's 42804). The server's (`wire`) mutants of the three files: 38, all killed.
+
+**Found after the build.** *What trapped:* a SELECT the pass refuses (a `json_agg` of two sort keys, 6dm's, beside eight more scalar subqueries:
+1,044 bytes of text) ended the process, the test program's and the server's: `trap: region chunk exhausted`. `corr.rewrite` held a round's text and
+the text it writes (16 KiB each) and the round's tokens (four `int`s a byte of text, 32 bytes) in one region, whose chunk is 64 KiB in all:
+32,768 + 32 × (1,044 + 8) passes 65,536. The region before it, the statement's tokens alone, would have passed it at 2,041 bytes. At 9a5f24a the
+same statement was refused `subquery`: the rewrite is reached only when the pass refuses. *Why the gate missed it:* its statements are short
+(the longest of `CORRFIXED` under 1 KiB), and the differential's histories are short statements; nothing held a refused statement of more than a
+kilobyte to the rewrite, and nothing swept lengths. *The fix:* every buffer of `src/corr.cho` that grows with the statement is one of `subq.Sub`'s,
+allocated once on the heap (`cx`, `ck`, `co`, `ce`: a round's text, the tokens, the text written, the edits' text; 16 KiB each and 4 × 16,392
+`int`s); the regions left are of a fixed size (the 96 edits, 3 KiB; a few hundred `int`s; `probe`'s key, 1,100 bytes), whatever the statement.
+A statement longer than the 16 KiB the rewrite takes stays refused as the pass refused it, and a text written past 16 KiB `engine-too-big`.
+Looked for elsewhere: `src/probe.cho` has one region, the key, bounded (a key over 1,024 bytes is refused). The older files' regions sized by the
+input are bytes of at most a statement's 16 KiB, and are not this slice's.
+
+*Tests that would have caught it*, each failing at 7b34b66 (run against a build of it) and passing now:
+- `CORRUNSUP`: the shape with 8 and with 40 subqueries beside it, refused `subquery`, beside PostgreSQL's answer.
+- `engine_check.corr_long` (in the correlated mode): 37 statements the pass refuses, made long. They include the shape with 0 to 140 subqueries
+  beside it, 1 to 90 correlated counts among the items, 2 to 60 EXISTS and `in`s, a literal of up to 17,000 bytes, up to 1,700 items, and
+  EXISTS nested up to 14 deep. Each is answered or refused with a tag, and the program answers a SELECT after them. Measured: 9 answered,
+  10 `engine-too-big`, 9 `subquery`, 6 `reserved-word`, 3 `cannot-lower`.
+- `tests/engine_corr.py`: the same 37 through the server, by the simple and the extended protocol. Each gets a SQLSTATE or a tag, the
+  connection stays open, and a new connection is answered after them. At 7b34b66 the server's process ends at the first of them.
+- Two mutants, `corr: a round's text, tokens and output are a region's` and `corr: the statement's tokens are a region's` (the buffers put back
+  where 7b34b66 had them): both killed.
 
 ## 7. Taking over, safely
 

@@ -2492,7 +2492,6 @@ UNSUP = [
     ("select k, (select distinct n from fz f2 where f2.k = fz.k) from fz", None),           # DISTINCT
     ("select k, (select f2.k from fz f2, fw where fw.wk = fz.k) from fz", "21000"),        # a key that two rows have
     ("select k from fz where k + 0 in (select wk from fw where wk > 99)", None),        # empty, and the left side not a column
-    ("select k from fz where k in (select wk from fw where fw.m = fz.n)", None),       # one that names the statement around it
     ("select k from fz where k in (select wk, m from fw)", "42601"),                   # two columns
     ("select k from ft where k in (select s from ft)", "42883"),                       # integer = text
     ("select k from fz where k in (select (select max(wk) from fw))", None),           # a subquery in it
@@ -2530,17 +2529,10 @@ UNSUP = [
     ("select pg_try_advisory_lock(1)", None),
     ("select pg_advisory_lock(k) from fz", None),
     # a join in an `in`, and a UNION there (6cy): what is not computed in two steps or put together
-    ("select k from fz where k in (select a.k + b.k from fz a join fz b on a.n = b.n)", None),
-    ("select k from fz where k in (select a.k from fz a join fz b on a.n = b.n join fw c on c.wk = a.k)", None),
-    ("select k from fz where k in (select a.k from fz a left join fz b on b.n = a.k)", None),
-    ("select k from fz where k in (select a.k from fz a join fz b on a.n = b.n where a.k < b.k)", None),
-    ("select k from fz where k in (select a.k from fz a join fz b on a.n = b.n and a.k = b.k)", None),
     ("select k from fz where k in (select k, n from fz union select k, n from fz)", "42601"),
     ("select k from fz where k in (select k from fz union select s from ft)", "42804"),
-    ("select k from fz where k in (select a.k from fz a join fw b on a.k = b.wk where a.k < m)", None),   # a column of the other table, its table not said
     ("select p.k from fz p join fw q on q.wk = p.k where cast(p.n as smallint) > 0", None),          # a cast of a column is not quiet in a join (6k, 6cy)
     ("insert into fz values (9, 9) returning cast(count(1) as text)", "42803"),                         # an aggregate under a cast is no constant
-    ("select k from fz where k in (select k from fz union select c from fi)", None),                  # integers of two widths, which PostgreSQL widens
     ("select k from fz where k in (select a.k from fz a join fu b on a.k = b.u where a.n > k)", "42702"),   # a column both tables have, its table not said
     ("insert into fz values (9, 9) returning cast(count(*) as text)", "42803"),
     ("select pg_try_advisory_xact_lock(1)", None),
@@ -2559,16 +2551,12 @@ UNSUP = [
     (P("select fz.k from fz join fw on fw.wk = fz.k and fw.m = $1", "abc"), "22P02"),
     (P("select fz.k from fz join fw on fw.wk = fz.k + 100 where fz.n = $1", "abc"), "22P02"),        # and no pair of rows to compute it at
     # a disjunction deeper down, inside a disjunct (6cr): not spread, and the disjunct that holds it does not lower
-    ("select k from fz where exists (select 1 from fw where fw.wk = fz.k and (fw.m = 1 and (fw.m = fz.n or fw.wk = fz.n) or fw.m = 0))", None),
     # an EXISTS with two disjunctions among its conjuncts (6cr): the last is spread, and the other, which names the statement around, does not lower
     ("select k from fz where exists (select 1 from fw where fw.wk = fz.k and (fw.m = 1 or fw.m = fz.n) and (fw.m = 2 or fw.wk = fz.n))", None),
     ("select split_part(s, ',') from ft", "42883"),                                     # beyond U+D7FF: PostgreSQL has it (in UTF8), the engine does not write it
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s)", "42883"),                 # integer = text
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s and fz.k > 99)", "42883"),   # and over no value
-    ("select k from fz where exists (select 1 from fw where fw.wk > fz.k)", None),                   # not an equality
     ("select k from fz where exists (select 1 from fw where fw.wk = fz.k + 1)", None),               # an expression of the outer row
-    ("select k from fz where exists (select 1 from fw where fw.wk = fz.k limit 1)", None),           # a LIMIT, which DISTINCT would change
-    ("select k from fz where exists (select 1 from fw where fw.wk = fz.k and fw.m >= 0 limit 1)", None),   # and after another conjunct
     ("select k from fz where exists (select 1 from fw join fz z2 on z2.k = fz.k where fw.wk = fz.k)", None),   # in a join's ON
     ("select nullif('a', s) from ft", None),                # a string first: its type is the one it meets
     (P("select nullif($1, k) from fz", "1"), None),          # a parameter first
@@ -4474,6 +4462,273 @@ def jsons(pg):
     return jfails, notes
 
 
+# The remaining shapes (docs/m3-engine.md 6do): correlated subqueries as joins against the room, an `in` that is any SELECT. Answered, each held to PostgreSQL 16:
+# the ten shapes a client sent in forms of this repository's own, with parameters (by the extended protocol) and constants; past the text forms (48 values: `crw`,
+# 300 rows, ~150 keys) and where they do not answer. The tables: nulls among the keys, an empty one, integers of two widths.
+def _corr_rows():
+    out = []
+    for c in range(0, 300, 100):
+        out.append(("insert into cro values " + ", ".join("(%d, %s, %s, 1000)" % (k, "null" if k % 37 == 0 else k % 97, "null" if k % 23 == 0 else k % 5) for k in range(c + 1, c + 101)), "write"))
+        out.append(("insert into crw values " + ", ".join("(%d, %s, %d, %s)" % (k, "null" if k % 41 == 0 else (k * 7) % 151, k % 5, "null" if k % 29 == 0 else "'w%d'" % (k % 13)) for k in range(c + 1, c + 101)), "write"))
+    return out
+
+
+CORR_R1 = "(%(o)s.k = $1 or (%(o)s.k in (select y.k from crm x join crm y on x.g = y.g where x.k = $1 union select v.k from crl u join crl v on u.r = v.r where u.k = $1) and not exists (select 1 from crb b where (b.a = $1 and b.b = %(o)s.k) or (b.a = %(o)s.k and b.b = $1))))"
+CORR_R3 = "((%(o)s.vis = 4 and $2::boolean) or (%(o)s.au is not null and (exists (select 1 from crm x join crm y on x.g = y.g join crg g on g.n = x.g and g.op where x.k = $1 and y.k = %(o)s.au) or exists (select 1 from crl u join crl v on u.r = v.r where u.k = $1 and v.k = %(o)s.au))))"
+CORR_NB = "not exists (select 1 from crb b where (b.a = $1 and b.b = %(o)s.au) or (b.a = %(o)s.au and b.b = $1))"
+
+CORRFIXED = [
+    ("create table cra (k bigint primary key, nm text, vis integer, au bigint, s integer)", "ddl"),
+    ("insert into cra values (1, 'a', 4, 2, 1), (2, 'b', 1, 1, 1), (3, 'c', 4, null, 2), (4, 'd', 2, 3, 1), (5, 'e', 4, 5, 2), (6, 'f', 1, 1, 3), (7, null, 4, 9, 1), (8, 'h', null, 6, null)", "write"),
+    ("create table crp (k bigint primary key, n integer, t text)", "ddl"),
+    ("insert into crp values (1, 10, 'x'), (2, null, ''), (4, 7, 'y'), (6, 1, 'z'), (8, 3, null)", "write"),
+    ("create table crm (k bigint, g bigint, primary key (k, g))", "ddl"),
+    ("insert into crm values (1, 10), (2, 10), (3, 20), (4, 20), (1, 20), (5, 30), (8, 30)", "write"),
+    ("create table crl (k bigint, r bigint, primary key (k, r))", "ddl"),
+    ("insert into crl values (1, 100), (6, 100), (4, 200), (5, 200), (7, 300)", "write"),
+    ("create table crb (a bigint, b bigint, primary key (a, b))", "ddl"),
+    ("insert into crb values (1, 3), (4, 1), (2, 8)", "write"),
+    ("create table crg (n bigint primary key, op boolean)", "ddl"),
+    ("insert into crg values (10, true), (20, false), (30, null)", "write"),
+    ("create table cri (k bigint primary key, s integer)", "ddl"),
+    ("insert into cri values (1, 1), (2, 2), (3, null)", "write"),
+    ("create table crd (id bigint primary key, gp text, title text, par bigint, done boolean)", "ddl"),
+    ("insert into crd values (1, 'g', 'one', 10, false), (2, null, 'two', 11, false), (3, 'h', 'three', 10, true), (4, 'g', 'four', null, false), (5, 'g', 'five', 12, null), (6, 'h', 'six', 14, false)", "write"),
+    ("create table crs (id bigint primary key, ser bigint, vis integer, au bigint)", "ddl"),
+    ("insert into crs values (10, 1, 4, 2), (11, 1, 1, 6), (12, 2, 4, null), (13, null, 1, 1), (14, 1, 1, 3)", "write"),
+    ("create table crn (id bigint primary key, doc bigint, at timestamptz, st text)", "ddl"),
+    ("insert into crn values (1, 1, '2026-01-01 10:00:00+00', 'open'), (2, 1, '2026-02-01 10:00:00+00', 'shut'), (3, 2, null, 'x'), (4, 5, '2026-03-01 00:00:00+00', null), (5, 2, '2025-01-01 00:00:00+00', 'y'), (6, null, '2026-01-01 00:00:00+00', 'z')", "write"),
+    ("create table cro (k integer primary key, y integer, s integer, b integer)", "ddl"),
+    ("create table crw (k integer primary key, j integer, z integer, t text)", "ddl"),
+    ("create table crz (k integer primary key, v integer)", "ddl"),
+    ("create table crq (k integer primary key, n integer)", "ddl"),
+    ("insert into crq values (1, 1), (2, 6), (3, null)", "write"),
+] + _corr_rows() + [
+    # 1: an `in` of self-joins joined by UNION under an OR under an AND, beside a correlated NOT EXISTS; after a left join, after an inner join with a second ON condition
+    (P("select o.k, o.nm, coalesce(e.n, -1), coalesce(e.t, '') from cra o left join crp e on e.k = o.k where " + CORR_R1 % {"o": "o"} + " order by o.k limit 200", "1"), "order"),
+    (P("select o.k, o.nm, coalesce(e.n, -1), coalesce(e.t, '') from cra o left join crp e on e.k = o.k where " + CORR_R1 % {"o": "o"} + " order by o.k limit 200", "4"), "order"),
+    (P("select o.k, e.t from cra o join crp e on e.k = o.k and e.t <> '' where " + CORR_R1 % {"o": "o"} + " order by o.k", "1"), "order"),
+    ("select o.k from cra o where (o.k = 2 or (o.k in (select y.k from crm x join crm y on x.g = y.g where x.k = 2 union select v.k from crl u join crl v on u.r = v.r where u.k = 2) and not exists (select 1 from crb b where (b.a = 2 and b.b = o.k) or (b.a = o.k and b.b = 2)))) order by 1", "order"),
+    # an `in` whose SELECT is a join 6cy's two steps do not take: run as any SELECT (6do 1)
+    (P("select o.k from cra o where o.k in (select y.k from crm x join crm y on x.g = y.g and y.k <> x.k where x.k = $1) order by 1", "1"), "order"),
+    (P("select o.k from cra o where o.k in (select y.k from crm x join crm y on x.g = y.g where x.k = $1 and y.k <> x.k) order by 1", "1"), "order"),
+    (P("select o.k from cra o where o.k in (select distinct y.k from crm x join crm y on x.g = y.g where x.k = $1) order by 1", "1"), "order"),
+    ("select o.k from cra o where o.k in (select y.k from crm x join crm y on x.g = y.g join crg g on g.n = x.g where g.op) order by 1", "order"),
+    ("select o.k from cra o where o.k in (select y.k from crm as x inner join crm as y on (x.g = y.g) where (x.k = 1)) order by 1", "order"),
+    ("select o.k from cra o where o.k not in (select y.k from crm x join crm y on x.g = y.g where x.k = 1) order by 1", "order"),
+    # (two that were refused on purpose before 6do: an `in` of an expression over a join; a correlated `in` of a few rows)
+    ("select o.k from cra o where o.k in (select a.k + b.k from crm a join crm b on a.g = b.g) order by 1", "order"),
+    ("select k from cri where k in (select a.k from cra a where a.s = cri.s) order by k", "order"),
+    # (and the others 6cy, 6ci and 6cl refused on purpose that 6do answers, over these tables: an `in` of a join of three tables, of a left join, with a WHERE across
+    # the join, with a second ON condition, with a column of the other table its table not said; of a UNION of integers of two widths; an EXISTS whose correlation
+    # is under an OR inside an AND, one not an equality, one with a LIMIT)
+    ("select o.k from cra o where o.k in (select a.k from crm a join crm b on a.g = b.g join crl c on c.k = a.k) order by 1", "order"),
+    ("select o.k from cra o where o.k in (select a.k from crm a left join crm b on b.g = a.k) order by 1", "order"),
+    ("select o.k from cra o where o.k in (select a.k from crm a join crm b on a.g = b.g where a.k < b.k) order by 1", "order"),
+    ("select o.k from cra o where o.k in (select a.k from crm a join crm b on a.g = b.g and a.k = b.k) order by 1", "order"),
+    ("select o.k from cra o where o.k in (select a.k from crm a join crl b on a.k = b.k where a.g < r) order by 1", "order"),
+    ("select o.k from cra o where o.k in (select k from crq union select k from crm) order by 1", "order"),
+    ("select o.k from cra o where exists (select 1 from crp p where p.k = o.k and (p.n = 1 and (p.n = o.s or p.k = o.s) or p.n = 7)) order by 1", "order"),
+    ("select o.k from cra o where exists (select 1 from crp p where p.k > o.k) order by 1", "order"),
+    ("select o.k from cra o where exists (select 1 from crp p where p.k = o.k limit 1) order by 1", "order"),
+    ("select o.k from cra o where exists (select 1 from crp p where p.k = o.k and p.n >= 0 limit 1) order by 1", "order"),
+    ("select o.k from cra o where (o.k = 1 or (o.k in (select y.k from crm x join crm y on x.g = y.g and y.k <> x.k where x.k = 1 union select v.k from crl u join crl v on u.r = v.r where u.k = 1))) order by 1", "order"),
+    # (integers of two widths among an `in`'s parts: widened, as PostgreSQL widens them)
+    ("select o.k from cra o where o.k in (select k from crq where n > 1 union select k from crm where g = 30) order by 1", "order"),
+    ("select q.k from crq q where q.n in (select k from cra where vis = 4 union select n from crq where k = 1) order by 1", "order"),
+    # 2: a correlated NOT EXISTS whose WHERE is an OR of two conjunctions; on the wide tables past the text forms
+    (P("select o.k from cra o where " + CORR_NB % {"o": "o"} + " order by 1", "1"), "order"),
+    (P("select count(*) from cro o where not exists (select 1 from crw w where (w.j = $1 and w.z = o.s) or (w.z = $1 and w.j = o.y))", "3"), "set"),
+    # 3: a correlated EXISTS over a three-way join with a bare boolean in an ON, or'd with one over a self-join
+    (P("select o.k from cra o where " + CORR_R3 % {"o": "o"} + " order by 1", "1", "true"), "order"),
+    (P("select o.k from cra o where " + CORR_R3 % {"o": "o"} + " order by 1", "1", "false"), "order"),
+    # 4: a column equal to an uncorrelated scalar subquery, and the rules of 2 and 3
+    (P("select o.k from cra o where o.s = (select s from cri where k = $3) and " + CORR_NB % {"o": "o"} + " and " + CORR_R3 % {"o": "o"} + " order by o.k", "1", "true", "1"), "order"),
+    # 5: a derived table of one parameter, beside a parameter used twice with no cast (6do 2)
+    (P("select p.k from (select $2::bigint as k) p where not exists (select 1 from cra x where x.k = p.k) and " + CORR_R1 % {"o": "p"}, "1", "7"), "set"),
+    (P("select p.k from (select $2::bigint as k) p where not exists (select 1 from cra x where x.k = p.k) and " + CORR_R1 % {"o": "p"}, "1", "9"), "set"),
+    (P("select p.k from (select $2::bigint as k) p where p.k <> $1 and p.k in (select k from crm where g = $1)", "10", "2"), "set"),
+    # 6: an aggregate hashed over a derived table that is a join with the rule of 1 and its own ORDER BY ... LIMIT
+    (P("select coalesce(left(md5(string_agg(s.k::text || ':' || s.t, ',' order by s.k)), 14), '') from (select o.k, e.t from cra o join crp e on e.k = o.k where " + CORR_R1 % {"o": "o"} + " and e.t <> '' order by o.k limit 100) s", "1"), "set"),
+    # 7: an `in` whose WHERE holds a scalar subquery and the rule of 3 on the `in`'s own table
+    (P("select d.id, 'x', '-', d.title from crd d where not d.done and d.par in (select id from crs s where s.ser = (select ser from crs where id = $3) and " + CORR_R3 % {"o": "s"} + ") order by 1 limit 60", "1", "true", "10"), "order"),
+    # 8: a correlated count by the bare table name under coalesce, beside the latest value of a key (ORDER BY ... LIMIT 1, 6do 4)
+    ("select id, coalesce(gp, ''), title, coalesce(par, 0), coalesce((select count(*) from crn i where i.doc = crd.id), 0), (select st from crn where crn.doc = crd.id order by at desc limit 1) from crd order by id", "order"),
+    ("select d.id, (select n.at from crn n where n.doc = d.id order by n.at limit 1), (select n.st from crn n where n.doc = d.id order by n.id desc limit 1) from crd d order by 1", "order"),
+    # 9: a sum of two scalar counts, the first over an `in` whose WHERE holds a scalar subquery
+    (P("select (select count(*) from crd f where f.par in (select id from crs s where s.ser = (select ser from crs where id = $1))) + (select count(*) from crn where doc = $1)", "10"), "set"),
+    (P("select (select count(*) from crd f where f.par in (select id from crs s where s.ser = (select ser from crs where id = $1))) + (select count(*) from crn where doc = $1)", "1"), "set"),
+    # 10: JSON of scalar counts and of a scalar subquery of a timestamptz, parameters written as literals
+    ("select json_build_object('docs', (select count(*) from crd), 'n', (select count(*) from crn where doc = 1), 'last', (select max(at) from crn where doc = 1), 'first', (select at from crn where id = 5))", "set"),
+    ("select jsonb_pretty(json_build_object('docs', (select count(*) from crd where not done), 'at', (select at from crn where doc = 1 order by at desc limit 1))::jsonb)", "set"),
+    # EXISTS and NOT EXISTS past the text forms (6do 3, 4): keyed, a kept conjunct, among the items, a correlation that is not an equality, an expression of the outer row,
+    # an OR of conjunctions, a UNION, a LIMIT
+    ("select count(*) from cro o where exists (select 1 from crw w where w.j = o.y)", "set"),
+    ("select count(*) from cro o where not exists (select 1 from crw w where w.j = o.y)", "set"),
+    ("select o.k from cro o where exists (select 1 from crw w where w.j = o.y and w.z = 1) order by 1", "order"),
+    ("select o.k, exists (select 1 from crw w where w.j = o.y and w.t = 'w3'), not exists (select 1 from crw w where o.s = w.z and w.j = o.y) from cro o order by 1", "order"),
+    ("select o.k from cro o where exists (select 1 from crw w where w.j < o.y and w.z = 1 and w.t = 'w5') order by 1", "order"),
+    ("select o.k from cro o where exists (select 1 from crw w where w.j = coalesce(o.y, 0)) order by 1", "order"),
+    ("select o.k from cro o where exists (select 1 from crw w where (w.j = o.y and w.z = 4) or (w.k = o.k and w.t = 'w1')) order by 1", "order"),
+    ("select o.k from cro o where exists (select 1 from crw w where w.j = o.y and w.z = 3 union select 1 from crd d where d.id = o.k) order by 1", "order"),
+    ("select o.k from cro o where exists (select 1 from crw w where w.j = o.y limit 1) and o.k < 60 order by 1", "order"),
+    (P("select o.k from cro o where o.k > $1 and not exists (select 1 from crw w where w.j = o.y and w.z <> $2) order by 1", "250", "1"), "order"),
+    # (a parameter of an uncorrelated subquery the pass computes before it refuses, beside a correlated one: the statement's parameters as they were, 6do As built)
+    (P("select count(*) from cro o where o.s = (select max(z) from crw where k = $1) and exists (select 1 from crw w where w.j = o.y)", "3"), "set"),
+    (P("select o.k, (select max(z) from crw where k = $1), (select count(*) from crw w where w.j = o.y) from cro o where o.k < 4 order by 1", "3"), "order"),
+    # (a write keeps the text forms, which have no room to fall to: a correlated EXISTS of an OR of conjunctions in an UPDATE, setting what was there)
+    ("update crw set z = z where exists (select 1 from cro o where o.k = crw.k and (o.s = 1 and o.y = crw.j or o.s = 2))", "write"),
+    ("update crw set z = z where exists (select 1 from cro o where o.k = crw.k and ((o.s = 1 and o.y = crw.j) or (o.s = 2)))", "write"),
+    ("update crw set z = z where exists (select 1 from cro o where (o.k = crw.k and o.s = 1) or (o.y = crw.j and o.s = 2))", "write"),
+    # (a WHERE with arithmetic, every other table one of the room's: 6do 5; a join of 18,000 rows before the room's, which only its key reads under the bound)
+    ("select o.k from cro o where o.k + 1 < 40 and exists (select 1 from crw w where w.j = o.y) order by 1", "order"),
+    ("select count(*) from cro o join crw x on x.z = o.s where exists (select 1 from crw w where w.j = o.y)", "set"),
+    # (two statements of ~637,000 visits each, unkeyed over 17,220 rows: each under the bound, the two past it, so the bound is a statement's, not the run's)
+    ("select count(*) from cro o join crw x on x.z = o.s where exists (select 1 from crw w where w.j < o.y and w.z = 1 and w.k < 180)", "set"),
+    ("select count(*) from cro o join crw x on x.z = o.s where not exists (select 1 from crw w where w.j > o.y and w.z = 2 and w.k < 180)", "set"),
+    # scalar subqueries past the text forms: a count, a max under coalesce, by the bare table name, a value of a unique key, the latest value of a key
+    ("select o.k, (select count(*) from crw w where w.j = o.y) from cro o order by 1", "order"),
+    ("select o.k, coalesce((select max(w.z) from crw w where w.j = o.y and w.t <> 'w1'), -1) from cro o order by 1", "order"),
+    ("select k, (select count(*) from crw where crw.j = cro.y) + 1 from cro where k < 100 order by k", "order"),
+    ("select o.k, (select w.t from crw w where w.k = o.y) from cro o order by 1", "order"),
+    ("select o.k, (select w.k from crw w where w.j = o.y order by w.k desc limit 1), (select w.t from crw w where w.j = o.y order by w.k limit 1) from cro o order by 1", "order"),
+    ("select o.k from cro o where (select count(*) from crw w where w.j = o.y) > 1 order by 1", "order"),
+    ("select o.k from cro o where o.k < 50 order by (select count(*) from crw w where w.j = o.y), o.k", "order"),
+    # (a HAVING's, of five keys: written as constants, 6cl)
+    ("select o.s, count(*) from cro o group by o.s having count(*) > (select count(*) from crw w where w.z = o.s)", "set"),
+    # `in` and `not in`, correlated and of 300 values, nulls on each side (6do 4: three-valued)
+    ("select o.k from cro o where o.k in (select w.k from crw w where w.z = o.s and w.t = 'w2') order by 1", "order"),
+    ("select o.k, o.y in (select w.j from crw w where w.z = o.s), o.y not in (select w.j from crw w where w.z = o.s and w.k > 200) from cro o order by 1", "order"),
+    ("select o.k, o.k in (select w.k from crw w where w.j = o.y) from cro o where o.k < 80 order by 1", "order"),
+    ("select count(*) from cro o where o.y in (select j from crw)", "set"),
+    ("select count(*) from cro o where o.y not in (select j from crw)", "set"),
+    ("select count(*) from cro o where o.y not in (select j from crw where j is not null)", "set"),
+    ("select o.k, o.y in (select j from crw) from cro o order by 1", "order"),
+    ("select o.k from cro o where o.k in (select k from crw where z = 1) and o.k in (select k + 0 from crw where j < 50) order by 1", "order"),
+    ("select o.k, o.y in (select v from crz) from cro o where o.k < 5 order by 1", "order"),
+    # inside a derived table, an `in`, an EXISTS and a UNION's part; `*` and `t.*` of a frame; nested two deep
+    ("select count(*), max(d.c) from (select o.k, (select count(*) from crw w where w.j = o.y) as c from cro o where exists (select 1 from crw w where w.j = o.y and w.z = 0)) d", "set"),
+    ("select d.id from crd d where d.id in (select o.k from cro o where exists (select 1 from crw w where w.j = o.y and w.z = 2)) order by 1", "order"),
+    ("select count(*) from crd d where exists (select 1 from cro o where o.k = d.id and exists (select 1 from crw w where w.j = o.y and w.z = 4))", "set"),
+    ("select o.k from cro o where exists (select 1 from crw w where w.j = o.y and w.z = 1) and o.k < 40 union select id from crd", "set"),
+    ("select * from cro o where exists (select 1 from crw w where w.j = o.y and w.z = 3) order by k", "order"),
+    ("select o.*, p.* from cro o left join crq p on p.k = o.s where not exists (select 1 from crw w where w.j = o.y) order by o.k", "order"),
+    ("select * from cra o left join crp e on e.k = o.k where exists (select 1 from crw w where w.j = o.k and w.z = 4) order by 1", "order"),
+]
+# What PostgreSQL answers or raises and the engine refuses on purpose (docs/m3-engine.md 6do), each beside what PostgreSQL 16 says (None: an answer).
+CORRUNSUP = [
+    ("select o.k, (select w.k from crw w where w.z = o.s order by w.z limit 1) from cro o", None),
+    ("select o.k, (select w.k from crw w where w.j = o.y) from cro o", "21000"),
+    ("select o.k, (select count(*) from crw w where w.j < o.y) from cro o", None),
+    ("select o.k, (select w.k from crw w where w.j = o.y order by w.k limit 2) from cro o", "21000"),
+    ("select o.k, (select w.k from crw w where w.j = o.y order by w.k limit 1 offset 1) from cro o", None),
+    ("select o.k from cro o join crq q on q.k = o.s and exists (select 1 from crw w where w.j = o.y)", None),
+    ("select o.y, count(*) from cro o group by o.y having count(*) > (select count(*) from crw w where w.j = o.y)", None),
+    ("select o.k from cro o where exists (select 1 from crw w where w.j is not distinct from o.y and w.z = 2)", None),
+    ("update cro set b = 1 where exists (select 1 from crw w where w.j = cro.y)", None),
+    ("select count(*) from cro o where not exists (select 1 from crw w join crw v on v.z = w.z where w.j > o.b and v.k > o.k)", None),
+    ("select count(*) from crd d where exists (select 1 from cra o where exists (select 1 from crw w where w.j = d.id))", None),
+    ("select count(*) from cro o, crq q where q.k = o.s and exists (select 1 from crw w where w.j = o.y)", None),
+    ("select o.k from cro o where exists (select 1 from crw w where w.j = o.y + 0)", None),
+    ("select o.k from cro o where exists (select 1 from crw w join crd d on d.id = w.k and d.par = o.k)", None),
+    ("select o.y, (select count(*) from crw w where w.j = o.y) from cro o group by o.y", None),
+    ("select o.k from cro o where o.y = any (select j from crw)", None),
+    ("select o.k from cro o where o.k in (select k from crw union select t from crw)", "42804"),
+    # (a json_agg of two sort keys, refused (6dm), beside 8 and 40 scalar subqueries: the rewrite reads it all, and a region of it trapped at 1,044 bytes; found after
+    # the build, 6do As built)
+    ("select json_build_object('a', (select coalesce(json_agg(json_build_object('t', t) order by z, k), '[]'::json) from crw where j > 3)"
+     + "".join(", 'b%d', (select coalesce(json_agg(json_build_object('t', t, 'z', z) order by k), '[]'::json) from crw where z = %d)" % (i, i % 5) for i in range(8)) + ")", None),
+    ("select json_build_object('a', (select coalesce(json_agg(json_build_object('t', t) order by z, k), '[]'::json) from crw where j > 3)"
+     + "".join(", 'b%d', (select coalesce(json_agg(json_build_object('t', t, 'z', z) order by k), '[]'::json) from crw where z = %d)" % (i, i % 5) for i in range(40)) + ")", None),
+    ("select o.k, (select count(*) from crw w where w.j = o.y and w.z < o.s) from cro o", None),
+    ("select o.k from cro o where exists (select 1 from crw w where w.j = o.y limit 0)", None),
+    ("select count(*) from cro o left join (select distinct j from crw) d on d.j = o.y where o.k + 1 < 40", None),
+]
+
+
+
+def corr_long():
+    """Statements the pass refuses, made long (docs/m3-engine.md 6do, found after the build): many scalar subqueries, EXISTS, `in`s and items, long text, deep
+    nesting, up to the 16 KiB of a statement and past it. Each must be answered or refused with a tag, and the program go on: a region of src/corr.cho grew with
+    the statement's text and trapped at 1,044 bytes."""
+    agg = "(select coalesce(json_agg(json_build_object('t', t, 'z', z) order by k), '[]'::json) from crw where z = %d)"
+    two = "(select coalesce(json_agg(json_build_object('t', t) order by z, k), '[]'::json) from crw where j > %d)"
+    out = []
+    for n in (0, 1, 7, 8, 9, 16, 40, 100, 140):
+        # a json_agg of two sort keys (refused, 6dm) beside n others: the pass refuses it and the rewrite reads it all
+        out.append("select json_build_object('a', " + two % 3 + "".join(", 'b%d', %s" % (i, agg % (i % 5)) for i in range(n)) + ")")
+    for n in (1, 15, 16, 17, 40, 90):
+        # correlated counts among the items, past the room's 16 tables and the 96 edits
+        out.append("select o.k" + "".join(", (select count(*) from crw w where w.j = o.y and w.z <> %d) as c%d" % (i % 5, i) for i in range(n)) + " from cro o order by 1")
+    for n in (2, 16, 30, 60):
+        out.append("select count(*) from cro o where " + " and ".join("exists (select 1 from crw w where w.j = o.y and w.k <> %d)" % i for i in range(n)))
+        out.append("select count(*) from cro o where " + " or ".join("o.y in (select w.j from crw w where w.z = o.s and w.k > %d)" % i for i in range(n)))
+    for n in (100, 2000, 8000, 15500, 17000):
+        # long text: a literal, and items, beside a correlated EXISTS the rewrite takes
+        out.append("select o.k, '" + "x" * n + "' from cro o where exists (select 1 from crw w where w.j < o.y and w.k < 3) order by 1")
+        out.append("select " + ", ".join("o.k + %d" % i for i in range(n // 10)) + " from cro o where exists (select 1 from crw w where w.j = o.y) order by 1")
+    for n in (2, 5, 9, 14):
+        # nested, each naming the one around it
+        q = "select 1 from crw w%d where w%d.j = w%d.k" % (n, n, n - 1)
+        for i in range(n - 1, 0, -1):
+            q = "select 1 from crw w%d where w%d.j = w%d.k and exists (%s)" % (i, i, i - 1, q)
+        out.append("select count(*) from cro w0 where exists (%s)" % q)
+    return out
+
+
+def corr_long_check():
+    """corr_long() through the test program: each statement answered or refused with a tag, none ending the run (the program answers a last SELECT)."""
+    setup = [x[0] for x in CORRFIXED if str(x[0]).startswith(("create table", "insert into"))]
+    stmts = corr_long()
+    with tempfile.TemporaryDirectory() as d:
+        eng = run_engine(os.path.join(d, "clong.db"), lines(setup) + stmts + ["select 1"])
+    got = [str(a[0]) if a else "" for a in eng[len(setup):]]
+    bad = [(s[:80], g) for s, g in zip(stmts, got) if not (g.startswith(("ok ", "error ")) or re.match(r"refused [a-z0-9-]+$", g))]
+    if len(got) != len(stmts) + 1 or got[-1] != "ok SELECT 1" or bad:
+        raise SystemExit("engine_check: long statements the pass refuses: %d answers for %d, %s" % (len(got), len(stmts) + 1, bad[:3]))
+    tags = {}
+    for g in got[:-1]:
+        k = g.split(" ")[0] if not g.startswith("refused") else g
+        tags[k] = tags.get(k, 0) + 1
+    print("engine_check: %d long statements the pass refuses, each answered or refused with a tag, the program going on: %s" % (len(stmts), sorted(tags.items())))
+
+def corr_refusals(pg):
+    """CORRUNSUP (docs/m3-engine.md 6do): each refused with a tag, and PostgreSQL 16's answer the one written beside it."""
+    notes = []
+    setup = [x[0] for x in CORRFIXED if str(x[0]).startswith(("create table", "insert into"))]
+    with tempfile.TemporaryDirectory() as d:
+        eng = run_engine(os.path.join(d, "cunsup.db"), lines(setup) + lines(x[0] for x in CORRUNSUP))
+    for (sql, want), ans in zip(CORRUNSUP, eng[len(setup):]):
+        pg.query("begin")
+        err, _, _, _ = pg.query(sql)
+        pg.query("rollback")
+        if not ans[:1] or not ans[0].startswith("refused ") or ans[0] == "refused effect-denied":
+            raise SystemExit("engine_check: %s: the engine says %s, and this is one it does not answer" % (sql, ans))
+        if err != want:
+            if PGMAJOR[0] == 16:
+                raise SystemExit("engine_check: %s: PostgreSQL says %s, expected %s" % (sql, err, want))
+            notes.append("%s: %s, where PostgreSQL 16 says %s" % (sql, err, want))
+    return notes
+
+
+def correlated(pg):
+    """CORRFIXED, none refused and each answer PostgreSQL's; then CORRUNSUP."""
+    with tempfile.TemporaryDirectory() as d:
+        ceng = run_engine(os.path.join(d, "corr.db"), lines(t[0] for t in CORRFIXED))
+    def table(sql):
+        m = re.match(r"(?:insert into|update|delete from) (cr\w)", sql)
+        return m.group(1) if m else "cra"
+    ccounts, cfails, _, _ = compare(pg, [(sql, how, table(sql)) for sql, how in CORRFIXED], ceng, True)
+    print("engine_check: %d statements of correlated subqueries as joins against the room and of an `in` that is any SELECT, none refused: %s"
+          % (len(CORRFIXED), ", ".join("%s=%d" % kv for kv in sorted(ccounts.items()))))
+    notes = corr_refusals(pg)
+    print("engine_check: %d of them refused on purpose, each beside PostgreSQL's answer" % len(CORRUNSUP))
+    corr_long_check()
+    for t in ("cra", "crp", "crm", "crl", "crb", "crg", "cri", "crd", "crs", "crn", "cro", "crw", "crz", "crq"):
+        pg.query("drop table " + t)
+    return cfails, notes
+
+
 def history(seed):
     """AS OF (docs/m3-engine.md 6n): what the tables held at a point of a random history of writes is what `!asof` reads there later: from another process after a commit, after a sweep and more writes,
     and on a fork that has gone its own way; and the branch that was forked from is as it was."""
@@ -4806,7 +5061,7 @@ def erasure():
             raise SystemExit("engine_check: with no seed the statements answered %s" % heads(out))
         # where a statement is refused is said by its tag: where it is read (the lexer's, the parser's), where it is lowered, or by the engine; and a parameter in a statement that
         # is no query is refused where the statement is lowered or made (docs/m3-engine.md 6ak)
-        out = run_engine(os.path.join(d, "tags.db"), ["create table q (k integer primary key, v integer)", "select 'abc", "select from where", "select nosuch from q", "select k from q where k in (select q2.k from q q2 where q2.v = q.k)",
+        out = run_engine(os.path.join(d, "tags.db"), ["create table q (k integer primary key, v integer)", "select 'abc", "select from where", "select nosuch from q", "select k from q where k in (select q2.k from q q2 where q2.v = q.k offset 1)",
                                                       "!params 35", "create table zz (k integer primary key, v integer default $1)", "!params 35", "alter table q add column c integer default $1",
                                                       "!params 35", "create index qi on q (v) where k = $1", "!params 35", "create sequence sq start $1", "select count(*) from q"])
         want = ["ok CREATE 0", "refused unterminated", "refused reserved-word", "refused unknown-column", "refused subquery", "refused unknown-construct", "refused unknown-construct", "refused engine-unsupported", "refused syntax", "ok SELECT 1"]
@@ -4924,9 +5179,34 @@ def jsonsel(rj, t, tables):
     return ("select (select count(*) from %s) + (select count(*) from %s)" % (t.name, other), "set", t.name)
 
 
+def corrsel(rc, t, tables):
+    """A SELECT with a correlated subquery (docs/m3-engine.md 6do): EXISTS, NOT EXISTS, `in`, a count, a max, between the history's table `t` and one of its
+    tables, by two columns of one kind, drawn from a stream of its own."""
+    u = tables[rc.choice(sorted(tables))]
+    def kind(c):
+        return "int" if c[1] in INTS else c[1]
+    pairs = [(a[0], b[0]) for a in t.cols for b in u.cols if kind(a) == kind(b) and kind(a) in ("int", "text")]
+    keys = ", ".join("a." + k for k in t.key_cols())
+    if not pairs:
+        return ("select count(*) from %s a where exists (select 1 from %s b)" % (t.name, u.name), "set", t.name)
+    x, y = rc.choice(pairs)
+    r = rc.random()
+    if r < 0.3:
+        return ("select %s from %s a where %sexists (select 1 from %s b where b.%s = a.%s) order by %s" % (keys, t.name, rc.choice(["", "not "]), u.name, y, x, keys), "order", t.name)
+    if r < 0.5:
+        return ("select %s, (select count(*) from %s b where b.%s = a.%s) from %s a order by %s" % (keys, u.name, y, x, t.name, keys), "order", t.name)
+    if r < 0.7:
+        return ("select %s, a.%s %sin (select b.%s from %s b) from %s a order by %s" % (keys, x, rc.choice(["", "not "]), y, u.name, t.name, keys), "order", t.name)
+    if r < 0.85:
+        z = rc.choice(u.key_cols())
+        return ("select %s, (select max(b.%s) from %s b where b.%s = a.%s) from %s a order by %s" % (keys, z, u.name, y, x, t.name, keys), "order", t.name)
+    return ("select count(*) from %s a where a.%s in (select b.%s from %s b where b.%s = a.%s)" % (t.name, x, y, u.name, y, x), "set", t.name)
+
+
 # The places in the last history `generate` made of the SELECTs `jsonsel` put there (after a SELECT of the history, never in its place: 6dm, gate 2).
 JSONPUT = set()
 NEXTPUT = set()
+CORRPUT = set()
 
 
 def generate(rng, n, params=True, jsons=False):
@@ -4945,9 +5225,11 @@ def generate(rng, n, params=True, jsons=False):
     rf = random.Random(SEED * 389 + 13)
     rj = random.Random(SEED * 547 + 29)
     rn = random.Random(SEED * 613 + 37)
+    rc = random.Random(SEED * 709 + 43)
     JSONPUT.clear()
     NEXTPUT.clear()
-    while len(stmts) - len(JSONPUT) - len(NEXTPUT) < n:
+    CORRPUT.clear()
+    while len(stmts) - len(JSONPUT) - len(NEXTPUT) - len(CORRPUT) < n:
         # a transaction now and then: a few statements, then a commit or a rollback (and, rarely, one of those out of place)
         rt = rng.random()
         if not open_txn and rt < 0.03:
@@ -5015,6 +5297,10 @@ def generate(rng, n, params=True, jsons=False):
             stmts.append((rn.choice(["select nextval('sq1')", "select nextval('sq2')", "select nextval('sq1'), nextval('sq1')", "select nextval('sq1') + 1 as n, nextval('sq2')",
                                      "select nextval('nope')", "select greatest(nextval('sq1'), 4)", "select nextval('sq2'), (select count(*) from %s)" % t,
                                      "select (nextval('sq2'))::text", "select -nextval('sq1'), 'x' as w", "select nextval('sq1') - nextval('sq2')"]), "order", t))
+        if jsons and rc.random() < 0.04:
+            # a SELECT with a correlated subquery (6do), from a stream of its own
+            CORRPUT.add(len(stmts))
+            stmts.append(corrsel(rc, tables[rc.choice(sorted(tables))], tables))
     if open_txn:
         stmts.append(("commit", "ddl", "ta"))
     return stmts
@@ -5075,6 +5361,15 @@ def main():
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (qfails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
+    if os.environ.get("ENGINE_CHECK_ONLY") == "correlated":
+        # (the correlated subqueries' part alone, which their mutants are judged by: tests/mutants.py)
+        cfails, notes = correlated(pg)
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if cfails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (cfails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
     if os.environ.get("ENGINE_CHECK_ONLY") == "interval":
         # (the intervals' part alone, which their mutants are judged by: tests/mutants.py)
         ifails, notes = intervals(pg)
@@ -5089,7 +5384,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "engine.db")
         # the two processes part where no transaction is open, at the statement of the history they parted at before JSON's SELECTs were put in it (6dm)
-        orig = [j for j in range(len(stmts)) if j not in JSONPUT and j not in NEXTPUT]
+        orig = [j for j in range(len(stmts)) if j not in JSONPUT and j not in NEXTPUT and j not in CORRPUT]
         half = len(orig) // 2
         inside = False
         for jo, j in enumerate(orig):
@@ -5111,6 +5406,8 @@ def main():
     jok = sum(1 for i in jput if eng[i] and not eng[i][0].startswith("refused "))
     nput = sorted(NEXTPUT)
     nok = sum(1 for i in nput if eng[i] and not eng[i][0].startswith("refused "))
+    cput = sorted(CORRPUT)
+    cok = sum(1 for i in cput if eng[i] and not eng[i][0].startswith("refused "))
     pok = sum(1 for i in psent if eng[i] and not eng[i][0].startswith("refused "))
     with tempfile.TemporaryDirectory() as d:
         feng = run_engine(os.path.join(d, "fixed.db"), lines(f[0] for f in FIXED))
@@ -5150,6 +5447,9 @@ def main():
     qfails, qnotes = nextvals(pg)
     fails += qfails
     inotes += qnotes
+    cfails, cnotes = correlated(pg)
+    fails += cfails
+    inotes += cnotes
     with tempfile.TemporaryDirectory() as d:
         ueng = run_engine(os.path.join(d, "uniq.db"), lines(u[0] for u in UNIQFIXED))
     ucounts, ufails, _, _ = compare(pg, [(sql, how, "fubr" if " fubr" in sql else "fub" if " fub" in sql else "fuh" if " fuh" in sql else "fui" if " fui" in sql else "fua") for sql, how in UNIQFIXED], ueng, True)
@@ -5178,6 +5478,7 @@ def main():
     print("engine_check: %d of the statements have parameters and go by the extended protocol; the engine answers %d of them (rows, changes or the error)" % (len(psent), pok))
     print("engine_check: %d SELECTs of json_build_object, json_agg, jsonb_pretty, lower, upper and subqueries' sums put in the history (6dm); the engine answers %d of them" % (len(jput), jok))
     print("engine_check: %d SELECTs that draw from sequences put in the history (6dn); the engine answers %d of them (the values, or the error)" % (len(nput), nok))
+    print("engine_check: %d SELECTs with a correlated subquery put in the history (6do); the engine answers %d of them" % (len(cput), cok))
     if pok * 3 < len(psent):
         raise SystemExit("engine_check: the engine refuses more than two thirds of the statements with parameters")
     print("engine_check: PostgreSQL answers %d that the engine refuses, of %d it answers in all" % (refused_answered, refused_answered + answered))

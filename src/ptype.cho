@@ -72,6 +72,21 @@ pub fn any[&q](w: &q exec.Work) -> [] bool {
     return false;
 }
 
+// Whether a parameter used in the tokens `toks` of `sql` is one this file decides (a SELECT with no FROM is refused for its own, docs/m3-engine.md 6do 2).
+pub fn any_in[&q, &s, &t](w: &q exec.Work, sql: &s [byte], toks: &t [int], n: int) -> [] bool {
+    var i = 0;
+    while i < n {
+        if toks[4 * i] == lex.t_param() {
+            let v = param_number(sql, toks, i);
+            if v >= 1 && v <= at_most() && contents(w.pty)[200 + v] == 1 {
+                return true;
+            }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
 // The type of the `Col` at `at` of `e`, from its table's definition in the tree `root`: a type, 0 if there is none to say (no such table or column), or a
 // refusal.
 fn col_type[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], at: int) -> [file_read] int {

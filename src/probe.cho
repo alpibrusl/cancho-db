@@ -1,0 +1,219 @@
+edition 9;
+module cdb.probe;
+
+import cdb.commit;
+import cdb.row;
+import cdb.eval;
+import cdb.exec;
+import cdb.vtab;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// The joins of a correlated subquery against the room (docs/m3-engine.md 6do 6): the executor's nested loop (src/execs.cho `rows_next`) reads a table of the
+// room that src/corr.cho marked by `vtab.flags`, at most one row of it for a row of the tables before it (semi), and, keyed, only the rows whose first column is
+// the value the ON compares it with, found by halving over the rows sorted by it. Every row of the room a join is given counts against `vtab.max_visits()`:
+// past it the statement is refused, `engine-too-big`. Its mutants are in tests/mutants.py, labelled `corr:`.
+
+// Where the stored value at `at` of `rows` ends, or -1 (a tag this file does not read).
+pub fn value_end[&r](rows: &r [byte], at: int) -> [] int {
+    if at >= len(rows) {
+        return 0 - 1;
+    }
+    let t = int_of(rows[at]);
+    if t == 0 {
+        return at + 1;
+    }
+    if t == 1 {
+        return at + 9;
+    }
+    if t == 2 {
+        return at + 2;
+    }
+    if (t == 3 || t == 4) && at + 3 <= len(rows) {
+        return at + 3 + commit.be(rows, at + 1, 2);
+    }
+    return 0 - 1;
+}
+
+// How the stored value at `x` of `a` and the one at `y` of `c` compare, neither null: -1, 0, 1; 2 if they are no two values of one kind.
+pub fn compare[&r, &s](a: &r [byte], x: int, c: &s [byte], y: int) -> [] int {
+    let tx = int_of(a[x]);
+    let ty = int_of(c[y]);
+    if tx != ty && !((tx == 3 || tx == 4) && (ty == 3 || ty == 4)) || tx == 0 {
+        return 2;
+    }
+    if tx == 1 {
+        let u = row.int_at(a, x + 1);
+        let v = row.int_at(c, y + 1);
+        if u < v {
+            return 0 - 1;
+        }
+        if u > v {
+            return 1;
+        }
+        return 0;
+    }
+    if tx == 2 {
+        let u = int_of(a[x + 1]);
+        let v = int_of(c[y + 1]);
+        if u < v {
+            return 0 - 1;
+        }
+        if u > v {
+            return 1;
+        }
+        return 0;
+    }
+    let xn = commit.be(a, x + 1, 2);
+    let yn = commit.be(c, y + 1, 2);
+    var i = 0;
+    while i < xn && i < yn {
+        let d = int_of(a[x + 3 + i]) - int_of(c[y + 3 + i]);
+        if d < 0 {
+            return 0 - 1;
+        }
+        if d > 0 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    if xn < yn {
+        return 0 - 1;
+    }
+    if xn > yn {
+        return 1;
+    }
+    return 0;
+}
+
+// Where the right side of the ON at `onpos` of `e` begins, when it is `"#dN".k = (b)` or that and more (`(...) and (...)`): -1 if it is not.
+fn key_side[&x](e: &x [byte], onpos: int) -> [] int {
+    var at = onpos;
+    if at + 2 <= len(e) && int_of(e[at]) == 5 && int_of(e[at + 1]) == 6 {
+        let (size, ops) = eval.node_of(e, at);
+        if size < 1 || ops < 2 {
+            return 0 - 1;
+        }
+        at = at + size;
+    }
+    if at + 2 > len(e) || int_of(e[at]) != 5 || int_of(e[at + 1]) != 0 {
+        return 0 - 1;
+    }
+    let (s1, o1) = eval.node_of(e, at);
+    if s1 < 1 || o1 != 2 {
+        return 0 - 1;
+    }
+    let col = at + s1;
+    if col >= len(e) || int_of(e[col]) != 0 {
+        return 0 - 1;
+    }
+    let (s2, o2) = eval.node_of(e, col);
+    if s2 < 1 || o2 != 0 {
+        return 0 - 1;
+    }
+    return col + s2;
+}
+
+// Level `level` of the nested loop begins again (its rows bound by the levels before it): for a table of the room src/corr.cho marked, which of its rows the
+// loop reads, into `pos` (where they begin, how many). 0, or a refusal.
+pub fn enter[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], level: int) -> [] int {
+    let t = exec.p_tab() + 8 * level;
+    let tid = contents(w.pos)[t];
+    if !vtab.is_tid(tid) {
+        return 0;
+    }
+    let k = vtab.table_of(tid);
+    let fl = vtab.flags(contents(w.vti), k);
+    if fl == 0 {
+        return 0;
+    }
+    var lo = vtab.join_first(contents(w.vti), k);
+    var hi = lo + vtab.join_count(contents(w.vti), k);
+    if fl / vtab.keyed() % 2 == 1 {
+        let bp = key_side(e, contents(w.pos)[t + 5]);
+        if bp < 0 {
+            return exec.unsupported();
+        }
+        let r = exec.ev(w, e, bp, kinds, 1);
+        if r < 0 {
+            return exec.unsupported();
+        }
+        let b = eval.max_nodes();
+        if contents(w.ws)[b + 1] != 0 {
+            // a null matches no row
+            hi = lo;
+        } else {
+            region g {
+                let key = alloc_slice[g](1100, byte_of(0));
+                if contents(w.ws)[b + 3] > 1024 {
+                    return exec.unsupported();
+                }
+                let f = exec.enc(key, 0, contents(w.ws), b, contents(w.ar));
+                if f < 0 {
+                    return exec.unsupported();
+                }
+                // the first row whose key is not below it, then the first whose key is above it
+                var a = lo;
+                var z = hi;
+                while a < z {
+                    let m = (a + z) / 2;
+                    let c = compare(contents(w.jbuf), contents(w.jix)[m] + 2, key, 0);
+                    if c == 2 {
+                        return exec.unsupported();
+                    }
+                    if c < 0 {
+                        a = m + 1;
+                    } else {
+                        z = m;
+                    }
+                }
+                var a2 = a;
+                var z2 = hi;
+                while a2 < z2 {
+                    let m = (a2 + z2) / 2;
+                    let c = compare(contents(w.jbuf), contents(w.jix)[m] + 2, key, 0);
+                    if c == 2 {
+                        return exec.unsupported();
+                    }
+                    if c <= 0 {
+                        a2 = m + 1;
+                    } else {
+                        z2 = m;
+                    }
+                }
+                lo = a;
+                hi = a2;
+            }
+        }
+    }
+    contents(w.pos)[t + 1] = lo;
+    contents(w.pos)[t + 2] = hi - lo;
+    if !vtab.visit(contents(w.vti), hi - lo + 1) {
+        return exec.too_big();
+    }
+    return 0;
+}
+
+// After a row of level `level` satisfied its ON: none other of a semi table's is read for the rows bound before it.
+pub fn matched[&q](w: &!q exec.Work, level: int) -> [] int {
+    let t = exec.p_tab() + 8 * level;
+    let tid = contents(w.pos)[t];
+    if vtab.is_tid(tid) && vtab.flags(contents(w.vti), vtab.table_of(tid)) % 2 == 1 {
+        contents(w.pos)[t + 3] = contents(w.pos)[t + 2];
+    }
+    return 0;
+}
+
+// Whether every table of the join after the first is one of the room src/corr.cho marked (each gives a row of the first at most one row, and no row of the
+// first is lost by it: the WHERE is evaluated over the rows PostgreSQL's is).
+pub fn only_marked[&q](w: &q exec.Work) -> [] bool {
+    var j = 1;
+    while j < w.ntab {
+        let tid = contents(w.pos)[exec.p_tab() + 8 * j];
+        if !vtab.is_tid(tid) || vtab.flags(contents(w.vti), vtab.table_of(tid)) == 0 || contents(w.pos)[exec.p_tab() + 8 * j + 4] != 2 {
+            return false;
+        }
+        j = j + 1;
+    }
+    return true;
+}

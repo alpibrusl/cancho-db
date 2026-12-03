@@ -1817,12 +1817,14 @@ ENGINE = [
     ('quiet: a call is a constant', 'src/execs.cho', ' || int_of(e[p]) == 3 || int_of(e[p]) == 4 {', ' || int_of(e[p]) == 3 {'),
     ('in: a UNION is not cut', 'src/subq.cho', '} else if depth == 0 && parse.kw(sql, contents(b.tb), i, n, "union") {', '} else if false {'),
     ('in: UNION ALL is a part', 'src/subq.cho', '                if parse.kw(sql, contents(b.tb), i + 1, n, "all") {', '                if false {'),
-    ('in: parts of two types are put together', 'src/subq.cho', ' || ty >= 0 && exec.type_of(w, 0) != ty {', ' {'),
+    # (equivalent since 6do, not written: 'in: parts of two types are put together'. Each value is written as a constant of the first part's type
+    # (`put_const_as`), so a text among integers is a constant the engine refuses before the statement, the same `subquery` as the build's; measured by hand and
+    # by `CORRUNSUP`'s integer and text UNION, which PostgreSQL raises 42804; and integers of two widths are widened before this test.)
     ("in: a part's null is lost", 'src/subq.cho', '                    if int_of(exec.rows_of(w)[at]) == 0 {\n                        nulls = true;', '                    if int_of(exec.rows_of(w)[at]) == 0 {'),
-    ("in: the other table's conjuncts are dropped", 'src/subq.cho', 'q = put_where(sql, cj, side, nj, 3 - item, contents(b.q2), q);', 'q = q;'),
-    ("in: the item table's conjuncts are dropped", 'src/subq.cho', '        q = put_where(sql, cj, side, nj, item, contents(b.q2), q);\n        if has_side(side, nj, item) {', '        if has_side(side, nj, item) {'),
-    ('in: no value of the other table is every value', 'src/subq.cho', 'q = put_more(contents(b.q2), q, "false");', 'q = put_more(contents(b.q2), q, "true");'),
-    ('in: the sides of the ON are taken the wrong way', 'src/subq.cho', '    if l != item {', '    if l == item {'),
+    # (equivalent since 6do, not written: four of 6cy's two steps (the other table's conjuncts dropped, the item table's dropped, no value of the other table
+    # taken as every value, the ON's sides swapped). 6do 1 runs each part of an `in` as any SELECT first, and the two steps only where that is refused; every
+    # statement of the gate is answered by the first, and of a join too big for the room with an item of 10 values (1,125,000 rows, a table of 1,500 rows
+    # beside 6do's, measured by hand), the build and each of the four refuse it the same, `engine-too-big`. No statement found reaches the two steps and is answered by them.)
     ('in: a column with no table said is either', 'src/subq.cho', '            } else if qualifier || !column && !call', '            } else if qualifier || false && !call'),
     # a SELECT with no FROM whose items are constants (docs/m3-engine.md 6cn)
     # (moved to src/nofrom.cho by 6dk 2; 6cn's `values bound are no matter` is gone with what it held: a parameter of such a SELECT is answered since 6dk 2, and the one
@@ -1869,7 +1871,7 @@ ENGINE = [
     ('in: a null among the values is left out', 'src/pass.cho', '                if nulls {\n                    // a null among the values', '                if false {\n                    // a null among the values'),
     ('in: an empty subquery is a null', 'src/pass.cho', '                o = subq.put_text(contents(b.text), o, "(false and ");', '                o = subq.put_text(contents(b.text), o, "(");'),
     ('in: NOT IN of an empty subquery is IN', 'src/pass.cho', '                if nt < i - 1 {\n                    o = subq.put_text(contents(b.text), o, "(not ");', '                if false {\n                    o = subq.put_text(contents(b.text), o, "(not ");'),
-    ('in: the values are computed after the statement', 'src/subq.cho', '            if r != 0 || exec.columns_of(w) != 1 ||', '            if r != 0 || exec.columns_of(w) != 9 ||'),
+    ('in: the values are computed after the statement', 'src/subq.cho', '            } else if r != 0 || exec.columns_of(w) != 1 ||', '            } else if r != 0 || exec.columns_of(w) != 9 ||'),
     ('string_agg: DESC is ascending', 'src/oagg.cho', '    if desc {\n        return 0 - c;\n    }', '    if false {\n        return 0 - c;\n    }'),
     ('string_agg: nulls are always last', 'src/oagg.cho', '    let first = dir / 2 % 2 == 1 || desc && dir / 4 % 2 == 0;', '    let first = false;'),
     ('string_agg: equal keys of different values are an answer', 'src/oagg.cho', '                    if !exec.same(contents(w.ck), pv, pe - pv, contents(w.ck), cv, ce - cv) {\n                        w.orderdep = true;', '                    if false {\n                        w.orderdep = true;'),
@@ -2273,7 +2275,7 @@ ENGINE = [
      '        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 && int_of(e[at + 1]) <= 7 || tag == 7',
      '        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 || tag == 7'),
     ('join: a WHERE that can raise is taken', 'src/execs.cho',
-     '        if !quiet(e, wpos, end) {\n            return exec.unsupported();\n        }',
+     '        if !quiet(e, wpos, end) && !probe.only_marked(w) {\n            return exec.unsupported();\n        }',
      '        if false {\n            return exec.unsupported();\n        }'),
     ('join: an ON that can raise is taken', 'src/execs.cho',
      '            if !quiet(e, onpos, end) {\n                return exec.unsupported();\n            }',
@@ -2285,8 +2287,8 @@ ENGINE = [
      '            } else if contents(w.pos)[t + 4] == 2 && contents(w.pos)[t + 6] == 0 {',
      '            } else if contents(w.pos)[t + 6] == 0 {'),
     ('join: a left join gives a row of nulls beside its matches', 'src/execs.cho',
-     '                if bound {\n                    contents(w.pos)[t + 6] = 1;\n                }',
-     ''),
+     '                if bound {\n                    contents(w.pos)[t + 6] = 1;\n                    probe.matched(w, level);\n                }',
+     '                if bound {\n                    probe.matched(w, level);\n                }'),
     ('join: the ON is not asked', 'src/execs.cho',
      '                    bound = contents(w.ws)[b + 1] == 0 && contents(w.ws)[b + 2] == 1;',
      '                    bound = true;'),
@@ -3823,6 +3825,60 @@ ENGINE = [
     ("json: a cast call's name is its first token's", 'src/pass.cho', '        if subq.is_column(sql, toks, a, cs, n) {\n            nt = cs - 1;', '        if subq.is_column(sql, toks, a, cs, n) {\n            nt = a;'),
     ("json: any cast is named as its operand", 'src/pass.cho', '        if e != f {\n            return 0 - 1;\n        }', ''),
     ("json: a json value read back is a text", 'src/subq.cho', '        // a json value\'s text, read back as one (docs/m3-engine.md 6dm 1)\n        return "json";', '        return "text";'),
+    # correlated subqueries as joins against the room, an `in` that is any SELECT (docs/m3-engine.md 6do): judged by their part of the differential
+    # (ENGINE_CHECK_ONLY=correlated)
+    # (equivalent, not written, each built and run beside the build on the gate's tables: a grouped frame's items taken (the room's column is not grouped, and
+    # the statement is refused `engine-unsupported` where it was refused `subquery`, within an aggregate's argument too); a frame whose FROM has a comma taken
+    # (where the correlation names its last entry the answer is PostgreSQL's, 357 rows of 357; elsewhere the ON names what it cannot see, `unknown-table`); the
+    # subquery's FROM or ON naming the frame taken (the room's SELECT is computed over the subquery's FROM alone, where the frame's names are none, and is refused);
+    # a value's correlation beside its key taken (an aggregate cannot be grouped over it and is refused; a value of a unique key is PostgreSQL's, the same md5
+    # over 300 rows; one of a key two rows have is refused by the duplicate). Each answers no statement otherwise than PostgreSQL; they guard refusals only.)
+    # (found after the build, 6do As built: the buffers that grow with the statement in a region of 64 KiB, as 7b34b66 had them, trap; each judged by the long
+    # statements of `corr_long`)
+    ("corr: a round's text, tokens and output are a region's", 'src/corr.cho', '        let n = lex.tokenize(contents(b.cx)[0..l], contents(b.ck));\n', '        region r {\n            let rt = alloc_slice[r](4 * (l + 8), 0);\n            let rx = alloc_slice[r](2 * 16384, byte_of(0));\n            lex.tokenize(rx[0..l], rt);\n        }\n        let n = lex.tokenize(contents(b.cx)[0..l], contents(b.ck));\n'),
+    ("corr: the statement's tokens are a region's", 'src/corr.cho', '    let nt = lex.tokenize(sql, contents(b.ck));\n', '    region h {\n        let ht = alloc_slice[h](4 * (len(sql) + 8), 0);\n        lex.tokenize(sql, ht);\n    }\n    let nt = lex.tokenize(sql, contents(b.ck));\n'),
+    ("corr: the frame is any parenthesis", 'src/corr.cho', ' && is(sql, toks, fo, n, \'(\') && kw(sql, toks, fo + 1, n, "select")) {', ' && is(sql, toks, fo, n, \'(\')) {'),
+    ("corr: a WHERE's subquery is not taken", 'src/corr.cho', '            place = 2;', '            place = 0;'),
+    ("corr: an item's subquery is not taken", 'src/corr.cho', '        if i < fcl[0] {\n            place = 1;', '        if i < fcl[0] {\n            place = 0;'),
+    ("corr: an ORDER BY's subquery is not taken", 'src/corr.cho', '            place = 3;', '            place = 0;'),
+    ("corr: there is no key", 'src/corr.cho', '        if o > 0 && kk < 0 {', '        if false {'),
+    ("corr: the key's sides are swapped", 'src/corr.cho', '                    oa = e + 1;\n                    oz = cj[2 * k + 1];', '                    oa = cj[2 * k];\n                    oz = e;'),
+    ("corr: LIMIT 2 is LIMIT 1", 'src/corr.cho', "int_of(sql[toks[4 * (lim + 1) + 1]]) == '1';", "int_of(sql[toks[4 * (lim + 1) + 1]]) >= '1';"),
+    ("corr: an EXISTS's LIMIT 0 keeps its rows", 'src/corr.cho', "int_of(sql[toks[4 * (lim + 1) + 1]]) != '0';", "int_of(sql[toks[4 * (lim + 1) + 1]]) >= '0';"),
+    ("corr: DESC is ascending", 'src/corr.cho', '                desc = true;\n                oe1 = oe1 - 1;', '                oe1 = oe1 - 1;'),
+    ("corr: an `in`'s null is false", 'src/corr.cho', '.\\"#m\\" is not null then null::boolean else false end)");', '.\\"#m\\" is not null then false else false end)");'),
+    ("corr: an `in`'s second room is keyed by its item", 'src/corr.cho', '        if kind == k_in() && two == 0 {\n            keyed = true;', '        if kind == k_in() {\n            keyed = true;'),
+    ("corr: a null left side of `in` meets no null", 'src/corr.cho', '            put(et, st, ".\\"#n\\" or (");', '            put(et, st, ".\\"#n\\" and (");'),
+    ("corr: a count of no rows is null", 'src/corr.cho', '            if rooms[0] / 4096 == 1 {', '            if false {'),
+    ("corr: a whole EXISTS item is not named", 'src/corr.cho', '                put(et, st, " as \\"exists\\"");', ''),
+    ("corr: a whole `in` item is not named", 'src/corr.cho', '                put(et, st, " as \\"?column?\\"");', ''),
+    ("corr: a whole value item is not named", 'src/corr.cho', '            if whole {\n                let q = pass.item_name(', '            if false {\n                let q = pass.item_name('),
+    ("corr: `*` is not written as each table's", 'src/corr.cho', '        if r == 0 {\n            // the `*` of the items', '        if false {\n            // the `*` of the items'),
+    ("corr: the kept conjuncts are dropped", 'src/corr.cho', '                if o == 0 {\n                    if wh {', '                if false {\n                    if wh {'),
+    ("corr: a value's key of two rows is answered", 'src/corr.cho', '        if c == 0 && one && !ordered {', '        if false {'),
+    ("corr: a tie in the order is answered", 'src/corr.cho', '            if exec.same(x, xa, xz - xa, y, ya, yz - ya) {', '            if false {'),
+    ("corr: a room is not marked semi", 'src/corr.cho', '        var fl = vtab.semi();', '        var fl = 0;'),
+    ("corr: the semi join reads every row", 'src/probe.cho', '        contents(w.pos)[t + 3] = contents(w.pos)[t + 2];', ''),
+    ("corr: a keyed room is read whole", 'src/probe.cho', '    if fl / vtab.keyed() % 2 == 1 {', '    if false {'),
+    ("corr: the bound is not kept", 'src/probe.cho', '    if !vtab.visit(contents(w.vti), hi - lo + 1) {', '    if false {'),
+    ("corr: halving finds the last below", 'src/probe.cho', '                    if c < 0 {\n                        a = m + 1;', '                    if c <= 0 {\n                        a = m + 1;'),
+    ("corr: halving stops at the first", 'src/probe.cho', '                    if c <= 0 {\n                        a2 = m + 1;', '                    if c < 0 {\n                        a2 = m + 1;'),
+    ("corr: the key side is the ON's first", 'src/probe.cho', '        at = at + size;\n    }', '    }'),
+    ("corr: a WHERE beside the room is held quiet", 'src/execs.cho', '        if !quiet(e, wpos, end) && !probe.only_marked(w) {', '        if !quiet(e, wpos, end) {'),
+    ("corr: a WHERE beside any derived table is not held quiet", 'src/probe.cho', '        if !vtab.is_tid(tid) || vtab.flags(contents(w.vti), vtab.table_of(tid)) == 0 || ', '        if !vtab.is_tid(tid) || '),
+    ("corr: the first level is not entered", 'src/execs.cho', '            let pr = probe.enter(w, e, kinds, 1);\n            if pr < 0 {\n                return pr;\n            }', ''),
+    ("corr: a match does not end a semi table", 'src/execs.cho', '                    probe.matched(w, level);\n', ''),
+    ("corr: a room's join rows are not kept", 'src/execs.cho', '            vtab.set_join_rows(contents(w.vti), vtab.table_of(tid), n, n2 - n);\n', ''),
+    ("corr: the visits are not counted from 0", 'src/vtab.cho', '    vi[4] = 0;\n    vi[136] = 0;', '    vi[4] = 0;'),
+    ("corr: an `in`'s join is not run as any SELECT", 'src/subq.cho', '            let r = scalar(pg, w, b, sql, root);\n            if r == 0 {\n                return 0;\n            }\n', ''),
+    ("corr: integers of two widths are not widened", 'src/subq.cho', '            if r == 0 && exec.columns_of(w) == 1 && !wide && ty >= 0 && pt != ty && is_int(pt) && is_int(ty) {', '            if false {'),
+    ("corr: widened, the first part is not run again", 'src/subq.cho', '                ty = 1;\n                p = 0 - 1;', '                ty = 1;\n                p = 0;'),
+    ("corr: a SELECT's text forms are not bounded", 'src/subq.cho', '        return 48;', '        return 4800;'),
+    ("corr: a SELECT with no FROM is refused for any parameter", 'src/subq.cho', '        if ptype.any_in(w, sql, contents(b.tb), n) {', '        if ptype.any(w) {'),
+    ("corr: the text written again has its parameters tested whole", 'src/pass.cho', '    var o = pass(pg, w, b, sql, root, !own, force);', '    var o = pass(pg, w, b, sql, root, false, force);'),
+    ("corr: the text written again may not name the room", 'src/pass.cho', '    if own && derived.spells_derived(', '    if derived.spells_derived('),
+    ("corr: nothing is written again", 'src/drive.cho', '    if !corr.again(w, b, r) {', '    if true {'),
+    ("corr: the pass's parameters are kept", 'src/drive.cho', '    corr.restore(w, p0, i0, e0);\n', ''),
 ]
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
@@ -4784,7 +4840,7 @@ def run_export(cancho):
     """Each mutant is an export tool of its own, held against what the test assembles from the test program's output (build/enginecheck, not mutated here)."""
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in EXPORT if not only or only in m[0]]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "facts.cho", "token.cho", "ir.cho")
     survivors = []
     for label, rel, old, new in table:
@@ -4843,8 +4899,8 @@ def run_wire(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "nofrom.cho", "insel.cho", "cte.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -4909,7 +4965,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "nofrom.cho", "insel.cho", "cte.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -4985,6 +5041,13 @@ def run_engine(cancho):
             if label.startswith("json: "):
                 # building JSON (docs/m3-engine.md 6dm) is judged by its part of the differential, which runs alone
                 r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="json"))
+                if r.returncode != 0:
+                    first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                    return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("corr: "):
+                # correlated subqueries as joins against the room (docs/m3-engine.md 6do) are judged by their part of the differential, which runs alone
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="correlated"))
                 if r.returncode != 0:
                     first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
                     return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
