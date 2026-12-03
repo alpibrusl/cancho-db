@@ -1,0 +1,82 @@
+module cdb.outnames;
+
+import cdb.parse;
+import cdb.lower;
+
+// The names of a SELECT's output columns, as a client is sent them: what the lowering knows and the IR does not carry. Moved here from src/lower.cho
+// unchanged (docs/m3-engine.md 6dl 8), to make room there; it reads the statement through the lowering's own helpers.
+
+// The names of the output columns of the SELECT at `root`, as a client is sent them (docs/m3-engine.md 6e, 6s J1): for each column a `u16` length and the name, into `out`. The number of bytes, or
+// `0 - code`. This is what the lowering knows and the IR does not carry: an alias, or the name PostgreSQL makes up; a `*` gives its tables' columns. `sc` is scratch as for `lower`, which this may
+// follow or not (it reads the statement again).
+pub fn output_names[&s, &t, &n, &k, &m, &c, &o](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], root: int, schema: &m [byte], sc: &!c [int], out: &!o [byte]) -> [] int {
+    if nodes[6 * root] != parse.n_select() {
+        return 0;
+    }
+    sc[5] = 0;
+    let items = lower.clause_of(nodes, kids, root, parse.n_items(), 0);
+    let from = lower.clause_of(nodes, kids, root, parse.n_from(), 0);
+    let r0 = lower.flatten_from(sql, toks, nodes, kids, from, schema, sc);
+    if r0 < 0 {
+        return r0;
+    }
+    var at = 0;
+    var i = 0;
+    while i < nodes[6 * items + 3] {
+        let it = kids[nodes[6 * items + 2] + i];
+        if nodes[6 * it] == parse.n_star() {
+            var e = 0;
+            var last = sc[2];
+            if nodes[6 * it + 1] >= 0 {
+                e = lower.scope_find(sql, toks, nodes[6 * it + 1], schema, sc);
+                if e < 0 {
+                    return lower.fail(sc, nodes[6 * it + 1], lower.e_unknown_table());
+                }
+                last = e + 1;
+            }
+            while e < last {
+                let line = sc[16 + 3 * e + 2];
+                var c = 0;
+                var ca = lower.nth_column(schema, line, c, sc);
+                while ca >= 0 {
+                    let l = sc[6];
+                    if at + 2 + l > len(out) {
+                        return 0 - parse.e_too_big();
+                    }
+                    out[at] = byte_of(l / 256);
+                    out[at + 1] = byte_of(l % 256);
+                    var j = 0;
+                    while j < l {
+                        out[at + 2 + j] = schema[ca + j];
+                        j = j + 1;
+                    }
+                    at = at + 2 + l;
+                    c = c + 1;
+                    ca = lower.nth_column(schema, line, c, sc);
+                }
+                e = e + 1;
+            }
+        } else {
+            if at + 2 > len(out) {
+                return 0 - parse.e_too_big();
+            }
+            var end = 0 - 1;
+            if nodes[6 * it + 1] >= 0 {
+                let n = lower.name_text(sql, toks, nodes[6 * it + 1], out, at + 2);
+                if n >= 0 {
+                    end = at + 2 + n;
+                }
+            } else {
+                end = lower.write_output_name(sql, toks, nodes, kids, kids[nodes[6 * it + 2]], out, at + 2);
+            }
+            if end < 0 {
+                return 0 - parse.e_too_big();
+            }
+            out[at] = byte_of((end - at - 2) / 256);
+            out[at + 1] = byte_of((end - at - 2) % 256);
+            at = end;
+        }
+        i = i + 1;
+    }
+    return at;
+}

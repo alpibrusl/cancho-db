@@ -874,6 +874,36 @@ def statemented(work):
         check("%s, commits of insert ... select and of a writing with: ok, the rows at the end compared (%d rows)" % (cmd, n), v.startswith("ok commits=%d " % len(recs)) and v.endswith(" final"), v)
 
 
+def functioned(work):
+    """Commits made by statements that read a table joined with itself, and that call md5, left and count(distinct ...) (docs/m3-engine.md 6dl): a self-join is a
+    read of the one table, of each column named through either alias, and a distinct aggregate its function's call. Their effects exactly those written here, at
+    L2 with statements by the three verifiers of L2, and the changes and the rows by the three of L3a."""
+    path = str(work / "funcs")
+    out = run(path, WHO + ["create table acct (id integer primary key, owner text not null, cents bigint not null)", "create table note (k text primary key, body text)",
+                           "create table pair (a integer, b text, v integer, primary key (a, b))", "insert into acct values (1, 'ana', 100), (2, 'bo', 250), (3, 'cy', 100)",
+                           "insert into note values ('first', 'hello'), ('second', 'x')",
+                           "begin", "select a.id, b.owner from acct a join acct b on a.cents = b.cents where a.id < b.id", "insert into note values ('m', md5('x'))", "commit",
+                           "insert into pair (a, b, v) select count(distinct cents), left(max(owner), 2), count(*) from acct",
+                           "update note set body = right(body, 1) where k in (select b.k from note a join note b on a.k = b.k where a.body is not null)", "!commit"])
+    said = [l for l in out if l.startswith(("refused", "err", "error"))]
+    log, recs, lines, live, n, _ = read_back(path, tables=["acct", "note", "pair"])
+    told = [l1v.decode(r[4:4 + int.from_bytes(r[:4], "big")])[3] for r in recs[-3:]]
+    counts = [len(t[5]) for t in told]
+    effects = [sorted(t[3]) for t in told]
+    # the transaction: the self-join (acct and the three columns it names through either alias) and the insert with its call; the insert ... select: itself and its
+    # SELECT, whose distinct count is a call of count; the update: itself and its subquery's self-join, of note's two columns, which an `in` over a join runs in two
+    # SELECTs (6cy), each a statement
+    check("commits that read a table joined with itself and call md5, left, right and count(distinct ...) (%s statements)" % counts,
+          not said and counts == [2, 2, 3]
+          and effects[0] == [(0, b"acct"), (0, b"acct.cents"), (0, b"acct.id"), (0, b"acct.owner"), (1, b"note"), (3, b"md5")]
+          and effects[1] == [(0, b"acct"), (0, b"acct.cents"), (0, b"acct.owner"), (1, b"pair"), (3, b"count"), (3, b"left"), (3, b"max")]
+          and effects[2] == [(0, b"note"), (0, b"note.body"), (0, b"note.k"), (1, b"note"), (3, b"right")], (said, counts, effects))
+    authority(work, log, KEPT[0], KEPT[1], "commits that read a table joined with itself")
+    store = ("\n".join(["CHODBDL2"] + lines) + "\n").encode()
+    for cmd in VERIFIERS:
+        v = verdict(cmd, work, log, store, live)
+        check("%s, commits that read a table joined with itself: ok, the rows at the end compared (%d rows)" % (cmd, n), v.startswith("ok commits=%d " % len(recs)) and v.endswith(" final"), v)
+
 def main():
     rng = random.Random(SEED)
     history = FIXED + random_history(rng, COUNT)
@@ -926,6 +956,7 @@ def main():
         clocked(work)
         subqueried(work)
         statemented(work)
+        functioned(work)
         print("commits %d, changes %d, rows at the end %d" % (len(files.records), len(files.deltas), nrows))
     if FAILED:
         print("FAIL engine log: %d failed" % len(FAILED))

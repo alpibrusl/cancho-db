@@ -359,7 +359,7 @@ fn expr_end[&x](e: &x [byte], at: int) -> [] int {
 }
 
 // Where a `Select2`'s items end (its FROM's count begins), or -1.
-fn items_end[&x](e: &x [byte]) -> [] int {
+pub fn items_end[&x](e: &x [byte]) -> [] int {
     let ni = commit.be(e, 2, 4);
     var p = 6;
     var i = 0;
@@ -371,7 +371,7 @@ fn items_end[&x](e: &x [byte]) -> [] int {
 }
 
 // Where the FROM entry at `p` ends (its name, its kind, its ON), or -1.
-fn from_end[&x](e: &x [byte], p: int) -> [] int {
+pub fn from_end[&x](e: &x [byte], p: int) -> [] int {
     if p + 2 > len(e) {
         return 0 - 1;
     }

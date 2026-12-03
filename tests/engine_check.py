@@ -2606,7 +2606,6 @@ UNSUP = [
     ("select fz.k from fz join fw on fz.k = fw.wk where 10 / fw.m > 0", "22012"),
     # and this one only for rows that join, so it answers
     ("select fz.k from fz join fw on fz.k = fw.wk and 10 / fw.m > fz.k", None),
-    ("select a1.k from fz a1 join fz a2 on a1.k = a2.k", None),          # a table joined to itself
     ("update fu set k = k + 10, u = u + 100", None),                      # a key that changes on a table with a unique index, and the indexed value with it (6bo)
     ("update fu set k = k + 10, u = 1 where k = 2", "23505"),
     # times (6bp): what PostgreSQL reads or computes and the engine does not
@@ -3839,6 +3838,156 @@ def statements(pg):
     return sfails, notes
 
 
+# Functions and aggregates (docs/m3-engine.md 6dl): a table joined with itself, `md5`, `left` and `right`, `count(distinct ...)`, and the ones already answered that a
+# client writes beside them. Answered, each held to PostgreSQL 16. The tables: repeated values and nulls, an empty one, texts of several bytes a character.
+FUNCFIXED = [
+    ("create table fn1 (k bigint primary key, g integer, v text, s smallint)", "ddl"),
+    ("create table fn2 (id bigint primary key, series integer, parent bigint)", "ddl"),
+    ("create table fn0 (k bigint primary key, g integer, v text)", "ddl"),
+    ("create table fn3 (k bigint primary key, n bigint, t text)", "ddl"),
+    ("insert into fn1 values (1, 1, 'a', 2), (2, 1, 'b', null), (3, 2, 'c', 3), (4, null, 'd', 3), (5, 2, 'a', -1), (6, 3, null, 2), (7, 1, 'héllo', 4), (8, 3, '日本語', 0)", "write"),
+    ("insert into fn2 values (1, 1, null), (2, 2, 1), (3, 1, 2), (4, 3, 3)", "write"),
+    # a table joined with itself: inner, left, a comma, three times, with a third table, by the key and not, ORDER BY, LIMIT, GROUP BY, `*` and `a.*`
+    ("select a1.k from fn1 a1 join fn1 a2 on a1.k = a2.k", "set"),
+    ("select b.k from fn1 a join fn1 b on a.g = b.g where a.k = 1", "set"),
+    ("select a.k, b.k from fn1 a join fn1 b on a.g = b.g and a.k <> b.k order by 1, 2", "order"),
+    ("select a.k, b.k from fn1 a left join fn1 b on a.g = b.g and a.k < b.k order by 1, 2", "order"),
+    ("select a.k, b.k from fn1 a, fn1 b where a.k = b.s order by 1, 2", "order"),
+    ("select a.k, b.k, c.k from fn1 a, fn1 b, fn1 c where a.g = b.g and b.g = c.g and a.k < b.k and b.k < c.k order by 1, 2, 3", "order"),
+    ("select a.k, b.k, c.id from fn1 a join fn1 b on a.g = b.g join fn2 c on c.series = b.g where a.k < b.k order by 1, 2, 3", "order"),
+    ("select c.id, a.k, b.k from fn2 c join fn1 a on a.g = c.series join fn1 b on b.s = a.g order by 1, 2, 3", "order"),
+    ("select o.id, p.id from fn2 o join fn2 p on p.id = o.parent order by 1", "order"),
+    ("select o.id, p.id, q.id from fn2 o left join fn2 p on p.id = o.parent left join fn2 q on q.id = p.parent order by 1", "order"),
+    ("select count(*) from fn1 a join fn1 b on a.g = b.g", "set"),
+    ("select a.g, count(*), max(b.v) from fn1 a join fn1 b on a.g = b.g group by a.g order by 1", "order"),
+    ("select a.k from fn1 a join fn1 b on a.g = b.g where a.k < b.k order by a.k desc limit 2", "order"),
+    ("select a.* from fn1 a join fn1 b on a.k = b.k where b.g = 1 order by 1", "order"),
+    ("select * from fn1 a join fn1 b on a.k = b.k order by 1", "order"),
+    ("select a.v || b.v from fn1 a join fn1 b on a.s = b.k order by a.k, b.k", "order"),
+    ("select a.k || ':' || b.k from fn1 a join fn1 b on a.g = b.s order by 1", "order"),
+    ("select count(*) from fn0 a join fn0 b on a.k = b.k", "set"),
+    ("select a.k from fn1 a join fn0 b on a.k = b.k", "set"),
+    (P("select b.k from fn1 a join fn1 b on a.g = b.g where a.k = $1 order by 1", "3"), "order"),
+    # inside a derived table, an exists, an in, a scalar subquery, a UNION, an insert ... select and a CTE
+    ("select * from (select a.k, b.v from fn1 a join fn1 b on a.g = b.g) d order by 1, 2", "order"),
+    ("select count(*) from (select a.k from fn1 a join fn1 b on a.g = b.g where a.k <> b.k) d", "set"),
+    ("select k from fn1 where exists (select 1 from fn1 a join fn1 b on a.g = b.g where a.k <> b.k) order by k", "order"),
+    ("select k from fn1 where k in (select b.k from fn1 a join fn1 b on a.g = b.g where a.k = 1) order by k", "order"),
+    ("select (select count(*) from fn1 a join fn1 b on a.g = b.g)", "set"),
+    ("select id, (select count(*) from fn1 a join fn1 b on a.g = b.g where a.g = 1) from fn2 order by id", "order"),
+    ("select a.k from fn1 a join fn1 b on a.g = b.g where a.k < b.k union select id from fn2", "set"),
+    ("insert into fn3 select a.k, count(*), 'p' from fn1 a join fn1 b on a.g = b.g group by a.k", "write"),
+    ("with c as (select a.k, b.v from fn1 a join fn1 b on a.g = b.g) select count(*) from c", "set"),
+    ("with c as (select k, g from fn1) select x.k, y.k from c x join c y on x.g = y.g order by 1, 2", "order"),
+    ("with c as (select k, g from fn1) select c.k, y.k from c join c y on c.g = y.g order by 1, 2", "order"),
+    ("with c as (select k, g from fn1) select y.k, c.k from c y join c on c.g = y.g where c.k < 4 order by 1, 2", "order"),
+    ("select x.k, y.k from (select k, g from fn1) x join (select k, g from fn1) y on x.g = y.g order by 1, 2", "order"),
+    ("select o.id, (select count(*) from fn2 i where i.series = o.series) from fn2 o order by 1", "order"),
+    # md5: texts of 0 to 1,000 bytes (the padding's edges at 55, 56 and 64), several bytes a character, null, a bytea, a parameter, in a WHERE and a GROUP BY
+    ("select md5('abc'), md5(''), md5('é'), md5('日本'), md5(null)", "set"),
+    ("select md5('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), md5('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), md5('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), md5('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')", "set"),
+    ("select md5(decode('00ff', 'hex')), md5(decode('616263', 'hex')), md5(sha256('abc'))", "set"),
+    ("select k, md5(v) from fn1 order by k", "order"),
+    ("select k from fn1 where md5(v) = '0cc175b9c0f1b6a831c399e269772661' order by k", "order"),
+    ("select md5(v), count(*) from fn1 group by md5(v) order by 1", "order"),
+    ("select md5(k::text || ':' || coalesce(v, '')) from fn1 order by k", "order"),
+    (P("select md5($1::text)", "abc"), "set"),
+    # left and right: every edge, by characters, a null either side, a smallint and a literal as the count
+    ("select left('abcdef', 2), left('abcdef', -2), left('abcdef', 10), left('abcdef', -10), left('abcdef', 0), left('héllo', 2), left('日本語', -1)", "set"),
+    ("select right('abcdef', 2), right('abcdef', -2), right('abcdef', 10), right('abcdef', -10), right('abcdef', 0), right('héllo', 4), right('日本語', -1)", "set"),
+    ("select left('abc', -2147483648), right('abc', -2147483648), left('abc', 2147483647), right('abc', 2147483647), right('abc', -2147483647)", "set"),
+    ("select left(null, 1), left('abc', null), right(null, 1), right('abc', null), left('', 3), right('', -3)", "set"),
+    ("select left('abc', 2::smallint), left('abc', '2'), right('abc', 1::smallint), right('abc', '-1')", "set"),
+    ("select k, left(v, 2), right(v, 2), left(v, g), right(v, s) from fn1 order by k", "order"),
+    ("select k from fn1 where left(v, 1) = 'a' order by k", "order"),
+    (P("select left($1::text, $2::integer), right($1::text, $2::integer)", "日本語x", "2"), "set"),
+    # count(distinct ...) and sum, min, max: with and without GROUP BY, nulls, over no row, in HAVING, a scalar subquery and a derived table
+    ("select count(distinct g), count(distinct v), sum(distinct g), min(distinct g), max(distinct v), count(distinct s), sum(distinct s) from fn1", "set"),
+    ("select count(distinct g), sum(distinct g), count(distinct v) from fn1 where k > 100", "set"),
+    ("select count(distinct g), count(distinct v) from fn0", "set"),
+    ("select g, count(distinct v), count(v), count(distinct s), sum(distinct s) from fn1 group by g order by g", "order"),
+    ("select g from fn1 group by g having count(distinct v) > 1 order by g", "order"),
+    ("select (select count(distinct v) from fn1), (select count(distinct g) from fn1 where k < 3)", "set"),
+    ("select * from (select g, count(distinct v) as n from fn1 group by g) d order by g", "order"),
+    ("select count(distinct a.g) from fn1 a join fn1 b on a.k = b.k", "set"),
+    ("select count(distinct k % 3), count(distinct left(v, 1)) from fn1", "set"),
+    ("select count(distinct md5(v)) from fn1", "set"),
+    ("select id, (select count(distinct v) from fn1 where g = series) from fn2 order by id", "order"),
+    # string_agg with its own ORDER BY (nulls among the values, over no row, with GROUP BY), split_part, and what a client composes of them
+    ("select string_agg(v, ',' order by k) from fn1", "set"),
+    ("select string_agg(v, ',' order by k desc) from fn1 where g = 1", "set"),
+    ("select string_agg(v, ',' order by k) from fn1 where false", "set"),
+    ("select string_agg(v, ',' order by k) from fn1 where v is null", "set"),
+    ("select g, string_agg(v, ';' order by v) from fn1 group by g order by g", "order"),
+    ("select split_part('a,b,c', ',', 2), split_part('a,b,c', ',', -1), split_part('a,b,c', ',', 9), split_part(v || ':x', ':', 1) from fn1 where k = 1", "set"),
+    ("select coalesce(left(md5(string_agg(a::text || ':' || b, ',' order by a)), 14), '') from (select fn1.k as a, fn2.series as b from fn1 join fn2 on fn2.id = fn1.k) d", "set"),
+    ("select coalesce(left(md5(string_agg(a::text || ':' || b, ',' order by a)), 14), '') from (select fn1.k as a, fn2.series as b from fn1 join fn2 on fn2.id = fn1.k where false) d", "set"),
+    ("select g, coalesce(left(md5(string_agg(k::text || ':' || coalesce(v, ''), ',' order by k)), 14), '') from fn1 group by g order by g", "order"),
+    ("select k::text || ':' || g, 'n' || s, s || 'n', v || k from fn1 order by k", "order"),
+    # errors PostgreSQL raises, the engine the same
+    ("select md5(1)", "set"),
+    ("select md5(k) from fn1", "set"),
+    ("select left(5, 1)", "set"),
+    ("select left(v, 2::bigint) from fn1", "set"),
+    ("select left(v, k) from fn1", "set"),
+    ("select * from fn3 order by k", "order"),
+]
+# Refused on purpose (docs/m3-engine.md 6dl), each beside PostgreSQL 16's answer (None: an answer).
+FUNCUNSUP = [
+    ("select * from fn1 join fn1 on true", "42712"),
+    ("select * from fn1 a join fn1 a on true", "42712"),
+    ("select * from fn1 a join fn2 a on true", "42712"),
+    ("select * from fn1, fn1", "42712"),
+    ("select g from fn1 a join fn1 b on a.g = b.g", "42702"),
+    ("select count(distinct *) from fn1", "42601"),
+    ("select count(distinct g, k) from fn1", "42883"),
+    ("select upper(distinct v) from fn1", "42809"),
+    ("select string_agg(distinct v, ',' order by k) from fn1", "42P10"),
+    ("select string_agg(distinct v, ',' order by v) from fn1", None),
+    ("select count(distinct interval '1 day') from fn1", None),
+    ("select count(distinct case when k = 1 then interval '1 day' else interval '24 hours' end) from fn1", None),
+    ("select sum(distinct k) from fn1", None),
+    ("select count(distinct v) over () from fn1", "0A000"),
+    ("select md5(repeat('a', 3))", None),
+    ("select id, (select count(*) from fn1 f where f.g in (select series from fn2 s where s.series = (select series from fn2 where id = o.parent))) from fn2 o", None),
+]
+
+
+def function_refusals(pg):
+    """FUNCUNSUP (docs/m3-engine.md 6dl): each refused with a tag, and PostgreSQL 16's answer the one written beside it."""
+    notes = []
+    setup = [x[0] for x in FUNCFIXED[:6]]
+    with tempfile.TemporaryDirectory() as d:
+        eng = run_engine(os.path.join(d, "fnunsup.db"), lines(setup) + lines(x[0] for x in FUNCUNSUP))
+    for (sql, want), ans in zip(FUNCUNSUP, eng[len(setup):]):
+        pg.query("begin")
+        err, _, _, _ = pg.query(sql)
+        pg.query("rollback")
+        if not ans[:1] or not ans[0].startswith("refused ") or ans[0] == "refused effect-denied":
+            raise SystemExit("engine_check: %s: the engine says %s, and this is one it does not answer" % (sql, ans))
+        if err != want:
+            if PGMAJOR[0] == 16:
+                raise SystemExit("engine_check: %s: PostgreSQL says %s, expected %s" % (sql, err, want))
+            notes.append("%s: %s, where PostgreSQL 16 says %s" % (sql, err, want))
+    return notes
+
+
+def functions(pg):
+    """FUNCFIXED, none refused and each answer PostgreSQL's; then FUNCUNSUP."""
+    with tempfile.TemporaryDirectory() as d:
+        feng = run_engine(os.path.join(d, "functions.db"), lines(t[0] for t in FUNCFIXED))
+    def table(sql):
+        m = re.match(r"(?:insert into|update|delete from) (fn\w+)", sql)
+        return m.group(1) if m else "fn1"
+    fcounts, ffails, _, _ = compare(pg, [(sql, how, table(sql)) for sql, how in FUNCFIXED], feng, True)
+    print("engine_check: %d statements of a table joined with itself, md5, left, right, distinct aggregates and string_agg, none refused: %s" % (len(FUNCFIXED), ", ".join("%s=%d" % kv for kv in sorted(fcounts.items()))))
+    notes = function_refusals(pg)
+    print("engine_check: %d of them refused on purpose, each beside PostgreSQL's answer" % len(FUNCUNSUP))
+    for t in ("fn1", "fn2", "fn0", "fn3"):
+        pg.query("drop table " + t)
+    return ffails, notes
+
+
 def history(seed):
     """AS OF (docs/m3-engine.md 6n): what the tables held at a point of a random history of writes is what `!asof` reads there later: from another process after a commit, after a sweep and more writes,
     and on a fork that has gone its own way; and the branch that was forked from is as it was."""
@@ -4236,6 +4385,33 @@ def restate(rs, sql, how, name, tables):
     return (sql, how, name)
 
 
+def funcsel(rf, t):
+    """A SELECT of the history's table `t` joined with itself, or with `md5`, `left`, `right` or `count(distinct ...)` (docs/m3-engine.md 6dl), drawn from a stream of
+    its own: its rows in no order."""
+    cols = [c[0] for c in t.cols]
+    texts = [c[0] for c in t.cols if c[1] == "text"]
+    ints = [c[0] for c in t.cols if c[1] in ("integer", "smallint")]
+    r = rf.random()
+    if r < 0.45:
+        on = " and ".join("a.%s %s b.%s" % (c, rf.choice(["=", "=", "<>", "<"]), c) for c in rf.sample(cols, rf.choice([1, 1, 2]) if len(cols) > 1 else 1))
+        items = rf.choice(["a.%s, b.%s" % (rf.choice(cols), rf.choice(cols)), "count(*)", "a.*", "b.%s" % rf.choice(cols)])
+        sql = "select %s from %s a %s %s b on %s" % (items, t.name, rf.choice(["join", "join", "left join"]), t.name, on)
+        if rf.random() < 0.3:
+            sql += " where a.%s is not null" % rf.choice(cols)
+        if rf.random() < 0.15:
+            sql = "select count(*) from (%s) d" % sql.replace("select a.*", "select a.%s" % cols[0])
+        return sql
+    if r < 0.75 and texts:
+        c = rf.choice(texts)
+        n = rf.choice(ints) if ints and rf.random() < 0.3 else str(rf.choice(SMALL))
+        return "select md5(%s), left(%s, %s), right(%s, %s) from %s" % (c, c, n, c, rf.choice(["2", "-1", "0"]), t.name)
+    c = rf.choice(cols)
+    if rf.random() < 0.5:
+        g = rf.choice(cols)
+        return "select %s, count(distinct %s), count(%s) from %s group by %s" % (g, c, c, t.name, g)
+    return "select count(distinct %s), min(distinct %s) from %s" % (c, c, t.name)
+
+
 def generate(rng, n, params=True):
     """A random history of `n` statements, as (sql, how it is compared, the table it is about); `params`: some go with parameters, by the extended protocol."""
     g = Gen(rng)
@@ -4248,6 +4424,7 @@ def generate(rng, n, params=True):
     added = [0]
     open_txn = False
     rs = random.Random(SEED * 733 + 5)
+    rf = random.Random(SEED * 389 + 13)
     while len(stmts) < n:
         # a transaction now and then: a few statements, then a commit or a rollback (and, rarely, one of those out of place)
         rt = rng.random()
@@ -4300,6 +4477,8 @@ def generate(rng, n, params=True):
             stmts.append((sql, how, g.t.name))
         if stmts[-1][1] in ("set", "order", "count") and str(stmts[-1][0]).startswith("select ") and g.rd.random() < 0.15:
             stmts[-1] = derive(g.rd, *stmts[-1])
+        if stmts[-1][1] in ("set", "order", "count") and str(stmts[-1][0]).startswith("select ") and stmts[-1][2] in tables and rf.random() < 0.08:
+            stmts[-1] = (funcsel(rf, tables[stmts[-1][2]]), "set", stmts[-1][2])
         if stmts[-1][1] == "write" and str(stmts[-1][0]).startswith(("insert ", "update ", "delete ")):
             stmts[-1] = restate(rs, stmts[-1][0], stmts[-1][1], stmts[-1][2], tables)
         if params and stmts[-1][1] != "ddl" and rng.random() < 0.3:
@@ -4335,6 +4514,15 @@ def main():
             print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
         if tfails:
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (tfails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
+    if os.environ.get("ENGINE_CHECK_ONLY") == "functions":
+        # (the functions' part alone, which their mutants are judged by: tests/mutants.py)
+        ffails, notes = functions(pg)
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if ffails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (ffails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
     if os.environ.get("ENGINE_CHECK_ONLY") == "interval":
@@ -4395,6 +4583,9 @@ def main():
     tfails, tnotes = statements(pg)
     fails += tfails
     inotes += tnotes
+    nfails, nnotes = functions(pg)
+    fails += nfails
+    inotes += nnotes
     with tempfile.TemporaryDirectory() as d:
         ueng = run_engine(os.path.join(d, "uniq.db"), lines(u[0] for u in UNIQFIXED))
     ucounts, ufails, _, _ = compare(pg, [(sql, how, "fubr" if " fubr" in sql else "fub" if " fub" in sql else "fuh" if " fuh" in sql else "fui" if " fui" in sql else "fua") for sql, how in UNIQFIXED], ueng, True)

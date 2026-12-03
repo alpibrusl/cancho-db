@@ -11,6 +11,7 @@ import cdb.build;
 import cdb.via;
 import cdb.interval;
 import cdb.vtab;
+import cdb.aggd;
 
 // SELECT of the engine (docs/m3-engine.md 6g to 6i) over one table: the rows the WHERE lets through, their items, ORDER BY, DISTINCT, LIMIT and OFFSET; and, grouped, aggregates, GROUP BY and HAVING.
 
@@ -651,7 +652,7 @@ fn cover[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], from: int,
             }
             at = end;
         } else if tag == 4 && eval.scalar_fn(e, at) == 0 {
-            let which = agg_code(e, at);
+            var which = agg_code(e, at);
             let nl = commit.be(e, at + 1, 2);
             let arg = at + 3 + nl + 4;
             // (string_agg(x, sep, dir, key), docs/m3-engine.md 6cj: with no ORDER BY its order is PostgreSQL's to choose, and it is not here)
@@ -659,7 +660,17 @@ fn cover[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], from: int,
                 return exec.unsupported();
             }
             var argpos = arg;
-            if int_of(e[arg]) == 6 {
+            if int_of(e[arg]) == 10 && commit.be(e, arg + 1, 2) == 8 && exec.same(e, arg + 3, 8, "distinct", 0, 8) {
+                // `f(distinct x)` (6dl 4): min and max are themselves, count and sum the distinct aggregates of src/aggd.cho; any other is not here
+                argpos = arg + 11;
+                if which == 1 {
+                    which = aggd.k_count();
+                } else if which == 2 {
+                    which = aggd.k_sum();
+                } else if which != 3 && which != 4 {
+                    return exec.unsupported();
+                }
+            } else if int_of(e[arg]) == 6 {
                 if which != 1 {
                     return exec.unsupported();
                 }
@@ -751,10 +762,10 @@ fn set_slots[&q](w: &!q exec.Work, rec: int, real: bool) -> [] int {
             let kind = contents(w.pos)[ab + 2];
             let cnt = contents(w.pos)[ab + 5];
             contents(w.cx)[c + 2] = contents(w.pos)[ab + 4];
-            if real && kind == 1 {
+            if real && (kind == 1 || kind == aggd.k_count()) {
                 contents(w.cx)[c + 3] = 0;
                 contents(w.cx)[c + 4] = cnt;
-            } else if real && kind == 2 && cnt > 0 {
+            } else if real && (kind == 2 || kind == aggd.k_sum()) && cnt > 0 {
                 contents(w.cx)[c + 3] = 0;
                 contents(w.cx)[c + 4] = contents(w.pos)[ab + 6] + contents(w.pos)[ab + 7];
             } else if real && kind == 5 && cnt > 0 {
@@ -963,7 +974,8 @@ fn accumulate[&q](w: &!q exec.Work, j: int, off: int) -> [] int {
     }
     let kind = contents(w.pos)[ab + 2];
     let cnt = contents(w.pos)[ab + 5];
-    if kind == 6 || kind == 7 {
+    if kind == 6 || kind == 7 || kind == aggd.k_count() || kind == aggd.k_sum() {
+        // (the distinct ones are counted from the group's records, src/aggd.cho)
         return 0;
     }
     if kind == 5 {
@@ -1033,6 +1045,25 @@ fn expr_at[&q](w: &!q exec.Work, k: int) -> [] int {
         j = j + 1;
     }
     return ea;
+}
+
+// The aggregates of the records `idx2[from..to]` of `chg`, from their reset values.
+fn group_aggs[&q](w: &!q exec.Work, from: int, to: int, ng: int, na: int) -> [] int {
+    var j = from;
+    while j < to {
+        var off = nth(contents(w.chg), contents(w.idx2)[j], ng);
+        var k = 0;
+        while k < na {
+            let r = accumulate(w, k, off);
+            if r < 0 {
+                return r;
+            }
+            off = after(contents(w.chg), off);
+            k = k + 1;
+        }
+        j = j + 1;
+    }
+    return 0;
 }
 
 // One group is complete (its record at `rec` of `chg`, its aggregates accumulated): HAVING, then its row of the answer. The number of rows of the answer after it (`n` before), or a refusal.
@@ -1262,10 +1293,16 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
         i = i + 1;
     }
     i = 0;
+    var keep = false;
     while i < na {
         let ab = exec.p_agg() + 8 * i;
-        let kind = contents(w.pos)[ab + 2];
+        var kind = contents(w.pos)[ab + 2];
         let argpos = contents(w.pos)[ab + 3];
+        if kind == aggd.k_count() || kind == aggd.k_sum() {
+            // a distinct aggregate is its function's as to types; the rows are kept, a group or not
+            kind = kind - 7;
+            keep = true;
+        }
         if argpos != 0 {
             let r = exec.ev(w, e, argpos, kinds, 1);
             if r < 0 {
@@ -1273,7 +1310,7 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
                 if s < 0 {
                     return s;
                 }
-            } else if kind >= 5 {
+            } else if kind >= 5 && kind <= 7 {
                 // string_agg's value and separator are texts (a literal is read as one), its key of any type (6cj)
                 let ty = contents(w.ws)[b];
                 if kind == 5 {
@@ -1427,7 +1464,7 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
                     }
                     k = k + 1;
                 }
-                if !bad && ng == 0 {
+                if !bad && ng == 0 && !keep {
                     var off = cf;
                     k = 0;
                     while k < na {
@@ -1452,7 +1489,18 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
     // the groups
     var n = 0;
     if ng == 0 {
-        var r = finish_strings(w);
+        var r = 0;
+        if keep {
+            // every row is one group (6dl 4)
+            reset_aggs(w);
+            r = group_aggs(w, 0, m, 0, na);
+        }
+        if r >= 0 {
+            r = finish_strings(w);
+        }
+        if r >= 0 {
+            r = aggd.finish(w, na, 0, m, ng);
+        }
         if r >= 0 {
             r = emit_group(w, e, kinds, 0 - 1, hpos, extra, n);
         }
@@ -1481,6 +1529,9 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
                 j = j + 1;
             }
             var r = finish_strings(w);
+            if r >= 0 {
+                r = aggd.finish(w, na, i, j, ng);
+            }
             if r >= 0 {
                 r = emit_group(w, e, kinds, first, hpos, extra, n);
             }

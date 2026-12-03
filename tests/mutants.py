@@ -782,7 +782,8 @@ PARSE = [
     ("parse: IS NOT NULL is IS NULL", "src/parse.cho", "build(nodes, kids, vs, st, n_isnull(), isneg, 1, 0 - 1, 0 - 1)", "build(nodes, kids, vs, st, n_isnull(), 0, 1, 0 - 1, 0 - 1)"),
     ("parse: != is not <>", "src/parse.cho", 'if word_is(sql, a, n, "<>") || word_is(sql, a, n, "!=") {', 'if word_is(sql, a, n, "<>") {'),
     ("parse: a reserved word is a name", "src/parse.cho", "} else if is_reserved(sql, a, l) && !(punct(sql, toks, pos + 1, end, '(') &&", "} else if false && !(punct(sql, toks, pos + 1, end, '(') &&"),
-    ("parse: any reserved word before a parenthesis is a call", "src/parse.cho", "(word_is(sql, a, l, \"coalesce\") || word_is(sql, a, l, \"greatest\") || word_is(sql, a, l, \"least\") || word_is(sql, a, l, \"nullif\"))) {", "true) {"),
+    ("parse: distinct in a call is not rendered", "src/parse.cho", "        } else if nodes[6 * node + 4] == 2 {\n            p = put_lit(out, p, \"distinct \");", "        } else if false {\n            p = put_lit(out, p, \"distinct \");"),
+    ("parse: any reserved word before a parenthesis is a call", "src/parse.cho", "(word_is(sql, a, l, \"coalesce\") || word_is(sql, a, l, \"greatest\") || word_is(sql, a, l, \"least\") || word_is(sql, a, l, \"nullif\") || word_is(sql, a, l, \"left\") || word_is(sql, a, l, \"right\"))) {", "true) {"),
     ("parse: a reserved word after a dot is a name", "src/parse.cho", "if is_reserved(sql, tstart(toks, pos + 2), tlen(toks, pos + 2)) {", "if false {"),
     ("parse: the keyword match is case sensitive", "src/parse.cho", "if lower(int_of(sql[start + i])) != int_of(lit[i]) {", "if int_of(sql[start + i]) != int_of(lit[i]) {"),
     ("parse: the reserved list is case sensitive", "src/lex.cho", "if lower(int_of(sql[start + i])) != int_of(words[at + i]) {", "if int_of(sql[start + i]) != int_of(words[at + i]) {"),
@@ -952,7 +953,7 @@ LOWER = [
     ("lower: a CASE has no name of its own", "src/lower.cho", "        return put_text(out, at, \"case\");", "        return put_text(out, at, \"?column?\");"),
     ("lower: ORDER BY does not see the name of a column without an alias", "src/lower.cho", "                        named = names_output(sql, toks, nodes, kids, kids[nodes[6 * it + 2]], ord_name);", "                        named = false;"),
     ("lower: integer is named integer", "src/lower.cho", "    if code == 2 {\n        return \"int4\";", "    if code == 2 {\n        return \"integer\";"),
-    ("lower: a table read as of a commit is named without it", "src/lower.cho", "    let tok = sc[120 + e];\n    if tok < 0 || sc[7] == 1 {", "    let tok = sc[120 + e];\n    if true {"),
+    ("lower: a table read as of a commit is named without it", "src/lower.cho", "    if tok < 0 || sc[7] == 1 {\n        // (`sc[7]`: `lower_plain`", "    if true {\n        // (`sc[7]`: `lower_plain`"),
     ("lower: the scope forgets the commit", "src/lower.cho", "    sc[120 + sc[2]] = nodes[6 * node + 5];", "    sc[120 + sc[2]] = 0 - 1;"),
     ("lower: the commit's digits are one short", "src/lower.cho", "    while i < 64 && r >= 0 {\n        r = w8(out, sc, int_of(sql[parse.tstart(toks, tok) + i]));", "    while i < 63 && r >= 0 {\n        r = w8(out, sc, int_of(sql[parse.tstart(toks, tok) + i]));"),
     ("lower: an UPDATE of a table as of a commit is let through", "src/lower.cho", "    let update = nodes[6 * root] == parse.n_update();\n    if nodes[6 * target + 5] >= 0 {", "    let update = nodes[6 * root] == parse.n_update();\n    if false {"),
@@ -1795,7 +1796,7 @@ ENGINE = [
     # split_part (docs/m3-engine.md 6cq)
     ('split_part: no such function', 'src/eval.cho', '    if name_is(e, at + 3, nl, "split_part") {\n        return 13;', '    if name_is(e, at + 3, nl, "split_part") {\n        return 0;'),
     ('split_part: a position 0 is a field', 'src/eval.cho', '        if ws[top - 12 + 2] == 0 {\n            code = 23;', '        if false {\n            code = 23;'),
-    ('split_part: the position is a text', 'src/eval.cho', ' || which == 13 && m == 2 {', ' {'),
+    ('split_part: the position is a text', 'src/eval.cho', ' || which == 13 && m == 2 || which >= 17 && m == 1 {', ' || which >= 17 && m == 1 {'),
     ('split_part: a negative position counts from the left', 'src/bytefn.cho', '    if n < 0 {\n        want = count + n + 1;\n    }', '    if n < 0 {\n        want = 0 - n;\n    }'),
     ('split_part: a field beyond the last is the last', 'src/bytefn.cho', '    if want < 1 || want > count {', '    if want < 1 {'),
     ('split_part: an empty delimiter is no field from the end', 'src/bytefn.cho', '        if n == 1 || n == 0 - 1 {', '        if n == 1 {'),
@@ -1891,18 +1892,18 @@ ENGINE = [
     ('exists: a whole item is not named exists', 'src/pass.cho', '            if whole {\n                if o + 16 > 16384 {', '            if false {\n                if o + 16 > 16384 {'),
     ('exists: the first item is refused', 'src/pass.cho', '|| parse.kw(sql, contents(b.t2), i - 1, n, "select") || parse.kw(sql, contents(b.t2), i - 1, n, "distinct")', '|| parse.kw(sql, contents(b.t2), i - 1, n, "distinct")'),
     ('keyed: a LIMIT is taken', 'src/subq.cho', '} else if parse.kw(sql, toks, i, n, "group") || parse.kw(sql, toks, i, n, "having") || parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "limit") || parse.kw(sql, toks, i, n, "offset")', '} else if parse.kw(sql, toks, i, n, "group") || parse.kw(sql, toks, i, n, "having") || parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "offset")'),
-    ('nullif: the else is b', 'src/lower.cho', '            sc[4] = 1;\n            return kids[first];\n        }\n        if step == count && nodes', '            sc[4] = 1;\n            return kids[first + 1];\n        }\n        if step == count && nodes'),
+    ('nullif: the else is b', 'src/lower.cho', '            sc[4] = 1;\n            return kids[first];\n        }\n        if step == 1 && nodes', '            sc[4] = 1;\n            return kids[first + 1];\n        }\n        if step == 1 && nodes'),
     ('nullif: a <> b', 'src/lower.cho', '                    r = w8(out, sc, 5);\n                }\n                if r >= 0 {\n                    r = w8(out, sc, 0);\n                }', '                    r = w8(out, sc, 5);\n                }\n                if r >= 0 {\n                    r = w8(out, sc, 1);\n                }'),
     ('nullif: a string or a parameter first is taken', 'src/lower.cho', '                if ak == parse.n_str() || ak == parse.n_param() || ak == parse.n_null() {', '                if ak == parse.n_null() {'),
     ('nullif: a null first is taken', 'src/lower.cho', '                if ak == parse.n_str() || ak == parse.n_param() || ak == parse.n_null() {', '                if ak == parse.n_str() || ak == parse.n_param() {'),
-    ('nullif: not read as a call', 'src/parse.cho', 'word_is(sql, a, l, "least") || word_is(sql, a, l, "nullif"))) {', 'word_is(sql, a, l, "least"))) {'),
+    ('nullif: not read as a call', 'src/parse.cho', 'word_is(sql, a, l, "least") || word_is(sql, a, l, "nullif") || word_is(sql, a, l, "left")', 'word_is(sql, a, l, "least") || word_is(sql, a, l, "left")'),
     ('ptype: a use that meets no type is let through', 'src/ptype.cho', '            if contents(w.pty)[v] <= 0 || contents(w.pty)[100 + v] != 0 ||', '            if contents(w.pty)[v] <= 0 ||'),
     ('ptype: two types are one', 'src/ptype.cho', '    } else if had != ty {\n        contents(w.pty)[v] = 0 - 1;', '    } else if false {\n        contents(w.pty)[v] = 0 - 1;'),
     ('ptype: the other side of a comparison is always after it', 'src/ptype.cho', '                            if sdone[sp - 1] == 1 {\n                                other = par + 2;', '                            if sdone[sp - 1] == 9 {\n                                other = par + 2;'),
     ('ptype: a value inserted meets no type', 'src/ptype.cho', '                q = expr(p, w, root, e, q, ty);\n                if q < 0 {\n                    return q;\n                }\n                name = name_end', '                q = expr(p, w, root, e, q, 0);\n                if q < 0 {\n                    return q;\n                }\n                name = name_end'),
     ('ptype: a value assigned meets no type', 'src/ptype.cho', '                q = expr(p, w, root, e, q, ty);\n                if q < 0 {\n                    return q;\n                }\n                i = i + 1;', '                q = expr(p, w, root, e, q, 0);\n                if q < 0 {\n                    return q;\n                }\n                i = i + 1;'),
     ('ptype: a parameter with no place is an integer', 'src/ptype.cho', '                    if sp == 0 {\n                        ty = ctx;', '                    if sp == 0 {\n                        ty = 5;'),
-    ("ptype: a subquery's uses are not noted", 'src/subq.cho', '    let pr = ptype.record(pg, w, root, contents(b.ir)[0..ln]);\n    if pr < 0 {\n        return pr;\n    }\n    return execs.select', '    let pr = 0;\n    if pr < 0 {\n        return pr;\n    }\n    return execs.select'),
+    ("ptype: a subquery's uses are not noted", 'src/subq.cho', '    let pr = ptype.record(pg, w, root, contents(b.ir)[0..ln]);\n    if pr < 0 {\n        return pr;\n    }\n    var lr = ln;', '    let pr = 0;\n    if pr < 0 {\n        return pr;\n    }\n    var lr = ln;'),
     ('ptype: a repeated bare parameter is refused as before', 'src/ptype.cho', '                if later && bare {', '                if later && bare && false {'),
     ('ptype: what is known of the parameters is kept from the statement before', 'src/ptype.cho', '    if !part {\n        // a statement, tested whole', '    if false {\n        // a statement, tested whole'),
     ('exists: one row is false', 'src/pass.cho', '                if exec.count_of(w) > 0 {\n                    vn = subq.put_text(contents(b.vtx), 0, "true");', '                if exec.count_of(w) > 1 {\n                    vn = subq.put_text(contents(b.vtx), 0, "true");'),
@@ -1961,7 +1962,7 @@ ENGINE = [
     ('bytefn: sha256 is of one byte less', 'src/bytefn.cho', '    crypto.sha256(src[a..b], out[at..at + 32]);', '    crypto.sha256(src[a..b - 1], out[at..at + 32]);'),
     ('bytefn: a negative substring length is taken', 'src/eval.cho', '            if count < 0 {\n                code = 24;\n            }', '            if count < 0 {\n                count = 0 - 1;\n            }'),
     ('bytefn: an unknown format is null', 'src/eval.cho', "        // a format that is neither `hex` nor `base64` (PostgreSQL's `escape` among them, which is not built)\n        code = 23;", '        return set(ws, out, ty, 1, 0, 0, all_const);'),
-    ('bytefn: sha256 of a text is taken', 'src/eval.cho', '        } else if (which == 9 || which == 11) && m == 0 {\n            want = 4;', '        } else if which == 9 && m == 0 {\n            want = 4;'),
+    ('bytefn: sha256 of a text is taken', 'src/eval.cho', '        } else if (which == 9 || which == 11) && m == 0 || which == 16 && ws[v] == 4 {', '        } else if which == 9 && m == 0 || which == 16 && ws[v] == 4 {'),
     ('bytefn: a null is the empty text', 'src/eval.cho', '    if null {\n        return set(ws, out, ty, 1, 0, 0, all_const);\n    }\n    let sa = ws[top + 2];\n    let sn = ws[top + 3];\n    var f = 0;', '    let sa = ws[top + 2];\n    let sn = ws[top + 3];\n    var f = 0;'),
     ('bytefn: decode is a text', 'src/eval.cho', '    if which == 10 || which == 11 {\n        ty = 4;', '    if which == 11 {\n        ty = 4;'),
     # ---- a check added to a table, and one dropped by its name (docs/m3-engine.md 6cb), judged by tests/engine_check.py against PostgreSQL
@@ -2158,14 +2159,14 @@ ENGINE = [
     ('names: a cast is named case', 'src/lower.cho',
      '    if weak == 1 {\n        return put_text(out, at, cast_name(code));',
      '    if weak == 3 {\n        return put_text(out, at, cast_name(code));'),
-    ('names: an alias is ignored', 'src/lower.cho',
-     '            if nodes[6 * it + 1] >= 0 {\n                let n = name_text(sql, toks, nodes[6 * it + 1], out, at + 2);',
-     '            if false {\n                let n = name_text(sql, toks, nodes[6 * it + 1], out, at + 2);'),
+    ('names: an alias is ignored', 'src/outnames.cho',
+     '            if nodes[6 * it + 1] >= 0 {\n                let n = lower.name_text(sql, toks, nodes[6 * it + 1], out, at + 2);',
+     '            if false {\n                let n = lower.name_text(sql, toks, nodes[6 * it + 1], out, at + 2);'),
     ('names: a qualified column is named after its table', 'src/lower.cho',
      '            if kind == parse.n_col() && nodes[6 * x + 4] >= 0 {\n                tok = nodes[6 * x + 4];\n            }\n            let n = name_text(sql, toks, tok, out, at);',
      '            let n = name_text(sql, toks, tok, out, at);'),
-    ('names: a star names only its first column', 'src/lower.cho',
-     '                    c = c + 1;\n                    ca = nth_column(schema, line, c, sc);\n                }\n                e = e + 1;\n            }\n        } else {\n            if at + 2 > len(out) {',
+    ('names: a star names only its first column', 'src/outnames.cho',
+     '                    c = c + 1;\n                    ca = lower.nth_column(schema, line, c, sc);\n                }\n                e = e + 1;\n            }\n        } else {\n            if at + 2 > len(out) {',
      '                    c = c + 1;\n                    ca = 0 - 1;\n                }\n                e = e + 1;\n            }\n        } else {\n            if at + 2 > len(out) {'),
     ('alter: the rows there do not get the default', 'src/execc.cho',
      '            if has_default {\n                if ra + dlen2 > exec.max_stored_row() {',
@@ -2298,9 +2299,6 @@ ENGINE = [
     ('join: grouping by a column frees no column', 'src/execs.cho',
      '        if int_of(e[inner]) == 0 && (inner != ga || w.ntab > 1) {',
      '        if int_of(e[inner]) == 0 && inner != ga {'),
-    ('join: a table joined to itself is taken', 'src/exec.cho',
-     '    if tid == w.tid {\n        return unsupported();\n    }',
-     '    if false {\n        return unsupported();\n    }'),
     ("join: the key's bounds are taken from any table's column", 'src/via.cho',
      "    if w.ntab != 1 {\n        // under a join a column of that name may be another table's\n        return 0;\n    }",
      ''),
@@ -2323,8 +2321,8 @@ ENGINE = [
      '        } else if v < 0 {\n            if contents(w.pos)[ab + 7]',
      '        } else if false {\n            if contents(w.pos)[ab + 7]'),
     ('grouped: the sum of no rows is 0', 'src/execs.cho',
-     '            } else if real && kind == 2 && cnt > 0 {',
-     '            } else if real && kind == 2 {'),
+     '            } else if real && (kind == 2 || kind == aggd.k_sum()) && cnt > 0 {',
+     '            } else if real && (kind == 2 || kind == aggd.k_sum()) {'),
     ('grouped: the min of no rows is what was left there', 'src/execs.cho',
      '            } else if real && cnt > 0 {',
      '            } else if real {'),
@@ -3426,8 +3424,8 @@ ENGINE = [
      '        let ak = tables.asof_key(ident, contents(w.key));\n        let d = btree.del(',
      '        let ak = tables.asof_key(rec[0..32], contents(w.key));\n        let d = btree.del('),
     ('log: the statement run on the past still names the tables with their commit', 'src/lower.cho',
-     '    if plain {\n        sc[7] = 1;\n    }',
-     '    if false {\n        sc[7] = 1;\n    }'),
+     '    if mode > 0 {\n        sc[7] = mode;\n    }',
+     '    if mode > 1 {\n        sc[7] = mode;\n    }'),
     ('large: values up to 1,024 bytes stay in the row', 'src/large.cho',
      'pub fn threshold() -> [] int {\n    return 512;',
      'pub fn threshold() -> [] int {\n    return 1024;'),
@@ -3622,7 +3620,7 @@ ENGINE = [
     ('derived: 21000 over no row', 'src/drive.cho', '        if hw[0] == o_ok() && hw[2] == 6 && exec.count_of(w) > 0 {', '        if hw[0] == o_ok() && hw[2] == 6 {'),
     ('derived: an error beside a 21000 is answered', 'src/drive.cho', '        } else if hw[0] == o_error() {\n            done(hw, o_refused(), exec.order_dependent());', '        } else if false {\n            done(hw, o_refused(), exec.order_dependent());'),
     ('derived: an error when planned is a refusal', 'src/drive.cho', '    if c > 0 {\n        done(hw, o_error(), c);', '    if c > 0 {\n        done(hw, o_refused(), c);'),
-    ('derived: a joined derived table is looked for in the tree', 'src/exec.cho', '    if vk >= 0 {\n        return bind_derived(w, vk, j, kind, onpos);', '    if false {\n        return bind_derived(w, vk, j, kind, onpos);'),
+    ('derived: a joined derived table is looked for in the tree', 'src/exec.cho', '    if vk >= 0 {\n        if again {', '    if false {\n        if again {'),
     ("derived: a derived table's scan begins where the last ended", 'src/exec.cho', '    contents(w.vti)[3] = 0;\n', ''),
     ("derived: a derived table's row is not bound", 'src/exec.cho', '        contents(w.cx)[5] = n;\n        return len(one);', '        return len(one);'),
     ('derived: the schema has no derived table', 'src/exec.cho', '    if m < 0 {\n        return too_big();\n    }\n    return m;', '    if m < 0 {\n        return too_big();\n    }\n    return n;'),
@@ -3633,10 +3631,59 @@ ENGINE = [
     ('log: a WHERE is not read', 'src/vtab.cho', '    let (o3, m3) = opt_cols(e, p, w, out, o, m);', '    let (o3, m3) = (o, m);'),
     ('log: the reading names the derived tables', 'src/vtab.cho', "        if int_of(e[p + 2]) != '#' {\n            if o + 4 + nl > len(out) {", '        if true {\n            if o + 4 + nl > len(out) {'),
     ('log: a subquery over derived tables is kept as itself', 'src/subq.cho', 'fn keep_read[&b](b: &!b Sub, ln: int) -> [] bool {\n    if vtab.reads_derived(contents(b.ir)[0..ln]) {', 'fn keep_read[&b](b: &!b Sub, ln: int) -> [] bool {\n    if false {'),
+    # functions and aggregates (docs/m3-engine.md 6dl), each judged by its part of the differential (ENGINE_CHECK_ONLY=functions); a table joined with itself (1)
+    ('functions: a repeated table is not told apart', 'src/lower.cho', '    if tok < 0 && sc[7] == 2 && e < 10 && repeats(sc, e) {', '    if false {'),
+    # (equivalent, not written: `repeats` passing over an entry read as of a commit, since no statement that reads one is lowered apart (it runs over `lower_plain`'s
+    # IR, 6be); and the lowering's refusal of `f(distinct a, b)` and of a distinct `string_agg`, since the executor refuses both too, by the argument count and the kind)
+    ('functions: two entries of one name are taken', 'src/lower.cho', '        if same_name(sql, toks, seen, by) {\n            return fail(sc, seen, e_cannot_lower());', '        if false {\n            return fail(sc, seen, e_cannot_lower());'),
+    ('functions: an alias is the only name an entry has', 'src/lower.cho', '    var seen = alias;\n    if seen < 0 {\n        seen = table;\n    }', '    var seen = alias;'),
+    ('functions: the statement is run as it is kept', 'src/apart.cho', '    if !repeats(e) {\n        return execs.select(p, w, root, e, sc);', '    if true {\n        return execs.select(p, w, root, e, sc);'),
+    ('functions: a FROM names no table twice', 'src/apart.cho', '            if same_at(e, p, q) {\n                return true;', '            if false {\n                return true;'),
+    ("functions: a subquery's tables are not told apart", 'src/subq.cho', '    if apart.repeats(contents(b.ir)[0..ln]) {', '    if false {'),
+    ('functions: a name told apart is looked for whole', 'src/exec.cho', '    let n = tables.find(p, contents(w.sc), root, e[at + 2..at + 2 + sl], contents(w.key), contents(w.lit));', '    let n = tables.find(p, contents(w.sc), root, e[at + 2..at + 2 + nl], contents(w.key), contents(w.lit));'),
+    ('functions: a table told apart is refused as bound before', 'src/exec.cho', '    let again = sl < nl;', '    let again = false;'),
+    # (equivalent, not written: the refusal of a derived table named twice in the executor's IR, since none is: each, a CTE's every use among them, is an
+    # entry of its own under its own name, and two of one name are 42712 in the lowering; measured with tests that join a CTE with itself)
+    # md5 (2)
+    ("functions: md5's first constant", 'src/bytefn.cho', '    k[0] = 0xd76aa478;', '    k[0] = 0xd76aa479;'),
+    ("functions: md5's first shift", 'src/bytefn.cho', '        if c == 0 {\n            return 7;', '        if c == 0 {\n            return 8;'),
+    ('functions: md5 pads with a zero', 'src/bytefn.cho', '    if p == n {\n        return 128;', '    if p == n {\n        return 0;'),
+    ("functions: md5's length is in bytes", 'src/bytefn.cho', '        return 8 * n >> 8 * (p - total + 8) & 255;', '        return n >> 8 * (p - total + 8) & 255;'),
+    ('functions: md5 pads one block short', 'src/bytefn.cho', '    let total = (n + 8) / 64 * 64 + 64;', '    let total = (n + 9) / 64 * 64 + 64;'),
+    ("functions: md5's digits are written low first", 'src/bytefn.cho', '            out[o] = byte_of(hexd(v / 16));\n            out[o + 1] = byte_of(hexd(v % 16));', '            out[o] = byte_of(hexd(v % 16));\n            out[o + 1] = byte_of(hexd(v / 16));'),
+    ('functions: md5 of a bytea is 42883', 'src/eval.cho', ' || which == 16 && ws[v] == 4 {', ' {'),
+    ('functions: md5 is not a function', 'src/eval.cho', '    if name_is(e, at + 3, nl, "md5") {\n        return 16;', '    if false {\n        return 16;'),
+    # left and right (3)
+    ('functions: left of a negative count keeps that many', 'src/bytefn.cho', '        if n < 0 {\n            k = l + n;\n        }', '        if n < 0 {\n            k = 0 - n;\n        }'),
+    ('functions: right of the least integer skips it', 'src/bytefn.cho', '    if n < 0 && n > 0 - 2147483648 {', '    if n < 0 {'),
+    ('functions: right counts one too many', 'src/bytefn.cho', '        skip = l - n;', '        skip = l - n - 1;'),
+    ('functions: left counts bytes', 'src/bytefn.cho', '        if int_of(s[i]) < 128 || int_of(s[i]) >= 192 {\n            n = n + 1;', '        if true {\n            n = n + 1;'),
+    ('functions: left and right are the same', 'src/eval.cho', 'bytefn.left_right(ar, sa, sa + sn, ws[top - 6 + 2], which == 18);', 'bytefn.left_right(ar, sa, sa + sn, ws[top - 6 + 2], false);'),
+    ("functions: left's count may be a bigint", 'src/eval.cho', '        if ws[v] == 0 || want == 5 && ws[v] == 6 {', '        if ws[v] == 0 || want == 5 && (ws[v] == 6 || which >= 17 && ws[v] == 1) {'),
+    ('functions: left is a reserved word', 'src/parse.cho', ' || word_is(sql, a, l, "left") || word_is(sql, a, l, "right"))) {', ' || word_is(sql, a, l, "right"))) {'),
+    # distinct aggregates (4)
+    ('functions: distinct is not read in a call', 'src/parse.cho', '                        if kw(sql, toks, pos + 2, end, "distinct") {', '                        if false {'),
+    ('functions: distinct is not lowered', 'src/lower.cho', '        if step == 1 && nodes[6 * node + 4] == 2 {', '        if false {'),
+    ('functions: count(distinct x) is count(x)', 'src/execs.cho', '                if which == 1 {\n                    which = aggd.k_count();', '                if which == 1 {\n                    which = 1;'),
+    ('functions: max(distinct x) is refused', 'src/execs.cho', '                } else if which != 3 && which != 4 {', '                } else if which != 3 {'),
+    ('functions: a distinct aggregate with no GROUP BY keeps no rows', 'src/execs.cho', '                if !bad && ng == 0 && !keep {', '                if !bad && ng == 0 {'),
+    ('functions: count(distinct x) is read as null', 'src/execs.cho', '            if real && (kind == 1 || kind == aggd.k_count()) {', '            if real && kind == 1 {'),
+    ('functions: equal values are counted each', 'src/aggd.cho', '                if prev < 0 || cmp_bytes(contents(w.chg), prev, at) != 0 {', '                if true {'),
+    ('functions: the values are not sorted', 'src/aggd.cho', '            while width < m {', '            while false {'),
+    ('functions: a merge takes the left run whole', 'src/aggd.cho', '            if j >= hi || i < mid && cmp_bytes(rows, a[i], a[j]) <= 0 {', '            if j >= hi || i < mid {'),
+    # (equivalent, not written: a distinct sum adding the values below zero to those above, since only a sum of integer or smallint is taken, whose
+    # two parts cannot leave the range, and the answer is their sum either way)
+    ("functions: a group's distinct aggregates are not computed", 'src/execs.cho', '                r = aggd.finish(w, na, i, j, ng);', '                r = 0;'),
+    # a text and an integer (5)
+    ('functions: a text and an integer are not joined', 'src/eval.cho', '            if (ws[x] == 3 || ws[x] == 0) && is_int(ws[y]) || is_int(ws[x]) && (ws[y] == 3 || ws[y] == 0) {', '            if false {'),
+    # the IR kept for a self-join is lower's (judged by the log's verifiers)
+    ('log: a self-join is kept as it is run', 'src/lower.cho', '    return lower_as(sql, toks, nodes, kids, root, schema, rs, out, sc, 0);', '    return lower_as(sql, toks, nodes, kids, root, schema, rs, out, sc, 2);'),
 ]
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
 WIRE = [
+    # a table joined with itself under one name, as a statement over tables read as of a commit is run (docs/m3-engine.md 6dl 1: refused, tests/engine_wire.py `functions`)
+    ('join: a table joined to itself is taken', 'src/exec.cho', '    if tid == w.tid && !again {\n        return unsupported();\n    }', '    if false {\n        return unsupported();\n    }'),
     # an interval's size, as the server describes it (docs/m3-engine.md 6di)
     ('interval: an interval is described as of no fixed size', 'src/wire.cho', '    if oid == 1186 {\n        // an interval, sixteen', '    if false {\n        // an interval, sixteen'),
     # advisory locks by key, and their waits (docs/m3-engine.md 6cw): held to tests/engine_sidebyside.py
@@ -4585,7 +4632,7 @@ def run_export(cancho):
     """Each mutant is an export tool of its own, held against what the test assembles from the test program's output (build/enginecheck, not mutated here)."""
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in EXPORT if not only or only in m[0]]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho",
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "aggd.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "facts.cho", "token.cho", "ir.cho")
     survivors = []
     for label, rel, old, new in table:
@@ -4640,7 +4687,7 @@ def run_wire(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho",
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "aggd.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "pass.cho", "derived.cho", "nofrom.cho", "insel.cho", "cte.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
@@ -4702,7 +4749,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "pass.cho", "derived.cho", "nofrom.cho", "insel.cho", "cte.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "aggd.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "pass.cho", "derived.cho", "nofrom.cho", "insel.cho", "cte.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -4764,6 +4811,13 @@ def run_engine(cancho):
             if label.startswith("statements: "):
                 # statements (docs/m3-engine.md 6dk) are judged by their part of the differential, which runs alone
                 r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="statements"))
+                if r.returncode != 0:
+                    first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                    return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("functions: "):
+                # functions and aggregates (docs/m3-engine.md 6dl) are judged by their part of the differential, which runs alone
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="functions"))
                 if r.returncode != 0:
                     first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
                     return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False

@@ -1,0 +1,78 @@
+module cdb.apart;
+
+import cdb.commit;
+import cdb.pager;
+import cdb.exec;
+import cdb.execs;
+import cdb.lower;
+import cdb.vtab;
+
+// A table joined with itself (docs/m3-engine.md 6dl 1). The IR `lower` gives names the table twice in its FROM and every column by the table's name: that is
+// what the token is held to and the record told. The executor tells two tables apart by their names, so it is given the statement lowered again by
+// `lower.lower_apart`, where the second name and after are `name#e`, and binds each to the stored table before the `#` (src/exec.cho `bind_join`).
+
+// Whether the IR `e` is a SELECT (`Select2`) whose FROM names one table twice.
+pub fn repeats[&x](e: &x [byte]) -> [] bool {
+    if len(e) < 6 || int_of(e[0]) != 6 {
+        return false;
+    }
+    let at = vtab.items_end(e);
+    if at < 0 || at + 4 > len(e) {
+        return false;
+    }
+    let nf = commit.be(e, at, 4);
+    var p = at + 4;
+    var i = 0;
+    while i < nf && p >= 0 && p + 2 <= len(e) {
+        var q = at + 4;
+        var j = 0;
+        while j < i && q >= 0 {
+            if same_at(e, p, q) {
+                return true;
+            }
+            q = vtab.from_end(e, q);
+            j = j + 1;
+        }
+        p = vtab.from_end(e, p);
+        i = i + 1;
+    }
+    return false;
+}
+
+// Whether the two names at `p` and `q` of `e` (each a `u16` length and its bytes) are one.
+fn same_at[&x](e: &x [byte], p: int, q: int) -> [] bool {
+    if q < 0 || q + 2 > len(e) {
+        return false;
+    }
+    let n = commit.be(e, p, 2);
+    if n != commit.be(e, q, 2) || p + 2 + n > len(e) || q + 2 + n > len(e) {
+        return false;
+    }
+    var i = 0;
+    while i < n {
+        if e[p + 2 + i] != e[q + 2 + i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// Run the SELECT `e` (lowered by `lower` from the statement at `top` of the tree `nodes`) as `execs.select` runs it: when its FROM names a table twice, over the
+// same statement lowered apart. 0, or what `execs.select` answers.
+pub fn select[&z, &q, &x, &s, &t, &n, &k, &m, &r, &c](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], top: int, schema: &m [byte], rs: &!r [int], sc: &!c [int]) -> [file_read] int {
+    if !repeats(e) {
+        return execs.select(p, w, root, e, sc);
+    }
+    var rc = 0;
+    region g {
+        let ir2 = alloc_slice[g](32768, byte_of(0));
+        let l2 = lower.lower_apart(sql, toks, nodes, kids, top, schema, rs, ir2, sc);
+        if l2 < 0 {
+            rc = exec.unsupported();
+        } else {
+            rc = execs.select(p, w, root, ir2[0..l2], sc);
+        }
+    }
+    return rc;
+}
