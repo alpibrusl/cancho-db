@@ -63,6 +63,8 @@ def lists(P):
         ("select c.id, (select max(f.id) from shb f where f.p in (select id from sha q where q.g = c.g)) as m from shc c order by 1", "order"),
         ("select a.id from sha a where exists (select 1 from shb f where exists (select 1 from shc c where c.id = f.w and exists (select 1 from sha q where q.id = c.id and q.g = a.g))) order by 1", "order"),
         ("select e.id, (select count(*) from shb f where f.p in (select id from sha q where q.g = e.id)) from she e", "set"),
+        # (one level, past the text forms, among a call's arguments: 6do's rewrite named it as a whole item, `syntax`; found while building 2)
+        ("select w.id, json_build_object('n', (select count(*) from shv v where v.r = w.p), 'm', 1) from shw w where w.id < 30 order by 1", "order"),
         (P("select a.id, (select count(*) from shb f where f.p in (select id from sha q where q.g = a.g and q.id <> $1)) as n from sha a order by 1", "5"), "order"),
         # 3. a key of an expression of the outer row: `||`
         ("select count(*) from sha o where exists (select 1 from shb l where l.nm = o.nm || '.x')", "set"),
@@ -118,7 +120,8 @@ def lists(P):
         ("select a.id, json_build_object('n', (select count(*) from shb f where f.p in (select id from sha q where q.g = a.g)), 'j', (select json_agg(f.nm order by f.w, f.id) from shb f where f.p = a.id))::text as j"
          " from sha a union all select c.id, json_build_object('n', (select count(*) from shb l where l.nm = c.tag || '.x'), 'j', null)::text from shc c order by 1, 2 limit 60", "order"),
         ("select jsonb_pretty(json_build_object('a', (select string_agg(nm, ',' order by g, id) from sha), 'b', (select count(*) from shb f where f.p in (select id from sha))::text)::jsonb)", "set"),
-        ("select a.id, (select json_agg(f.nm order by f.w, f.id) from shb f where f.p in (select id from sha q where q.g = a.g))::text as j from sha a union all select c.id, c.tag from shc c order by 1, 2", "order"),
+        ("select a.id, (select max(f.nm) from shb f where f.p in (select id from sha q where q.g = a.g))::text as j from sha a union all select c.id, c.tag from shc c order by 1, 2", "order"),
+        ("select a.id, ((select count(*) from shb f where f.p in (select id from sha q where q.g = a.g)))::text from sha a where a.id < 6 order by 1", "order"),
     ]
     unsup = [
         # 1: the ORDER BY forms PostgreSQL refuses or the engine does not take, a UNION ordered inside a derived table or a subquery
@@ -144,6 +147,9 @@ def lists(P):
         # 5: the forms whose name PostgreSQL takes from the subquery and which are not taken
         ("select cast((select count(*) from sha) as text)", None),
         ("select case when true then 1 else (select count(*) from sha) end", None),
+        # (a json_agg two levels down: the SELECT it is lifted into is joined as a room, and a room holds no column of a json_agg or a string_agg, `engine-unsupported`
+        # of 6dj; the subquery is left, and refused as before; 6dp As built)
+        ("select a.id, (select json_agg(f.nm order by f.w, f.id) from shb f where f.p in (select id from sha q where q.g = a.g))::text as j from sha a", None),
         # (a cast to `varchar(n)`: its name is taken through it, but the evaluator has no varchar cast of any value, `engine-unsupported` as before; 6dp As built)
         ("select (select max(nm) from sha)::varchar(3)", None),
     ]

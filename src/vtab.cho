@@ -213,6 +213,11 @@ pub fn keyed() -> [] int {
     return 2;
 }
 
+// A table of the room read whole for each row of the tables before it, its visits counted (docs/m3-engine.md 6dp 2: a SELECT two levels down, lifted).
+pub fn counted() -> [] int {
+    return 4;
+}
+
 pub fn flags[&i](vi: &i [int], k: int) -> [] int {
     return vi[8 + 8 * k + 4];
 }

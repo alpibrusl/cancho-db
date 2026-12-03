@@ -105,7 +105,7 @@ pub fn item_name[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, s0: int, s1
 
 // A scalar subquery from the `(` at `i` to its `)` at `close`, through the parentheses around it and the `::` casts after them (docs/m3-engine.md 6dp 5): a cast
 // to a type of one word, or one word and `(n)`. The first of the parentheses around it, and the token after the last of them and their casts.
-fn wrapped[&s, &t](sql: &s [byte], toks: &t [int], n: int, i: int, close: int) -> [] (int, int) {
+pub fn wrapped[&s, &t](sql: &s [byte], toks: &t [int], n: int, i: int, close: int) -> [] (int, int) {
     var p = i;
     var q = close + 1;
     var more = true;
