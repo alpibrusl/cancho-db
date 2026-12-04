@@ -247,6 +247,12 @@ pub fn n_rename() -> [] int {
     return 53;
 }
 
+// A key of a call's ORDER BY (docs/m3-engine.md 6dp 4): data = its direction (1 DESC, 2 NULLS FIRST, 4 NULLS LAST), one kid, the key. The call's `ey` is how
+// many of its kids stand before its keys (-1: no ORDER BY).
+pub fn n_okey() -> [] int {
+    return 54;
+}
+
 // The ways a parse is refused: `expr` answers `0 - code`, and `st[3]` is the token index it stopped at.
 pub fn e_syntax() -> [] int {
     return 1;
@@ -585,76 +591,6 @@ fn nonassoc(prec: int) -> [] bool {
     return prec == 5 || prec == 6;
 }
 
-fn op_text(code: int) -> [] &static [byte] {
-    if code == 1 {
-        return "or";
-    }
-    if code == 2 {
-        return "and";
-    }
-    if code == 3 {
-        return "=";
-    }
-    if code == 4 {
-        return "<>";
-    }
-    if code == 5 {
-        return "<";
-    }
-    if code == 6 {
-        return "<=";
-    }
-    if code == 7 {
-        return ">";
-    }
-    if code == 8 {
-        return ">=";
-    }
-    if code == 9 {
-        return "+";
-    }
-    if code == 10 {
-        return "-";
-    }
-    if code == 11 {
-        return "*";
-    }
-    if code == 12 {
-        return "/";
-    }
-    if code == 13 {
-        return "%";
-    }
-    if code == 14 {
-        return "||";
-    }
-    if code == 15 {
-        return "like";
-    }
-    if code == 16 {
-        return "not like";
-    }
-    if code == 17 {
-        return "ilike";
-    }
-    if code == 18 {
-        return "not ilike";
-    }
-    if code == 19 {
-        return "in";
-    }
-    if code == 25 {
-        return "~";
-    }
-    if code == 27 {
-        return "at time zone";
-    }
-    if code == 26 {
-        return "!~";
-    }
-    return "not in";
-}
-
 fn lower(c: int) -> [] int {
     if c >= 'A' && c <= 'Z' {
         return c + 32;
@@ -694,9 +630,9 @@ pub fn tlen[&t](toks: &t [int], i: int) -> [] int {
     return toks[4 * i + 2];
 }
 
-// Is token `i` (before `end`) the unquoted word `lit`?
+// Is token `i` (before `end`) the unquoted word `lit`? None before the first (`i - 1` of token 0: a statement that begins `(select`, 6dp, found while measuring)
 pub fn kw[&s, &t](sql: &s [byte], toks: &t [int], i: int, end: int, lit: &static [byte]) -> [] bool {
-    if i >= end {
+    if i < 0 || i >= end {
         return false;
     }
     if tkind(toks, i) != lex.t_ident() {
@@ -707,7 +643,7 @@ pub fn kw[&s, &t](sql: &s [byte], toks: &t [int], i: int, end: int, lit: &static
 
 // Is token `i` (before `end`) the punctuation byte `c`?
 pub fn punct[&s, &t](sql: &s [byte], toks: &t [int], i: int, end: int, c: int) -> [] bool {
-    if i >= end {
+    if i < 0 || i >= end {
         return false;
     }
     if tkind(toks, i) != lex.t_punct() {
@@ -718,7 +654,7 @@ pub fn punct[&s, &t](sql: &s [byte], toks: &t [int], i: int, end: int, c: int) -
 
 // Is token `i` (before `end`) the operator `lit`?
 pub fn opr[&s, &t](sql: &s [byte], toks: &t [int], i: int, end: int, lit: &static [byte]) -> [] bool {
-    if i >= end {
+    if i < 0 || i >= end {
         return false;
     }
     if tkind(toks, i) != lex.t_operator() {
@@ -1342,26 +1278,32 @@ pub fn expr[&s, &t, &n, &k, &v, &o, &x](sql: &s [byte], toks: &t [int], from: in
                         }
                         pos = q + 1;
                     } else if word_is(sql, a, l, "order") && kw(sql, toks, pos + 1, end, "by") && top_frame(os, st) >= 0 && os[top_frame(os, st)] == f_call() && os[top_frame(os, st) + 1] == 0 - 1 {
-                        // an aggregate's ORDER BY (6cj): one key follows; the frame's second field is -2 less 1 for DESC, 2 for NULLS FIRST, 4 for LAST (below 0 still)
+                        // an aggregate's ORDER BY (6cj, 6dp 4): keys follow; the frame's second field is -2 less the key's direction (1 for DESC, 2 for NULLS FIRST,
+                        // 4 for LAST, 8 once ASC or DESC is said) and 16 times how many arguments stand before the keys (below 0 still)
                         r = reduce_while(nodes, kids, vs, os, st, 0, 0 - 2);
-                        os[4 * (st[5] - 1) + 1] = 0 - 2;
+                        let fa = 4 * (st[5] - 1);
+                        os[fa + 1] = 0 - 2 - 16 * (st[4] - os[fa + 2]);
                         pos = pos + 2;
                         want = true;
                     } else if top_frame(os, st) >= 0 && os[top_frame(os, st)] == f_call() && os[top_frame(os, st) + 1] <= 0 - 2 && (word_is(sql, a, l, "asc") || word_is(sql, a, l, "desc") || word_is(sql, a, l, "nulls")) {
                         r = reduce_while(nodes, kids, vs, os, st, 0, 0 - 2);
                         let at = 4 * (st[5] - 1);
-                        let bits = 0 - 2 - os[at + 1];
+                        let v = 0 - 2 - os[at + 1];
+                        let bits = v % 16;
                         let first = kw(sql, toks, pos + 1, end, "first");
-                        let nulls = word_is(sql, a, l, "nulls") && bits < 2 && (first || kw(sql, toks, pos + 1, end, "last"));
+                        let nulls = word_is(sql, a, l, "nulls") && bits % 8 < 2 && (first || kw(sql, toks, pos + 1, end, "last"));
                         if !(nulls || bits == 0 && !word_is(sql, a, l, "nulls")) {
                             return fail(st, pos, e_syntax());
                         }
                         if nulls && first {
-                            os[at + 1] = 0 - 4 - bits;
+                            os[at + 1] = 0 - 4 - v;
                         } else if nulls {
-                            os[at + 1] = 0 - 6 - bits;
+                            os[at + 1] = 0 - 6 - v;
                         } else if word_is(sql, a, l, "desc") {
-                            os[at + 1] = 0 - 3;
+                            os[at + 1] = 0 - 11 - v;
+                        } else {
+                            // (ASC said: no other direction may follow, `order by b asc desc` is PostgreSQL's syntax error; found by 6dp's parser cases)
+                            os[at + 1] = 0 - 10 - v;
                         }
                         pos = pos + 1;
                         if nulls {
@@ -1433,8 +1375,18 @@ fn frame_punct[&s, &t, &n, &k, &v, &o, &x](sql: &s [byte], toks: &t [int], pos: 
     let comma = int_of(sql[tstart(toks, pos)]) == ',';
     st[9] = 0;
     if comma {
-        // (a second key of an aggregate's ORDER BY is not here: a syntax error)
-        if code == f_call() && os[at + 1] > 0 - 2 || code == f_in() {
+        if code == f_call() && os[at + 1] <= 0 - 2 {
+            // a key of an aggregate's ORDER BY, and another follows (6dp 4)
+            let v = 0 - 2 - os[at + 1];
+            r = okey(nodes, kids, vs, st, base, v);
+            if r < 0 {
+                return fail(st, pos, 0 - r);
+            }
+            os[at + 1] = 0 - 2 - (v - v % 16);
+            st[9] = 1;
+            return pos + 1;
+        }
+        if code == f_call() || code == f_in() {
             st[9] = 1;
             return pos + 1;
         }
@@ -1445,14 +1397,22 @@ fn frame_punct[&s, &t, &n, &k, &v, &o, &x](sql: &s [byte], toks: &t [int], pos: 
     }
     if code == f_call() {
         st[5] = st[5] - 1;
-        // an ORDER BY's key is the last operand, its direction the last field (-2 less the frame's: -1, none, for a frame of -1)
+        // an ORDER BY's keys are the last operands, each in an `n_okey` of its direction; the last field how many stand before them (6dp 4), or -1
         var name = os[at + 3];
         var star = 0;
         if name <= 0 - 2 {
             name = 0 - 2 - name;
             star = 2;
         }
-        r = build(nodes, kids, vs, st, n_call(), name, st[4] - base, star, 0 - 2 - os[at + 1]);
+        var before = 0 - 1;
+        if os[at + 1] <= 0 - 2 {
+            let v = 0 - 2 - os[at + 1];
+            r = okey(nodes, kids, vs, st, base, v);
+            before = v / 16;
+        }
+        if r >= 0 {
+            r = build(nodes, kids, vs, st, n_call(), name, st[4] - base, star, before);
+        }
     } else if code == f_in() {
         st[5] = st[5] - 1;
         r = build(nodes, kids, vs, st, n_list(), 0, st[4] - base, 0 - 1, 0 - 1);
@@ -1470,6 +1430,15 @@ fn frame_punct[&s, &t, &n, &k, &v, &o, &x](sql: &s [byte], toks: &t [int], pos: 
         return fail(st, pos, 0 - r);
     }
     return pos + 1;
+}
+
+// The key on top of the values wrapped in an `n_okey` of its direction, `v` as a call's frame keeps it (6dp 4): none there (`order by )`, `order by a, )`) is a
+// syntax error.
+fn okey[&n, &k, &v, &x](nodes: &!n [int], kids: &!k [int], vs: &!v [int], st: &!x [int], base: int, v: int) -> [] int {
+    if st[4] - base <= v / 16 || nodes[6 * vs[st[4] - 1]] == n_okey() {
+        return 0 - e_syntax();
+    }
+    return build(nodes, kids, vs, st, n_okey(), v % 8, 1, 0 - 1, 0 - 1);
 }
 
 // `when`, `then`, `else`, `end` or `as` met while a bracket is open (CASE and CAST own them). `st[9]` is as in `frame_punct`.
@@ -1815,7 +1784,7 @@ fn emit_open[&s, &t, &n, &o](out: &!o [byte], at: int, sql: &s [byte], toks: &t 
         p = put_name(out, p, sql, toks, data);
         return put_lit(out, p, " = ");
     }
-    if kind == n_items() || kind == n_item() || kind == n_order() || kind == n_join() {
+    if kind == n_items() || kind == n_item() || kind == n_order() || kind == n_join() || kind == n_okey() {
         return p;
     }
     return put_byte(out, p, '(');
@@ -1827,7 +1796,7 @@ fn emit_sep[&o, &n](out: &!o [byte], at: int, nodes: &n [int], node: int, k: int
     var p = at;
     if kind == n_bin() {
         p = put_byte(out, p, ' ');
-        p = put_lit(out, p, op_text(data));
+        p = put_lit(out, p, lex.op_text(data));
         return put_byte(out, p, ' ');
     }
     if kind == n_select() || kind == n_insert() || kind == n_update() || kind == n_delete() {
@@ -1846,7 +1815,7 @@ fn emit_sep[&o, &n](out: &!o [byte], at: int, nodes: &n [int], node: int, k: int
         }
         return put_lit(out, p, " on ");
     }
-    if kind == n_call() && nodes[6 * node + 5] >= 0 && k == nodes[6 * node + 3] - 1 {
+    if kind == n_call() && nodes[6 * node + 5] >= 0 && k == nodes[6 * node + 5] {
         return put_lit(out, p, " order by ");
     }
     if kind == n_between() {
@@ -1901,6 +1870,17 @@ fn emit_close[&s, &t, &o, &n](out: &!o [byte], at: int, sql: &s [byte], toks: &t
     if kind == n_cols() || kind == n_row() || kind == n_create_table() || kind == n_create_index() {
         return put_byte(out, p, ')');
     }
+    if kind == n_okey() {
+        if data % 2 == 1 {
+            p = put_lit(out, p, " desc");
+        }
+        if data >= 4 {
+            return put_lit(out, p, " nulls last");
+        } else if data >= 2 {
+            return put_lit(out, p, " nulls first");
+        }
+        return p;
+    }
     if kind == n_coldef() {
         if nodes[6 * node + 3] == 1 {
             return put_flags(out, p, nodes[6 * node + 4]);
@@ -1918,17 +1898,6 @@ fn emit_close[&s, &t, &o, &n](out: &!o [byte], at: int, sql: &s [byte], toks: &t
     }
     if kind == n_case() {
         return put_lit(out, p, " end)");
-    }
-    if kind == n_call() && nodes[6 * node + 5] >= 0 {
-        let bits = nodes[6 * node + 5];
-        if bits % 2 == 1 {
-            p = put_lit(out, p, " desc");
-        }
-        if bits >= 4 {
-            p = put_lit(out, p, " nulls last");
-        } else if bits >= 2 {
-            p = put_lit(out, p, " nulls first");
-        }
     }
     if kind == n_cast() {
         p = put_lit(out, p, " as ");

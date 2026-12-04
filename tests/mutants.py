@@ -755,7 +755,7 @@ PARSE = [
     ("parse: a parameter is not an atom", "src/parse.cho", "} else if kind == lex.t_param() {", "} else if false {"),
     ("parse: a parameter is written back without its $", "src/parse.cho", "if kind == n_num() || kind == n_param() {\n        return put_text(out, p, sql, tstart(toks, data), tlen(toks, data), false);", "if kind == n_num() || kind == n_param() {\n        return put_text(out, p, sql, tstart(toks, data) + 1, tlen(toks, data) - 1, false);"),
     ('parse: ~ binds tighter than everything', 'src/parse.cho', '    if code == o_concat() || code == o_rematch() || code == o_nrematch() {', '    if code == o_concat() || code == o_nrematch() {'),
-    ('parse: !~ is written back as ~', 'src/parse.cho', '    if code == 26 {\n        return "!~";', '    if code == 26 {\n        return "~";'),
+    ('parse: !~ is written back as ~', 'src/lex.cho', '    if code == 26 {\n        return "!~";', '    if code == 26 {\n        return "~";'),
     ('parse: !~ is read as ~', 'src/parse.cho', '    if word_is(sql, a, n, "!~") {\n        return o_nrematch();', '    if word_is(sql, a, n, "!~") {\n        return o_rematch();'),
     ("parse: AND binds like OR", "src/parse.cho", "if code == o_and() {\n        return 2;", "if code == o_and() {\n        return 1;"),
     ("parse: NOT binds tighter than comparison", "src/parse.cho", "if code == o_not() {\n        return 3;", "if code == o_not() {\n        return 6;"),
@@ -821,6 +821,14 @@ PARSE = [
     ("parse: the traversal stack limit is off by one", "src/parse.cho", "if 2 * sp + 2 > len(rs) {", "if 2 * sp + 2 > len(rs) + 2 {"),
     ("parse: the output limit is off by one", "src/parse.cho", "if at < 0 || at >= len(out) {", "if at < 0 || at > len(out) {"),
     ("parse: an overrun of the output goes unnoticed", "src/parse.cho", "    if p < 0 {\n        return 0 - e_too_big();\n    }\n    return p;", "    return p;"),
+    # an aggregate's ORDER BY of several keys (docs/m3-engine.md 6dp 4)
+    ('shape: ASC lets another direction follow', 'src/parse.cho', '                            os[at + 1] = 0 - 10 - v;', '                            os[at + 1] = 0 - 2 - v;'),
+    # (equivalent, not written: 'an empty key is accepted' (`okey` refusing no key before it), since an ORDER BY with nothing before it is read as a
+    # reserved word, and `order by )` and `order by b, )` are refused by the operand they lack before `okey` is reached: a guard, kept)
+    ('shape: a second key is a syntax error', 'src/parse.cho', "        if code == f_call() && os[at + 1] <= 0 - 2 {\n            // a key of an aggregate's ORDER BY, and another follows (6dp 4)", "        if false {\n            // a key of an aggregate's ORDER BY, and another follows (6dp 4)"),
+    ("shape: the next key keeps the last's direction", 'src/parse.cho', '            os[at + 1] = 0 - 2 - (v - v % 16);', '            os[at + 1] = 0 - 2 - v;'),
+    ('shape: ORDER BY is written before the last key', 'src/parse.cho', '    if kind == n_call() && nodes[6 * node + 5] >= 0 && k == nodes[6 * node + 5] {', '    if kind == n_call() && nodes[6 * node + 5] >= 0 && k == nodes[6 * node + 3] - 1 {'),
+    ("shape: a key's DESC is not written", 'src/parse.cho', '    if kind == n_okey() {\n        if data % 2 == 1 {', '    if kind == n_okey() {\n        if false {'),
 ]
 
 # ---- the SELECT parser (src/stmt.cho, and the statement half of the renderer in src/parse.cho; tests/stmt_test.cho)
@@ -1812,7 +1820,7 @@ ENGINE = [
     ('lock: a void is null', 'src/execd.cho', '    } else if !null {\n        // an empty text', '    } else if false {\n        // an empty text'),
     # a join in an `in`, a UNION in an `in`, a subquery in a join's WHERE (docs/m3-engine.md 6cy)
     ('quiet: a cast of constants is not quiet', 'src/execs.cho', '        if tag == 10 {\n            end = constant_end(e, at);', '        if false {\n            end = constant_end(e, at);'),
-    ('quiet: coalesce is not quiet', 'src/execs.cho', ' || to_text || co;', ' || to_text;'),
+    ('quiet: coalesce is not quiet', 'src/execs.cho', ' || to_text || co || tag == 4', ' || to_text || tag == 4'),
     ('quiet: a column is a constant', 'src/execs.cho', 'if p >= len(e) || int_of(e[p]) == 0 || int_of(e[p]) == 3', 'if p >= len(e) || int_of(e[p]) == 3'),
     ('quiet: a call is a constant', 'src/execs.cho', ' || int_of(e[p]) == 3 || int_of(e[p]) == 4 {', ' || int_of(e[p]) == 3 {'),
     ('in: a UNION is not cut', 'src/subq.cho', '} else if depth == 0 && parse.kw(sql, contents(b.tb), i, n, "union") {', '} else if false {'),
@@ -1856,7 +1864,7 @@ ENGINE = [
     ('nofrom: a refusal of a constant is answered', 'src/execd.cho', '            let s = exec.stat(w, r);\n            if s < 0 {\n                return s;\n            }\n        } else if contents(w.ws)[b + 1] == 2 {', '            let s = exec.stat(w, r);\n        } else if contents(w.ws)[b + 1] == 2 {'),
     ('nofrom: no row', 'src/execd.cho', '    w.count = 1;\n    w.nitems = ni;', '    w.count = 0;\n    w.nitems = ni;'),
     # ---- a cast to text is quiet (docs/m3-engine.md 6cd)
-    ('quiet: a cast to text is not quiet', 'src/execs.cho', ' || tag == 7 && int_of(e[at + 1]) != 1 || to_text || co;', ' || tag == 7 && int_of(e[at + 1]) != 1 || co;'),
+    ('quiet: a cast to text is not quiet', 'src/execs.cho', ' || tag == 7 && int_of(e[at + 1]) != 1 || to_text || co || tag == 4', ' || tag == 7 && int_of(e[at + 1]) != 1 || co || tag == 4'),
     ('quiet: every cast is quiet', 'src/execs.cho', "        let to_text = tag == 10 && at + 7 <= len(e) && commit.be(e, at + 1, 2) == 4 && int_of(e[at + 3]) == 't'", "        let to_text = tag == 10 && at + 7 <= len(e) && int_of(e[at + 3]) == 't' || tag == 10"),
     ('scalar: an aggregate over no row is null', 'src/subq.cho', '            if agg {\n                m = put_const(w, b, uty, exec.row_at(w, 0), dflt, 0);', '            if false {\n                m = put_const(w, b, uty, exec.row_at(w, 0), dflt, 0);'),
     ('scalar: an aggregate is not grouped by the keys', 'src/subq.cho', '        if agg {\n            ng = nc;', '        if agg {\n            ng = 0;'),
@@ -1867,7 +1875,11 @@ ENGINE = [
     ('names: a correlated whole item is not named', 'src/pass.cho', '                o = kq;\n                if whole {\n                    o = item_name(', '                o = kq;\n                if false {\n                    o = item_name('),
     ('names: an uncorrelated whole item is not named', 'src/pass.cho', '                o = subq.put_text(contents(b.text), o, ")");\n                if whole {\n                    o = item_name(', '                o = subq.put_text(contents(b.text), o, ")");\n                if false {\n                    o = item_name('),
     ('names: under a cast or an ELSE is answered', 'src/pass.cho', '            if !ok || depth != 0 || through {', '            if !ok || depth != 0 {'),
-    ('names: an item with its own name is refused', 'src/pass.cho', '            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || named_item || arith;', '            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || arith;'),
+    # (equivalent since 6dp, not written: 'names: an item with its own name is refused', which leaves a scalar subquery named with `as` out of the
+    # pass's places. The pass then refuses the SELECT and 6do's rewrite takes it, as 6dp leaves it able to: built and run beside the build on 32
+    # statements (named scalar subqueries among the items, first and later, correlated or not, under coalesce, in a derived table, a CTE, a join,
+    # with distinct, group by and a union, and in INSERT ... SELECT, UPDATE and DELETE ... RETURNING), every answer and refusal the same. CI's
+    # mutants-b run on #145 found it living.)
     ('in: a null among the values is left out', 'src/pass.cho', '                if nulls {\n                    // a null among the values', '                if false {\n                    // a null among the values'),
     ('in: an empty subquery is a null', 'src/pass.cho', '                o = subq.put_text(contents(b.text), o, "(false and ");', '                o = subq.put_text(contents(b.text), o, "(");'),
     ('in: NOT IN of an empty subquery is IN', 'src/pass.cho', '                if nt < i - 1 {\n                    o = subq.put_text(contents(b.text), o, "(not ");', '                if false {\n                    o = subq.put_text(contents(b.text), o, "(not ");'),
@@ -1878,10 +1890,10 @@ ENGINE = [
     ('string_agg: a separator before the first value', 'src/oagg.cho', '                        } else if any && sn > 0 {', '                        } else if sn > 0 {'),
     ("string_agg: a group's values stay for the next", 'src/execs.cho', 'fn reset_aggs[&q](w: &!q exec.Work) -> [] int {\n    contents(w.pos)[p_marks() + 3] = 0;', 'fn reset_aggs[&q](w: &!q exec.Work) -> [] int {'),
     ('string_agg: a value of any type', 'src/execs.cho', '                if kind <= 6 && ty != 0 && ty != 3 {', '                if false {'),
-    ('string_agg: the direction is not written', 'src/lower.cho', '                r = wn(out, sc, nodes[6 * node + 5], 8);', '                r = wn(out, sc, 0, 8);'),
+    ('string_agg: the direction is not written', 'src/lower.cho', '                r = wn(out, sc, nodes[6 * kids[first + step - 1] + 1], 8);', '                r = wn(out, sc, 0, 8);'),
     ('chr: two bytes start one too high', 'src/eval.cho', '            ar[start] = byte_of(192 + n / 64);', '            ar[start] = byte_of(193 + n / 64);'),
     ('chr: a surrogate is a character', 'src/eval.cho', '        } else if n == 0 || n > 55295 || start + 4 > len(ar) {', '        } else if n == 0 || n > 65535 || start + 4 > len(ar) {'),
-    ('parse: DESC in a call is ascending', 'src/parse.cho', '                            os[at + 1] = 0 - 3;', '                            os[at + 1] = 0 - 2;'),
+    ('parse: DESC in a call is ascending', 'src/parse.cho', '                            os[at + 1] = 0 - 11 - v;', '                            os[at + 1] = 0 - 10 - v;'),
     ('keyed: no value is an untyped null', 'src/subq.cho', '            q = put_text(out, q, "null::");\n            q = put_text(out, q, type_name(exec.type_of(w, c)));', '            q = put_text(out, q, "null");'),
     ('keyed: a null inner value is a value', 'src/subq.cho', '            if m == 0 - 2 {\n                null = true;', '            if m == 0 - 9 {\n                null = true;'),
     ('keyed: no coalesce', 'src/subq.cho', '    var q = put_text(out, o, "coalesce(");', '    var q = put_text(out, o, "(");'),
@@ -1903,10 +1915,10 @@ ENGINE = [
     ('ptype: a use that meets no type is let through', 'src/ptype.cho', '            if contents(w.pty)[v] <= 0 || contents(w.pty)[100 + v] != 0 ||', '            if contents(w.pty)[v] <= 0 ||'),
     ('ptype: two types are one', 'src/ptype.cho', '    } else if had != ty {\n        contents(w.pty)[v] = 0 - 1;', '    } else if false {\n        contents(w.pty)[v] = 0 - 1;'),
     ('ptype: the other side of a comparison is always after it', 'src/ptype.cho', '                            if sdone[sp - 1] == 1 {\n                                other = par + 2;', '                            if sdone[sp - 1] == 9 {\n                                other = par + 2;'),
-    ('ptype: a value inserted meets no type', 'src/ptype.cho', '                q = expr(p, w, root, e, q, ty);\n                if q < 0 {\n                    return q;\n                }\n                name = name_end', '                q = expr(p, w, root, e, q, 0);\n                if q < 0 {\n                    return q;\n                }\n                name = name_end'),
-    ('ptype: a value assigned meets no type', 'src/ptype.cho', '                q = expr(p, w, root, e, q, ty);\n                if q < 0 {\n                    return q;\n                }\n                i = i + 1;', '                q = expr(p, w, root, e, q, 0);\n                if q < 0 {\n                    return q;\n                }\n                i = i + 1;'),
+    ('ptype: a value inserted meets no type', 'src/ptype.cho', '                q = expr(p, w, root, e, kinds, q, ty);\n                if q < 0 {\n                    return q;\n                }\n                name = name_end', '                q = expr(p, w, root, e, kinds, q, 0);\n                if q < 0 {\n                    return q;\n                }\n                name = name_end'),
+    ('ptype: a value assigned meets no type', 'src/ptype.cho', '                q = expr(p, w, root, e, kinds, q, ty);\n                if q < 0 {\n                    return q;\n                }\n                i = i + 1;', '                q = expr(p, w, root, e, kinds, q, 0);\n                if q < 0 {\n                    return q;\n                }\n                i = i + 1;'),
     ('ptype: a parameter with no place is an integer', 'src/ptype.cho', '                    if sp == 0 {\n                        ty = ctx;', '                    if sp == 0 {\n                        ty = 5;'),
-    ("ptype: a subquery's uses are not noted", 'src/subq.cho', '    let pr = ptype.record(pg, w, root, contents(b.ir)[0..ln]);\n    if pr < 0 {\n        return pr;\n    }\n    var lr = ln;', '    let pr = 0;\n    if pr < 0 {\n        return pr;\n    }\n    var lr = ln;'),
+    ("ptype: a subquery's uses are not noted", 'src/subq.cho', '    let pr = ptype.record(pg, w, root, contents(b.ir)[0..ln], contents(b.sc));\n    if pr < 0 {\n        return pr;\n    }\n    var lr = ln;', '    let pr = 0;\n    if pr < 0 {\n        return pr;\n    }\n    var lr = ln;'),
     ('ptype: a repeated bare parameter is refused as before', 'src/ptype.cho', '                if later && bare {', '                if later && bare && false {'),
     ('ptype: what is known of the parameters is kept from the statement before', 'src/ptype.cho', '    if !part {\n        // a statement, tested whole', '    if false {\n        // a statement, tested whole'),
     ('exists: one row is false', 'src/pass.cho', '                if exec.count_of(w) > 0 {\n                    vn = subq.put_text(contents(b.vtx), 0, "true");', '                if exec.count_of(w) > 1 {\n                    vn = subq.put_text(contents(b.vtx), 0, "true");'),
@@ -2271,9 +2283,7 @@ ENGINE = [
     ('grouped: a constant under a minus is grouped by', 'src/execs.cho',
      '        } else if minus_constant(e, ga) {\n',
      '        } else if false {\n'),
-    ('join: arithmetic counted as unable to raise', 'src/execs.cho',
-     '        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 && int_of(e[at + 1]) <= 7 || tag == 7',
-     '        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 || tag == 7'),
+    ('join: arithmetic counted as unable to raise', 'src/execs.cho', 'tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16) || tag == 7', 'tag == 5 || tag == 7'),
     ('join: a WHERE that can raise is taken', 'src/execs.cho',
      '        if !quiet(e, wpos, end) && !probe.only_marked(w) {\n            return exec.unsupported();\n        }',
      '        if false {\n            return exec.unsupported();\n        }'),
@@ -3662,7 +3672,7 @@ ENGINE = [
     ("derived: a statement's DISTINCT ON is the parser's", 'src/pass.cho', '        if n2 >= 0 && top_distinct_on(contents(b.text)[0..o], contents(b.t2), n2) {', '        if false {'),
     ('derived: parentheses in a list of items are in none', 'src/pass.cho', '            contents(b.dx)[8 + depth0] = contents(b.dx)[8 + depth0 - 1];', '            contents(b.dx)[8 + depth0] = 0;'),
     ("derived: a subquery's items name no column", 'src/pass.cho', '        } else if parse.kw(sql, contents(b.t2), i, n, "select") && !(depth0 == 0 && parse.kw(sql, contents(b.t2), 0, n, "insert")) || depth0 == 0', '        } else if depth0 == 0 && parse.kw(sql, contents(b.t2), i, n, "select") && !(depth0 == 0 && parse.kw(sql, contents(b.t2), 0, n, "insert")) || depth0 == 0'),
-    ('derived: two rows anywhere among the items wait for 21000', 'src/pass.cho', '                    if !((whole || named_item) && depth0 == 0 && ', '                    if !(depth0 == 0 && '),
+    ('derived: two rows anywhere among the items wait for 21000', 'src/pass.cho', '                    if !((whole || named_item || tw) && depth0 - wraps == 0 && ', '                    if !(depth0 - wraps == 0 && '),
     ('derived: a time is not a value bound', 'src/pass.cho', '                if !added || num > 99 || len(subq.type_name(ty)) == 0 {', '                if !added || num > 99 || len(subq.type_name(ty)) == 0 || ty > 6 {'),
     ('derived: 21000 is never raised', 'src/drive.cho', '            exec.stmts_clear(w);\n            done(hw, o_error(), codes.e_more_rows());', '            exec.stmts_clear(w);'),
     ('derived: 21000 over no row', 'src/drive.cho', '        if hw[0] == o_ok() && hw[2] == 6 && exec.count_of(w) > 0 {', '        if hw[0] == o_ok() && hw[2] == 6 {'),
@@ -3799,9 +3809,9 @@ ENGINE = [
     ("json: pretty reads a quote escaped in a string as its end", 'src/jsonb.cho', '            if c == \'\\\\\' {\n                w = put(ar, w, int_of(ar[a + i + 1]));\n                i = i + 1;\n            } else if c == \'"\' {', '            if c == \'"\' {'),
     # json_agg (src/execs.cho, src/oagg.cho, src/lower.cho)
     ("json: json_agg is not an aggregate", 'src/execs.cho', '    if exec.same(e, at + 3, nl, "json_agg", 0, 8) {\n        return 10;', '    if false {\n        return 10;'),
-    ("json: json_agg's order is not lowered", 'src/lower.cho', ' || parse.word_is(sql, a, l, "json_agg") && count == 2) {', ') {'),
-    ("json: json_agg's direction is ignored", 'src/oagg.cho', '    contents(w.pos)[a + 4] = row.int_at(e, dir + 2);\n    contents(w.pos)[execs_marks()] = na + 1;', '    contents(w.pos)[a + 4] = 0;\n    contents(w.pos)[execs_marks()] = na + 1;'),
-    ("json: json_agg's key is string_agg's", 'src/oagg.cho', '            if kind == 10 {\n                dir = contents(w.pos)[exec.p_agg() + 8 * (j + 1) + 4];\n            }', ''),
+    ("json: json_agg's order is not lowered", 'src/lower.cho', ' || parse.word_is(sql, a, l, "json_agg") && before == 1 && count > 1) {', ') {'),
+    ("json: json_agg's direction is ignored", 'src/oagg.cho', '        contents(w.pos)[a + 4] = row.int_at(e, d + 2);', '        contents(w.pos)[a + 4] = 0;'),
+    ("json: json_agg's key is string_agg's", 'src/oagg.cho', '    if pos[exec.p_agg() + 8 * j + 2] == 5 {\n        k = j + 2;', '    if true {\n        k = j + 2;'),
     ("json: json_agg has no brackets", 'src/oagg.cho', '                if kind == 10 {\n                    contents(w.ck)[o] = byte_of(\'[\');\n                    o = o + 1;\n                }', ''),
     ("json: json_agg's elements are parted by a comma alone", 'src/oagg.cho', '                            contents(w.ck)[o + 1] = byte_of(\' \');\n                            o = o + 2;', '                            o = o + 1;'),
     ("json: an ordered aggregate is sorted the other way", 'src/oagg.cho', '    if desc {\n        return 0 - c;\n    }\n    return c;', '    if !desc {\n        return 0 - c;\n    }\n    return c;'),
@@ -3818,7 +3828,7 @@ ENGINE = [
     ("json: a no-FROM item's error is a null", 'src/execd.cho', '        } else if contents(w.ws)[b + 1] == 2 {\n            // an error of a value', '        } else if false {\n            // an error of a value'),
     ("json: now() inside a call is a column's", 'src/nofrom.cho', '        if int_of(e[p]) == 3 && p >= inside || int_of(e[p]) == 0 {', '        if int_of(e[p]) == 3 || int_of(e[p]) == 0 {'),
     ("json: json_build_object makes a generated column", 'src/gencol.cho', ' || eval.scalar_fn(e, p) == 19)', ')'),
-    ("json: arithmetic of a subquery is refused", 'src/pass.cho', '            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || named_item || arith;', '            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || named_item;'),
+    ('json: arithmetic of a subquery is refused', 'src/pass.cho', '            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || named_item || arith || tw || named && depth == 0 && wlead && wgo;', '            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || named_item || tw || named && depth == 0 && wlead && wgo && wq > close + 1;'),
     ("json: a comma in a call leads an item", 'src/pass.cho', '            let lead = i > 0 && (level && subq.tok_is(', '            let lead = i > 0 && (subq.tok_is('),
     ("json: a comma in a call leads an item, again", 'src/pass.cho', ' || level2 && subq.tok_is(sql, contents(b.t2), i - 1, n, \',\');', ' || subq.tok_is(sql, contents(b.t2), i - 1, n, \',\');'),
     ("json: a parenthesis in the list is the list", 'src/pass.cho', '            if contents(b.dx)[8 + depth0] == 2 {\n                contents(b.dx)[8 + depth0] = 1;\n            }', ''),
@@ -3879,6 +3889,77 @@ ENGINE = [
     ("corr: the text written again may not name the room", 'src/pass.cho', '    if own && derived.spells_derived(', '    if derived.spells_derived('),
     ("corr: nothing is written again", 'src/drive.cho', '    if !corr.again(w, b, r) {', '    if true {'),
     ("corr: the pass's parameters are kept", 'src/drive.cho', '    corr.restore(w, p0, i0, e0);\n', ''),
+    # the last shapes (docs/m3-engine.md 6dp): a UNION ordered or cut as a whole, two levels down, a key of `||`, several sort keys, a cast of a subquery
+    ('shape: a UNION ordered as a whole is not taken', 'src/pass.cho', '    if last < 0 || tail < 0 {\n        return 0;\n    }', '    if true {\n        return 0;\n    }'),
+    ('shape: an EXCEPT is taken as a UNION', 'src/pass.cho', '        } else if d == 0 && (parse.kw(sql, toks, i, n, "except") || parse.kw(sql, toks, i, n, "intersect")) {\n            return 0;', '        } else if false {\n            return 0;'),
+    ("shape: a UNION's tail is not written", 'src/pass.cho', '    o = subq.put_range(sql, cut, len(sql), out, o);\n', ''),
+    ("shape: a UNION's FETCH is taken", 'src/pass.cho', '        let lim = parse.kw(sql, toks, j, n, "limit");\n        if !lim && !parse.kw(sql, toks, j, n, "offset") || j + 1 >= n {', '        let lim = parse.kw(sql, toks, j, n, "limit");\n        if j + 1 >= n {'),
+    ("shape: a UNION's parameters are not tested whole", 'src/pass.cho', '    if !ptype.params_fit(w, sql, toks, n, false) {\n        return 0 - 2;\n    }\n    let cut', '    if false {\n        return 0 - 2;\n    }\n    let cut'),
+    ("shape: a UNION's text is prepared as any", 'src/drive.cho', '        r = pass.prepare_union(pg, w, b, sql, root);', '        r = pass.prepare(pg, w, b, sql, root);'),
+    ("shape: an `in`'s UNION ordered as a whole is computed by its parts", 'src/subq.cho', '                np = 16;\n', ''),
+    ('shape: `||` is not quiet', 'src/execs.cho', 'tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16)', 'tag == 5 && int_of(e[at + 1]) <= 7'),
+    ('shape: `||` of any operator is quiet', 'src/execs.cho', 'tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16)', 'tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) >= 9)'),
+    ('shape: a json_agg of an even count is taken', 'src/execs.cho', 'which == 10 && (argc < 3 || argc % 2 != 1)', 'which == 10 && argc < 3'),
+    ('shape: a string_agg of an odd count is taken', 'src/execs.cho', 'which == 5 && (argc < 4 || argc % 2 != 0)', 'which == 5 && argc < 4'),
+    ('shape: an entry keeps its first key only', 'src/execs.cho', '        let kl = oagg.skip(contents(w.chg), key, nk) - key;', '        let kl = oagg.skip(contents(w.chg), key, 1 + 0 * nk + 0 * k0) - key;'),
+    ('shape: only the first key is a part', 'src/oagg.cho', '        if c < 0 || next <= d {\n            return exec.malformed();\n        }\n        d = next;', '        if c < 0 || next <= d {\n            return exec.malformed();\n        }\n        d = end;'),
+    ("shape: a string_agg's keys begin at its separator", 'src/oagg.cho', '        k = j + 2;', '        k = j + 1;'),
+    ('shape: the later keys do not order', 'src/oagg.cho', '        let r = key_cmp(ck, xa, ya, pos[exec.p_agg() + 8 * (k + i) + 4]);\n        if r != 0 {', '        let r = key_cmp(ck, xa, ya, pos[exec.p_agg() + 8 * (k + i) + 4]);\n        if r != 0 || i >= 0 {'),
+    ("shape: every key is under the first's direction", 'src/oagg.cho', 'key_cmp(ck, xa, ya, pos[exec.p_agg() + 8 * (k + i) + 4])', 'key_cmp(ck, xa, ya, pos[exec.p_agg() + 8 * k + 4])'),
+    ("shape: an entry's keys are the aggregate's being finished", 'src/oagg.cho', '                let vp = skip(contents(w.ck), q + 1, qk);', '                let vp = skip(contents(w.ck), q + 1, nk + 0 * qk + 0 * q0);'),
+    ('shape: equal keys are judged by the first', 'src/oagg.cho', '                if keys_cmp(contents(w.ck), pk, ck2, contents(w.pos), fk, nk) == 0 {', '                if keys_cmp(contents(w.ck), pk, ck2, contents(w.pos), fk, 1) == 0 {'),
+    ("shape: an ordered call's count is one key's", 'src/lower.cho', '                    argc = 2 * count - before;', '                    argc = count + 1;'),
+    ("shape: a string_agg of a json_agg's shape is lowered", 'src/lower.cho', 'parse.word_is(sql, a, l, "string_agg") && before == 2 && count > 2', 'parse.word_is(sql, a, l, "string_agg") && count > 2'),
+    ("shape: a cast's `(n)` is not passed", 'src/pass.cho', "            if q + 2 < n && subq.tok_is(sql, toks, q, n, '(') && toks[4 * (q + 1)] == lex.t_number() && subq.tok_is(sql, toks, q + 2, n, ')') {\n                q = q + 3;", '            if false {\n                q = q + 3;'),
+    ('shape: the parentheses around are not passed', 'src/pass.cho', "        if p > 0 && q < n && subq.tok_is(sql, toks, p - 1, n, '(') && subq.tok_is(sql, toks, q, n, ')') {\n            p = p - 1;", '        if false {\n            p = p - 1;'),
+    ("shape: a cast subquery's item is not named", 'src/pass.cho', '                o = item_name(sql, contents(b.t2), n, sel, close, contents(b.text), o);\n', ''),
+    ('shape: 21000 is not judged through the casts', 'src/pass.cho', '(whole || named_item || tw) && depth0 - wraps == 0', '(whole || named_item || tw) && depth0 == 0'),
+    ('shape: the depth is not restored after the casts', 'src/pass.cho', '                depth0 = depth0 - wraps;\n', ''),
+    ('shape: a wrapped item that goes on otherwise is taken', 'src/pass.cho', '            let through = named && (wq > close + 1 && wlead && !wend && !wgo ||', '            let through = named && (false ||'),
+    ('shape: a cast subquery is not named in the rewrite', 'src/corr.cho', '        if tw {\n            // the name after the casts and parentheses (6dp 5)', '        if false {\n            // the name after the casts and parentheses (6dp 5)'),
+    ("shape: a whole item is one among a call's arguments", 'src/corr.cho', '    let whole = place == 1 && dd == 0 &&', '    let whole = place == 1 &&'),
+    ('shape: a WHERE two levels down is not lifted', 'src/corr.cho', '            r = lift(pg, w, b, sql, toks, n, i, c, root, ed, et, st, fcl, onm, pe);', '            r = 1;'),
+    ('shape: a lifted table is keyed though not sorted', 'src/corr.cho', '        var fl = vtab.counted();', '        var fl = vtab.keyed();'),
+    ('shape: the lifted rows are not distinct', 'src/corr.cho', '        put(et, st, "select distinct ");\n        // the key the first column', '        put(et, st, "select ");\n        // the key the first column'),
+    ('shape: the lifted key keeps its nulls', 'src/corr.cho', '            put(et, st, ") is not null order by 1");', '            put(et, st, ") is not null or true order by 1");'),
+    ("shape: the lifted SELECT's own conjuncts are dropped", 'src/corr.cho', '        var wh = false;\n        k = 0;\n        while k < nk {', '        var wh = false;\n        k = 0;\n        while k < 0 {'),
+    ('shape: a pair further out is taken as near', 'src/corr.cho', '                    pr[5 * np + 4] = rf / 4;', '                    pr[5 * np + 4] = 0;'),
+    ('shape: the pairs further out are not written', 'src/corr.cho', '                put_raw(et, st, sql, toks, n, pr[5 * k + 2], pr[5 * k + 3]);\n                put(et, st, ")");\n                more = true;', '                put(et, st, "true)");\n                more = true;'),
+    ('shape: a far name is not seen', 'src/corr.cho', '        } else if r < 0 {\n            far = 4;', '        } else if r < 0 {\n            far = 0;'),
+    # (equivalent, each built and run beside the build, not written: 'an ORDER BY before a UNION is taken as the whole's', since the derived table it writes
+    # holds that ORDER BY before its UNION, which the derived table's reading refuses with the tag the build gives, `engine-unsupported`; 'a UNION's ORDER BY
+    # key may be an expression', since a key of more than one token is refused by the clause after it and every key of one token it lets through (a string,
+    # a parameter, `null`, `true`) is refused by the derived table, with the same tag; 'a NOT EXISTS two levels down is lifted', since such a subquery's
+    # conjunct begins at its NOT and so never stands alone; 'a subquery not standing alone is lifted', since the pairs further out then stand under the OR or
+    # the NOT it stood under, where 6do takes no key, and the statement is refused `subquery` as by the build; 'a lifted table is read uncounted', since a
+    # lifted table that is counted has no key and is joined `on true`, so each row of it visited is a row the join gives, whose bound (262,144) is met before
+    # the visits' (1,000,000): measured over 10,000 by 2,000 and 600 by 2,000, both refused `engine-too-big` by the build and by the mutant)
+    ("shape: the token before the first is read", 'src/parse.cho', 'pub fn kw[&s, &t](sql: &s [byte], toks: &t [int], i: int, end: int, lit: &static [byte]) -> [] bool {\n    if i < 0 || i >= end {', 'pub fn kw[&s, &t](sql: &s [byte], toks: &t [int], i: int, end: int, lit: &static [byte]) -> [] bool {\n    if i >= end {'),
+    # found after the build (6dp 7): a UNION ordered as a whole whose first SELECT gives two items one name, its columns renamed by a column list
+    ("shape: a UNION whose items share a name is written as before", 'src/pass.cho', '        if ok && two {', '        if false {'),
+    ("shape: a UNION's column list is not written", 'src/pass.cho', '    if nk > 0 {\n        o = put_cols(out, o, nk, "(");', '    if false {\n        o = put_cols(out, o, nk, "(");'),
+    ("shape: only neighbours' names are compared", 'src/pass.cho', '            var y = x + 1;\n            while y < k {', '            var y = x + 1;\n            while y < k && y == x + 1 {'),
+    ("shape: a `*` among a UNION's items is named", 'src/pass.cho', '                if k >= 128 || star || q + 16 > len(nm) {', '                if k >= 128 || q + 16 > len(nm) {'),
+    ("shape: an item ends at a comma in parentheses", 'src/pass.cho', "            if end || d == 0 && subq.tok_is(sql, toks, i, n, ',') {", "            if end || subq.tok_is(sql, toks, i, n, ',') {"),
+    # found after the build (6dp 8): strpos, and the type of a parameter beside a string literal or under lower, upper or strpos
+    ('shape: strpos is no call the evaluator computes', 'src/eval.cho', '    if name_is(e, at + 3, nl, "strpos") {\n        return 23;', '    if name_is(e, at + 3, nl, "strpos") {\n        return 0;'),
+    ('shape: strpos takes one operand', 'src/eval.cho', '    if which <= 5 || which == 23 {', '    if which <= 5 {'),
+    ("shape: strpos's operands are read the other way", 'src/eval.cho', 'bytefn.strpos(ar, sa, sa + sn, ar, ta, ta + ws[top - 6 + 3])', 'bytefn.strpos(ar, ta, ta + ws[top - 6 + 3], ar, sa, sa + sn)'),
+    ('shape: strpos counts bytes', 'src/bytefn.cho', '            return chars(s, a, i) + 1;', '            return i - a + 1;'),
+    ('shape: strpos does not look at the last place', 'src/bytefn.cho', '    while i + (d - c) <= b {', '    while i + (d - c) < b {'),
+    ('shape: two unknowns leave a parameter untyped', 'src/eval.cho', '        met(ws, x, info);\n        met(ws, y, info);\n', ''),
+    ('shape: a string literal gives a parameter no type', 'src/ptype.cho', '                                // or a string literal, which makes both text, as PostgreSQL\'s two unknowns are (docs/m3-engine.md 6dp 8)\n                                ty = 3;', '                                ty = 0;'),
+    ('shape: a boolean literal gives a parameter text', 'src/ptype.cho', ' && int_of(e[other + 1]) == 2 && eval.noted(kinds, other) == 0 {', ' && int_of(e[other + 1]) == 2 {'),
+    ("shape: lower's argument gives no type", 'src/ptype.cho', '                            // an argument of `lower`, `upper` or `strpos`, a text to PostgreSQL (6dp 8)\n                            ty = 3;', '                            ty = 0;'),
+    ("shape: any call's argument is a text", 'src/ptype.cho', 'eval.scalar_fn(e, par) >= 21 && eval.scalar_fn(e, par) <= 23', 'eval.scalar_fn(e, par) >= 1'),
+    # found after the build (6dp 9): the calls that are quiet in a join's WHERE
+    ("shape: no call is quiet", 'src/execs.cho', ' || co || tag == 4 && quiet_call(e, at);', ' || co;'),
+    ('shape: strpos is not quiet', 'src/execs.cho', '    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 23 {', '    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 {'),
+    ('shape: chr is quiet', 'src/execs.cho', '    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 23 {', '    if f == 6 || f == 7 || f == 12 || f == 16 || f == 21 || f == 22 || f == 23 {'),
+    ('shape: a field 0 is quiet', 'src/execs.cho', '    return f != 13 || row.int_at(e, p + 2) > 0;', '    return true;'),
+    ("shape: a count of a column is quiet", 'src/execs.cho', '    if p < 0 || p + 10 > len(e) || int_of(e[p]) != 1 || int_of(e[p + 1]) != 1 {', '    if p < 0 {'),
+    ("shape: the count read is the first argument", 'src/execs.cho', '    while k < ops && p > 0 {', '    while k < 1 && p > 0 {'),
+    ("shape: an argument is one node", 'src/execs.cho', '        owed = owed - 1 + ops;\n        p = p + size;\n    }\n    return p;\n}\n\n// Where the expression at `at` ends if', '        owed = owed - 1 + 0 * ops;\n        p = p + size;\n    }\n    return p;\n}\n\n// Where the expression at `at` ends if'),
 ]
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
@@ -3918,7 +3999,8 @@ WIRE = [
     ("subtoken: a subquery's reads are not asked of the token", 'src/drive.cho', '            let rl = commit.be(reads, ra, 4);\n            if !permitted(heap, tk, reads[ra + 4..ra + 4 + rl]) {', '            let rl = commit.be(reads, ra, 4);\n            if false {'),
     ("subtoken: a subquery's reads are not recorded", 'src/drive.cho', 'kept = exec.stmt_add(w, reads[rb + 4..rb + 4 + rl]);', 'kept = true;'),
     ('subtoken: a subquery run is not kept', 'src/subq.cho', '    if !keep_read(b, ln) {', '    if false && !keep_read(b, ln) {'),
-    ("subtoken: the reads of the statement before are this one's", 'src/pass.cho', '    subq.reads_clear(b);\n', ''),
+    ("subtoken: the reads of the statement before are this one's", 'src/pass.cho', 'sql: &s [byte], root: int) -> [file_read] int {\n    subq.reads_clear(b);\n    vtab.clear(contents(w.vti));\n    derived.reset(b);\n    if 4 * (len(sql) + 4) > 32768 || len(sql) + 256 > 16384 {\n        return 0 - 1;', 'sql: &s [byte], root: int) -> [file_read] int {\n    vtab.clear(contents(w.vti));\n    derived.reset(b);\n    if 4 * (len(sql) + 4) > 32768 || len(sql) + 256 > 16384 {\n        return 0 - 1;'),
+    ("shape: the reads of the statement before are a UNION's", 'src/pass.cho', 'ordered or cut as a whole, as `union_order` wrote it (6dp 1): its parameters were tested whole, and the derived table is the driver\'s own.\npub fn prepare_union[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {\n    subq.reads_clear(b);\n', 'ordered or cut as a whole, as `union_order` wrote it (6dp 1): its parameters were tested whole, and the derived table is the driver\'s own.\npub fn prepare_union[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {\n'),
     ('subtoken: the server does not give the reads', 'src/serve.cho', 'tk, subq.reads(sub));', 'tk, sql[0..0]);'),
     # derived tables (docs/m3-engine.md 6dj): what a statement over them read is what the token is asked, and the server applies what `prepare` decided
     ('subtoken: a statement over derived tables is held to the token as itself', 'src/drive.cho', 'fn permitted_read[&h, &k, &e](heap: &!h Heap, tk: &k [byte], e: &e [byte]) -> [heap] bool {\n    if !vtab.reads_derived(e) {', 'fn permitted_read[&h, &k, &e](heap: &!h Heap, tk: &k [byte], e: &e [byte]) -> [heap] bool {\n    if true {'),
@@ -5051,6 +5133,14 @@ def run_engine(cancho):
                 if r.returncode != 0:
                     first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
                     return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("shape: "):
+                # the last shapes (docs/m3-engine.md 6dp) are judged by their part of the differential, then by the correlated part, which 6dp 2 and 4 changed
+                for part in ("shapes", "correlated"):
+                    r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY=part))
+                    if r.returncode != 0:
+                        first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                        return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
                 return label, "SURVIVED %-46s every statement agrees" % label, True
             if label.startswith("nextval: "):
                 # a SELECT that draws from sequences (docs/m3-engine.md 6dn) is judged by its part of the differential, which runs alone

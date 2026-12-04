@@ -28,6 +28,8 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 import state as refstate  # noqa: E402  (the reference for docs/spec/state.md: facts and `changes`)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import engine_shapes  # noqa: E402  (the last shapes, docs/m3-engine.md 6dp)
 
 EXE = sys.argv[1]
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 1500
@@ -2486,7 +2488,6 @@ FIXED += [
 UNSUP = [
     ("select k, (select m from fw where fw.m >= 0 and fw.wk = fz.k + 0) from fz", None),     # an expression of the outer row
     ("select k, (select wk from fw where fw.m = 5 or fw.wk = fz.k + 8) from fz", "21000"),   # the correlation under an OR
-    ("select (select max(wk) from fw)::text from fz", None),                                # under a cast: the column takes the subquery's name
     ("select case when k > 9 then 1 else (select max(wk) from fw) end from fz", None),      # and as a CASE's ELSE
     ("select k, (select n from fz f2 where f2.k = fz.k limit 1) from fz", None),            # a LIMIT
     ("select k, (select distinct n from fz f2 where f2.k = fz.k) from fz", None),           # DISTINCT
@@ -2499,7 +2500,6 @@ UNSUP = [
     ("select string_agg(n::text, ',' order by k / k) from fz", None),         # equal keys of different values
     (P("select string_agg(s, $1 order by k) from ft", "+"), None),           # a parameter among its arguments
     ("select chr(k - 3) from fz order by k", "22023"),                        # at a row
-    ("select string_agg(s, ',' order by s, k) from ft", None),                # two keys
     ("select max(s order by s) from ft", None),                               # another aggregate's ORDER BY
     ("select chr(0) from fz", "54000"),
     ("select chr(55296) from fz", "54000"),
@@ -2539,9 +2539,7 @@ UNSUP = [
     ("select pg_advisory_xact_lock(k) from fz", None),
     # split_part (6cq): an error of constants alone (PostgreSQL raises it when it plans), a position of no such type
     ("select split_part('a', ',', 0) from fz", "22023"),
-    # UNION (6ct): over the whole, an ORDER BY or a LIMIT; columns that do not match; SELECTs of no table; the other set operations
-    ("select k from fz union select n from fz order by 1", None),
-    ("select k from fz union select n from fz limit 1", None),
+    # UNION (6ct): columns that do not match (an ORDER BY or a LIMIT over the whole is answered since 6dp 1: UNSUPNOW); SELECTs of no table; the other set operations
     ("select k from fz union select k, n from fz", "42601"),
     ("select k from fz union select 'x'::text from fz", "42804"),
     ("select 1 union select 2", None),
@@ -2700,7 +2698,6 @@ UNSUP = [
     ("alter table fz add column z integer generated always as (k) stored", None),
     ("alter table fzg rename to fzg2", None),
     # a cast to text in a RETURNING (6cd): what is still refused, as its operand may raise
-    ("update fz set n = n returning k::text || 'z'", None),
     ("update fz set n = n returning (n / (k - 2))::text", "22012"),
     ("update fz set n = n returning n::smallint", None),                   # a cast to another type: refused, though this one fits
     ("update fz set n = n returning n::timestamptz", "42846"),
@@ -2716,7 +2713,6 @@ UNSUP = [
     ("insert into fz values (7, 7) returning n / 0", "22012"),                                        # an item that can raise an error for a row
     ("insert into fz values (7, 7) returning n + 1", None),
     ("delete from fz returning count(*)", "42803"),
-    ("update fz set n = 1 returning k || 'x'", None),
     ("select coalesce(n, 1 / 0) from fz", "22012"),                                                    # a constant that is an error: raised when PostgreSQL plans, or never reached
     ("update fz set n = coalesce(n, 1 / 0)", "22012"),                                               # (and no row has a null there: the rows would not show it)
     ("select coalesce(n, 'abc') from fz", "22P02"),                                                   # a literal that is not of the type
@@ -2769,8 +2765,20 @@ UNSUP = [
     (P("select k from fz where $1 in (k, 1)", "2"), None),               # and so does IN
     (P("select k from fz where n in ($1, k::bigint)", "2"), None),       # a parameter among integers of two widths
     (P("select k from fz where $1 is null", "1"), "42P18"),
-    (P("select k from fz where $1 = $2", "1", "1"), None),
     (P("select k from fz where k = $2", "1", "2"), "42P18"),             # a parameter the statement does not name
+]
+# Refused on purpose by UNSUP until 6dp, which answers them (docs/m3-engine.md 6dp): a cast of a scalar subquery (5), two sort keys (4), a UNION ordered or cut as a
+# whole (1), and `||` quiet in a RETURNING (3: it raises nothing, so a RETURNING of it is answered as a column's). Each as PostgreSQL 16 answers it, over
+# DEP_SETUP's tables; the writes last.
+UNSUPNOW = [
+    # (and by 6dp 8, found after the build: two unknowns are texts, a parameter among them typed so, as PostgreSQL types both)
+    (P("select k from fz where $1 = $2", "1", "1"), "set"),
+    ("select (select max(wk) from fw)::text from fz", "set"),
+    ("select string_agg(s, ',' order by s, k) from ft", "set"),
+    ("select k from fz union select n from fz order by 1", "order"),
+    ("select k from fz union select n from fz order by 1 limit 1", "order"),
+    ("update fz set n = n returning k::text || 'z'", "write"),
+    ("update fz set n = 1 returning k || 'x'", "write"),
 ]
 
 
@@ -2958,7 +2966,8 @@ VIAFIXED = [
     ("select k from fvr where f order by a limit 3", "order", False),
     ("select k from fvr order by k limit 3", "order", False),
     ("select 10 / (k - 500), a from fvr order by a limit 2", "order", False),
-    ("select b || 'x', a from fvr order by a limit 2", "order", False),
+    # (`||` raises nothing since 6dp 3, so an item of it is as quiet as a column, and the rows are read by the index: True, False before)
+    ("select b || 'x', a from fvr order by a limit 2", "order", True),
     # UPDATE and DELETE find their rows as a SELECT does: by a value, by a small range, and by the table when the range is wide or the key bounds the scan
     ("update fvr set b = b || '+' where a = 77", "write", True),
     ("update fvr set a = a + 5000 where a >= 200 and a < 210", "write", True),
@@ -3430,6 +3439,9 @@ def order_dependent(pg):
             if PGMAJOR[0] == 16:
                 raise SystemExit("engine_check: %s: PostgreSQL says %s, expected %s" % (sql, err, want))
             notes.append("%s: %s, where PostgreSQL 16 says %s" % (sql, err, want))
+    with tempfile.TemporaryDirectory() as d:
+        eng = run_engine(os.path.join(d, "unsupnow.db"), DEP_SETUP + lines(x[0] for x in UNSUPNOW))
+    compare(pg, [(sql, how, "fz") for sql, how in UNSUPNOW], eng[len(DEP_SETUP):], True)
     pg.query("drop table fz")
     pg.query("drop table fw")
     pg.query("drop table fi")
@@ -4614,6 +4626,12 @@ CORRFIXED = [
     ("select * from cro o where exists (select 1 from crw w where w.j = o.y and w.z = 3) order by k", "order"),
     ("select o.*, p.* from cro o left join crq p on p.k = o.s where not exists (select 1 from crw w where w.j = o.y) order by o.k", "order"),
     ("select * from cra o left join crp e on e.k = o.k where exists (select 1 from crw w where w.j = o.k and w.z = 4) order by 1", "order"),
+    # (refused on purpose by 6do, a correlation two levels down: answered since 6dp 2, the inner EXISTS lifted into the one around it)
+    ("select count(*) from crd d where exists (select 1 from cra o where exists (select 1 from crw w where w.j = d.id))", "set"),
+    ("select count(*) from crd d where not exists (select 1 from cra o where exists (select 1 from crw w where w.j = d.id))", "set"),
+    # (a json_agg of two sort keys beside 8 scalar subqueries, refused by 6do for the keys (6dm): answered since 6dp 4)
+    ("select json_build_object('a', (select coalesce(json_agg(json_build_object('t', t) order by z, k), '[]'::json) from crw where j > 3)"
+     + "".join(", 'b%d', (select coalesce(json_agg(json_build_object('t', t, 'z', z) order by k), '[]'::json) from crw where z = %d)" % (i, i % 5) for i in range(8)) + ")", "set"),
 ]
 # What PostgreSQL answers or raises and the engine refuses on purpose (docs/m3-engine.md 6do), each beside what PostgreSQL 16 says (None: an answer).
 CORRUNSUP = [
@@ -4627,17 +4645,14 @@ CORRUNSUP = [
     ("select o.k from cro o where exists (select 1 from crw w where w.j is not distinct from o.y and w.z = 2)", None),
     ("update cro set b = 1 where exists (select 1 from crw w where w.j = cro.y)", None),
     ("select count(*) from cro o where not exists (select 1 from crw w join crw v on v.z = w.z where w.j > o.b and v.k > o.k)", None),
-    ("select count(*) from crd d where exists (select 1 from cra o where exists (select 1 from crw w where w.j = d.id))", None),
     ("select count(*) from cro o, crq q where q.k = o.s and exists (select 1 from crw w where w.j = o.y)", None),
     ("select o.k from cro o where exists (select 1 from crw w where w.j = o.y + 0)", None),
     ("select o.k from cro o where exists (select 1 from crw w join crd d on d.id = w.k and d.par = o.k)", None),
     ("select o.y, (select count(*) from crw w where w.j = o.y) from cro o group by o.y", None),
     ("select o.k from cro o where o.y = any (select j from crw)", None),
     ("select o.k from cro o where o.k in (select k from crw union select t from crw)", "42804"),
-    # (a json_agg of two sort keys, refused (6dm), beside 8 and 40 scalar subqueries: the rewrite reads it all, and a region of it trapped at 1,044 bytes; found after
-    # the build, 6do As built)
-    ("select json_build_object('a', (select coalesce(json_agg(json_build_object('t', t) order by z, k), '[]'::json) from crw where j > 3)"
-     + "".join(", 'b%d', (select coalesce(json_agg(json_build_object('t', t, 'z', z) order by k), '[]'::json) from crw where z = %d)" % (i, i % 5) for i in range(8)) + ")", None),
+    # (a json_agg of two sort keys beside 40 scalar subqueries: refused in 6do for the two keys (6dm); the keys are answered since 6dp 4, and this is refused
+    # now for its nesting. The one beside 8 is in CORRFIXED)
     ("select json_build_object('a', (select coalesce(json_agg(json_build_object('t', t) order by z, k), '[]'::json) from crw where j > 3)"
      + "".join(", 'b%d', (select coalesce(json_agg(json_build_object('t', t, 'z', z) order by k), '[]'::json) from crw where z = %d)" % (i, i % 5) for i in range(40)) + ")", None),
     ("select o.k, (select count(*) from crw w where w.j = o.y and w.z < o.s) from cro o", None),
@@ -4655,7 +4670,7 @@ def corr_long():
     two = "(select coalesce(json_agg(json_build_object('t', t) order by z, k), '[]'::json) from crw where j > %d)"
     out = []
     for n in (0, 1, 7, 8, 9, 16, 40, 100, 140):
-        # a json_agg of two sort keys (refused, 6dm) beside n others: the pass refuses it and the rewrite reads it all
+        # a json_agg of two sort keys (refused in 6dm, answered since 6dp 4) beside n others: answered, or refused with a tag past the room
         out.append("select json_build_object('a', " + two % 3 + "".join(", 'b%d', %s" % (i, agg % (i % 5)) for i in range(n)) + ")")
     for n in (1, 15, 16, 17, 40, 90):
         # correlated counts among the items, past the room's 16 tables and the 96 edits
@@ -5207,6 +5222,7 @@ def corrsel(rc, t, tables):
 JSONPUT = set()
 NEXTPUT = set()
 CORRPUT = set()
+SHAPEPUT = set()
 
 
 def generate(rng, n, params=True, jsons=False):
@@ -5226,10 +5242,12 @@ def generate(rng, n, params=True, jsons=False):
     rj = random.Random(SEED * 547 + 29)
     rn = random.Random(SEED * 613 + 37)
     rc = random.Random(SEED * 709 + 43)
+    rsh = random.Random(SEED * 827 + 59)
     JSONPUT.clear()
     NEXTPUT.clear()
     CORRPUT.clear()
-    while len(stmts) - len(JSONPUT) - len(NEXTPUT) - len(CORRPUT) < n:
+    SHAPEPUT.clear()
+    while len(stmts) - len(JSONPUT) - len(NEXTPUT) - len(CORRPUT) - len(SHAPEPUT) < n:
         # a transaction now and then: a few statements, then a commit or a rollback (and, rarely, one of those out of place)
         rt = rng.random()
         if not open_txn and rt < 0.03:
@@ -5301,6 +5319,10 @@ def generate(rng, n, params=True, jsons=False):
             # a SELECT with a correlated subquery (6do), from a stream of its own
             CORRPUT.add(len(stmts))
             stmts.append(corrsel(rc, tables[rc.choice(sorted(tables))], tables))
+        if jsons and not open_txn and stmts[-1][1] in ("set", "order", "count") and str(stmts[-1][0]).startswith("select ") and stmts[-1][2] in tables and rsh.random() < 0.05:
+            # a SELECT of 6dp's shapes, from a stream of its own, after a SELECT of the history as 6dm's are
+            SHAPEPUT.add(len(stmts))
+            stmts.append(engine_shapes.shapesel(rsh, tables[stmts[-1][2]], tables))
     if open_txn:
         stmts.append(("commit", "ddl", "ta"))
     return stmts
@@ -5370,6 +5392,15 @@ def main():
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (cfails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
+    if os.environ.get("ENGINE_CHECK_ONLY") == "shapes":
+        # (the last shapes' part alone, which their mutants are judged by: tests/mutants.py)
+        hfails, notes = engine_shapes.shapes(pg, sys.modules[__name__])
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if hfails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (hfails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
     if os.environ.get("ENGINE_CHECK_ONLY") == "interval":
         # (the intervals' part alone, which their mutants are judged by: tests/mutants.py)
         ifails, notes = intervals(pg)
@@ -5384,7 +5415,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "engine.db")
         # the two processes part where no transaction is open, at the statement of the history they parted at before JSON's SELECTs were put in it (6dm)
-        orig = [j for j in range(len(stmts)) if j not in JSONPUT and j not in NEXTPUT and j not in CORRPUT]
+        orig = [j for j in range(len(stmts)) if j not in JSONPUT and j not in NEXTPUT and j not in CORRPUT and j not in SHAPEPUT]
         half = len(orig) // 2
         inside = False
         for jo, j in enumerate(orig):
@@ -5408,6 +5439,8 @@ def main():
     nok = sum(1 for i in nput if eng[i] and not eng[i][0].startswith("refused "))
     cput = sorted(CORRPUT)
     cok = sum(1 for i in cput if eng[i] and not eng[i][0].startswith("refused "))
+    hput = sorted(SHAPEPUT)
+    hok = sum(1 for i in hput if eng[i] and not eng[i][0].startswith("refused "))
     pok = sum(1 for i in psent if eng[i] and not eng[i][0].startswith("refused "))
     with tempfile.TemporaryDirectory() as d:
         feng = run_engine(os.path.join(d, "fixed.db"), lines(f[0] for f in FIXED))
@@ -5450,6 +5483,9 @@ def main():
     cfails, cnotes = correlated(pg)
     fails += cfails
     inotes += cnotes
+    hfails, hnotes = engine_shapes.shapes(pg, sys.modules[__name__])
+    fails += hfails
+    inotes += hnotes
     with tempfile.TemporaryDirectory() as d:
         ueng = run_engine(os.path.join(d, "uniq.db"), lines(u[0] for u in UNIQFIXED))
     ucounts, ufails, _, _ = compare(pg, [(sql, how, "fubr" if " fubr" in sql else "fub" if " fub" in sql else "fuh" if " fuh" in sql else "fui" if " fui" in sql else "fua") for sql, how in UNIQFIXED], ueng, True)
@@ -5479,6 +5515,7 @@ def main():
     print("engine_check: %d SELECTs of json_build_object, json_agg, jsonb_pretty, lower, upper and subqueries' sums put in the history (6dm); the engine answers %d of them" % (len(jput), jok))
     print("engine_check: %d SELECTs that draw from sequences put in the history (6dn); the engine answers %d of them (the values, or the error)" % (len(nput), nok))
     print("engine_check: %d SELECTs with a correlated subquery put in the history (6do); the engine answers %d of them" % (len(cput), cok))
+    print("engine_check: %d SELECTs of 6dp's shapes put in the history; the engine answers %d of them" % (len(hput), hok))
     if pok * 3 < len(psent):
         raise SystemExit("engine_check: the engine refuses more than two thirds of the statements with parameters")
     print("engine_check: PostgreSQL answers %d that the engine refuses, of %d it answers in all" % (refused_answered, refused_answered + answered))

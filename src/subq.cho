@@ -205,7 +205,7 @@ pub fn scalar[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub,
         return exec.too_big();
     }
     // the uses of the statement's parameters in it (6cg)
-    let pr = ptype.record(pg, w, root, contents(b.ir)[0..ln]);
+    let pr = ptype.record(pg, w, root, contents(b.ir)[0..ln], contents(b.sc));
     if pr < 0 {
         return pr;
     }
@@ -1129,6 +1129,10 @@ pub fn in_list[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
                     i = i + 1;
                 }
                 s0 = raw_at(contents(b.tb), i + 1, n, len(sql));
+            } else if depth == 0 && np > 0 && (parse.kw(sql, contents(b.tb), i, n, "order") || parse.kw(sql, contents(b.tb), i, n, "limit") || parse.kw(sql, contents(b.tb), i, n, "offset") || parse.kw(sql, contents(b.tb), i, n, "fetch")) {
+                // a UNION ordered or limited as a whole (6dp, found while measuring 1): each part run alone would order or limit the last
+                // part only, so the values are not computed so
+                np = 16;
             }
             i = i + 1;
         }

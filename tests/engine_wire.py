@@ -1032,8 +1032,14 @@ def logins(d):
     owned = one.query("select k from (select k from (select k from lt) a) b order by k")
     # and so does each SELECT of a UNION (6ct)
     joined = [one.query("select k from lt union select k from lu"), a.query("select k from lt union select k from lu"), one.query("select k from lt union all select k from lt")]
-    check("each SELECT of a UNION is held to the token: one for one table is refused a UNION with another, one for both is answered, and one of its own table alone too",
-          (joined[0][0], joined[0][1]) == ("42501", "cancho-db: refused effect-denied") and joined[1][0] is None and joined[2][0] is None, [x[:2] for x in joined])
+    # and of one ordered and cut as a whole (6dp 1), whose reads are its own: after a statement whose subquery read another table, it is answered
+    ordered = [one.query("select k from lt union select k from lu order by 1 limit 2"), a.query("select k from lt union select k from lu order by 1 limit 2"),
+               one.query("select k from lt where k in (select k from lu)"), one.query("select k from lt union all select k from lt order by 1 desc limit 2")]
+    check("each SELECT of a UNION is held to the token: one for one table is refused a UNION with another, one for both is answered, and one of its own table alone too;"
+          " ordered and cut as a whole the same, its reads its own",
+          (joined[0][0], joined[0][1]) == ("42501", "cancho-db: refused effect-denied") and joined[1][0] is None and joined[2][0] is None
+          and (ordered[0][0], ordered[0][1]) == ("42501", "cancho-db: refused effect-denied") and ordered[1][0] is None and ordered[2][0] == "42501"
+          and ordered[3][0] is None and len(ordered[3][4]) == 2, [x[:2] for x in joined + ordered])
     check("a subquery's reads are the statement's: a token for one table is refused each kind of subquery of another (in, exists, scalar, an item, in an update), and one for both is answered",
           all((x[0], x[1]) == ("42501", "cancho-db: refused effect-denied") for x in denied) and all(x[0] is None for x in allowed) and own[0] is None and own[4] == [[b"5"]]
           and owned[0] is None and owned[4] == [[b"5"]],

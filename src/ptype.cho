@@ -142,7 +142,7 @@ fn col_type[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [
 
 // The expression at `at` of `e`: each parameter in it is noted with the type its place gives it. `ctx` is the type of the place of the whole expression (the
 // column it is stored in), 0 if none. Where it ends, or a refusal.
-fn expr[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], at: int, ctx: int) -> [file_read] int {
+fn expr[&z, &q, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], kinds: &k [int], at: int, ctx: int) -> [file_read] int {
     var end = 0;
     region g {
         // the nodes still open: where each is, and how many of its operands have been read and are owed
@@ -173,7 +173,13 @@ fn expr[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte
                             }
                             if other < len(e) && int_of(e[other]) == 0 {
                                 ty = col_type(p, w, root, e, other);
+                            } else if other + 1 < len(e) && int_of(e[other]) == 1 && int_of(e[other + 1]) == 2 && eval.noted(kinds, other) == 0 {
+                                // or a string literal, which makes both text, as PostgreSQL's two unknowns are (docs/m3-engine.md 6dp 8)
+                                ty = 3;
                             }
+                        } else if int_of(e[par]) == 4 && eval.scalar_fn(e, par) >= 21 && eval.scalar_fn(e, par) <= 23 {
+                            // an argument of `lower`, `upper` or `strpos`, a text to PostgreSQL (6dp 8)
+                            ty = 3;
                         }
                     }
                     if ty < 0 {
@@ -231,22 +237,22 @@ fn count_at[&x](e: &x [byte], at: int) -> [] int {
 }
 
 // An `Opt` at `at`: where it ends, or a refusal.
-fn opt[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], at: int) -> [file_read] int {
+fn opt[&z, &q, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], kinds: &k [int], at: int) -> [file_read] int {
     if at >= len(e) {
         return exec.malformed();
     }
     if int_of(e[at]) == 0 {
         return at + 1;
     }
-    return expr(p, w, root, e, at + 1, 0);
+    return expr(p, w, root, e, kinds, at + 1, 0);
 }
 
 // A list of `n` expressions from `at` (each with no place of its own): where it ends, or a refusal.
-fn exprs[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], at: int, n: int) -> [file_read] int {
+fn exprs[&z, &q, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], kinds: &k [int], at: int, n: int) -> [file_read] int {
     var q = at;
     var i = 0;
     while i < n && q >= 0 {
-        q = expr(p, w, root, e, q, 0);
+        q = expr(p, w, root, e, kinds, q, 0);
         i = i + 1;
     }
     return q;
@@ -270,7 +276,7 @@ fn named_type[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x
 
 // Note the uses of the parameters in the statement `e` (one statement of the IR, docs/spec/ir.md: a SELECT, an INSERT, an UPDATE or a DELETE), whose tables
 // are in the tree `root`: 0, or a refusal. A statement of another kind notes nothing, and a parameter this file decides is then not answered.
-pub fn record[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte]) -> [file_read] int {
+pub fn record[&z, &q, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], kinds: &k [int]) -> [file_read] int {
     if !any(w) || len(e) < 1 {
         return 0;
     }
@@ -283,7 +289,7 @@ pub fn record[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x
         if ni < 0 {
             return exec.malformed();
         }
-        q = exprs(p, w, root, e, q + 4, ni);
+        q = exprs(p, w, root, e, kinds, q + 4, ni);
         if q < 0 {
             return q;
         }
@@ -298,13 +304,13 @@ pub fn record[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x
             if q < 0 {
                 return exec.malformed();
             }
-            q = opt(p, w, root, e, q + 1);
+            q = opt(p, w, root, e, kinds, q + 1);
             if q < 0 {
                 return q;
             }
             i = i + 1;
         }
-        q = opt(p, w, root, e, q);
+        q = opt(p, w, root, e, kinds, q);
         if q < 0 {
             return q;
         }
@@ -312,11 +318,11 @@ pub fn record[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x
         if ng < 0 {
             return exec.malformed();
         }
-        q = exprs(p, w, root, e, q + 4, ng);
+        q = exprs(p, w, root, e, kinds, q + 4, ng);
         if q < 0 {
             return q;
         }
-        q = opt(p, w, root, e, q);
+        q = opt(p, w, root, e, kinds, q);
         if q < 0 {
             return q;
         }
@@ -327,18 +333,18 @@ pub fn record[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x
         q = q + 4;
         i = 0;
         while i < no {
-            q = expr(p, w, root, e, q, 0);
+            q = expr(p, w, root, e, kinds, q, 0);
             if q < 0 {
                 return q;
             }
             q = q + 2;
             i = i + 1;
         }
-        q = opt(p, w, root, e, q);
+        q = opt(p, w, root, e, kinds, q);
         if q < 0 {
             return q;
         }
-        q = opt(p, w, root, e, q);
+        q = opt(p, w, root, e, kinds, q);
         if q < 0 {
             return q;
         }
@@ -381,7 +387,7 @@ pub fn record[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x
                 if ty < 0 {
                     return ty;
                 }
-                q = expr(p, w, root, e, q, ty);
+                q = expr(p, w, root, e, kinds, q, ty);
                 if q < 0 {
                     return q;
                 }
@@ -416,14 +422,14 @@ pub fn record[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x
                 if ty < 0 {
                     return ty;
                 }
-                q = expr(p, w, root, e, q, ty);
+                q = expr(p, w, root, e, kinds, q, ty);
                 if q < 0 {
                     return q;
                 }
                 i = i + 1;
             }
         }
-        q = opt(p, w, root, e, q);
+        q = opt(p, w, root, e, kinds, q);
         if q < 0 {
             return q;
         }

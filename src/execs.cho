@@ -303,7 +303,7 @@ fn finish[&q](w: &!q exec.Work, n0: int, distinct: bool, limit: int, offset: int
 
 // ---- joins (docs/m3-engine.md 6k)
 
-// Whether the expression from `from` to `to` cannot raise an error whatever the rows: columns, constants, comparisons, AND, OR, NOT, IS NULL and IN; and a cast
+// Whether the expression from `from` to `to` cannot raise an error whatever the rows: columns, constants, comparisons, AND, OR, NOT, IS NULL, IN and `||`; and a cast
 // to `text`, which no value of a type the engine has fails (its operand is held to this as the rest is: docs/m3-engine.md 6cd); and a parameter, whose value is the
 // same for every row, so that what is wrong with it is known before any row is read (6cs): each expression held to this is computed over no row first, a WHERE by
 // `via.where_static`, an ON by `join_load`, an item for its type.
@@ -319,7 +319,8 @@ fn quiet[&x](e: &x [byte], from: int, to: int) -> [] bool {
         let to_text = tag == 10 && at + 7 <= len(e) && commit.be(e, at + 1, 2) == 4 && int_of(e[at + 3]) == 't' && int_of(e[at + 4]) == 'e' && int_of(e[at + 5]) == 'x' && int_of(e[at + 6]) == 't';
         // `coalesce` raises nothing of its own (6cy): it is as quiet as what it is given
         let co = tag == 4 && at + 11 <= len(e) && commit.be(e, at + 1, 2) == 8 && exec.same(e, at + 3, 8, "coalesce", 0, 8);
-        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 && int_of(e[at + 1]) <= 7 || tag == 7 && int_of(e[at + 1]) != 1 || to_text || co;
+        // `||` (16) neither: it joins a text to a text or to an integer's text, and refuses a json (docs/m3-engine.md 6dp 3)
+        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16) || tag == 7 && int_of(e[at + 1]) != 1 || to_text || co || tag == 4 && quiet_call(e, at);
         let n = eval.node_size(e, at);
         if end > at {
             at = end;
@@ -330,6 +331,50 @@ fn quiet[&x](e: &x [byte], from: int, to: int) -> [] bool {
         }
     }
     return true;
+}
+
+// Whether the call at `at` raises nothing of its own, whatever the row (docs/m3-engine.md 6dp 9): what each can raise for the types it takes. `lower`, `upper`,
+// `strpos`, `length`, `char_length`, `octet_length`, `md5` of a text raise nothing; `left` and `right` nothing for any count, taken only with a count that is an
+// integer written in the statement; `split_part` 22023 for a field 0, taken only with a field written as an integer over 0. A type that is not the call's is
+// 42883, the same for every row and raised before them (as `coalesce`'s, 6cy). Any other call (a cast from a text, `chr`, `decode`, `~`, `substr`, ...) is not.
+fn quiet_call[&x](e: &x [byte], at: int) -> [] bool {
+    let f = eval.scalar_fn(e, at);
+    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 23 {
+        return true;
+    }
+    if f != 13 && f != 17 && f != 18 {
+        return false;
+    }
+    let (size, ops) = eval.node(e, at);
+    if size < 1 || ops < 2 {
+        return false;
+    }
+    // the last argument
+    var p = at + size;
+    var k = 1;
+    while k < ops && p > 0 {
+        p = expr_end(e, p);
+        k = k + 1;
+    }
+    if p < 0 || p + 10 > len(e) || int_of(e[p]) != 1 || int_of(e[p + 1]) != 1 {
+        return false;
+    }
+    return f != 13 || row.int_at(e, p + 2) > 0;
+}
+
+// Where the expression at `at` ends, or -1.
+fn expr_end[&x](e: &x [byte], at: int) -> [] int {
+    var owed = 1;
+    var p = at;
+    while owed > 0 {
+        let (size, ops) = eval.node(e, p);
+        if size < 1 {
+            return 0 - 1;
+        }
+        owed = owed - 1 + ops;
+        p = p + size;
+    }
+    return p;
 }
 
 // Where the expression at `at` ends if it is made of constants, parameters and what computes over them without a call (6cy): no column, nothing the server
@@ -638,10 +683,10 @@ fn cover[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], from: int,
             var which = agg_code(e, at);
             let nl = commit.be(e, at + 1, 2);
             let arg = at + 3 + nl + 4;
-            // (string_agg(x, sep, dir, key), docs/m3-engine.md 6cj: with no ORDER BY its order is PostgreSQL's to choose, and it is not here)
-            // (json_agg(x, dir, key), 6dm 5, likewise)
+            // (string_agg(x, sep, dir, key, ...), docs/m3-engine.md 6cj: with no ORDER BY its order is PostgreSQL's to choose, and it is not here)
+            // (json_agg(x, dir, key, ...), 6dm 5, likewise; of several keys, 6dp 4)
             let argc = commit.be(e, at + 3 + nl, 4);
-            if which == 0 || which != 5 && which != 10 && argc != 1 || which == 5 && argc != 4 || which == 10 && argc != 3 || has_call(e, arg, end) {
+            if which == 0 || which != 5 && which != 10 && argc != 1 || which == 5 && (argc < 4 || argc % 2 != 0) || which == 10 && (argc < 3 || argc % 2 != 1) || has_call(e, arg, end) {
                 return exec.unsupported();
             }
             var argpos = arg;
@@ -807,8 +852,8 @@ fn accumulate[&q](w: &!q exec.Work, j: int, off: int) -> [] int {
         return 0;
     }
     if kind == 5 || kind == 10 {
-        // string_agg (6cj): the row's key, value and separator (the two parts after it) are kept, in `ck` from its fill, for `finish`; json_agg's (6dm 5) the
-        // same with a null for the separator, its key the one part after it
+        // string_agg (6cj): the row's keys, value and separator (the parts after it) are kept, in `ck` from its fill, for `finish`; json_agg's (6dm 5) the
+        // same with a null for the separator, its keys the parts after it (6dp 4: one or more, side by side)
         let sep = after(contents(w.chg), off);
         var key = after(contents(w.chg), sep);
         var sl = key - sep;
@@ -817,7 +862,8 @@ fn accumulate[&q](w: &!q exec.Work, j: int, off: int) -> [] int {
             sl = 1;
         }
         let fill = contents(w.pos)[p_marks() + 3];
-        let kl = after(contents(w.chg), key) - key;
+        let (k0, nk) = oagg.keys_of(contents(w.pos), j);
+        let kl = oagg.skip(contents(w.chg), key, nk) - key;
         let vl = sep - off;
         if fill + 1 + kl + vl + sl > len(contents(w.ck)) || cnt >= oagg.max_entries() {
             return exec.too_big();

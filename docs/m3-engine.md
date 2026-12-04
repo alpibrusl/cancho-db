@@ -4100,7 +4100,9 @@ of a SELECT) can make it fail.
 the same thing, so that the order PostgreSQL analyses it in cannot matter: the other side of a comparison that is a column, the column
 a value is stored in (an inserted value, an assignment), each of the same type. Then PostgreSQL's first use gives that type and each
 later use is a value of it where that type is wanted, which is what the engine computes reading each use alone. Any other use (`is
-null`, an item, a function's argument, a comparison with a literal or an expression, an `in` list) refuses the statement, as now.
+null`, an item, a function's argument, a comparison with a literal or an expression, an `in` list) refuses the statement, as now. *(Changed by
+6dp 8, after its build: a comparison with a string literal, and an argument of `lower`, `upper` or `strpos`, give the parameter `text`, as PostgreSQL's
+unknowns resolve; the rule that every use gives the same type is kept.)*
 
 The check cannot be the evaluator's: it types a parameter when it reads it, row by row, and a statement over no row reads none, where
 PostgreSQL fails at Parse. It is a pass over the lowered statement and its tables' columns, before anything runs, beside 6w's check
@@ -5392,6 +5394,12 @@ constraint; refused: 6 `engine-unsupported`, 2 `syntax`, 2 `subquery`, 1 `unknow
 (by hand, on the engine, with the client's schema), 5 of the 7 are answered. Refused as complete statements: **4**, 3
 `engine-unsupported` and 1 `subquery`. 6do's ten shapes were bisected from the pieces, so most of them were answered before 6do;
 6do's own claim, that those shapes written again over this repository's tables agree with PostgreSQL 16, stands.)*
+*(And with 6dp built: **113 of 134**, 13 stopped by a placeholder's constraint; refused: 4 `engine-unsupported`, 2 `syntax`,
+1 `subquery`, 1 `unknown-table`, all eight of them measure (a)'s own: the table the client's migration tool makes (made first: **114 of
+134**, and 50 of 50 migration statements) and the seven pieces of statements that the client completes before it sends them. Completed
+as the client completes them (by hand, on the engine, with the client's schema, by the extended protocol with its parameters), **every
+one is answered**, and so is every complete statement that was refused with 6do built. The end-to-end check: 1,599 of 1,599. This is
+the "Done is" below, as far as measure (a) and a hand count can show it: the hand count is not a check that runs again.)*
 (b) **Its own end-to-end check, with its database on the engine's server** (new, and the measure that counts): **1,592 of 1,599** checks
 pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`. *(Measured again with 6dh built, the engine at
 the commit that builds it: **1,599 of 1,599**.)*
@@ -7209,6 +7217,356 @@ input are bytes of at most a statement's 16 KiB, and are not this slice's.
   connection stays open, and a new connection is answered after them. At 7b34b66 the server's process ends at the first of them.
 - Two mutants, `corr: a round's text, tokens and output are a region's` and `corr: the statement's tokens are a region's` (the buffers put back
   where 7b34b66 had them): both killed.
+
+## 6dp. The last shapes: a UNION ordered as a whole, a correlation two levels down, a key of an expression, ordered aggregates of several keys, a cast of a scalar subquery (design, written before the code)
+
+**Why.** 6df's "Done is" asks that every statement of measure (a) run as the client completes it. After 6do, four complete statements of the client are still
+refused (6df's note). The owner bisected them into five constructs and sent them with invented names; each is written here again, in forms of this
+repository's own (tables `a`, `b` and the gate's below), and measured with `build/enginecheck` at 7ae28cc beside PostgreSQL 16.15 (`sh scripts/pg_throwaway.sh
+start 5594`). The client's statements are not here (6bx); what is said of them is the constructs, in general terms.
+
+*What each trips on, measured at 7ae28cc:*
+
+| | the construct | PostgreSQL 16.15 | the engine at 7ae28cc |
+|---|---|---|---|
+| 1 | `select id from a union all select id from b order by 1` (and `union`, and `order by 1 limit 60`) | the rows of both, sorted, cut | refused `engine-unsupported`: `drive.union_run` refuses an ORDER BY, a LIMIT or an OFFSET at the statement's depth (6ct). `union all` alone is answered |
+| 2 | `select x.g, (select count(*) from b f where f.p in (select id from a q where q.g = x.g)) as n from (select distinct on (g) g, id from a order by g, id) x`, and the same with `a` as the frame | answered | refused `subquery`: the `in`'s subquery is a leaf whose frame is the count's SELECT; `x` is a name of neither, so `corr.shape` leaves it, and the pass refuses (6do 9: "a correlated subquery whose own body names a frame two out") |
+| 3 | `select count(*) from a o where exists (select 1 from b l where l.nm = o.nm \|\| '.x')`, and `l.nm in (o.nm \|\| '.p', o.nm \|\| '.q', o.nm \|\| '.r')` | answered | refused `engine-unsupported`: the room's ON holds `o.nm \|\| '.x'`, and `execs.quiet` (6k) takes no `\|\|`. `l.nm = o.nm` and `l.nm in ('a', o.nm)` are answered |
+| 4 | `select json_agg(nm order by g, nm) from a`, `string_agg(nm, ',' order by g desc, nm)` | answered | refused `syntax`: the parser takes one key in a call's ORDER BY (6cj) |
+| 5 | `select (select coalesce(json_agg(nm order by nm), '[]'::json) from a)::json`, `select (select count(*) from a)::text` | answered, the column named after the subquery's item (`count`) | refused `subquery`: `pass` refuses a subquery among the items followed by `::` (its name would be its item's through the cast, 6cl) |
+
+Measured beside them and answered already: `~`, `split_part` inside `json_agg`, `select distinct` in a derived table, `like '%.x'`, `count(distinct ...)`, `case`
+inside `json_build_object`, a one-level correlated count, a sum of two (6do).
+
+*Found while measuring 5* (a wrong answer, not a refusal): `select ((select count(*) from a))` is answered with its column named `int8`, and
+`select ((select count(*) from a))::text` named `text`; PostgreSQL names both `count` (its `FigureColname` looks through parentheses and casts to the
+subquery's item). The pass gives a name only to a subquery that is the whole item; one inside parentheses that are the whole item is written as `(($1::bigint))`,
+whose name is the cast's type.
+
+**What the engine has to work with** (read: `src/drive.cho` `prepare`, `union_run`; `src/pass.cho` `prepare`, `prepared`, `pass`, `item_name`;
+`src/derived.cho` `compute` (a UNION in a derived table, 6dj); `src/corr.cho` `rewrite`, `candidate`, `shape`, `room`, `check`; `src/probe.cho` `enter`,
+`only_marked`; `src/execs.cho` `quiet`, `join_load`, `cover`, `accumulate`; `src/oagg.cho`; `src/parse.cho` the call's ORDER BY and `frame_punct`, the
+rendering; `src/lower.cho` the call):
+
+- A derived table whose SELECTs are joined by UNION is answered (6dj): `select * from (select id from a union all select id from b) u order by 1 limit 3` gives
+  PostgreSQL's rows, through every form the client's branches have (a left join, `in (select ...)`, a scalar subquery, a CASE, a coalesce; measured).
+- The room's tables are marked `semi` (1) and `keyed` (2) by `vtab.set_flags`; `probe.enter` counts the visits of any marked table against 1,000,000, and
+  searches a keyed one by the first conjunct of its ON, `"#dN"."#k" = (e)`, whether or not it is semi.
+- `execs.quiet` takes columns, constants, comparisons, AND, OR, NOT, IS NULL, IN, `::text` and `coalesce`. `||` of the evaluator (IR op 16) joins two texts, or a
+  text and an integer's text (6dl 5); a json is refused; nothing else it does raises an error PostgreSQL raises (PostgreSQL's limit, 1 GB, is past the arena's
+  262,144 bytes, which the evaluator refuses as `engine-unsupported`).
+- An ordered aggregate is the `Call` `string_agg(x, sep, dir, key)` or `json_agg(x, dir, key)` (6cj, 6dm 5); the executor makes the separator and the key parts
+  (kinds 6 and 7) of each row's record, at most 64 parts a statement (`exec.max_parts`), and a group's entries `[agg][key][value][separator]` in `ck`.
+- Sizes: `src/parse.cho` 1,989 lines, `src/lower.cho` 1,983, `src/drive.cho` 1,794, `src/execs.cho` 1,814, `src/corr.cho` 1,160, `src/pass.cho` 698,
+  `src/oagg.cho` 307. `tests/engine_check.py` is 5,493 lines.
+
+**1. A UNION's ORDER BY, LIMIT and OFFSET as a derived table (choice).** A SELECT whose SELECTs are joined by UNION or UNION ALL at its own depth, the last of them
+followed by an ORDER BY, a LIMIT or an OFFSET at that depth (and none of the others), is written again before the pass as
+`select * from (<the SELECTs>) "#u" <the ORDER BY, LIMIT, OFFSET>`, and that text is prepared as any statement (the UNION computed into the room by
+`derived.compute`, its rows sorted and cut by the executor). Its columns are the first SELECT's, named as it names them (6ct, 6dj). *(Corrected after the
+build: where two of those names are one, the derived table read by `*` was refused, `engine-unsupported`, where PostgreSQL answers; such a UNION is
+written with its columns renamed and named again, 7 below.)*
+- *The ORDER BY's keys*: an output column's position, or its bare name, each with `asc` or `desc`: what PostgreSQL takes for a UNION. Anything else is refused
+  `engine-unsupported` before anything is computed, beside PostgreSQL's answer: an expression (`0A000`), a qualified name (`42P01`), `nulls first` (refused in any
+  ORDER BY, 6dm 8). A name that is no column (`42703`), a position past the columns (`42P10`), a name two columns have (`42702`) are what the derived table
+  gives (measured as refusals or the same error; the gate pins which).
+- *Where*: the statement only, out of a transaction (`drive.prepare` runs for the plain mode alone). A UNION with an ORDER BY inside a derived table, a subquery or
+  an `in`, and a parenthesised SELECT before a UNION, stay refused as before (open). *(Corrected as built: a statement that began `(select` was not
+  refused at 7ae28cc but ended the process, the test program's and the server's; it is refused `unsupported-statement` now, below.)* A LIMIT with no ORDER BY is taken as a SELECT's is (the engine's rows of a
+  LIMIT with no ORDER BY are not held to PostgreSQL's, which its plan chooses; the gate compares their count).
+- *Bounds*: the room's (6dj): 262,144 rows, 16 MiB, past which `engine-too-big`; the text written is at most 16 KiB (a heap buffer, `Sub.ct`, never a region:
+  6do's "found after the build").
+
+**2. A correlation two levels down: the inner subquery lifted into the one around it (choice).** Where a leaf subquery `S2` names a table of none of its own
+FROM and of no FROM of the SELECT around it (`S1`), but of a SELECT further out, and `S2` is `e in (select y ...)` or `exists (select ...)`, not negated, standing
+alone as a conjunct of `S1`'s WHERE (cut at the ANDs of its depth), it is written as an inner join of `S1` with a table of the room, `D`, and the conjuncts that name the
+frames further out take its place in `S1`'s WHERE:
+- `S2`'s WHERE is cut at its ANDs. A conjunct that names only `S2`'s own tables is *kept* (it filters `D`). Every other is a *correlation*, and must be an equality
+  `own = other`, `own` naming only `S2`'s tables, `other` none of them; else the subquery is left as it is (refused as before). The `in`'s item and its left side
+  `e` (a column or a parameter) are one more such pair, `y = e`.
+- `D` is `select distinct (own_1) as "#k", (own_2) as "#c2", ... from <S2's FROM> where <kept>` *(corrected as built: the key's column first, wherever its
+  pair stands; written in the pairs' order, a key that was not the first pair was sorted and searched by the first column, a wrong answer, below)*: every column of `D` is the own side of an equality, so for one row
+  of `S1` and one row of each frame further out at most one row of `D` meets them all, and the join keeps `S1`'s rows as the semi-join kept them, each at most once.
+- The pairs whose `other` names only `S1`'s tables (or nothing: a constant, a parameter) are the join's ON, after `S1`'s FROM: `join "#dN" on "#dN"."#k" = (other_1)
+  and ("#dN"."#c2" = (other_2)) ...`, the first of them its key: `D` sorted by it, its nulls left out, and searched by halving for each row of `S1` (keyed, not
+  semi: a row of `S1` may meet several rows of `D` that differ in what the outer frames ask). With no such pair the ON is `true` and `D` is read whole for each
+  row, its visits counted (a mark of its own, `vtab.counted()`, 4) *(as built: every row of `D` visited is then a row the join gives, so the bound of a
+  join's rows, 262,144, is met before the visits', 1,000,000; the count is kept, and is not the bound that refuses)*.
+- The pairs whose `other` names a frame further out replace `S2`'s place, `"#dN"."#cK" = (other) and ...`, conjuncts of `S1`'s WHERE: in the next round `S1` is a
+  subquery correlated one level (or, two levels again, lifted again), whose correlation `"#dN"."#cK" = (x.g)` is a key, and 6do 4 takes it as it takes any.
+- *Nulls and errors*: an equality is true only of two values that are not null, in `D`'s ON and WHERE as in `S2`'s WHERE; `D` is computed whole before the statement
+  (6do 5: an error of a row refuses it `engine-order-dependent`); the ON must be quiet and, with the inner join, so must `S1`'s WHERE (6k): a WHERE that may raise
+  is refused, as for any join.
+- *Not taken* (left, and refused as before): NOT IN and NOT EXISTS of two levels (a row of `S1` with no row of `D` is what they keep, which an inner join loses); an
+  `S2` under an OR or a NOT; a UNION, a GROUP BY, a HAVING, an ORDER BY, a LIMIT or an OFFSET in `S2`; a correlation that is not an equality, or one in `S2`'s FROM or
+  items; a scalar `S2`; an `S1` whose FROM has a comma (6do 4).
+
+**3. A key of an expression of the outer row: `||` is quiet (choice).** `execs.quiet` takes `||` (IR op 16) whose operands are quiet: of the evaluator's
+operands (texts, a text and an integer), it raises no error, for any row. So `l.nm = o.nm || '.x'` is a key (its ON `"#dN"."#k" = (o.nm || '.x')`, searched by
+halving), and `l.nm in (o.nm || '.p', ...)` a correlation that is not an equality (its room read whole for each row, up to the bound). The rule is 6k's, so a join's
+ON or WHERE with `||` is quiet everywhere, not only in the room's. Arithmetic, a cast to anything but `text`, a call (but `coalesce`), LIKE and `~` stay not
+quiet *(corrected after the build: a call that can raise nothing of its own for the types it takes is quiet too, 9 below)*: `= o.y + 0` may overflow, and stays refused (6do, as built).
+
+**4. Ordered aggregates of several keys (choice).** `string_agg(x, sep order by k1 [dir], k2 [dir], ...)` and `json_agg(x order by k1, k2, ...)`.
+- *Parsed*: each key of a call's ORDER BY is wrapped in a node of its own, `n_okey`, whose data is its direction (1 DESC, 2 NULLS FIRST, 4 NULLS LAST, as 6cj's),
+  and the call's last field is how many arguments stand before the keys. Rendered back as `order by k1 desc, k2`.
+- *Lowered*: the `Call` `string_agg(x, sep, d1, k1, d2, k2, ...)`, `json_agg(x, d1, k1, ...)`: each key after its direction, a constant (6cj's form, repeated). An ORDER
+  BY of several keys in any other call is refused `cannot-lower`, as one key is (6cj): **the wrong `syntax` is gone wherever it stood**.
+- *Computed*: each key is a part of kind 7 of a row's record, with its direction; a group's entry is `[agg][k1]...[kK][value][separator]`; entries are sorted by
+  their keys in order, each under its direction (a stable merge sort, 6dm 5); two entries whose keys are all equal and whose values differ are an order PostgreSQL
+  does not promise (`engine-order-dependent`), as for one key.
+- *Bounds*: the parts of a statement, 64 (past them `engine-too-big`); the parser's stack of 64 values (past it `nested-too-deep`); a group's 32,768 entries and
+  `ck`'s 262,144 bytes, and an answer's 65,535 (C258), as before.
+- *The IR*: a `Call` is a name and its arguments, any number (ir.md 6); nothing of the IR, its spec or the verifiers changes.
+
+**5. A cast of a scalar subquery, and the column's name through parentheses and casts (choice).** PostgreSQL names an item after the subquery it is when the
+subquery is reached from the item's top through parentheses and `::` casts (and through `cast(... as ...)` and a CASE's ELSE, which are not taken here). The pass
+and `corr.shape` find the item that holds a scalar subquery among the items: the subquery, wrapped in parentheses that are no call's and followed by `::type`
+casts (a type of one word, or one word and `(n)`), up to the item's end:
+- the item is that and nothing more: the subquery is computed (or joined, 6do) as before, and after the casts and parentheses ` as "<its item's name>"` is written
+  (`item_name`, 6cl), so the column is named as PostgreSQL names it. This also corrects the names found above.
+- the item has its own name (`as x`, or a bare alias): no name is written.
+- the subquery is part of a larger expression of the item, or inside a call (`jsonb_pretty((select ...)::jsonb)`, `json_build_object('n', (select ...)::text)`):
+  the item is named by that, and the subquery is computed as any value is.
+- `cast((select ...) as t)` as a whole item, and a CASE whose ELSE is the subquery as a whole item: refused `subquery` as before (open).
+Any cast the engine has applies to the parameter that takes the subquery's place, `($n::json)::jsonb`, with its errors as a value's.
+
+**6. Bounds, and nothing that grows in a region (choice; 6do's "found after the build").** The UNION's rewritten text is in `Sub.ct` (16 KiB, on the heap); the
+lift's pairs (at most 30, the conjuncts' bound of 6do), its edits (6do's 96) and its names are of a fixed size; `n_okey` nodes are in the parser's arena
+(`too-big` past it); the multi-key sort's directions are read from the parts, never copied into a buffer sized by the statement. Every refusal has a tag.
+
+**7. Recorded (choice: no change).** The UNION's SELECTs are run by `derived.compute` (held to the token and recorded, 6dj, 6co); `D` of 2 by `subq.scalar`,
+as 6do's rooms; the aggregates are `Call`s (`call string_agg`, `call json_agg`) as before. No IR, spec or verifier change; `tests/authority.sh` as before.
+
+**8. Room (choice).** 1 in `src/pass.cho` (`union_order`, the text written) and `src/drive.cho` (`prepare` reads the text written); 2 in `src/corr.cho` (`lift`);
+3 in `src/execs.cho` (`quiet`); 4 in `src/parse.cho` (the keys, made room for by moving code of the same concern if needed: no file over 2,000 lines),
+`src/lower.cho`, `src/execs.cho` (`cover`, `accumulate`) and `src/oagg.cho`; 5 in `src/pass.cho` (`wrapped`, the item's extent) and `src/corr.cho`; `src/vtab.cho`
+the mark of 2. The tests' new lists in a new `tests/engine_shapes.py` (`tests/engine_check.py` is past 2,000 lines already, as `tests/engine_wire.py` is).
+
+**9. PostgreSQL 16 and 18 (choice).** Every answer above is held to PostgreSQL 16.15. CI runs 18.7: where 18 could differ (an error's code where two apply, a
+name), the gate requires agreement when `PGMAJOR[0] == 16` and writes a note otherwise, as 6dm's `JSONPINNED`.
+
+**Gate, written before the code.**
+
+1. *The differential* (`ENGINE_CHECK_ONLY=shapes PG_E2E_PORT=5594 python3 tests/engine_check.py build/enginecheck`; the lists in `tests/engine_shapes.py`):
+   `SHAPEFIXED`, each answer PostgreSQL 16's, none refused, on tables with nulls among the keys and an empty one: 1 with `union` and `union all`, ORDER BY a
+   position and a name, `desc`, LIMIT, OFFSET, a parameter's LIMIT, integers widened, branches with a left join, `in (select ...)`, scalar and correlated
+   subqueries, a CASE and a coalesce, three and more branches; 2 with `in` and EXISTS, a count, a sum of two counts, four such items, a key of the middle frame
+   and none, a derived table as the frame, three levels; 3 with `||` of a text and of an integer, in an EXISTS, an `in` list, under `count(distinct ...)` beside
+   another EXISTS, and a join's ON; 4 with two and more keys, directions and `nulls first|last` per key, `string_agg` and `json_agg`, GROUP BY, over a derived
+   table with its own ORDER BY ... LIMIT, of `json_build_object(...)`, inside a scalar subquery; 5 each cast, through parentheses, as a whole item and inside
+   `json_build_object` and `jsonb_pretty`, correlated, with `as`; and compositions of them (a UNION ordered and cut, whose branches hold 2, 3 and 5, inside
+   `json_build_object`). `SHAPEUNSUP`, refused on purpose with a tag, each beside PostgreSQL 16's answer: the ORDER BY forms of 1 refused, a UNION ordered inside a
+   derived table, NOT IN and NOT EXISTS two levels down, a non-equality two levels down, `= o.y + 0`, an aggregate's ORDER BY of several keys in another
+   aggregate (`cannot-lower`, no longer `syntax`), `cast((select ...) as text)`, a CASE's ELSE. Where PostgreSQL 18 could differ, version-aware.
+2. *Long and deep* (`engine_shapes.shapes_long`, through the program in this mode and through the server in `tests/engine_corr.py`): many UNION branches (2 to
+   200) ordered and cut, two-level correlations nested deep (to 14), ordered aggregates of 1 to 70 keys, casts nested (1 to 200) and parentheses deep; each
+   answered or refused with a tag, the program and the server going on.
+3. *Random histories*: SELECTs of 1 to 5 over the history's tables, from a stream of their own (`SEED * 827 + 59`), put after a SELECT of the history as 6dm's
+   are; the histories' statements otherwise those they were (checked against 7ae28cc's, seeds 1 to 5); seeds 1 to 3 in full.
+4. *Through the server* (`tests/engine_corr.py`): by the extended protocol, compositions with parameters (a UNION ordered and cut by `$1`, a two-level count by
+   `$2`, a multi-key `json_agg` with a parameter, a cast of a scalar subquery with one), their RowDescription names and types.
+5. *Mutants*, one or more per change, labelled `shape:` and judged by `ENGINE_CHECK_ONLY=shapes`; then every older mutant of the files touched
+   (`MUTANT_FILES`), re-anchored where their text moved.
+6. *Measured* (`python3 scripts/measure_key.py build/engine shapes`): a UNION ALL of two 10,000-row branches with ORDER BY and LIMIT; a two-level correlated
+   count over 1,000 outer rows; a `json_agg` of several keys over 10,000 rows.
+
+**As built** (3 Dec 2026). 1 to 9 are built. Commits: the design (42e4453), the gate before the code (4d0e488), 1, 3, 4 and 5 (7400b24), 2 (0d57c52),
+the statements 6do refused that 6dp answers moved to the answered lists (56a0bd4), and what the mutants and the measures found, with this section. No IR
+change and no verifier change: `docs/spec/ir.md` and the three verifiers are untouched. Measured against PostgreSQL 16.15 on port 5594.
+
+*The five, measured again* (the forms of this repository's own, in `SHAPEFIXED`):
+
+| | the construct | 7ae28cc | as built |
+|---|---|---|---|
+| 1 | a UNION or UNION ALL with ORDER BY, LIMIT and OFFSET over the whole | refused `engine-unsupported` | answered: `select * from (<the SELECTs>) "#u" <the clauses>`, prepared as any statement (1) |
+| 2 | a correlation two levels down (`in` and EXISTS) | refused `subquery` | answered: the inner subquery lifted into the SELECT around it (2) |
+| 3 | a key `l.nm = o.nm \|\| '.x'`, and `in (o.nm \|\| '.p', ...)` | refused `engine-unsupported` | answered: `\|\|` quiet (3); `/` and arithmetic stay refused, PostgreSQL's 22012 pinned beside them |
+| 4 | `json_agg` and `string_agg` of several sort keys | refused `syntax` | answered (4); several keys in any other call `cannot-lower` |
+| 5 | a cast of a scalar subquery, and parentheses around it | refused `subquery`; `((select ...))` named after the cast | answered, named as PostgreSQL names it (5) |
+
+Of the 96 statements of `SHAPEFIXED` that are not its tables' setup, 90 are refused by a build of 7ae28cc (20 of them `syntax`) and 5 answered (one
+an error, 21000, as PostgreSQL's); all 96 are answered now, each as PostgreSQL 16.15 answers it. The compositions (a UNION ordered and cut whose
+branches hold 2, 3 and 5; 2 and 5 inside `json_build_object`; 4 and 5 inside `jsonb_pretty`) are among them, and by the extended protocol with parameters
+through the server (`tests/engine_corr.py`).
+
+**Built.** `src/pass.cho` (855 lines: `union_order`, `prepare_union`, `wrapped`, the pass's items through parentheses and casts), `src/drive.cho`
+(`prepare` the text `union_order` wrote), `src/corr.cho` (1,515: `sides`, `lift`, `shape` through parentheses and casts), `src/execs.cho` (`quiet`,
+`cover`, `accumulate`), `src/oagg.cho` (358: `key_parts`, `keys_of`, `skip`, `keys_cmp`), `src/parse.cho` (1,958: `n_okey`, `okey`; `op_text` moved to
+`src/lex.cho` to make room), `src/lower.cho` (1,989), `src/subq.cho` (`in_list`), `src/vtab.cho` (`counted`). `tests/engine_shapes.py` (`SHAPEFIXED` 107
+statements, `SHAPEUNSUP` 33 with a third field where the tag matters, `shapes_long` 59 forms, the stream of histories' SELECTs), `tests/engine_check.py` (the
+mode `shapes`, the stream `SEED * 827 + 59`), `tests/engine_corr.py` (6 compositions by the extended protocol, the long forms through the server),
+`tools/gen_parse.py` (the keys' cases), `scripts/measure_key.py shapes`.
+
+**Decisions changed as built (corrections; each written above as designed, or found):**
+
+- *4's encoding.* The call's frame keeps -2 less (the key's direction + 16 times the arguments before the keys); a bit of 8 says ASC or DESC was said,
+  so `order by b asc desc` and `asc asc` are PostgreSQL's syntax error, which 6cj's parser accepted for one key (found by the parser's cases).
+- *5's casts with `(n)`.* `(select ...)::varchar(3)` and `::numeric(5)` are taken through, but the evaluator has no cast to either of any value: refused
+  `engine-unsupported` as before (in `SHAPEUNSUP`, the tag pinned); `::char(2)` is `unknown-type`.
+- *2 and an aggregate of order.* A `json_agg` or `string_agg` two levels down is refused: the SELECT it is lifted into becomes a room, and a room holds no
+  column of either (6dj); moved to `SHAPEUNSUP`. `max`, `count` and the rest two levels down are answered.
+- *2's inner join and its WHERE.* As 2 said: the lift is an inner join, so `S1`'s WHERE must be quiet; `probe.only_marked` lets only a left join's WHERE
+  past, so a lifted `S1` whose WHERE may raise is refused.
+- *2's key column* is the first of `D`, wherever its pair stands (corrected above; found by the mutants, below).
+- *2's count of visits* is never the bound that refuses (corrected above): the mutant that drops it is equivalent, written down.
+- *1's statements that begin with a parenthesis* are refused `unsupported-statement` (corrected above; below).
+- *6do's whole item among a call's arguments.* 6do's `shape` named a correlated subquery among a call's arguments as if it were the whole item
+  (`json_build_object('n', (select count(*) ...), 'm', 1)` past the text forms was refused `syntax`, at 7ae28cc too): the item's depth is now required.
+- *The refusals' tags pinned.* `SHAPEUNSUP` takes a third field, the tag the engine must refuse with, where a mutant would change only the tag (the
+  arity of `json_agg` and `string_agg`, a set operation, a cast with `(n)`, `/` in an ON).
+
+**Bugs found.** (i) An `in (... union ... order by/limit)`: each part was run alone, so the ORDER BY and LIMIT cut the last part only, a wrong count;
+refused now (`subq.in_list`). (ii) `order by b asc desc` in an aggregate was accepted (above). (iii) `select ((select ...))` was named after the cast's type,
+not the subquery's item (6dp's design, found while measuring 5). (iv) 6do's whole item among a call's arguments (above). (v) *A trap*: any statement that
+began `(select` ended the process, the test program's and the server's (`(select 1)` from psql closed the connection and the server with it), at 7ae28cc
+too: `parse.kw`, `punct` and `opr` checked a token past the last but not one before the first, and the pass asks for the token before a subquery
+(`i - 1` of token 0). They answer false there now. Found by a probe of the UNION's forms while judging a mutant; nothing of the gate began with a
+parenthesis. Tests that would have caught it, each ending the program before the fix: three statements in `SHAPEUNSUP`, six forms in `shapes_long`
+(1, 3 and 30 parentheses deep), through the program and the server, and the mutant `shape: the token before the first is read`. (vi) *A wrong answer*:
+a correlation two levels down whose key was not its first pair (`exists (select 1 from a q where q.g = x.g and q.p = f.p)`, `q.g = x.g` naming the frame
+further out) gave a count of 0 for every row: `D`'s columns were written in the pairs' order and sorted by the first, and `check` and the search read the
+first column as the key. Found by the mutant `the lifted rows are not distinct`, whose probe found the build's answer wrong too. Fixed (the key's column
+first); four statements in `SHAPEFIXED` hold it, the key in each place.
+
+**Measured.**
+
+1. `ENGINE_CHECK_ONLY=shapes PG_E2E_PORT=5594 python3 tests/engine_check.py build/enginecheck`: 107 statements, none refused, the same as PostgreSQL
+   16.15's (agree-changes=5, agree-ddl=6, agree-error=2, agree-facts=5, agree-rows=94); 33 refused on purpose, each beside PostgreSQL's answer and, where
+   written, with its tag; 59 long and deep forms, each answered (41) or refused with a tag (`engine-order-dependent` 2, `engine-too-big` 4,
+   `engine-unsupported` 1, `nested-too-deep` 4: 40 and 70 keys past the parser's 64 values, `subquery` 1, `unsupported-statement` 6), the program going on.
+2. `ENGINE_CHECK_ONLY=correlated`: 118 statements (6do's, three of them moved from `CORRUNSUP`: two levels down, EXISTS and NOT EXISTS of it, and a
+   `json_agg` of two keys beside eight subqueries), 20 refused, 37 long forms (15 answered). The other modes: subquery, statements, functions, json, nextval, interval: passed on their own, and in the full runs of 3.
+3. `PG_E2E_PORT=5594 python3 tests/engine_check.py build/enginecheck 3000 N`, N = 1, 2, 3, every mode in full (in the gate): `ok (PostgreSQL 16.15)`;
+   SELECTs of the five put into the histories 53, 57, 48, of which the engine answers 51, 57, 35, each the same as PostgreSQL's (the rest refused with
+   a tag); the histories' own statements the same as at 7ae28cc (seeds 1 to 5, generated and compared). Two older lists of the full run changed with
+   this section: `VIAFIXED`'s `select b || 'x', a ... order by a limit 2` is read by the index now (`||` quiet, 3), and six statements of `UNSUP`
+   are answered (a cast of a scalar subquery, two keys, a UNION ordered or cut, `||` in a RETURNING), moved to `UNSUPNOW`, each as PostgreSQL's.
+4. `PG_E2E_PORT=5594 python3 tests/engine_corr.py build/engine build/enginecheck`: PASS, with the 6 compositions by the extended protocol (rows, types,
+   names), and the 59 long forms and 6do's 37 through the server by both protocols, the server answering a new connection after them.
+5. `python3 scripts/measure_key.py build/engine shapes` (through the server, three runs a statement, the mean; two passes, the second's in
+   brackets; each answer the same as PostgreSQL 16.15's on the same tables):
+
+   | statement | time | answer |
+   |---|---|---|
+   | `select k, s` of one 10,000-row table | 14.6 ms (14.4) | 10,000 rows |
+   | UNION ALL of two 10,000-row tables, uncut | 34.0 ms (33.6) | 20,000 rows |
+   | the same, `order by 1 desc limit 10` | 15.8 ms (15.7) | 10 rows |
+   | the same, `order by s limit 10 offset 5` (a text) | 15.7 ms (15.8) | 10 rows |
+   | UNION of the two `g`s, `order by 1 limit 10` | 12.1 ms (11.9) | 10 rows |
+   | a count two levels down (`in`) for each of 1,000 outer rows, over 10,000 | 14.5 ms (14.7) | max 10 |
+   | EXISTS two levels down, keyed, 1,000 outer rows, `D` of 10,000 | 45.0 ms (46.8) | 2 |
+   | EXISTS two levels down, no key (`D` 2,000 rows read for each of 10,000) | 61.3 ms (61.2) | refused `engine-too-big` (PostgreSQL: 1000) |
+   | `json_agg` of one key over 10,000 integers | 6.8 ms (7.9) | 38,961 bytes |
+   | `json_agg` of two keys over the same | 8.6 ms (10.7) | refused `engine-too-big`: `ck`'s 262,144 bytes (PostgreSQL: 38,961) |
+   | `json_agg` of one key, of two, `string_agg` of two, over 2,000 texts | 1.7, 2.0, 2.0 ms | 17,748, 17,748, 11,747 bytes |
+
+   So a UNION ordered and cut costs less than the same UNION sent whole (the rows sent are 10, not 20,000); the lifted two-level count is linear in the
+   outer rows; a multi-key `json_agg` costs about what one key does, but an entry holds a value a key, so two keys over 10,000 rows pass the 262,144 bytes
+   that one key fits in (about 26 bytes an entry, 37 with a second key): refused, at a bounded cost, as 4's bounds said. The measure the gate asked for,
+   a multi-key `json_agg` over 10,000 rows, is therefore a refusal (open).
+6. Mutants (`MUTANT_ONLY='shape: ' PG_E2E_PORT=5594 python3 tests/mutants.py engine`), labelled `shape:` and judged by `ENGINE_CHECK_ONLY=shapes` and then
+   `correlated`: 42 written (the UNION's scanner, its tail, its parameters, the `in`'s UNION, `||` both ways, the arity of each aggregate, the
+   keys' parts, their count per entry, their order and directions, the lowered call, the casts and parentheses, the name, 21000 and the depth through
+   them, the whole item's depth, the lift, its NOT, its key, its distinct, its nulls, its kept conjuncts, its pairs, the token before the first), and 6 of
+   the parser (`MUTANT_ONLY='shape: ' python3 tests/mutants.py parse`: ASC said, a second key, a key's direction carried, ORDER BY's place, DESC written). At
+   the first run 16 of 42 survived; 11 were killed by statements added to `SHAPEFIXED` (two aggregates of different keys in one SELECT, 21000 through
+   parentheses and casts, the lifted rows' distinct, the key in each place) and `SHAPEUNSUP` (22012 of `/` in an ON and in an EXISTS, the arities, a set
+   operation, a cast with `(n)`, a COLLATE after the casts), with their tags; 6 are equivalent (five of the engine's, one of the parser's), each built
+   and run beside the build and written down in `tests/mutants.py` with its reason. At the second run: 37 killed and the 5 written down as equivalent survived. Older mutants of the files touched
+   (`MUTANT_FILES=src/corr.cho,src/drive.cho,src/execs.cho,src/lex.cho,src/lower.cho,src/oagg.cho,src/parse.cho,src/pass.cho,src/subq.cho,src/vtab.cho`):
+   ten re-anchored where their text moved (an item's own name, an arithmetic item, 21000 among the items, `||` and arithmetic in `quiet`, json_agg's order,
+   direction and key, string_agg's direction, DESC in a call, `!~` written back, now in `src/lex.cho`, a statement's reads cleared); of the engine's 362
+   (325 older and the 37), one survived, `json: arithmetic of a subquery is refused`, because 5's new condition took the arithmetic item as well:
+   re-anchored to take both away, and killed. The parser's 74 and the lexer's 39: all killed. The server's (`wire`) mutants of the files touched: 39, among them one
+   new, `shape: the reads of the statement before are a UNION's`, which survived at first and was killed by a check added to `tests/engine_wire.py` (an
+   ordered UNION held to the token, and answered after a statement whose subquery read another table); all 39 killed.
+
+**Open.** A statement that begins with a parenthesis (refused `unsupported-statement`; PostgreSQL answers). NOT IN and NOT EXISTS two levels down, a
+correlation two levels down under an OR or a NOT, or two frames out in two pairs (`subquery`). A `json_agg` or `string_agg` two levels down (a room
+holds no column of either). `cast((select ...) as t)`, a CASE's ELSE, and an item that goes on from the parentheses otherwise than by AS or an operator
+(`((select ...)) is null`, `between`, `in (...)`, `collate`): refused `subquery` (PostgreSQL answers). A cast to `varchar(n)` or `numeric(n)` of any value.
+An ordered aggregate past `ck`'s 262,144 bytes: one key over 10,000 integers is answered, two are refused `engine-too-big` (below). 6df's measure (a) of the
+client's statements is the owner's to run again; its counts are not changed here.
+
+**Found after the build.** The coordinator measured the client's statements against this build (eceaea0): 2 of 4 answered, the other 2 each refused
+`engine-unsupported` by one gap, below. Both were reproduced here on statements of this repository's own (`SHAPEFIXED` and `SHAPEUNSUP`, sections 7 and 8).
+
+7. *A UNION ordered as a whole whose first SELECT gives two items one name* (two unnamed literals, both `?column?`, or one column twice): refused, where
+   PostgreSQL 16.15 answers it, while the same UNION uncut, or with one such item, was answered. The cause was 1's wrapper: `select * from (...) "#u"` is a
+   derived table read by `*`, and 6dj refuses a derived table of two columns of one name under a `*`, since a column is read by its name (so does
+   `select * from (select k, k from t) d`, refused on purpose in `SUBUNSUP` and not changed here). *Built:* `pass.union_head` names each item of the first
+   SELECT by the rules 6cl and 6dm gave a subquery's item (`pass.named`, split out of `item_name`, unchanged: an alias, a column's or a call's name, a
+   column or call cast to a type of one word, `?column?`), and where two names are one it writes
+   `select "#u"."#1" as "<name>", ... from (<the SELECTs>) "#u" ("#1", ...) <the clauses>`: the derived table's columns renamed by its column list, and
+   named again as PostgreSQL names them. Every other UNION is written as before. Where an item cannot be named here (a `*` or `x.*`, a CASE, `cast(`,
+   another cast, a name with a quote), or there are more than 128 items, the text is the old one and the statement refused as before. A position orders as
+   any; a bare name that two output columns have is refused `ambiguous-column`, where PostgreSQL says `42702` (*a choice, as everywhere in the engine*:
+   the engine's server sends every refusal as `0A000` with its tag in the message, `select id from a, b` too; the proxy's guard sends `42702` for the
+   same tag, `guard.sqlstate`). A name no column has is `unknown-column`, PostgreSQL's `42703`. Measured: the coordinator's two forms (`id, 'x', '-'` and
+   `id, t, t`, ordered by 1) answered, each as PostgreSQL's; their names (`id`, `?column?`, `?column?`) and types the same through the server.
+8. *`strpos(text, text)`* was no function of the evaluator. *Built:* `eval.scalar_fn` 23, computed by `text_fn` (two texts, an `integer`), the search in
+   `bytefn.strpos`: bytes compared, the place counted in characters (`strpos('héllo', 'l')` is 3), 1 for an empty needle (`strpos('', '')` too), 0 for
+   none, null if either is null; another type or count refused `engine-unsupported` (PostgreSQL's `42883`). The client's form,
+   `($n = '' or strpos(lower(col), lower($n)) > 0)`, uses one parameter twice, which 6cg answered only where each use is compared with a column. Two
+   places now give a parameter `text`, as PostgreSQL resolves them (measured with `prepare` and `pg_prepared_statements.parameter_types`: `$1 = ''`,
+   `$1 < 'b'`, `$1 = $2`, `strpos($1, $2)`, `$1 = '' or strpos(lower(x), lower($1)) > 0`, `$1 = '5' or lower($1) = 'a'` are all `text`): the other side of
+   a comparison that is a string literal (not `true` or `false`, nor a number: `ptype.expr` reads the lowering's kinds, now passed to `ptype.record`), and an
+   argument of `lower`, `upper` or `strpos`. 6cg's rule is kept: every use must give one type, so `id = $1 or lower($1) = 'x'` and `$1 = true or
+   lower($1) = 'a'` stay refused (PostgreSQL's `42883`). And the evaluator gives a parameter beside an unknown (`$1 = 'x'`, `$1 = $2`) the type `text` it
+   gives the two (`eval.unify` counts it met); before, it was refused as a parameter that met no type. Measured: the client's form with `''`, `X` and a
+   null, beside `and w = $2`, by the test program and by the extended protocol through the server: rows, types and names as PostgreSQL's.
+
+*Tests.* `SHAPEFIXED` 130 statements (23 added: 12 of 7, 11 of 8), `SHAPEUNSUP` 45 (12 added, each with its tag: two ambiguous names, a name no
+column has, `*` among the items three times, strpos of another type or count three times, a parameter of two types three times), `shapes_long` 75 forms
+(16 added: 2 to 300 items of one name, ordered by a position and by the name, strpos of long texts and nested 60 deep), and in `tests/engine_corr.py` three
+statements by the extended protocol with parameters and the ambiguous name refused by its tag beside PostgreSQL's `42702`. *Mutants:* 15 written, labelled `shape:` (7: the head written as before, the column list not written, only neighbours' names compared, a `*` named,
+an item cut at a comma in parentheses; 8: strpos not computed, of one operand, its operands the other way, counting bytes, not looking at the last place;
+two unknowns leaving a parameter untyped, a string literal giving no type, a boolean literal giving text, lower's argument giving none, any call's argument
+a text). With 6dp's 37 earlier, 52 run (`MUTANT_ONLY='shape: '`): one survived, `a * among a UNION's items is named`, since `select *, nm, nm` is refused
+either way; `select id, *, id ...`, which the mutant answers with three columns, was added to `SHAPEUNSUP` and kills it. Older mutants of the files
+touched (`MUTANT_FILES=src/pass.cho,src/eval.cho,src/bytefn.cho,src/ptype.cho,src/drive.cho,src/subq.cho`, 298 with the new): three were stale where
+`ptype.record` and `expr` take the kinds, re-anchored and killed; the rest killed. The evaluator's own (`tests/mutants.py eval`): 24, all killed. The server's of the same files (`wire`): 39, all killed.
+9. *A call in the WHERE of a join.* The client's last statement (a derived table of `select distinct on (...)` over a LEFT JOIN whose WHERE holds
+   `(p = '' or strpos(lower(col), lower(p)) > 0 or col2 = upper(p))` and `between`, under correlated counts) was refused `engine-unsupported`: a join's WHERE
+   must be quiet (6k: the engine reads the joined rows in its own order, so an error a row raises could be another than PostgreSQL's, or none), and
+   `execs.quiet` took every call but `coalesce` as one that may raise. `lower(d.t) = 'ab'` alone was answered; through a join, a left join, or a derived
+   table over one, refused. *The rule (a choice, from what each call can raise for the types it takes, read from `eval.bytes_fn`, `text_fn` and
+   `json.call` and measured on PostgreSQL 16.15):* a type that is not the call's is `42883`, the same for every row and raised before any (measured: the
+   engine's `error 42883` over an empty join too, as PostgreSQL's), so only what a value can raise counts.
+   - *Quiet:* `lower`, `upper` (6dm: a text to a text), `strpos` (8), `length` and `char_length` (a count), `octet_length`, `md5` (a text or a bytea:
+     32 digits), none of which raise for any value; `left` and `right` with a count written as an integer in the statement (no count raises; a count
+     of a column or an expression is not looked into, and a negative count is a minus over a constant, so not taken: refused as before, though
+     PostgreSQL answers it); `split_part` with a field written as an integer over 0 (a field 0 is `22023`); `coalesce` of quiet arguments (6cy, as
+     before). Each argument must itself be quiet (`quiet` reads every node).
+   - *Not quiet, refused as before:* a cast from a text (`22P02`), arithmetic (overflow, `22012`), `chr` (a negative code `22023`), `substr` (a
+     negative count `22011`), `encode` and `decode` (a format, a malformed text), `~` (a pattern the engine does not take), `to_char`, `timezone`,
+     `json_build_object` (a null key), `greatest` and `least`, `split_part` or `left` and `right` with a field or count that is not a constant integer.
+   *Built:* `execs.quiet_call`, and `quiet` takes a call it says is quiet. *Measured:* the coordinator's six forms answered as PostgreSQL's
+   (`lower`, `upper`, `length`, `strpos` through a join and a left join); the client's composition, by the test program and by the extended
+   protocol through the server, with `''`, `X`, `y` and a null for `p`: rows, types and names (`k`, `n`, `c1`, `c2`) as PostgreSQL's. Pinned as
+   refusals beside PostgreSQL's answer: `left` by a column and by `-1`, `split_part` of a field that is an expression and of 0 (`22023`), `chr`, a cast
+   from a text (`22P02`), `substr` of a negative count (`22011`).
+   *Tests:* 14 statements added to `SHAPEFIXED` (144), 7 to `SHAPEUNSUP` (52), 6 forms to `shapes_long` (81: quiet calls nested 1, 30 and 200 deep, and
+   1, 30 and 200 of them joined by OR), two statements of the client's composition in `tests/engine_corr.py`. *Mutants:* 7 written, labelled `shape:`
+   (no call quiet, strpos not quiet, chr quiet, a field 0 quiet, a count of a column quiet, the count read at the first argument, an argument one
+   node), all killed; the older mutants of `src/execs.cho` (117 with these): two were stale where `quiet`'s line grew, re-anchored and killed, the
+   rest killed; the server's (`wire`) have none of that file. The gate: all green again.
+
+*The gate* (`sh scripts/check.sh checks`, all green): one older list changed with 8, `UNSUP`'s `select k from fz where $1 = $2` (6w: refused, a parameter
+that met no type) is answered now, as PostgreSQL types both `text`, and moved to `UNSUPNOW`. The histories' SELECTs of the five, seeds 1 to 3: 51 of 53,
+57 of 57, 35 of 48 answered, as before. *Seen while measuring, not changed:* an expression of more than the evaluator's 1,024 nodes (200 `strpos(lower(c), '...') > 0` joined by OR) is refused
+`engine-malformed`, at eceaea0 too: a tag, no panic, but a misleading one (open). `offset n limit m` (OFFSET first) is refused `syntax` by the engine's parser in any SELECT, though 1's scanner takes
+either order; through the test program, an empty first parameter beside a second is refused (`where nm <> $1 and id > $2` with `''` and `1`, at eceaea0 too),
+which the server answers as PostgreSQL does; its cause is not traced here (open).
+
+*Found by CI, after the build:* the mutant `names: an item with its own name is refused` (in `src/pass.cho`, which 6dp touches; 6dp's runs of the older mutants did not
+find it living, and which change of the three rounds made it so is not traced) lived in CI's `mutants-b`. It leaves a scalar subquery named with `as` out of the pass's places; the pass then refuses the SELECT
+and 6do's rewrite answers it, which 6dp leaves it able to do. Built and run beside the build on 32 statements (named scalar subqueries first and
+later among the items, correlated or not, under `coalesce`, in a derived table, a CTE, a join, with `distinct`, `group by` and a union, and in
+INSERT ... SELECT, UPDATE and DELETE ... RETURNING), every answer and every refusal is the same: equivalent since 6dp, written down as such in
+`tests/mutants.py` and not run. The lesson is 6dl's again: a slice that widens what the fallback answers must run the older mutants again after
+its last change, every one whose refusal the fallback may now take over.
 
 ## 7. Taking over, safely
 
