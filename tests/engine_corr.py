@@ -16,6 +16,11 @@
   * 6dq: a Bind of more or fewer values than the statement's parameters (08P01 at the Bind, no BindComplete, the transaction failed and the connection kept, as
     PostgreSQL's), a declared type the text does not use described; statements that begin with a parenthesis by both protocols, and their long and deep forms
     (`engine_hard.hard_long`), each answered or refused with a SQLSTATE and the server going on.
+  * 6dr: the transaction of a temporary table made by a SELECT (made, read, two DELETEs that use it, committed, gone) by the simple protocol, in one Query of
+    several statements and by the extended protocol, beside PostgreSQL's answers; another connection does not see it and makes its own of that name; a
+    connection that ends holding one, and another that makes one of its name; `cancho_erase` refused while one is held; the four constraint codes' messages
+    (the `M` field) beside PostgreSQL's, single-row and multi-row; 6dr's long and deep forms (`engine_sibling.sib_long`), each answered or refused with a
+    SQLSTATE and the server going on.
   * The server's log, whose commits are the tables' rows, verified (the reads through the room are no commits, and leave the log as it was).
 """
 import os
@@ -27,6 +32,7 @@ sys.argv = ["engine_wire.py", ENGINE, HARNESS, "1", "1"]
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_wire as ew  # noqa: E402  (the server, the client, the checks)
 import engine_hard  # noqa: E402  (6dq's statements)
+import engine_sibling  # noqa: E402  (6dr's statements)
 import struct  # noqa: E402
 
 check, Server, Client, mint, ec = ew.check, ew.Server, ew.Client, ew.mint, ew.ec
@@ -175,6 +181,99 @@ def hardening(pg, d):
           ([(a[0], a[1]) for a in lsimple + lext if (a[0] is not None) == (a[5] is not None) or "engine-malformed" in (a[1] or "")][:4], kept, after[:1], after[4]))
 
 
+SIBSET = [x[0] for x in engine_sibling.SETUP if x[0].startswith(("create table own", "insert into own", "create table itm", "insert into itm", "create table tg",
+                                                                    "insert into tg", "create table note0"))]
+SIBTX = ["begin", engine_sibling.GONE, "select * from gone order by id", "select count(*) from itm where own_id in (select id from gone)",
+         "delete from itm where own_id in (select id from gone)", "delete from tg t where exists (select 1 from gone g where g.id = t.own_id)", "commit",
+         "select * from gone", "select id from itm order by id", "select id from tg order by id"]
+SIBMSG = ["create table ck (id bigint primary key, code text check (length(code) < 3), n integer not null, u integer unique, r bigint references own(id))",
+          "insert into ck values (1, 'ab', 1, 1, 1), (2, 'cd', 2, 2, 2)",
+          "insert into ck values (3, 'abcd', 1, 3, 1)", "insert into ck values (3, 'ab', null, 3, 1)", "insert into ck values (3, 'ab', 1, 3, 99)",
+          "insert into ck values (1, 'ab', 1, 3, 1)", "insert into ck values (3, 'ab', 1, 3, 1), (4, 'abcd', 1, 4, 1)",
+          "insert into ck values (3, 'ab', 1, 5, 1), (4, 'ab', 1, 5, 1)", "update ck set code = code || 'xyz'", "update ck set n = null",
+          "update ck set r = 77 where id = 2", "update ck set u = 1 where id = 2", "delete from own where id = 1"]
+
+
+def sibling(d):
+    """6dr through the server: temporary tables, connections apart, the erase beside one, the constraints' messages, the long and deep forms."""
+    ec.admin("drop database if exists cdb_sib")
+    ec.admin("create database cdb_sib encoding 'UTF8' lc_collate 'C' lc_ctype 'C' template template0")
+    pc = Client(ec.PORT, database="cdb_sib", user="postgres")
+    pc.strict = False
+    srv = Server(os.path.join(d, "sib.db"), login=True)
+    tok = mint("password", "--effects", ew.ALL)
+    c = Client(srv.port, password=tok, database="main")
+
+    def both(f):
+        return f(c), f(pc)
+    for s in SIBSET:
+        both(lambda x: x.query(s))
+
+    def key(a):
+        return (a[0], a[4], a[5])
+    pairs = [both(lambda x: x.query(s)) for s in SIBTX]
+    # the same again, by the extended protocol, and in one Query of several statements (the tables made again)
+    for s in ("delete from itm", "delete from tg", "insert into itm values (1, 3, 'x'), (2, 4, 'y'), (3, 1, 'z')", "insert into tg values (1, 3, 'p'), (2, 4, 'q')"):
+        both(lambda x: x.query(s))
+    pairs += [both(lambda x: x.extended(s, [])) for s in SIBTX]
+    for s in ("insert into itm values (1, 3, 'x'), (2, 4, 'y')", "insert into tg values (1, 3, 'p')"):
+        both(lambda x: x.query(s))
+    pairs.append(both(lambda x: x.query("; ".join(SIBTX[:7]))))
+    pairs.append(both(lambda x: x.query("select * from gone")))
+    check("6dr: a temporary table made by a SELECT in a transaction, read in FROM, `in` and EXISTS, two DELETEs that use it, committed and gone; by the simple "
+          "protocol, the extended one and in one Query of several statements: each answer PostgreSQL's (42P01 the engine's `unknown-table` refusal)",
+          all(key(e) == key(p) or (p[0] == "42P01" and e[0] is not None and "unknown-table" in (e[1] or "")) for e, p in pairs),
+          [(i, e[:2], p[:2], e[4][:3], p[4][:3], e[5], p[5]) for i, (e, p) in enumerate(pairs) if not (key(e) == key(p) or (p[0] == "42P01" and "unknown-table" in (e[1] or "")))][:4])
+    # (whatever the Query of several left open is ended: a transaction open on one connection holds the others' statements back)
+    both(lambda x: x.query("rollback"))
+    # another connection does not see the first's table, and makes its own of that name
+    mine = both(lambda x: x.query("create temp table kept as select id, nm from own where id < 3"))
+    c2 = Client(srv.port, password=tok, database="main")
+    p2 = Client(ec.PORT, database="cdb_sib", user="postgres")
+    p2.strict = False
+    other = (c2.query("select * from kept"), p2.query("select * from kept"))
+    own2 = (c2.query("create temp table kept as select id from own where id > 3"), p2.query("create temp table kept as select id from own where id > 3"))
+    read2 = (c2.query("select * from kept order by 1"), p2.query("select * from kept order by 1"))
+    read1 = both(lambda x: x.query("select * from kept order by 1"))
+    c2.close()
+    p2.close()
+    c3 = Client(srv.port, password=tok, database="main")
+    again = c3.query("create temp table kept as select 1 as a")
+    erase = c3.query("select cancho_erase('own', '[5]')")
+    c3.close()
+    check("6dr: another connection does not see a temporary table (42P01, the engine's `unknown-table`) and makes its own of its name; a connection that ended "
+          "holding one, and another that makes one of that name; `cancho_erase` refused while one is held",
+          mine[0][0] is None and mine[0][5] == mine[1][5] and other[1][0] == "42P01" and "unknown-table" in (other[0][1] or "")
+          and key(own2[0]) == key(own2[1]) and key(read2[0]) == key(read2[1]) and key(read1[0]) == key(read1[1]) and again[0] is None
+          and "erase-beside-temporary" in (erase[1] or ""), (mine[0][:2], other[0][:2], own2[0][:2], read2[0][4], read1[0][4], again[:2], erase[:2]))
+    # the constraints' messages, through the wire
+    msgs = [both(lambda x: x.query(s)) for s in SIBMSG]
+    check("6dr: %d writes that break a CHECK, a NOT NULL, a REFERENCES, a key or a UNIQUE, single-row and multi-row: the code and the message PostgreSQL 16 sends" % len(msgs),
+          all(e[0] == p[0] and e[1] == p[1] for e, p in msgs), [(e[:2], p[:2]) for e, p in msgs if not (e[0] == p[0] and e[1] == p[1])][:4])
+    pc.close()
+
+    def tried(f):
+        try:
+            return f()
+        except OSError as x:
+            return (None, type(x).__name__, None, None, [], None, None)
+    longs = engine_sibling.sib_long()
+    lsimple = [tried(lambda: c.query(s)) for s in longs]
+    lext = [tried(lambda: c.extended(s, [])) for s in longs]
+    kept = c.status
+    alive = tried(lambda: Client(srv.port, password=tok, database="main"))
+    after = tried(lambda: alive.query("select count(*) from own")) if isinstance(alive, Client) else alive
+    if isinstance(alive, Client):
+        tried(lambda: alive.close())
+    tried(lambda: c.close())
+    tried(lambda: srv.stop())
+    ec.admin("drop database if exists cdb_sib")
+    check("%d long and deep forms of 6dr, by the simple and the extended protocol: each answered or refused with a SQLSTATE, none engine-malformed, the connection "
+          "kept, and the server answering a new connection after them" % len(longs),
+          all((a[0] is not None) != (a[5] is not None) and "engine-malformed" not in (a[1] or "") for a in lsimple + lext) and kept != "closed" and after[0] is None,
+          ([(a[0], a[1]) for a in lsimple + lext if (a[0] is not None) == (a[5] is not None) or "engine-malformed" in (a[1] or "")][:4], kept, after[:2]))
+
+
 def main():
     ec.admin("drop database if exists cdb_corr")
     ec.admin("create database cdb_corr encoding 'UTF8' lc_collate 'C' lc_ctype 'C' template template0")
@@ -265,6 +364,7 @@ def main():
               and after[0] is None and after[4] == [[b"300"]],
               ([(a[0], a[5]) for a in simple + ext if (a[0] is not None) == (a[5] is not None)][:4], kept, after[:1], after[4]))
         hardening(pg, d)
+        sibling(d)
     ec.admin("drop database if exists cdb_corr")
     if ew.FAILED:
         print("FAIL engine corr: %d failed" % len(ew.FAILED))
