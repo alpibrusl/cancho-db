@@ -7755,7 +7755,9 @@ PostgreSQL says `42601`.
 PostgreSQL's answer, 50 long and deep forms (23 answered, 8 `engine-too-big`, 7 `nested-too-deep`, 4 `syntax`, 8 `unsupported-statement`, none
 `engine-malformed`), the empty field. `tests/engine_corr.py`: the Bind exchanges, the Describe of a declared type and of a statement in parentheses, the simple
 protocol's `select $1`, 15 statements in parentheses by both protocols, the 50 long forms through the server, which answers a new connection after them. Moved
-by the build: three statements in parentheses and `left(b.nm, -1)` from `SHAPEUNSUP` to `SHAPEFIXED`. The histories (`tests/engine_check.py build/enginecheck 3000
+by the build: three statements in parentheses and `left(b.nm, -1)` from `SHAPEUNSUP` to `SHAPEFIXED`. Changed by the build, found by the gate: `tests/engine_wire.py`'s
+`too-many-values` bound 65 values to a statement of no parameter, which is now PostgreSQL's `08P01`; its statement declares 65 types, so the 65 values are as many
+as its parameters and the engine's own limit (64) is what refuses them. The histories (`tests/engine_check.py build/enginecheck 3000
 SEED`, seeds 1 to 3, every mode): passing; 3,375, 3,369 and 3,375 statements, as at 21a4ae4, with as many SELECTs put in by each stream (the generator draws from its seeds alone; the
 outputs compared line by line with 21a4ae4's).
 
