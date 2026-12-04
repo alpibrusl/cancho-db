@@ -13,6 +13,9 @@
   * 6dp's shapes (`engine_shapes`) by the extended protocol with parameters, their rows, types and names as PostgreSQL gives them; their long and deep forms
     (`engine_shapes.shapes_long`) by both protocols, each answered or refused with a SQLSTATE and the server going on. Found after the build: a UNION ordered as a
     whole whose items share a name, `strpos` with a parameter used twice (one use beside `''`), and an ambiguous name refused by its tag (PostgreSQL's 42702).
+  * 6dq: a Bind of more or fewer values than the statement's parameters (08P01 at the Bind, no BindComplete, the transaction failed and the connection kept, as
+    PostgreSQL's), a declared type the text does not use described; statements that begin with a parenthesis by both protocols, and their long and deep forms
+    (`engine_hard.hard_long`), each answered or refused with a SQLSTATE and the server going on.
   * The server's log, whose commits are the tables' rows, verified (the reads through the room are no commits, and leave the log as it was).
 """
 import os
@@ -23,6 +26,8 @@ ENGINE, HARNESS = sys.argv[1], sys.argv[2]
 sys.argv = ["engine_wire.py", ENGINE, HARNESS, "1", "1"]
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_wire as ew  # noqa: E402  (the server, the client, the checks)
+import engine_hard  # noqa: E402  (6dq's statements)
+import struct  # noqa: E402
 
 check, Server, Client, mint, ec = ew.check, ew.Server, ew.Client, ew.mint, ew.ec
 
@@ -58,6 +63,101 @@ SHAPED = [("select id, nm from sha where g = $1 union all select id, nm from shb
 # (6dp 7: a name two output columns have is PostgreSQL's 42702, and refused by its name, as any ambiguous name is by the engine's server)
 AMBIG = "select id, nm, nm from sha union all select id, nm, nm from shb order by nm"
 BOUND = "select count(*) from cq1 o where not exists (select 1 from cq2 w join cq2 v on v.z = w.z where w.j > o.s and v.k > o.k)"
+
+
+# 6dq 1: Bind's count. Each case a run of messages; what is held to PostgreSQL's: the codes of the errors, the message of an 08P01, whether a BindComplete came,
+# and the transaction's state at the Sync. (25P02 comes at the Parse from PostgreSQL and at the Execute from the engine: only its code is held.)
+def _p(name, sql, types=()):
+    return ew.message(b"P", name + b"\0" + sql.encode() + b"\0" + struct.pack(">H", len(types)) + b"".join(struct.pack(">I", x) for x in types))
+
+
+_D, _E, _S = ew.message(b"D", b"P\0"), ew.message(b"E", b"\0" + struct.pack(">I", 0)), ew.message(b"S", b"")
+BINDS = [("more", _p(b"", "select 1") + Client.bind(b"", ["5"]) + _D + _E + _S),
+         ("fewer", _p(b"", "select $1::int + $2::int") + Client.bind(b"", ["5"]) + _D + _E + _S),
+         ("after", _p(b"", "select 2") + Client.bind(b"", []) + _D + _E + _S),
+         ("begin", _p(b"", "begin") + Client.bind(b"", []) + _E + _S),
+         ("more in a transaction", _p(b"", "select 1") + Client.bind(b"", ["5"]) + _D + _E + _S),
+         ("after, in the failed transaction", _p(b"", "select 3") + Client.bind(b"", []) + _D + _E + _S),
+         ("rollback", _p(b"", "rollback") + Client.bind(b"", []) + _E + _S),
+         ("named", _p(b"h1", "select $1::int") + _S),
+         ("named, more", Client.bind(b"h1", ["1", "2"]) + _E + _S),
+         ("named, fewer", Client.bind(b"h1", []) + _E + _S),
+         ("named, as many", Client.bind(b"h1", ["7"]) + _D + _E + _S),
+         ("two declared, one used", _p(b"h2", "select $1::text", (25, 23)) + _S),
+         ("two declared, one bound", Client.bind(b"h2", ["a"]) + _E + _S),
+         ("two declared, two bound", Client.bind(b"h2", ["a", "4"]) + _D + _E + _S),
+         ("begin again", _p(b"", "begin") + Client.bind(b"", []) + _E + _S),
+         ("no such statement in a transaction", Client.bind(b"zz", []) + _E + _S),
+         ("rollback again", _p(b"", "rollback") + Client.bind(b"", []) + _E + _S)]
+
+
+def bind_counts(c):
+    out = []
+    for name, data in BINDS:
+        a = c.raw(data)
+        out.append((name, a[0], a[1] if a[0] == "08P01" else None, b"2" in a[6], a[4], c.status))
+    return out
+
+
+def hardening(pg, d):
+    """6dq: Bind's count (1) and statements that begin with a parenthesis (7), through the server, beside PostgreSQL 16."""
+    pc = Client(ec.PORT, database="cdb_corr", user="postgres")
+    pc.strict = False  # (PostgreSQL's errors have more fields than the engine's)
+    pwant = bind_counts(pc)
+    pc.s.sendall(_p(b"h3", "select $1::text", (25, 23)) + ew.message(b"D", b"Sh3\0") + _S)
+    pc.answer(pc.until_ready())
+    pparams = pc.last_params
+    psimple = pc.query("select $1")
+    pc.close()
+    fixed, _ = engine_hard.lists(ec.P)
+    setup = [x[0] for x in fixed if str(x[0]).startswith(("create table ht", "insert into ht"))]
+    paren = [x for x in fixed if str(x[0]).startswith("(")]
+    for s in setup:
+        pg.query(s)
+    pwant7 = [pg.query(x[0]) for x in paren]
+    srv = Server(os.path.join(d, "hard.db"), login=True)
+    c = Client(srv.port, password=mint("password", "--effects", ew.ALL), database="main")
+    egot = bind_counts(c)
+    c.s.sendall(_p(b"h3", "select $1::text", (25, 23)) + ew.message(b"D", b"Sh3\0") + _S)
+    c.answer(c.until_ready())
+    eparams = c.last_params
+    esimple = c.query("select $1")
+    made = [c.query(s) for s in setup]
+    simple = [c.query(str(x[0])) if not getattr(x[0], "params", None) else c.extended(str(x[0]), x[0].params) for x in paren]
+    ext = [c.extended(str(x[0]), getattr(x[0], "params", None) or []) for x in paren]
+
+    def tried(f):
+        try:
+            return f()
+        except OSError as x:
+            return (None, type(x).__name__, None, None, [], None, None)
+    longs = engine_hard.hard_long()
+    lsimple = [tried(lambda: c.query(s)) for s in longs]
+    lext = [tried(lambda: c.extended(s, [])) for s in longs]
+    kept = c.status
+    alive = tried(lambda: Client(srv.port, password=mint("password", "--effects", ew.ALL), database="main"))
+    after = tried(lambda: alive.query("select count(*) from hta")) if isinstance(alive, Client) else alive
+    if isinstance(alive, Client):
+        tried(lambda: alive.close())
+    tried(lambda: c.close())
+    tried(lambda: srv.stop())
+    for t in ("hta", "htb"):
+        pg.query("drop table " + t)
+    check("a Bind of more or fewer values than the statement's parameters, unnamed and named, out of and in a transaction: 08P01 at the Bind with PostgreSQL's message, "
+          "no BindComplete, the rest skipped to the Sync, the transaction failed, the connection kept; a declared type the text does not use counted and described",
+          egot == pwant and eparams == pparams == [25, 23], [(e, w) for e, w in zip(egot, pwant) if e != w] + [(eparams, pparams)])
+    check("the simple protocol's `select $1`, a parameter with no value: refused with a SQLSTATE, where PostgreSQL says 42P02, the connection kept",
+          psimple[0] == "42P02" and esimple[0] is not None, (psimple[:2], esimple[:2]))
+
+    def same(g, w, how):
+        return g[0] is None and w[0] is None and g[3] == w[1] and (g[4] == w[2] if how == "order" else sorted(g[4]) == sorted(w[2]))
+    check("%d statements that begin with a parenthesis, by the simple and the extended protocol: the rows and types PostgreSQL gives" % len(paren),
+          all(m[0] is None for m in made) and all(same(g, w, x[1]) for g, w, x in zip(simple, pwant7, paren)) and all(same(g, w, x[1]) for g, w, x in zip(ext, pwant7, paren)),
+          [(str(x[0])[:60], g[:2], e[:2], g[4][:3], w[2][:3]) for g, e, w, x in zip(simple, ext, pwant7, paren) if not (same(g, w, x[1]) and same(e, w, x[1]))][:4])
+    check("%d long and deep forms of 6dq, by the simple and the extended protocol: each answered or refused with a SQLSTATE, none engine-malformed, the connection kept, "
+          "and the server answering a new connection after them" % len(longs),
+          all((a[0] is not None) != (a[5] is not None) and "engine-malformed" not in (a[1] or "") for a in lsimple + lext) and kept != "closed" and after[0] is None and after[4] == [[b"6"]],
+          ([(a[0], a[1]) for a in lsimple + lext if (a[0] is not None) == (a[5] is not None) or "engine-malformed" in (a[1] or "")][:4], kept, after[:1], after[4]))
 
 
 def main():
@@ -149,6 +249,7 @@ def main():
               all(m[0] is None for m in made_l) and all((a[0] is not None) != (a[5] is not None) for a in simple + ext) and kept != "closed"
               and after[0] is None and after[4] == [[b"300"]],
               ([(a[0], a[5]) for a in simple + ext if (a[0] is not None) == (a[5] is not None)][:4], kept, after[:1], after[4]))
+        hardening(pg, d)
     ec.admin("drop database if exists cdb_corr")
     if ew.FAILED:
         print("FAIL engine corr: %d failed" % len(ew.FAILED))
