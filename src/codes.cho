@@ -39,7 +39,23 @@ pub fn refusal_name(code: int) -> [] &static [byte] {
     if code == exec.as_of_unknown() {
         return "asof-unknown-commit";
     }
+    if code == temp_table() {
+        return "temp-table";
+    }
+    if code == erase_temp() {
+        return "erase-beside-temporary";
+    }
     return "engine-unsupported";
+}
+
+// A form of a temporary table the engine does not take, or a temporary table where it is not read (docs/m3-engine.md 6dr 1).
+pub fn temp_table() -> [] int {
+    return 0 - 40;
+}
+
+// An erase while a connection holds a temporary table (6dr 1).
+pub fn erase_temp() -> [] int {
+    return 0 - 41;
 }
 
 // The errors of 6dj, after src/exec.cho's (1 to 25).

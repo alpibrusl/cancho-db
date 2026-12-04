@@ -1,0 +1,379 @@
+edition 9;
+module cdb.temp;
+
+import cdb.build;
+import cdb.commit;
+import cdb.vtab;
+import cdb.exec;
+import cdb.answer;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// Temporary tables made by a SELECT (docs/m3-engine.md 6dr 1): the store of every connection's, held in memory in `exec.Work` (`tm`, bytes; `tmi`, ints), and
+// put in the room of each statement of its connection (`load`) as the first derived tables. Nothing of it is in the page file, the tree, the log or a commit.
+//
+//     tmi[0]   the connection whose tables the room holds (its slot and 1; 0 for none)
+//     tmi[1]   how many tables there are, over every connection (at most `max_tables()`)
+//     tmi[2]   how many bytes of rows they have (at most `max_bytes()`), from `rows_at()` of `tm`
+//     tmi[3]   how many rows they have (at most `max_rows()`)
+//     tmi[4]   the CREATE the statement is (`pend`): 0 none, 1 a table kept to the connection's end, 2 one gone at its transaction's; tmi[5] its name's length
+//     tmi[16 + 8 * t]   table t: its connection (slot and 1), its flags (`f_drop()`, `f_new()`), its name's length, its definition's, its first row, its rows,
+//                       where its bytes begin (from `rows_at()`), how many
+//     tmi[256 + r]      where row r begins; a table's rows follow one another, in the order of the tables
+//     tm[0 .. 64]       the name of the CREATE the statement is; tm[64 + 864 * t] table t's name, and from 64 after it its definition (src/row.cho)
+
+pub fn max_tables() -> [] int {
+    return 16;
+}
+
+// A connection's own tables.
+pub fn max_own() -> [] int {
+    return 8;
+}
+
+pub fn max_rows() -> [] int {
+    return 65536;
+}
+
+pub fn max_bytes() -> [] int {
+    return 4194304;
+}
+
+fn rows_at() -> [] int {
+    return 16384;
+}
+
+fn at(t: int) -> [] int {
+    return 16 + 8 * t;
+}
+
+fn slot_at(t: int) -> [] int {
+    return 64 + 864 * t;
+}
+
+pub fn f_drop() -> [] int {
+    return 1;
+}
+
+pub fn f_new() -> [] int {
+    return 2;
+}
+
+// The tables of the connection `slot`, put in the room as its first derived tables (`"#d1"` to `"#dT"`, in the order they were made) and kept there through the
+// statement (`vtab.keep`): what was in the room before is gone. Every statement of a connection begins here (the server's `answer`, the test program).
+pub fn load[&q](w: &!q exec.Work, slot: int) -> [] int {
+    let vi = contents(w.vti);
+    let vt = contents(w.vt);
+    let ti = contents(w.tmi);
+    let tm = contents(w.tm);
+    vtab.clear_all(vi);
+    ti[0] = slot + 1;
+    var t = 0;
+    while t < ti[1] {
+        let a = at(t);
+        if ti[a] == slot + 1 {
+            let s = slot_at(t);
+            if vtab.begin(vi, vt, tm[s + 64..s + 64 + ti[a + 3]]) < 0 {
+                vtab.clear_all(vi);
+                return 0 - 1;
+            }
+            var r = ti[a + 4];
+            while r < ti[a + 4] + ti[a + 5] {
+                if !vtab.add(vi, vt, row(ti, tm, r)) {
+                    vtab.clear_all(vi);
+                    return 0 - 1;
+                }
+                r = r + 1;
+            }
+        }
+        t = t + 1;
+    }
+    vtab.keep(vi);
+    return 0;
+}
+
+// `n` bytes of `tm` from `a` copied to `b` (b < a, or the two apart).
+fn move[&m](tm: &!m [byte], a: int, n: int, b: int) -> [] int {
+    var i = 0;
+    while i < n {
+        tm[b + i] = tm[a + i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn row[&i, &m](ti: &i [int], tm: &m [byte], r: int) -> [] &m [byte] {
+    let a = rows_at() + ti[256 + r];
+    var z = rows_at() + ti[2];
+    if r + 1 < ti[3] {
+        z = rows_at() + ti[256 + r + 1];
+    }
+    return tm[a..z];
+}
+
+// The place in the room (1 for `"#d1"`) of the table `name` of the connection the room holds, or 0 if it has none of that name.
+pub fn find[&q, &n](w: &q exec.Work, name: &n [byte]) -> [] int {
+    let ti = contents(w.tmi);
+    let tm = contents(w.tm);
+    var place = 0;
+    var t = 0;
+    while t < ti[1] {
+        let a = at(t);
+        if ti[a] == ti[0] && ti[0] != 0 {
+            place = place + 1;
+            if exec.same(tm, slot_at(t), ti[a + 2], name, 0, len(name)) {
+                return place;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// How many tables the connection the room holds has.
+pub fn owned[&q](w: &q exec.Work) -> [] int {
+    let ti = contents(w.tmi);
+    var n = 0;
+    var t = 0;
+    while t < ti[1] {
+        if ti[at(t)] == ti[0] && ti[0] != 0 {
+            n = n + 1;
+        }
+        t = t + 1;
+    }
+    return n;
+}
+
+// Whether any connection holds a temporary table (an erase is refused while one does, 6dr 1).
+pub fn any[&q](w: &q exec.Work) -> [] bool {
+    return contents(w.tmi)[1] > 0;
+}
+
+// The statement is the CREATE of the table `name` (`drop`: gone at the end of its transaction): what its SELECT answers is to be made the table (`made`).
+pub fn pend[&q, &n](w: &!q exec.Work, name: &n [byte], drop: bool) -> [] int {
+    let ti = contents(w.tmi);
+    let tm = contents(w.tm);
+    if len(name) > 63 {
+        return 0 - 1;
+    }
+    exec.copy(name, 0, len(name), tm, 0);
+    ti[5] = len(name);
+    if drop {
+        ti[4] = 2;
+    } else {
+        ti[4] = 1;
+    }
+    return 0;
+}
+
+pub fn pending[&q](w: &q exec.Work) -> [] bool {
+    return contents(w.tmi)[4] != 0;
+}
+
+pub fn unpend[&q](w: &!q exec.Work) -> [] int {
+    contents(w.tmi)[4] = 0;
+    return 0;
+}
+
+// The table the statement's CREATE names, of the definition `def`, for the connection the room holds; its rows are added by `add`. 0, or -1 past the bounds.
+pub fn begin[&q, &d](w: &!q exec.Work, def: &d [byte]) -> [] int {
+    let ti = contents(w.tmi);
+    let tm = contents(w.tm);
+    let t = ti[1];
+    if t >= max_tables() || owned(w) >= max_own() || len(def) > 800 || ti[0] == 0 {
+        return 0 - 1;
+    }
+    let a = at(t);
+    let s = slot_at(t);
+    move(tm, 0, ti[5], s);
+    exec.copy(def, 0, len(def), tm, s + 64);
+    ti[a] = ti[0];
+    ti[a + 1] = f_new();
+    if ti[4] == 2 {
+        ti[a + 1] = f_new() + f_drop();
+    }
+    ti[a + 2] = ti[5];
+    ti[a + 3] = len(def);
+    ti[a + 4] = ti[3];
+    ti[a + 5] = 0;
+    ti[a + 6] = ti[2];
+    ti[a + 7] = 0;
+    ti[1] = t + 1;
+    return 0;
+}
+
+// A row (a stored row) of the table `begin` began: false past the bounds (the table is then to be taken back, `forget_last`).
+pub fn add[&q, &r](w: &!q exec.Work, r: &r [byte]) -> [] bool {
+    return add_row(contents(w.tmi), contents(w.tm), r);
+}
+
+fn add_row[&i, &m, &r](ti: &!i [int], tm: &!m [byte], r: &r [byte]) -> [] bool {
+    let t = ti[1] - 1;
+    if t < 0 || ti[3] >= max_rows() || ti[2] + len(r) > max_bytes() || rows_at() + ti[2] + len(r) > len(tm) {
+        return false;
+    }
+    let a = at(t);
+    ti[256 + ti[3]] = ti[2];
+    exec.copy(r, 0, len(r), tm, rows_at() + ti[2]);
+    ti[2] = ti[2] + len(r);
+    ti[3] = ti[3] + 1;
+    ti[a + 5] = ti[a + 5] + 1;
+    ti[a + 7] = ti[a + 7] + len(r);
+    return true;
+}
+
+// The last table, taken back (one whose rows did not fit).
+pub fn forget_last[&q](w: &!q exec.Work) -> [] int {
+    let ti = contents(w.tmi);
+    if ti[1] > 0 {
+        drop_at(w, ti[1] - 1);
+    }
+    return 0;
+}
+
+// Table t gone: the tables after it, their rows and their places moved down.
+fn drop_at[&q](w: &!q exec.Work, t: int) -> [] int {
+    let ti = contents(w.tmi);
+    let tm = contents(w.tm);
+    let a = at(t);
+    let b0 = ti[a + 6];
+    let nb = ti[a + 7];
+    let r0 = ti[a + 4];
+    let nr = ti[a + 5];
+    // the bytes of the rows after it
+    var i = b0;
+    while i + nb < ti[2] {
+        tm[rows_at() + i] = tm[rows_at() + i + nb];
+        i = i + 1;
+    }
+    var r = r0;
+    while r + nr < ti[3] {
+        ti[256 + r] = ti[256 + r + nr] - nb;
+        r = r + 1;
+    }
+    ti[2] = ti[2] - nb;
+    ti[3] = ti[3] - nr;
+    // the tables after it, one place down
+    var u = t;
+    while u + 1 < ti[1] {
+        let p = at(u);
+        let q = at(u + 1);
+        var j = 0;
+        while j < 8 {
+            ti[p + j] = ti[q + j];
+            j = j + 1;
+        }
+        ti[p + 4] = ti[p + 4] - nr;
+        ti[p + 6] = ti[p + 6] - nb;
+        move(tm, slot_at(u + 1), 864, slot_at(u));
+        u = u + 1;
+    }
+    ti[1] = ti[1] - 1;
+    return 0;
+}
+
+// The connection `slot` left its transaction (or ran a statement out of one): its tables made to go at the transaction's end go, and so do the tables the
+// transaction made if it was rolled back (`back`); the others are no longer new.
+pub fn ended[&q](w: &!q exec.Work, slot: int, back: bool) -> [] int {
+    let ti = contents(w.tmi);
+    var t = 0;
+    while t < ti[1] {
+        let a = at(t);
+        let f = ti[a + 1];
+        if ti[a] == slot + 1 && (f % 2 == f_drop() || back && f / 2 % 2 == 1) {
+            drop_at(w, t);
+        } else {
+            if ti[a] == slot + 1 {
+                ti[a + 1] = f % 2;
+            }
+            t = t + 1;
+        }
+    }
+    return 0;
+}
+
+// The connection `slot` ended: its tables go.
+pub fn gone[&q](w: &!q exec.Work, slot: int) -> [] int {
+    let ti = contents(w.tmi);
+    var t = 0;
+    while t < ti[1] {
+        if ti[at(t)] == slot + 1 {
+            drop_at(w, t);
+        } else {
+            t = t + 1;
+        }
+    }
+    if ti[0] == slot + 1 {
+        ti[0] = 0;
+    }
+    return 0;
+}
+
+// The statement's CREATE made of the answer its SELECT left in `w` (`ni` columns, named by `names`, each a u16 length and the bytes): 0; PostgreSQL's 42701
+// for two columns of one name; `exec.unsupported()` for a column of a type no table stores (json, an interval) or a name no table has; `exec.too_big()`
+// past the bounds.
+pub fn made[&q, &n](w: &!q exec.Work, names: &n [byte], ni: int) -> [] int {
+    if ni < 1 || ni > 64 {
+        return exec.unsupported();
+    }
+    var rc = 0;
+    region r {
+        let def = alloc_slice[r](800, byte_of(0));
+        build.put_be(def, 0, ni, 2);
+        var at = 2;
+        var na = 0;
+        var c = 0;
+        while c < ni && rc == 0 {
+            var l = 0 - 1;
+            if na + 2 <= len(names) {
+                l = commit.be(names, na, 2);
+                if na + 2 + l > len(names) {
+                    l = 0 - 1;
+                }
+            }
+            let ty = exec.type_of(w, c);
+            if l < 1 || l > 63 || at + 4 + l > 800 || ty < 1 || ty > 8 {
+                rc = exec.unsupported();
+            } else {
+                // a name twice: PostgreSQL's 42701
+                var b = 2;
+                while b < at && rc == 0 {
+                    let bl = commit.be(def, b + 2, 2);
+                    if exec.same(def, b + 4, bl, names, na + 2, l) {
+                        rc = 15;
+                    }
+                    b = b + 4 + bl;
+                }
+                def[at] = byte_of(ty);
+                def[at + 1] = byte_of(0);
+                build.put_be(def, at + 2, l, 2);
+                exec.copy(names, na + 2, l, def, at + 4);
+                at = at + 4 + l;
+                na = na + 2 + l;
+            }
+            c = c + 1;
+        }
+        if rc == 0 && begin(w, def[0..at]) < 0 {
+            rc = exec.too_big();
+        }
+    }
+    if rc != 0 {
+        return rc;
+    }
+    var k = 0;
+    while k < exec.count_of(w) {
+        let a = exec.row_at(w, k);
+        var e = a;
+        var j = 0;
+        while j < ni {
+            e = answer.skip(exec.rows_of(w), e);
+            j = j + 1;
+        }
+        if !add_row(contents(w.tmi), contents(w.tm), exec.rows_of(w)[a..e]) {
+            forget_last(w);
+            return exec.too_big();
+        }
+        k = k + 1;
+    }
+    return 0;
+}

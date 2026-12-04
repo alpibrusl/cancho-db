@@ -10,6 +10,7 @@ import cdb.tables;
 import cdb.stmt;
 import cdb.lower;
 import cdb.exec;
+import cdb.cmsg;
 import cdb.checks;
 
 // A column that references another table's key (docs/m3-engine.md 6ca). When a table is made its references are read from the parser's tree and held to the table
@@ -39,6 +40,11 @@ fn k_failed() -> [] int {
 
 fn k_count() -> [] int {
     return 1300;
+}
+
+// The column of the first reference a row stored found nothing by: -1 none, -2 two (`said_out`).
+fn k_out() -> [] int {
+    return 1290;
 }
 
 pub fn max_refs() -> [] int {
@@ -254,6 +260,7 @@ pub fn load[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_re
     let id = w.tid;
     contents(w.cki)[k_failed()] = 0;
     contents(w.cki)[k_failed() + 2] = id;
+    contents(w.cki)[k_out()] = 0 - 1;
     contents(w.cki)[k_count()] = 0;
     let by = any(p, w, root, id, false);
     if by < 0 {
@@ -351,6 +358,13 @@ pub fn row_stored[&q, &z, &r](p: &!z pager.Pager, w: &!q exec.Work, root: int, r
             }
             if f == 0 {
                 contents(w.cki)[k_failed()] = 1;
+                // the column, for the message: two rows that found nothing by two columns have one each, in an order that is the engine's (none)
+                let was = contents(w.cki)[k_out()];
+                if was == 0 - 1 {
+                    contents(w.cki)[k_out()] = col;
+                } else if was != col {
+                    contents(w.cki)[k_out()] = 0 - 2;
+                }
             }
         }
         i = i + 1;
@@ -422,6 +436,15 @@ fn alone[&q, &z](p: &!z pager.Pager, w: &!q exec.Work) -> [file_read, file_write
     return 0;
 }
 
+// The statement's 23503 is that of a row it stored (`failed`): its message (6dr 3), or none if two columns found nothing.
+pub fn said_out[&q](w: &!q exec.Work) -> [] int {
+    let col = contents(w.cki)[k_out()];
+    if col < 0 {
+        return cmsg.unknown(w);
+    }
+    return cmsg.fk_out(w, col);
+}
+
 // Whether a row stored by the statement found no key for a reference: 23503 is then the statement's error, if nothing else was.
 pub fn failed[&q](w: &q exec.Work) -> [] bool {
     return contents(w.cki)[k_failed()] == 1;
@@ -430,9 +453,10 @@ pub fn failed[&q](w: &q exec.Work) -> [] bool {
 // The rows that reference a row of the table numbered `id` which is not in the tree `root`: 0 if there is none; else 1 if one of them says nothing of that
 // (23503), plus 2 if one says `cascade` or `set null`; or a refusal. `deleted`: the rows of `id` went; otherwise their keys changed, of which a reference can say
 // nothing here (`on update` is not read), so every such row is of the first kind.
-fn scan[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, id: int, deleted: bool) -> [file_read] int {
+fn scan[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, id: int, deleted: bool, say: bool) -> [file_read] int {
     var out = 0;
     var strict = false;
+    var pairs = 0;
     var soft = false;
     region g {
         let key = alloc_slice[g](64, byte_of(0));
@@ -466,6 +490,8 @@ fn scan[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, id: int, delete
                 } else {
                     let dl = tables.def_len(ent);
                     let ty = row.col_type(ent[6..6 + dl], col);
+                    let before = strict;
+                    strict = false;
                     // every row of the referencing table
                     build.put_be(rk, 0, child, 4);
                     var rl = 4;
@@ -497,9 +523,20 @@ fn scan[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, id: int, delete
                             }
                         }
                     }
+                    // the message is that of the reference (6dr 3): of two that find nothing, PostgreSQL's order of them is not the engine's (none)
+                    if strict {
+                        pairs = pairs + 1;
+                        if say && pairs == 1 {
+                            cmsg.fk_in(w, cname[0..r % 1024], ent[6..6 + dl], col);
+                        }
+                    }
+                    strict = strict || before;
                 }
             }
         }
+    }
+    if say && pairs > 1 {
+        cmsg.unknown(w);
     }
     if out < 0 {
         return out;
@@ -610,6 +647,7 @@ fn child_pass[&q, &z, &m](p: &!z pager.Pager, w: &!q exec.Work, name: &m [byte])
                         } else if marks[c] == 1 {
                             if tables.not_null(contents(w.ent)[0..el], c) || row.col_pk(contents(w.ctx)[64..64 + dl], c) != 0 {
                                 status = exec.e_not_null();
+                                cmsg.unknown(w);
                             }
                             contents(w.nrow)[ra] = byte_of(0);
                             ra = ra + 1;
@@ -654,7 +692,10 @@ pub fn gone[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, deleted: bo
     if status < 0 {
         return status;
     }
-    let first = scan(p, w, root, id, deleted);
+    let first = scan(p, w, root, id, deleted, true);
+    if first > 1 {
+        cmsg.unknown(w);
+    }
     if first < 0 {
         return first;
     }
@@ -709,7 +750,7 @@ pub fn gone[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, deleted: bo
         var left = 0;
         var i = 0;
         while i < ids[0] && status == 0 {
-            let s2 = scan(p, w, w.root, ids[1 + i], true);
+            let s2 = scan(p, w, w.root, ids[1 + i], true, false);
             if s2 < 0 {
                 status = s2;
             } else if s2 != 0 {

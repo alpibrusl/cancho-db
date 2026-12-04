@@ -12,6 +12,7 @@ import cdb.parse;
 import cdb.stmt;
 import cdb.lower;
 import cdb.exec;
+import cdb.cmsg;
 import cdb.largex;
 
 // A check that is an expression (docs/m3-engine.md 6bz). When a table is made, its checks are read from the parser's tree in the order they were written, lowered,
@@ -393,6 +394,13 @@ pub fn load[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_re
                     } else {
                         contents(w.cki)[k_count() + 1 + 2 * n] = fill;
                         contents(w.cki)[k_count() + 2 + 2 * n] = nv;
+                        // its name, for its message (6dr 3)
+                        var nl = nk - 9;
+                        if nl > 64 {
+                            nl = 0;
+                        }
+                        exec.copy(next, 9, nl, contents(w.emsg), cmsg.names_at() + 64 * n);
+                        contents(w.cki)[cmsg.names_len() + n] = nl;
                         n = n + 1;
                         fill = fill + nv;
                         kl = exec.copy(next, 0, nk, key, 0);
@@ -448,6 +456,7 @@ pub fn hold[&q, &z, &r](p: &!z pager.Pager, w: &!q exec.Work, r: &r [byte]) -> [
             return contents(w.ws)[b + 2] - 1;
         }
         if contents(w.ws)[b + 1] == 0 && contents(w.ws)[b + 2] == 0 {
+            cmsg.check(w, i);
             return exec.e_check();
         }
         i = i + 1;
@@ -462,6 +471,8 @@ pub fn verdict[&q, &z, &r](p: &!z pager.Pager, w: &!q exec.Work, r: &r [byte], r
     if h < 0 || !ranged {
         return h;
     }
+    // (a range's name is not among the checks': no message)
+    cmsg.unknown(w);
     if h != 0 && h != exec.e_check() {
         return exec.ambiguous();
     }

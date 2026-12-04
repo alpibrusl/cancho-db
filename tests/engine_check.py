@@ -2634,7 +2634,7 @@ UNSUP = [
     ("insert into fts values (2, '2026-11-27 10:00:00.1234567', null)", None),          # more digits than are kept: PostgreSQL rounds
     ("select k from fts where at = '2026-13-01'", "22008"),              # a constant that is no date: an error when PostgreSQL plans
     # (`at - d`, `d - d` and `at + 1` were here, refused: 6di answers them, INTFIXED)
-    ("select at || 'x' from fts", None),
+    # (`at || 'x'` was here, refused: 6dr 4a answers a time beside a text, tests/engine_sibling.py)
     ("select case when k = 1 then at else d end from fts", None),         # the two types in one CASE: PostgreSQL makes them moments
     ("select coalesce(d, at) from fts", None),
     ("select cast(at as date) from fts", None),
@@ -4402,7 +4402,7 @@ JSONUNSUP = [
     (P("select json_build_object('a', $1)", "x"), "42P18"),
     ("select json_build_object('a', '\\x01'::bytea)", None),
     ("select json_build_object('a', interval '1 day')", None),
-    ("select json_build_object('a', 1) || 'x'", None),
+    # (`json_build_object('a', 1) || 'x'` was here: answered since 6dr 4, compared in tests/engine_sibling.py)
     ("select json_build_object('a', 1)::jsonb - 'a'", None),
     ("select 1::json", "42846"),
     ("select '1'::jsonb::int", None),

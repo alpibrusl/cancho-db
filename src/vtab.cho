@@ -19,6 +19,7 @@ import cdb.eval;
 //     vti[8 + 8 * k]      table k's first row, its rows, the length of its definition, of its name; then how a join reads it (`flags`, 6do) and where the
 //                         join's rows of it begin and how many there are (`join_rows`)
 //     vti[136]            how many rows of the room the joins of the statement have visited (6do: at most `max_visits()`)
+//     vti[137] to vti[139] the tables `clear` keeps (6dr: `keep`)
 //     vti[head() + r]     where row r starts in `vt`; a table's rows are one after another, and a row ends where the next starts (the last, at `vti[1]`)
 //     vt[slot() * k]      table k's name, and from 64 its definition (src/row.cho, as a table's: at most 800 bytes)
 //     vt[rows_at() ...]   the rows, each a stored row inline, as an answer's are (`exec.enc`)
@@ -68,15 +69,47 @@ pub fn table_of(t: int) -> [] int {
     return t - 2147483392;
 }
 
-// No derived table: the statement's are gone.
+// No derived table of the statement's: they are gone. The tables `keep` kept (a connection's temporary tables, a `generate_series` of the statement, 6dr) stay,
+// read afresh (no join's rows of them).
 pub fn clear[&i](vi: &!i [int]) -> [] int {
-    vi[0] = 0;
-    vi[1] = rows_at();
-    vi[2] = 0;
+    vi[0] = vi[137];
+    vi[1] = vi[138];
+    vi[2] = vi[139];
+    if vi[1] < rows_at() {
+        vi[1] = rows_at();
+    }
+    var k = 0;
+    while k < vi[0] {
+        vi[8 + 8 * k + 4] = 0;
+        vi[8 + 8 * k + 5] = 0;
+        vi[8 + 8 * k + 6] = 0;
+        k = k + 1;
+    }
     vi[3] = 0;
     vi[4] = 0;
     vi[136] = 0;
     return 0;
+}
+
+// No derived table at all, none kept.
+pub fn clear_all[&i](vi: &!i [int]) -> [] int {
+    vi[137] = 0;
+    vi[138] = rows_at();
+    vi[139] = 0;
+    return clear(vi);
+}
+
+// The tables there are now are kept by `clear` (6dr): `vti[137]` how many, `vti[138]` where their rows end, `vti[139]` how many rows they have.
+pub fn keep[&i](vi: &!i [int]) -> [] int {
+    vi[137] = vi[0];
+    vi[138] = vi[1];
+    vi[139] = vi[2];
+    return 0;
+}
+
+// How many tables `clear` keeps.
+pub fn kept[&i](vi: &i [int]) -> [] int {
+    return vi[137];
 }
 
 // The row source of an `insert ... select ... from` (docs/m3-engine.md 6dk 1, src/insel.cho): derived table `k` gives the INSERT its rows, its columns bound to the

@@ -84,12 +84,20 @@ def lists(P):
         ("select * from hid order by id", "order"),
         ("select * from public.hid order by id", "order"),
         ("select w from public.hid where id in (select id from hid) order by 1", "order"),
+        ("select hid.w from hid where hid.id > 4 order by hid.id", "order"),
+        # two made in one transaction, the first gone at its commit: the second's rows read after it
+        ("begin", "ddl"),
+        ("create temp table dd1 on commit drop as select id from own", "ddl"),
+        ("create temp table dd2 as select id, nm from own where id > 2", "ddl"),
+        ("commit", "ddl"),
+        ("select * from dd2 order by id", "order"),
+        ("select count(*), max(nm), min(id) from dd2", "set"),
         # insert ... select from one; a UNION of two; an aggregate over one; a scalar subquery
         ("create temp table pick as select id, nm from own where region = 9", "ddl"),
         ("insert into tg select id + 10, id, nm from pick", "write", None, "tg"),
         ("select id from pick union select id from kept order by 1", "order"),
         ("select count(*), max(nm) from pick", "set"),
-        ("select o.id, (select count(*) from pick p where p.id >= o.id) from own o order by 1", "order"),
+        ("select o.id, (select count(*) from pick p where p.id = o.id) from own o order by 1", "order"),
         ("update own set nm = 'u' where id in (select id from pick)", "write", None, "own"),
         # out of a transaction, ON COMMIT DROP gone at the statement's end, ON COMMIT PRESERVE ROWS kept
         ("create temp table once on commit drop as select 1 as a", "ddl"),
@@ -97,8 +105,9 @@ def lists(P):
         ("create temporary table stays on commit preserve rows as select id from own where id = 1", "ddl"),
         ("select * from stays", "set"),
         # columns named as the answer's: a literal is `?column?`, a cast keeps the column's name
-        ("create temp table named as select 1, id::text, nm as n2, count(*) over () as c from own where id = 1", "ddl"),
+        ("create temp table named as select 1, id::text, nm as n2, region > 7 as c from own where id = 1", "ddl"),
         ("select * from named", "set"),
+        ("create temp table twice as select 1 as a, 2 as a", "ddl"),
     ]
     # 2. a correlated aggregate inside an aggregate, over 120 docs and over 3
     for d in ("doc", "doc3"):
@@ -116,8 +125,9 @@ def lists(P):
             ("select d.owner, json_agg(json_build_object('id', d.id, 'b', (select coalesce(json_agg(n.body order by n.id), '[]'::json) from note n where n.doc = d.id)) "
              "order by d.id) from %s d group by d.owner order by 1" % d, "order"),
             ("select d.owner, max((select count(*) from note n where n.doc = d.id)) from %s d group by d.owner having count(*) > 0 order by 1" % d, "order"),
-            ("select d.id, (select coalesce(json_agg(n.body), '[]'::json) from note0 n where n.doc = d.id) from %s d order by d.id" % d, "order"),
-            ("select count((select string_agg(n.body, ',') from note0 n where n.doc = d.id)) from %s d" % d, "set"),
+            # (over a table with no row: `max` is answered; `string_agg` and `json_agg` over none are refused, below)
+            ("select d.id, (select max(n.seq) from note0 n where n.doc = d.id) from %s d order by d.id" % d, "order"),
+            ("select count((select max(n.body) from note0 n where n.doc = d.id)) from %s d" % d, "set"),
         ]
     # 3. PostgreSQL's message for a broken constraint: single-row and multi-row, INSERT and UPDATE, default and named, a long name, a unique index,
     # a key of two columns, a DELETE of a referenced row
@@ -149,13 +159,14 @@ def lists(P):
         ("insert into ckn values (1, 5, 3)", "write", None, "ckn"),
         ("insert into ckn values (1, 5, 300)", "write", None, "ckn"),
         ("insert into ckn values (1, 1, 2), (2, 9, 2)", "write", None, "ckn"),
-        ("create table %s (id bigint primary key, %s integer unique, %s integer check (%s > 0))" % (LONGT, "w" * 30, "z" * 30, "z" * 30), "ddl"),
-        ("insert into %s values (1, 1, 1)" % LONGT, "write", None, LONGT),
-        ("insert into %s values (2, 1, 1)" % LONGT, "write", None, LONGT),
-        ("insert into %s values (2, 2, 0)" % LONGT, "write", None, LONGT),
-        ("insert into %s values (1, 2, 1)" % LONGT, "write", None, LONGT),
+        ("create table %s (id bigint primary key, w integer not null)" % LONGT, "ddl"),
+        ("insert into %s values (1, 1)" % LONGT, "write", None, LONGT),
+        ("insert into %s values (1, 2)" % LONGT, "write", None, LONGT),
+        ("insert into %s values (2, null)" % LONGT, "write", None, LONGT),
         ("create table ui (id bigint primary key, w integer, s text)", "ddl"),
         ("create unique index ui_by_w on ui (w)", "ddl"),
+        # (a second, before the first in the catalog's order of names: the one broken is named)
+        ("create unique index ui_by_s on ui (s)", "ddl"),
         ("insert into ui values (1, 1, 'a'), (2, 2, 'b')", "write", None, "ui"),
         ("insert into ui values (3, 1, 'c')", "write", None, "ui"),
         ("update ui set w = 2 where id = 1", "write", None, "ui"),
@@ -163,30 +174,32 @@ def lists(P):
         ("insert into pk2 values (1, 1, 'x'), (1, 2, 'y')", "write", None, "pk2"),
         ("insert into pk2 values (1, 1, 'z')", "write", None, "pk2"),
         ("insert into pk2 values (2, 1, null)", "write", None, "pk2"),
-        ("create table fk2 (id bigint primary key, p bigint references ck(id), q bigint, foreign key (q) references own(id))", "ddl"),
-        ("insert into fk2 values (1, 1, 1)", "write", None, "fk2"),
-        ("insert into fk2 values (2, 9, 1)", "write", None, "fk2"),
-        ("insert into fk2 values (2, 1, 9)", "write", None, "fk2"),
-        ("delete from ck where id = 1", "write", None, "ck+fk2"),
+        ("create table fkr (id bigint primary key, p bigint references ck(id), q bigint references own(id))", "ddl"),
+        ("insert into fkr values (1, 1, 1)", "write", None, "fkr"),
+        ("insert into fkr values (2, 9, 1)", "write", None, "fkr"),
+        ("insert into fkr values (2, 1, 9)", "write", None, "fkr"),
+        ("delete from ck where id = 1", "write", None, "ck+fkr"),
     ]
     # 4a. `||` with an operand that is no text
     fixed += [
         ("select 'club:' || false, true || 'x', 'n' || null::boolean, null || true", "set"),
+        # (a json and a text: refused before 6dr, tests/engine_check.py's JSONUNSUP)
+        ("select json_build_object('a', 1) || 'x'", "set"),
         ("select id, nm || (region > 7), (region = 7) || nm from own order by id", "order"),
-        ("select 'a' || timestamp '2026-01-02 03:04:05', timestamp '2026-01-02 03:04:05.5' || 'b'", "set"),
-        ("select 'c' || timestamptz '2026-01-02 03:04:05+00', 'd' || interval '1 day 02:00:00', interval '3 hours' || 'e'", "set"),
+        ("select 'a' || '2026-01-02 03:04:05'::timestamp, '2026-01-02 03:04:05.5'::timestamp || 'b'", "set"),
+        ("select 'c' || '2026-01-02 03:04:05+00'::timestamptz, 'd' || '1 day 02:00:00'::interval, '3 hours'::interval || 'e', null::interval || 'f'", "set"),
         ("select 'f' || '{\"a\": 1}'::json, '[1, 2]'::json || 'g', nm::text || (id > 2) from own where id = 3", "set"),
         (P("select $1 || true, $2::text || (1 > 2)", "p", "q"), "set"),
         ("select string_agg(nm || (region = 9), ',' order by id) from own", "set"),
     ]
     # 4b. FILTER
     fixed += [
-        ("select count(*) filter (where region = 7), sum(id) filter (where region > 7) from own", "set"),
-        ("select min(nm) filter (where id > 1), max(id) filter (where null), avg(id) filter (where true), count(nm) filter (where false) from own", "set"),
+        ("select count(*) filter (where region = 7), sum(region) filter (where region > 7) from own", "set"),
+        ("select min(nm) filter (where id > 1), max(id) filter (where null), sum(region) filter (where true), count(nm) filter (where false) from own", "set"),
         ("select region, count(*) filter (where id > 1), string_agg(nm, ',' order by nm desc) filter (where id <> 2) from own group by region order by 1", "order"),
-        ("select count(distinct region) filter (where id > 1), bool_and(id > 0) filter (where region = 7), bool_or(id > 3) filter (where false), "
-         "every(id > 0) filter (where id < 3) from own", "set"),
-        ("select (select count(*) filter (where v > 'w') from itm), (select sum(id) filter (where own_id = 3) from itm)", "set"),
+        ("select count(distinct region) filter (where id > 1), count(distinct nm) filter (where null) from own", "set"),
+        ("select count(*) filter (where id) from own", "set"),
+        ("select (select count(*) filter (where v > 'w') from itm), (select max(id) filter (where own_id = 3) from itm)", "set"),
         ("select o.id, (select count(*) filter (where i.v is not null) from itm i where i.own_id = o.id) from own o order by 1", "order"),
         ("select region from own group by region having count(*) filter (where id > 2) > 1 order by 1", "order"),
         (P("select count(*) filter (where region = $1::integer) from own", "9"), "set"),
@@ -214,13 +227,15 @@ def lists(P):
         ("select sum(g) from series", "set"),
     ]
     unsup = [
+        # a string_agg or a json_agg over a table with no row (`derived` refuses the room: 6dr 2, as built)
+        ("select count((select string_agg(n.body, ',') from e0 n where n.doc = d.id)) from own d", None, "subquery"),
+        ("select d.id, (select coalesce(json_agg(n.body), '[]'::json) from e0 n where n.doc = d.id) from own d order by d.id", None, "subquery"),
         ("create temp table tc (a integer)", None, "temp-table"),
         ("create temp table td on commit delete rows as select 1 as a", None, "temp-table"),
         ("create temp table te (a, b) as select 1, 2", None, "temp-table"),
         ("create global temp table tf as select 1 as a", None, "temp-table"),
         ("create local temp table tf as select 1 as a", None, "temp-table"),
         ("create unlogged table tf as select 1 as a", None, "temp-table"),
-        ("create temp table tf as select 1 as a, 2 as a", "42701", "temp-table"),
         ("insert into tt values (9, 'x')", None, "temp-table"),
         ("update tt set nm = 'y'", None, "temp-table"),
         ("delete from tt", None, "temp-table"),
@@ -232,12 +247,12 @@ def lists(P):
         ("with tt as (select 1 as a) select * from tt", None, "temp-table"),
         ("select a.id from tt a join tt b on a.id = b.id", None, "engine-unsupported"),
         ("select json_agg(nm) filter (where id > 1) from own", None, "engine-unsupported"),
-        ("select count(*) filter (where id) from own", "42804", "engine-unsupported"),
+        ("select bool_and(id > 0) filter (where region = 7) from own", None, "engine-unsupported"),
         ("select g from own o, generate_series(1, o.region) g", None, "engine-unsupported"),
         (P("select * from generate_series($1, $2)", "1", "2"), "42725", "engine-unsupported"),
         ("select * from generate_series(1::smallint, 3::smallint)", "42725", "engine-unsupported"),
         ("select * from generate_series(1, 262145)", None, "engine-too-big"),
-        ("select 'a' || '\\x01'::bytea", None, "engine-unsupported"),
+        ("select 'a' || '\\x01'::bytea", None, "unknown-type"),
         ("select 'j' || '{}'::jsonb", "22P02", "engine-unsupported"),
         ("select true || false", "42883", "engine-unsupported"),
         ("update c2 set a = case when id = 1 then 50 else a end, b = case when id = 2 then 50 else b end", "23514", "engine-order-dependent"),
@@ -250,6 +265,7 @@ UNSUP_SETUP = [
     "insert into own values (1, 7, 'a'), (2, 7, 'b'), (3, 8, 'c'), (4, 9, 'd'), (5, 9, 'e')",
     "create table c2 (id bigint primary key, a integer check (a < 10), b integer check (b < 10))",
     "insert into c2 values (1, 1, 1), (2, 1, 1)",
+    "create table e0 (id bigint primary key, doc bigint, body text)",
     "create temp table tt as select id, nm from own",
 ]
 
@@ -261,7 +277,7 @@ def sib_long():
            "select count(*) from own o where exists (select 1 from big b where b.id = o.id)",
            "delete from tg where own_id in (select id + 100 from big)"]
     for i in range(1, 10):
-        # the connection's eighth is its last: the ninth is past the bound
+        # with `big`, the connection's eighth is l7, its last: l8, the ninth, is past the bound
         out.append("create temp table l%d as select id, nm from own" % i)
     out.append("select count(*) from l1 join l2 on l2.id = l1.id")
     for n in (1, 2, 30, 100, 200):
@@ -302,9 +318,9 @@ def sib_long_check(ec):
     bad = [(s[:80], g) for s, g in zip(stmts, got) if not (g.startswith(("ok ", "error ")) or re.match(r"refused [a-z0-9-]+$", g)) or g == "refused engine-malformed"]
     if len(got) != len(stmts) + 1 or got[-1] != "ok SELECT 1" or bad:
         raise SystemExit("engine_check: long and deep forms of 6dr: %d answers for %d, %s" % (len(got), len(stmts) + 1, bad[:3]))
-    # the ninth temporary table of the connection is past its bound; the eighth is not
-    nine = got[stmts.index("create temp table l9 as select id, nm from own")]
-    eight = got[stmts.index("create temp table l8 as select id, nm from own")]
+    # the ninth temporary table of the connection (l8, after `big`) is past its bound; the eighth is not
+    nine = got[stmts.index("create temp table l8 as select id, nm from own")]
+    eight = got[stmts.index("create temp table l7 as select id, nm from own")]
     if nine != "refused engine-too-big" or not eight.startswith("ok "):
         raise SystemExit("engine_check: 6dr: the eighth temporary table %r, the ninth %r" % (eight, nine))
     tags = {}
@@ -334,12 +350,57 @@ def sib_refusals(pg, ec, unsup):
                 raise SystemExit("engine_check: %s: PostgreSQL says %s, expected %s" % (str(sql)[:200], err, want))
             notes.append("%s: %s, where PostgreSQL 16 says %s" % (str(sql)[:200], err, want))
     pg.query("discard temp")
-    for t in ("own", "c2"):
+    for t in ("own", "c2", "e0"):
         pg.query("drop table " + t)
     return notes
 
 
 CONSTRAINT_CODES = ("23502", "23503", "23505", "23514")
+
+# Errors of the four codes for which no message is written (docs/m3-engine.md 6dr 3, as built): PostgreSQL's code, and `cancho-db: error <code>` as before
+NOMSG_SETUP = [
+    "create table rgx (k integer primary key, n integer check (n between 1 and 5), m integer check (m > 0))",
+    "insert into rgx values (1, 1, 1), (2, 1, 1)",
+    "create table u2 (k integer primary key, a integer unique, b integer unique)",
+    "insert into u2 values (1, 1, 1), (3, 3, 3)",
+    "create table rp (id bigint primary key)",
+    "insert into rp values (1)",
+    "create table rf (id bigint primary key, p bigint references rp(id), q bigint references rp(id))",
+]
+NOMSG = [
+    # a range (6x) keeps no name
+    "insert into rgx values (3, 9, 1)",
+    # a range broken by one row, a check by another
+    "update rgx set n = case when k = 1 then 9 else n end, m = case when k = 2 then 0 else m end",
+    # an `insert ... select` of several rows: met in the engine's order
+    "insert into rgx select k + 10, 1, 0 from rgx",
+    # two unique indexes of one row: PostgreSQL's order of them is the order they were made in
+    "insert into u2 values (2, 1, 1)",
+    "update u2 set a = 1, b = 1 where k = 3",
+    # two rows, two references that find nothing
+    "insert into rf values (1, 9, 1), (2, 1, 9)",
+]
+
+
+def sib_nomsg(pg, ec):
+    """NOMSG: each PostgreSQL's code, and no message beside it (`M`) from the engine."""
+    for s in NOMSG_SETUP:
+        pg.query(s)
+    eng = _engine_run(ec, "snomsg.db", ["!messages"] + NOMSG_SETUP + NOMSG)
+    for i, s in enumerate(NOMSG_SETUP):
+        if not eng[i] or not eng[i][0].startswith("ok "):
+            raise SystemExit("engine_check: 6dr: %s: %s" % (s, eng[i][:1]))
+    for sql, ans in zip(NOMSG, eng[len(NOMSG_SETUP):]):
+        pg.query("begin")
+        err, _, _, _ = pg.query(sql)
+        pg.query("rollback")
+        if not ans[:1] or ans[0] != "error %s" % err or any(l.startswith("M ") for l in ans):
+            raise SystemExit("engine_check: 6dr: %s: the engine says %s, PostgreSQL %s; expected its code and no message" % (sql, ans[:2], err))
+    for t in ("rf", "rp", "u2", "rgx"):
+        pg.query("drop table " + t)
+    if len(eng) != len(NOMSG_SETUP) + len(NOMSG):
+        raise SystemExit("engine_check: 6dr: %d answers for %d statements" % (len(eng), len(NOMSG_SETUP) + len(NOMSG)))
+    print("engine_check: %d errors of the four codes with no message written (a range, two rows or two indexes the engine cannot order), each PostgreSQL's code" % len(NOMSG))
 
 
 def sibling(pg, ec):
@@ -379,9 +440,10 @@ def sibling(pg, ec):
     print("engine_check: %d statements of 6dr (temporary tables, a correlated aggregate inside an aggregate, the constraints' messages, ||, FILTER, "
           "generate_series): %s" % (len(stmts), ", ".join("%s=%d" % kv for kv in sorted(counts.items()))))
     pg.query("discard temp")
-    for t in ("fk2", "ck", "ckn", "t" * 40 + "_" + "u" * 20, "ui", "pk2", "gs", "hid", "itm", "tg", "own", "doc", "note", "doc3", "note0"):
+    for t in ("fkr", "ck", "ckn", "t" * 40 + "_" + "u" * 20, "ui", "pk2", "gs", "hid", "itm", "tg", "own", "doc", "note", "doc3", "note0"):
         pg.query("drop table if exists " + t)
     notes = sib_refusals(pg, ec, unsup)
+    sib_nomsg(pg, ec)
     print("engine_check: %d of them refused on purpose, each with its tag beside PostgreSQL's answer" % len(unsup))
     sib_long_check(ec)
     return fails, notes

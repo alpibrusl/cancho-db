@@ -7975,6 +7975,61 @@ its message.
    mutant of the files touched (`MUTANT_FILES`) and of the files whose paths the changes reach (`src/corr.cho` and `src/derived.cho` for 2; `src/pass.cho`
    and `src/vtab.cho` for 1 and 4), each judged by its own group's part.
 
+**As built** (4 Dec 2026). 1 to 4 are built. Commits: the design (0470609), the gate before the code (ace0c33), the code with this section. Every count
+below is measured with the commands of the gate, against PostgreSQL 16.15 (`sh scripts/pg_throwaway.sh start 5594`). Sizes: `src/exec.cho` 1,980 lines,
+`src/eval.cho` 1,974, `src/serve.cho` 1,898, `src/drive.cho` 1,878, `src/corr.cho` 1,612, `src/execw.cho` 1,422, `src/pass.cho` 1,333; the three new
+files `src/front.cho` 716, `src/temp.cho` 379, `src/cmsg.cho` 320; no source file over 2,000.
+
+*Each item, as built.*
+
+| | the item | the engine now |
+|---|---|---|
+| 1a, 1b | the transaction that makes a temporary table and reads it | answered: the CREATE (`SELECT n`), the table read in FROM, a join, `in`, EXISTS, a UNION and an aggregate, two DELETEs that use it, the COMMIT; after it `unknown-table` where PostgreSQL says `42P01`; the same rolled back; by the test program and by the server (simple protocol, one Query of several statements, extended protocol: `tests/engine_corr.py`) |
+| 1c | `create temp table N as`, `create temporary table`, a session's table | answered and kept for the connection; a table made in a transaction rolled back is gone; `on commit drop` out of a transaction is gone at the statement's end; a second of one name `42P07`; two columns of one name `42701`; a name that hides a permanent table, `public.N` the permanent one; another connection does not see it (`unknown-table`) and makes its own; a connection that ends drops its tables; `cancho_erase` refused `erase-beside-temporary` (`55000`) while any connection holds one |
+| 1, refused | the forms of 1 that are not built | `temp-table`: columns written (`create temp table N (a integer)`), `on commit delete rows`, a column list, `global` and `local`, `unlogged`, an INSERT, UPDATE, DELETE, TRUNCATE, ALTER or DROP of one, its name used as an alias or a CTE's, `pg_temp.N`; a temporary table joined with itself `engine-unsupported` |
+| 2 | a correlated aggregate inside an aggregate | answered over 120 and 3 rows of `doc`: `coalesce(json_agg(... order by ...), '[]'::json)` and `string_agg` as a subquery's item, alone, inside `json_agg(json_build_object(...))`, under `count`, `min`, `max`, `string_agg`, `sum` of a count's `coalesce`, grouped and with HAVING; over a table with no row `max` is answered, `string_agg` and `json_agg` refused `subquery` |
+| 3 | the four codes' messages | PostgreSQL 16's primary message, through the server (the `M` field, 13 writes in `tests/engine_corr.py`) and the test program (`!messages`, 31 statements of `SIBFIXED`): NOT NULL, a CHECK with its default and its own name, the key (one and two columns), a UNIQUE constraint, a unique index, a reference written and one deleted or whose key changed, a 61-byte table name (cut as `makeObjectName` cuts it), single-row and multi-row INSERT and UPDATE; an UPDATE whose two rows break two checks refused `engine-order-dependent` |
+| 4a | `\|\|` with an operand that is no text | answered for a boolean, an integer, a `timestamp`, a `timestamptz`, an `interval` and a `json` beside a text or a literal, either way, with nulls and a parameter; `bytea` (`unknown-type`, the literal's cast), `jsonb` and two operands neither a text (`42883`) `engine-unsupported` |
+| 4b | FILTER | answered on `count(*)`, `count`, `count(distinct ...)`, `sum`, `min`, `max`, `string_agg` with its ORDER BY, grouped, with HAVING, in a subquery and correlated, with a parameter; a condition that is no boolean `42804`; `json_agg ... filter` and `bool_and ... filter` `engine-unsupported` |
+| 4c | `generate_series` in a FROM | answered: with no alias, an alias, `h(x)`, a step, backwards, empty, a `bigint` bound, in a join, an `in`, `insert ... select`, a temporary table made of it, with parameters cast; a step of 0 `22023`; a column's bound (`lateral`), untyped parameters (`42725`), `smallint` `engine-unsupported`; 262,145 rows `engine-too-big` |
+
+*Departures from the design, decided while building.*
+- *1: where the store lives.* In `exec.Work` (`tm`, 4 MiB and 16 KiB of bytes; `tmi`, 256 + 65,537 ints), not in `subq.Sub`: the CREATE is made of the
+  answer the SELECT left in `Work`, and `temp.load` writes the room, which is `Work`'s. One `Work` serves every connection, as the design says of `Sub`.
+  The functions are `temp.load`, `temp.ended` and `temp.gone` (not `drive.temps_load` and `temps_end`); `ended` is called by the server and the test program
+  whenever a statement leaves the connection out of a transaction, with "rolled back" when the session says it rolled back (`session.said` 3) or refused a
+  commit too large (5), and, in the server, for a transaction that lost (`40001`).
+- *1: a temporary table read AS OF* is refused `unknown-table`, not `temp-table`: `prepare` does not run there, so its name is no table the tree has
+  (measured: `!asof 1` then `select count(*) from x` with `x` a temporary table). Nothing of it is read in the past.
+- *1: a statement that only names the room* (a quoted `"#dN"` written by a client) is refused `engine-unsupported` while the connection holds a temporary
+  table, as before.
+- *2: an empty table.* A `string_agg` or `json_agg` correlated over a table with no row is refused `subquery`: the room computed of no row is refused by
+  6dj's rule (a `string_agg` or `json_agg` over no row is `engine-unsupported`), and the statement is refused, not answered otherwise. `max`, `count` and the
+  others are answered.
+- *3: where the message is written.* In a new file, `src/cmsg.cho`, into `exec.Work`'s `emsg` (4,608 bytes: the message, and the names of the table's
+  checks, which `checks.load` reads beside their values), not `exec.note_msg`. The message has a state: none, one, two that differ (two rows of one
+  statement: refused `engine-order-dependent`), and "none to send", for which the server sends `cancho-db: error <code>` as before. No message is written,
+  and the code is sent as before (measured, `engine_sibling.NOMSG`, 6 statements, each PostgreSQL's code), for: a range of 6x (its name is not kept), an
+  `insert ... select` of more than one row (its rows are met in the engine's order, and the first that fails ends it, so two rows' messages are never
+  compared), a row whose values two unique indexes hold (PostgreSQL names the one made first; the engine keeps the order of their names), two rows whose
+  references find nothing by two columns, a DELETE whose rows are referenced by two references or that `cascade`s first, and a `set null` that breaks a NOT
+  NULL. The design's refusal for two rows is kept where the engine meets both: an UPDATE.
+- *4a: a `json`* beside a text was refused by 6dm (`JSONUNSUP`: `json_build_object('a', 1) || 'x'`), and a `timestamptz` column beside a text by 6bp
+  (`UNSUP`: `at || 'x'`); both are answered now and moved to the statements compared (`SIBFIXED`).
+- *2: a json_agg two levels down* (6dp's `SHAPEUNSUP`, `(select json_agg(...) from shb f where f.p in (select ... where q.g = a.g))::text`) is answered
+  now, the room holding the json_agg's text; moved to `SHAPEFIXED`.
+
+*Bugs found while building, each fixed with a test.*
+- An UPDATE whose one row two unique indexes reject (`fuh` of 6bo) was refused `engine-order-dependent` by the first build of 3 (two messages, one row):
+  one row's two indexes write no message (above).
+
+*The long and deep forms* (gate 2): 40 through the test program (23 answered, 14 `engine-too-big`, 3 `subquery`) and 40 through the server by both
+protocols; none `engine-malformed`, the program and the server going on; the eighth temporary table of a connection made, the ninth `engine-too-big`.
+
+*Open.* DETAIL and the fields naming the constraint are not sent; PostgreSQL's numbered default names (`t_pkey1`) are not reproduced; a temporary table
+with columns written, `on commit delete rows`, written to, joined with itself, or read by a statement that begins with a parenthesis; `jsonb_agg`;
+FILTER on `json_agg` and the boolean aggregates; `generate_series` of a column (`lateral`), of times, of `smallint`s.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

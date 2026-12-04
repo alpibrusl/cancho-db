@@ -1,0 +1,320 @@
+edition 9;
+module cdb.cmsg;
+
+import cdb.build;
+import cdb.commit;
+import cdb.btree;
+import cdb.pager;
+import cdb.row;
+import cdb.tables;
+import cdb.index;
+import cdb.exec;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// PostgreSQL 16's message for a broken constraint (docs/m3-engine.md 6dr 3): written where the error is found, into `exec.Work`'s `emsg`, and sent by the
+// server (and the test program, after `!messages`) in place of `cancho-db: error <code>`.
+//
+//     emsg[0 .. 2]   the message's length; emsg[2] its state: 0 none, 1 one message, 2 two that differ (the rows of one statement, in an order that is the
+//                    engine's: refused, `engine-order-dependent`), 3 none to send (`unknown`)
+//     emsg[4 ...]    the message
+//     emsg[512 + 64 * i]   the name of the table's check i, as `checks.load` read them (its length in `cki[1200 + i]`)
+
+pub fn names_at() -> [] int {
+    return 512;
+}
+
+pub fn names_len() -> [] int {
+    return 1200;
+}
+
+// The statement has no message yet (`exec.start`).
+pub fn clear[&q](w: &!q exec.Work) -> [] int {
+    contents(w.emsg)[2] = byte_of(0);
+    return 0;
+}
+
+// No message is sent for the statement's error (it is one this file does not word, or the engine cannot tell which).
+pub fn unknown[&q](w: &!q exec.Work) -> [] int {
+    contents(w.emsg)[2] = byte_of(3);
+    return 0;
+}
+
+// The unique index `i` of the bound table holds the row's values (`uniq.taken`): kept for `unique_held`.
+pub fn held[&q](w: &!q exec.Work, i: int) -> [] int {
+    contents(w.emsg)[3] = byte_of(i % 256);
+    return 0;
+}
+
+// Whether the error `code` is one whose message is written here.
+pub fn worded(code: int) -> [] bool {
+    return code == exec.e_unique() || code == exec.e_not_null() || code == exec.e_check() || code == exec.e_ref();
+}
+
+// The message to send for the statement's error `code`, or nothing.
+pub fn text[&q](w: &q exec.Work, code: int) -> [] &q [byte] {
+    let e = contents(w.emsg);
+    if int_of(e[2]) != 1 || !worded(code) {
+        return e[0..0];
+    }
+    return e[4..4 + commit.be(e, 0, 2)];
+}
+
+// Whether two rows of the statement named two constraints.
+pub fn several[&q](w: &q exec.Work) -> [] bool {
+    return int_of(contents(w.emsg)[2]) == 2;
+}
+
+fn note[&q, &m](w: &!q exec.Work, m: &m [byte]) -> [] int {
+    let e = contents(w.emsg);
+    let st = int_of(e[2]);
+    if len(m) > 500 {
+        e[2] = byte_of(3);
+    } else if st == 0 {
+        build.put_be(e, 0, len(m), 2);
+        exec.copy(m, 0, len(m), e, 4);
+        e[2] = byte_of(1);
+    } else if st == 1 && !exec.same(e, 4, commit.be(e, 0, 2), m, 0, len(m)) {
+        e[2] = byte_of(2);
+    }
+    return 0;
+}
+
+fn put[&o, &s](out: &!o [byte], at: int, src: &s [byte]) -> [] int {
+    if at < 0 || at + len(src) > len(out) {
+        return 0 - 1;
+    }
+    return exec.copy(src, 0, len(src), out, at);
+}
+
+fn put_s[&o](out: &!o [byte], at: int, src: &static [byte]) -> [] int {
+    if at < 0 || at + len(src) > len(out) {
+        return 0 - 1;
+    }
+    var i = 0;
+    while i < len(src) {
+        out[at + i] = src[i];
+        i = i + 1;
+    }
+    return at + len(src);
+}
+
+// A default name as PostgreSQL's `makeObjectName` makes it: `<t>[_<c>]_<label>`, the longer of the two names cut a byte at a time until it fits 63 bytes.
+fn object_name[&o, &t, &c](out: &!o [byte], at: int, t: &t [byte], c: &c [byte], label: &static [byte]) -> [] int {
+    var over = len(label) + 1;
+    if len(c) > 0 {
+        over = over + 1;
+    }
+    var n1 = len(t);
+    var n2 = len(c);
+    while n1 + n2 > 63 - over {
+        if n1 > n2 {
+            n1 = n1 - 1;
+        } else {
+            n2 = n2 - 1;
+        }
+    }
+    var a = put(out, at, t[0..n1]);
+    if len(c) > 0 {
+        a = put_s(out, a, "_");
+        a = put(out, a, c[0..n2]);
+    }
+    a = put_s(out, a, "_");
+    return put_s(out, a, label);
+}
+
+fn table[&q](w: &q exec.Work) -> [] &q [byte] {
+    return contents(w.ctx)[0..w.nlen];
+}
+
+// 23502: the first column of the row `r` of the bound table that has a null where none is taken.
+pub fn not_null[&q, &r](w: &!q exec.Work, r: &r [byte]) -> [] int {
+    let dl = w.dlen;
+    let el = w.elen;
+    let n = row.columns(contents(w.ctx)[64..64 + dl]);
+    var at = 0;
+    var c = 0;
+    var found = 0 - 1;
+    while c < n && found < 0 && at < len(r) {
+        if int_of(r[at]) == 0 && (row.col_pk(contents(w.ctx)[64..64 + dl], c) > 0 || tables.not_null(contents(w.ent)[0..el], c)) {
+            found = c;
+        }
+        at = at + tables.stored_len(r, at);
+        c = c + 1;
+    }
+    if found < 0 {
+        return unknown(w);
+    }
+    region g {
+        let m = alloc_slice[g](512, byte_of(0));
+        var a = put_s(m, 0, "null value in column \"");
+        a = put(m, a, row.col_name(contents(w.ctx)[64..64 + dl], found));
+        a = put_s(m, a, "\" of relation \"");
+        a = put(m, a, table(w));
+        a = put_s(m, a, "\" violates not-null constraint");
+        if a < 0 {
+            unknown(w);
+        } else {
+            note(w, m[0..a]);
+        }
+    }
+    return 0;
+}
+
+// 23514: the check `i` of those `checks.load` read.
+pub fn check[&q](w: &!q exec.Work, i: int) -> [] int {
+    let nl = contents(w.cki)[names_len() + i];
+    if i < 0 || i >= 64 || nl < 1 || nl > 64 {
+        return unknown(w);
+    }
+    region g {
+        let m = alloc_slice[g](512, byte_of(0));
+        var a = put_s(m, 0, "new row for relation \"");
+        a = put(m, a, table(w));
+        a = put_s(m, a, "\" violates check constraint \"");
+        a = put(m, a, contents(w.emsg)[names_at() + 64 * i..names_at() + 64 * i + nl]);
+        a = put_s(m, a, "\"");
+        if a < 0 {
+            unknown(w);
+        } else {
+            note(w, m[0..a]);
+        }
+    }
+    return 0;
+}
+
+fn duplicate[&q, &n](w: &!q exec.Work, name: &n [byte]) -> [] int {
+    region g {
+        let m = alloc_slice[g](512, byte_of(0));
+        var a = put_s(m, 0, "duplicate key value violates unique constraint \"");
+        a = put(m, a, name);
+        a = put_s(m, a, "\"");
+        if a < 0 {
+            unknown(w);
+        } else {
+            note(w, m[0..a]);
+        }
+    }
+    return 0;
+}
+
+// 23505 of the key: `<table>_pkey`.
+pub fn pkey[&q](w: &!q exec.Work) -> [] int {
+    region g {
+        let nm = alloc_slice[g](80, byte_of(0));
+        let l = object_name(nm, 0, table(w), "", "pkey");
+        if l < 0 {
+            unknown(w);
+        } else {
+            duplicate(w, nm[0..l]);
+        }
+    }
+    return 0;
+}
+
+// 23505 of the bound table's unique index `i` (as `index.load` listed them, in the order of their names in the catalog): its name.
+pub fn unique[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, i: int) -> [file_read] int {
+    var done = false;
+    region g {
+        let key = alloc_slice[g](256, byte_of(0));
+        let key2 = alloc_slice[g](256, byte_of(0));
+        let cv = alloc_slice[g](1024, byte_of(0));
+        build.put_be(key, 0, 0, 4);
+        key[4] = byte_of(1);
+        var kl = 5;
+        var count = 0;
+        var more = root != 0;
+        while more {
+            let r = btree.next_after(p, contents(w.sc), root, key[0..kl], false, key2, cv);
+            if r < 0 {
+                more = false;
+            } else {
+                let nk = r / 1024;
+                let nv = r % 1024;
+                if nk < 6 || commit.be(key2, 0, 4) != 0 || int_of(key2[4]) != 1 {
+                    more = false;
+                } else {
+                    let z = index.name_end(cv[0..nv]);
+                    if z == w.nlen && exec.same(cv, 0, z, contents(w.ctx), 0, z) {
+                        if count == i {
+                            duplicate(w, key2[5..nk]);
+                            done = true;
+                            more = false;
+                        }
+                        count = count + 1;
+                    }
+                    kl = exec.copy(key2, 0, nk, key, 0);
+                }
+            }
+        }
+    }
+    if !done {
+        return unknown(w);
+    }
+    return 0;
+}
+
+// What `held` keeps when two indexes hold the row's values.
+pub fn held_several() -> [] int {
+    return 255;
+}
+
+// 23505 of the unique index `uniq.taken` found holding the row's values.
+pub fn unique_held[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_read] int {
+    let i = int_of(contents(w.emsg)[3]);
+    if i == held_several() {
+        return unknown(w);
+    }
+    return unique(p, w, root, i);
+}
+
+// 23503 of a row written: its reference by column `col`, `<table>_<col>_fkey`.
+pub fn fk_out[&q](w: &!q exec.Work, col: int) -> [] int {
+    let dl = w.dlen;
+    region g {
+        let nm = alloc_slice[g](80, byte_of(0));
+        let l = object_name(nm, 0, table(w), row.col_name(contents(w.ctx)[64..64 + dl], col), "fkey");
+        let m = alloc_slice[g](512, byte_of(0));
+        var a = put_s(m, 0, "insert or update on table \"");
+        a = put(m, a, table(w));
+        a = put_s(m, a, "\" violates foreign key constraint \"");
+        if l >= 0 {
+            a = put(m, a, nm[0..l]);
+        } else {
+            a = 0 - 1;
+        }
+        a = put_s(m, a, "\"");
+        if a < 0 {
+            unknown(w);
+        } else {
+            note(w, m[0..a]);
+        }
+    }
+    return 0;
+}
+
+// 23503 of a row deleted or whose key changed: the reference of the table `child` (its definition `cdef`) by its column `col` to the bound table.
+pub fn fk_in[&q, &c, &d](w: &!q exec.Work, child: &c [byte], cdef: &d [byte], col: int) -> [] int {
+    region g {
+        let nm = alloc_slice[g](80, byte_of(0));
+        let l = object_name(nm, 0, child, row.col_name(cdef, col), "fkey");
+        let m = alloc_slice[g](512, byte_of(0));
+        var a = put_s(m, 0, "update or delete on table \"");
+        a = put(m, a, table(w));
+        a = put_s(m, a, "\" violates foreign key constraint \"");
+        if l >= 0 {
+            a = put(m, a, nm[0..l]);
+        } else {
+            a = 0 - 1;
+        }
+        a = put_s(m, a, "\" on table \"");
+        a = put(m, a, child);
+        a = put_s(m, a, "\"");
+        if a < 0 {
+            unknown(w);
+        } else {
+            note(w, m[0..a]);
+        }
+    }
+    return 0;
+}

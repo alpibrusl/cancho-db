@@ -120,6 +120,8 @@ def lists(P):
         ("select a.id from sha a where (select count(*) from shb b where b.p = a.id)::integer > 0 order by 1", "order"),
         ("select (select id from sha where id = 3)::text, (select nm from sha where id = 4)::text", "set"),
         (P("select (select count(*) from sha where g = $1)::text", "1"), "set"),
+        # (a json_agg two levels down: refused until 6dr 2 let a room hold a json_agg's text; 6dp As built)
+        ("select a.id, (select json_agg(f.nm order by f.w, f.id) from shb f where f.p in (select id from sha q where q.g = a.g))::text as j from sha a order by 1", "order"),
         # the compositions
         ("select a.id, json_build_object('n', (select count(*) from shb f where f.p in (select id from sha q where q.g = a.g)), 'j', (select json_agg(f.nm order by f.w, f.id) from shb f where f.p = a.id))::text as j"
          " from sha a union all select c.id, json_build_object('n', (select count(*) from shb l where l.nm = c.tag || '.x'), 'j', null)::text from shc c order by 1, 2 limit 60", "order"),
@@ -206,9 +208,6 @@ def lists(P):
         # 5: the forms whose name PostgreSQL takes from the subquery and which are not taken
         ("select cast((select count(*) from sha) as text)", None),
         ("select case when true then 1 else (select count(*) from sha) end", None),
-        # (a json_agg two levels down: the SELECT it is lifted into is joined as a room, and a room holds no column of a json_agg or a string_agg, `engine-unsupported`
-        # of 6dj; the subquery is left, and refused as before; 6dp As built)
-        ("select a.id, (select json_agg(f.nm order by f.w, f.id) from shb f where f.p in (select id from sha q where q.g = a.g))::text as j from sha a", None),
         # (a cast to `varchar(n)`: its name is taken through it, but the evaluator has no varchar cast of any value, `engine-unsupported` as before; 6dp As built)
         ("select (select max(nm) from sha)::varchar(3)", None),
         # (a statement that begins with a parenthesis and is no form 6dq 7 writes out of it: before 6dp, one read the token before the first and ended the
