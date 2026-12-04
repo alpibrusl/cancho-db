@@ -5405,7 +5405,13 @@ transaction of its that makes temporary tables refused whole (its first statemen
 statement refused only once its tables have rows (a correlated subquery inside an aggregate's argument, `subquery`); the hand count had judged neither. The
 latest measure (a) before 6dr, one statement at a time: 56 of 56 migration statements; 126 of 149 queries run, 15 more stopped by a constraint on the
 measure's placeholder values; refused 5 `engine-unsupported`, 2 `syntax`, 1 `subquery`, most of the 8 pieces of statements the client completes before
-it sends them. 6dr builds what was found. With 6dr built: (the coordinator's measure, to be written here).)*
+it sends them. 6dr builds what was found. With 6dr built, measured again: measure (a) is unchanged (56 of 56; 126 of 149, 15 stopped by a constraint, the same 8 refused, most of them
+pieces the client completes). Of the ten of the sibling's end-to-end checks that failed on the engine before 6dr, 2 now pass; 1 fails
+the same 4 checks on PostgreSQL 16 (its own expectation, not the engine); 4 fail on one statement of the transaction that makes temporary tables
+(the temporary tables are made and read; the statement is a correlated EXISTS whose correlation is not an equality, refused `subquery`, so the
+transaction is rolled back); 3 fail only on statements of the checks themselves: a catalogue the engine does not have (2), a regular expression
+in the WHERE of a join (refused `engine-unsupported`, 1) and a function the engine does not have (1). The export the sibling makes is answered
+whole.)*
 (b) **Its own end-to-end check, with its database on the engine's server** (new, and the measure that counts): **1,592 of 1,599** checks
 pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`. *(Measured again with 6dh built, the engine at
 the commit that builds it: **1,599 of 1,599**.)*
@@ -8028,7 +8034,14 @@ protocols; none `engine-malformed`, the program and the server going on; the eig
 
 *Open.* DETAIL and the fields naming the constraint are not sent; PostgreSQL's numbered default names (`t_pkey1`) are not reproduced; a temporary table
 with columns written, `on commit delete rows`, written to, joined with itself, or read by a statement that begins with a parenthesis; `jsonb_agg`;
-FILTER on `json_agg` and the boolean aggregates; `generate_series` of a column (`lateral`), of times, of `smallint`s.
+FILTER on `json_agg` and the boolean aggregates; `generate_series` of a column (`lateral`), of times, of `smallint`s. Found by the sibling's checks
+run again with 6dr built (6df above): a correlated EXISTS whose correlation is not an equality (a column of the outer row inside a function compared
+with the inner row's), refused `subquery`; a regular expression in the WHERE of a join, refused `engine-unsupported`; `repeat`.
+
+*Mutants.* New: 46 of the engine labelled `sib:` (judged by `ENGINE_CHECK_ONLY=sibling`), all killed; 4 of the server's labelled `sibw:` (judged by
+`tests/engine_corr.py`), all killed (one first by PostgreSQL closing its connection, run again alone and killed by a check). Older engine mutants run
+again: 591, thirteen of them stale where this section's code moved, re-anchored, each run and killed. The rest of the server's mutants are judged by
+the gate's three shards of them.
 
 ## 7. Taking over, safely
 
