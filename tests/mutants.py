@@ -1875,7 +1875,11 @@ ENGINE = [
     ('names: a correlated whole item is not named', 'src/pass.cho', '                o = kq;\n                if whole {\n                    o = item_name(', '                o = kq;\n                if false {\n                    o = item_name('),
     ('names: an uncorrelated whole item is not named', 'src/pass.cho', '                o = subq.put_text(contents(b.text), o, ")");\n                if whole {\n                    o = item_name(', '                o = subq.put_text(contents(b.text), o, ")");\n                if false {\n                    o = item_name('),
     ('names: under a cast or an ELSE is answered', 'src/pass.cho', '            if !ok || depth != 0 || through {', '            if !ok || depth != 0 {'),
-    ('names: an item with its own name is refused', 'src/pass.cho', '            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || named_item || arith || tw || named && depth == 0 && wlead && wgo;', '            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || arith || tw || named && depth == 0 && wlead && wgo;'),
+    # (equivalent since 6dp, not written: 'names: an item with its own name is refused', which leaves a scalar subquery named with `as` out of the
+    # pass's places. The pass then refuses the SELECT and 6do's rewrite takes it, as 6dp leaves it able to: built and run beside the build on 32
+    # statements (named scalar subqueries among the items, first and later, correlated or not, under coalesce, in a derived table, a CTE, a join,
+    # with distinct, group by and a union, and in INSERT ... SELECT, UPDATE and DELETE ... RETURNING), every answer and refusal the same. CI's
+    # mutants-b run on #145 found it living.)
     ('in: a null among the values is left out', 'src/pass.cho', '                if nulls {\n                    // a null among the values', '                if false {\n                    // a null among the values'),
     ('in: an empty subquery is a null', 'src/pass.cho', '                o = subq.put_text(contents(b.text), o, "(false and ");', '                o = subq.put_text(contents(b.text), o, "(");'),
     ('in: NOT IN of an empty subquery is IN', 'src/pass.cho', '                if nt < i - 1 {\n                    o = subq.put_text(contents(b.text), o, "(not ");', '                if false {\n                    o = subq.put_text(contents(b.text), o, "(not ");'),

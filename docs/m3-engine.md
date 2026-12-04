@@ -7560,6 +7560,14 @@ that met no type) is answered now, as PostgreSQL types both `text`, and moved to
 either order; through the test program, an empty first parameter beside a second is refused (`where nm <> $1 and id > $2` with `''` and `1`, at eceaea0 too),
 which the server answers as PostgreSQL does; its cause is not traced here (open).
 
+*Found by CI, after the build:* the mutant `names: an item with its own name is refused` (in `src/pass.cho`, which 6dp touches; 6dp's runs of the older mutants did not
+find it living, and which change of the three rounds made it so is not traced) lived in CI's `mutants-b`. It leaves a scalar subquery named with `as` out of the pass's places; the pass then refuses the SELECT
+and 6do's rewrite answers it, which 6dp leaves it able to do. Built and run beside the build on 32 statements (named scalar subqueries first and
+later among the items, correlated or not, under `coalesce`, in a derived table, a CTE, a join, with `distinct`, `group by` and a union, and in
+INSERT ... SELECT, UPDATE and DELETE ... RETURNING), every answer and every refusal is the same: equivalent since 6dp, written down as such in
+`tests/mutants.py` and not run. The lesson is 6dl's again: a slice that widens what the fallback answers must run the older mutants again after
+its last change, every one whose refusal the fallback may now take over.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
