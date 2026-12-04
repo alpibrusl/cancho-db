@@ -626,7 +626,7 @@ def extended_protocol(srv):
                 ("pipeline", parse(b"", "insert into ext values (50, 'p', 0)") + Client.bind(b"", []) + execute + Client.bind(b"", []) + execute + sync, b"12C2EZ"),
                 ("describe-before-execute", parse(b"", "select v from ext") + Client.bind(b"", []) + M(b"D", b"P\0") + M(b"H") + execute + sync, b"12EZ"),
                 ("function-call", M(b"F", struct.pack(">IHHH", 1, 0, 0, 0)) + sync, b"EZ"),
-                ("too-many-values", parse(b"", "select v from ext") + Client.bind(b"", ["1"] * 65) + execute + sync, b"1EZ")]
+                ("too-many-values", M(b"P", b"\0select v from ext\0" + struct.pack(">H", 65) + struct.pack(">I", 25) * 65) + Client.bind(b"", ["1"] * 65) + execute + sync, b"1EZ")]
     wrong = []
     for tag, data, order in refusals:
         r = c.raw(data)

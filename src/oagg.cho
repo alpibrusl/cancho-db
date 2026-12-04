@@ -39,11 +39,11 @@ fn after[&r](rows: &r [byte], at: int) -> [] int {
 pub fn string_parts[&q, &x](w: &!q exec.Work, e: &x [byte], arg: int, end: int, marks: int) -> [] int {
     let (c1, sep) = eval.scan(e, arg, contents(w.ws));
     if c1 < 0 {
-        return exec.malformed();
+        return exec.scanned(c1);
     }
     let (c2, dir) = eval.scan(e, sep, contents(w.ws));
     if c2 < 0 {
-        return exec.malformed();
+        return exec.scanned(c2);
     }
     if marks + 1 > exec.max_parts() {
         return exec.too_big();
@@ -63,7 +63,7 @@ pub fn string_parts[&q, &x](w: &!q exec.Work, e: &x [byte], arg: int, end: int, 
 pub fn json_parts[&q, &x](w: &!q exec.Work, e: &x [byte], arg: int, end: int, marks: int) -> [] int {
     let (c1, dir) = eval.scan(e, arg, contents(w.ws));
     if c1 < 0 {
-        return exec.malformed();
+        return exec.scanned(c1);
     }
     return key_parts(w, e, dir, end, marks);
 }
@@ -88,7 +88,10 @@ fn key_parts[&q, &x](w: &!q exec.Work, e: &x [byte], dir: int, end: int, marks: 
         contents(w.pos)[a + 4] = row.int_at(e, d + 2);
         na = na + 1;
         let (c, next) = eval.scan(e, d + 10, contents(w.ws));
-        if c < 0 || next <= d {
+        if c < 0 {
+            return exec.scanned(c);
+        }
+        if next <= d {
             return exec.malformed();
         }
         d = next;

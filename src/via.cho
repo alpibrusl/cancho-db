@@ -399,7 +399,7 @@ pub fn bounds[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int]) -> []
     while j < w.nconj {
         let (cnt, end) = eval.scan(e, contents(w.pos)[exec.p_conj() + j], contents(w.ws));
         if cnt < 0 {
-            return exec.malformed();
+            return exec.scanned(cnt);
         }
         var i = 0;
         while i < cnt {

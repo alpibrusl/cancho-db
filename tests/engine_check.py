@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import state as refstate  # noqa: E402  (the reference for docs/spec/state.md: facts and `changes`)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_shapes  # noqa: E402  (the last shapes, docs/m3-engine.md 6dp)
+import engine_hard  # noqa: E402  (hardening, docs/m3-engine.md 6dq)
 
 EXE = sys.argv[1]
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 1500
@@ -1030,6 +1031,10 @@ def compare(pg, stmts, eng, must):
             count("refused:" + tag)
             if err is None:
                 refused_answered += 1
+                if os.environ.get("ENGINE_CHECK_REFUSED") and not must:
+                    # (what PostgreSQL answers and the engine refuses, a line each: the tag, where the statement came from, the statement; 6dq 3's breakdown)
+                    with open(os.environ["ENGINE_CHECK_REFUSED"], "a") as rf:
+                        rf.write("%s\t%s\t%s\n" % (tag, origin_of(i), " ".join(str(sql).split())))
             if tag == "engine-ambiguous-error" and err is None:
                 fail(i, "refused as an error of several codes, and PostgreSQL has none")
             if pg.status != state:
@@ -5225,6 +5230,11 @@ CORRPUT = set()
 SHAPEPUT = set()
 
 
+def origin_of(i):
+    """Which stream the history's statement `i` came from: a SELECT put in by 6dm, 6dn, 6do or 6dp, or the history's own."""
+    return "json" if i in JSONPUT else "nextval" if i in NEXTPUT else "corr" if i in CORRPUT else "shape" if i in SHAPEPUT else "history"
+
+
 def generate(rng, n, params=True, jsons=False):
     """A random history of `n` statements, as (sql, how it is compared, the table it is about); `params`: some go with parameters, by the extended protocol; `jsons`:
     with JSON's SELECTs put among them (`jsonsel`), outside transactions, the other statements as they were."""
@@ -5401,6 +5411,15 @@ def main():
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (hfails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
+    if os.environ.get("ENGINE_CHECK_ONLY") == "hard":
+        # (6dq's part alone, which its mutants are judged by: tests/mutants.py)
+        kfails, notes = engine_hard.hard(pg, sys.modules[__name__])
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if kfails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (kfails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
     if os.environ.get("ENGINE_CHECK_ONLY") == "interval":
         # (the intervals' part alone, which their mutants are judged by: tests/mutants.py)
         ifails, notes = intervals(pg)
@@ -5486,6 +5505,9 @@ def main():
     hfails, hnotes = engine_shapes.shapes(pg, sys.modules[__name__])
     fails += hfails
     inotes += hnotes
+    kfails, knotes = engine_hard.hard(pg, sys.modules[__name__])
+    fails += kfails
+    inotes += knotes
     with tempfile.TemporaryDirectory() as d:
         ueng = run_engine(os.path.join(d, "uniq.db"), lines(u[0] for u in UNIQFIXED))
     ucounts, ufails, _, _ = compare(pg, [(sql, how, "fubr" if " fubr" in sql else "fub" if " fub" in sql else "fuh" if " fuh" in sql else "fui" if " fui" in sql else "fua") for sql, how in UNIQFIXED], ueng, True)

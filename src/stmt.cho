@@ -478,31 +478,40 @@ pub fn select[&s, &t, &n, &k, &v, &o, &g, &c, &x](sql: &s [byte], toks: &t [int]
         clauses[nclauses] = id;
         nclauses = nclauses + 1;
     }
-    // LIMIT, OFFSET
-    if parse.kw(sql, toks, pos, end, "limit") {
-        let q = expr_item(sql, toks, pos + 1, end, nodes, kids, vs, os, tmp, st);
-        if q < 0 {
-            return q;
+    // LIMIT and OFFSET, in either order (6dq 6), each once: the LIMIT's node before the OFFSET's, as written in that order
+    var lim = 0 - 1;
+    var off = 0 - 1;
+    var round = 0;
+    while round < 2 {
+        let is_lim = lim < 0 && parse.kw(sql, toks, pos, end, "limit");
+        if is_lim || off < 0 && parse.kw(sql, toks, pos, end, "offset") {
+            let q = expr_item(sql, toks, pos + 1, end, nodes, kids, vs, os, tmp, st);
+            if q < 0 {
+                return q;
+            }
+            pos = q;
+            var kind = parse.n_offset();
+            if is_lim {
+                kind = parse.n_limit();
+            }
+            let id = close_list(nodes, kids, tmp, st, kind, 0, 0);
+            if id < 0 {
+                return parse.fail(st, pos, 0 - id);
+            }
+            if is_lim {
+                lim = id;
+            } else {
+                off = id;
+            }
         }
-        pos = q;
-        let id = close_list(nodes, kids, tmp, st, parse.n_limit(), 0, 0);
-        if id < 0 {
-            return parse.fail(st, pos, 0 - id);
-        }
-        clauses[nclauses] = id;
+        round = round + 1;
+    }
+    if lim >= 0 {
+        clauses[nclauses] = lim;
         nclauses = nclauses + 1;
     }
-    if parse.kw(sql, toks, pos, end, "offset") {
-        let q = expr_item(sql, toks, pos + 1, end, nodes, kids, vs, os, tmp, st);
-        if q < 0 {
-            return q;
-        }
-        pos = q;
-        let id = close_list(nodes, kids, tmp, st, parse.n_offset(), 0, 0);
-        if id < 0 {
-            return parse.fail(st, pos, 0 - id);
-        }
-        clauses[nclauses] = id;
+    if off >= 0 {
+        clauses[nclauses] = off;
         nclauses = nclauses + 1;
     }
     if pos < end {

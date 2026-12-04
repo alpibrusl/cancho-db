@@ -359,7 +359,8 @@ fn set_param[&q, &t](w: &!q exec.Work, tok: &t [byte]) -> [] bool {
     if len(tok) == 1 && int_of(tok[0]) == '-' {
         return exec.param_add(w, tok[0..0], true);
     }
-    if len(tok) == 1 && int_of(tok[0]) == '.' {
+    // `.` for an empty value, and an empty field (two spaces) as well (docs/m3-engine.md 6dq 8)
+    if len(tok) == 0 || len(tok) == 1 && int_of(tok[0]) == '.' {
         return exec.param_add(w, tok[0..0], false);
     }
     if len(tok) < 2 || len(tok) % 2 != 0 {
@@ -933,7 +934,7 @@ fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, 
                         put_str(io, "branch\n");
                     }
                 } else if begins(all, ls, le, "!params ") {
-                    // the values bound to the parameters of the next statement: each in hex, `.` for an empty one, `-` for a null
+                    // the values bound to the parameters of the next statement: each in hex, `.` (or nothing between two spaces) for an empty one, `-` for a null
                     exec.params_clear(w);
                     var okp = true;
                     var a = ls + 8;

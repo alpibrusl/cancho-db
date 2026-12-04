@@ -307,7 +307,8 @@ pub fn load[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_re
     contents(w.cki)[k_count()] = 0;
     region g {
         let key = alloc_slice[g](64, byte_of(0));
-        let next = alloc_slice[g](64, byte_of(0));
+        // (the key after the last generated column may be another entry of the catalogue: a table's, its name up to 63 bytes, 6dq 2a)
+        let next = alloc_slice[g](btree.max_key(), byte_of(0));
         var kl = tables.gen_key(id, 0 - 1, key);
         var more = root != 0;
         while more {

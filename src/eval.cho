@@ -47,6 +47,11 @@ pub fn malformed() -> [] int {
     return 0 - 9;
 }
 
+// An expression of more than `max_nodes()` nodes, or a stack deeper than 1,024 values: too big for the evaluator, not a malformed one (6dq 5).
+pub fn too_many() -> [] int {
+    return 0 - 10;
+}
+
 // The workspace `ws` holds the node list (from 0, at most `max_nodes()`) and the value stack (from `max_nodes()`, six ints a value): at least `ws_size()` ints.
 pub fn max_nodes() -> [] int {
     return 1024;
@@ -174,7 +179,7 @@ pub fn node[&x](e: &x [byte], at: int) -> [] (int, int) {
     return (0 - 1, 0);
 }
 
-// List the nodes of the expression that starts at `at` into `ws` (their positions): (how many, where the expression ends), or (-1, 0) if it is not one or has more than `max_nodes()` nodes.
+// List the nodes of the expression that starts at `at` into `ws` (their positions): (how many, where the expression ends), or (-1, 0) if it is not one, (-2, 0) if it has more than `max_nodes()` nodes.
 // The size of the node at `at` of `e` and how many operands it has (size -1: not one): for a reader of an expression that is not this file (src/ptype.cho).
 pub fn node_of[&x](e: &x [byte], at: int) -> [] (int, int) {
     return node(e, at);
@@ -186,8 +191,11 @@ pub fn scan[&x, &w](e: &x [byte], at: int, ws: &!w [int]) -> [] (int, int) {
     var p = at;
     while owed > 0 {
         let (size, ops) = node(e, p);
-        if size < 0 || n >= max_nodes() || ops > len(e) {
+        if size < 0 || ops > len(e) {
             return (0 - 1, 0);
+        }
+        if n >= max_nodes() {
+            return (0 - 2, 0);
         }
         ws[n] = p;
         n = n + 1;
@@ -1847,6 +1855,9 @@ pub fn node_size[&x](e: &x [byte], at: int) -> [] int {
 // operand is not looked at (state 3), and the last error found going backward is the first going forward. `unsupported` and `malformed` are answered at once, wherever they are.
 pub fn eval[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], at: int, kinds: &k [int], ctx: &c [byte], cx: &i [int], ntab: int, ws: &!w [int], ar: &!a [byte], info: &!n [int]) -> [] int {
     let (count, end) = scan(e, at, ws);
+    if count == 0 - 2 {
+        return too_many();
+    }
     if count < 0 {
         return malformed();
     }
@@ -1861,7 +1872,7 @@ pub fn eval[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], at: int, kinds: &k [int], 
         if sl >= 0 {
             // an expression whose value the caller gave
             if sp + 1 > 1024 {
-                return malformed();
+                return too_many();
             }
             let s = slots_at() + 1 + 6 * sl;
             set(ws, base + 6 * sp, cx[s + 2], cx[s + 3], cx[s + 4], cx[s + 5], 0);
@@ -1869,8 +1880,11 @@ pub fn eval[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], at: int, kinds: &k [int], 
         } else if sl == 0 - 1 {
             let tag = int_of(e[p]);
             let (size, ops) = node(e, p);
-            if sp < ops || sp - ops + 1 > 1024 {
+            if sp < ops {
                 return malformed();
+            }
+            if sp - ops + 1 > 1024 {
+                return too_many();
             }
             let top = base + 6 * (sp - 1);
             let out = base + 6 * (sp - ops);
@@ -1915,7 +1929,7 @@ pub fn eval[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], at: int, kinds: &k [int], 
                 set(ws, out, 0, 3, 0, 0, 0);
             } else {
                 let r = step(e, p, tag, ops, top, out, all_const, kinds, ctx, cx, ntab, ws, ar, info);
-                if r == unsupported() || r == malformed() {
+                if r == unsupported() || r == malformed() || r == too_many() {
                     return r;
                 }
                 if info[3] != open {

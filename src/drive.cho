@@ -52,6 +52,18 @@ pub fn free[&h](heap: &!h Heap, b: subq.Sub) -> [heap] int {
 // A UNION ordered or cut as a whole (6dp 1) is the text `pass.union_order` wrote, prepared so.
 pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {
     let (p0, i0, e0) = corr.params(w);
+    // a statement that begins with a parenthesis, or a UNION of parts in parentheses, as PostgreSQL's grammar reads it (6dq 7)
+    let pl = pass.parens(b, sql);
+    if pl > 0 {
+        let ul = pass.union_order(w, b, contents(b.pp)[0..pl]);
+        if ul < 0 {
+            return ul;
+        }
+        if ul > 0 {
+            return prepare_text(pg, w, b, contents(b.ct)[0..ul], root, p0, i0, e0, true);
+        }
+        return prepare_text(pg, w, b, contents(b.pp)[0..pl], root, p0, i0, e0, true);
+    }
     let ul = pass.union_order(w, b, sql);
     if ul < 0 {
         return ul;
@@ -161,10 +173,15 @@ pub fn reads_only[&b, &s](b: &!b subq.Sub, sql: &s [byte]) -> [] bool {
     }
     let toks = contents(b.t2);
     let n = lex.tokenize(sql, toks);
-    if n < 1 || !parse.kw(sql, toks, 0, n, "select") {
+    // (past the parentheses a statement may begin with, 6dq 7)
+    var f = 0;
+    while f < n && subq.tok_is(sql, toks, f, n, '(') {
+        f = f + 1;
+    }
+    if n < 1 || !parse.kw(sql, toks, f, n, "select") {
         return false;
     }
-    var i = 1;
+    var i = f + 1;
     while i < n {
         if parse.tkind(toks, i) == lex.t_semicolon() {
             return false;

@@ -562,20 +562,20 @@ fn emit_col[&s, &t, &m, &o, &c](sql: &s [byte], toks: &t [int], tab: int, col: i
 
 // ---- constants
 
-// The decimal value of a literal made of digits only and short enough to fit, or -1.
+// The decimal value of a literal made of digits only that fits a bigint (19 digits to 9223372036854775807, 6dq 3c), or -1.
 fn int_literal[&s, &t](sql: &s [byte], toks: &t [int], tok: int) -> [] int {
     let n = parse.tlen(toks, tok);
-    if n > 18 {
+    if n > 19 {
         return 0 - 1;
     }
     var v = 0;
     var i = 0;
     while i < n {
         let ch = int_of(sql[parse.tstart(toks, tok) + i]);
-        if ch < '0' || ch > '9' {
+        if ch < '0' || ch > '9' || v > (9223372036854775807 - (ch - '0')) / 10 {
             return 0 - 1;
         }
-        v = v * 10 + ch - '0';
+        v = v * 10 + (ch - '0');
         i = i + 1;
     }
     return v;

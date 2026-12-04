@@ -729,7 +729,7 @@ pub fn update[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
         at = at + 2 + commit.be(e, at, 2);
         let (cnt, end) = eval.scan(e, at, contents(w.ws));
         if cnt < 0 {
-            return exec.malformed();
+            return exec.scanned(cnt);
         }
         contents(w.pos)[exec.p_scol() + i] = c;
         contents(w.pos)[exec.p_spos() + i] = at;
@@ -743,7 +743,10 @@ pub fn update[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
     if int_of(e[at]) == 1 {
         wpos = at + 1;
         let (cnt, end) = eval.scan(e, wpos, contents(w.ws));
-        if cnt < 0 || end != len(e) {
+        if cnt < 0 {
+            return exec.scanned(cnt);
+        }
+        if end != len(e) {
             return exec.malformed();
         }
     } else if at + 1 != len(e) {
@@ -1112,7 +1115,10 @@ pub fn delete[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
     if int_of(e[at]) == 1 {
         wpos = at + 1;
         let (cnt, end) = eval.scan(e, wpos, contents(w.ws));
-        if cnt < 0 || end != len(e) {
+        if cnt < 0 {
+            return exec.scanned(cnt);
+        }
+        if end != len(e) {
             return exec.malformed();
         }
     } else if at + 1 != len(e) {

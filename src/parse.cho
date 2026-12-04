@@ -1110,7 +1110,10 @@ pub fn expr[&s, &t, &n, &k, &v, &o, &x](sql: &s [byte], toks: &t [int], from: in
                     r = opush(os, st, f_cast(), 0 - 1, st[4], 0);
                     pos = pos + 2;
                 } else if is_reserved(sql, a, l) && !(punct(sql, toks, pos + 1, end, '(') && (word_is(sql, a, l, "coalesce") || word_is(sql, a, l, "greatest") || word_is(sql, a, l, "least") || word_is(sql, a, l, "nullif") || word_is(sql, a, l, "left") || word_is(sql, a, l, "right"))) {
-                    // (COALESCE, GREATEST, LEAST, NULLIF, LEFT and RIGHT are reserved words that are read as calls)
+                    // (COALESCE, GREATEST, LEAST, NULLIF, LEFT and RIGHT are reserved words that are read as calls; an EXISTS of a query is refused for the query, as `in (select` is: 6dq 2b)
+                    if word_is(sql, a, l, "exists") && punct(sql, toks, pos + 1, end, '(') && starts_query(sql, toks, pos + 2, end) {
+                        return fail(st, pos + 2, e_subquery());
+                    }
                     return fail(st, pos, e_reserved_word());
                 } else if punct(sql, toks, pos + 1, end, '(') {
                     if punct(sql, toks, pos + 2, end, ')') {

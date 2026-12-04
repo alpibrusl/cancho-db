@@ -6466,7 +6466,8 @@ untouched, and `tests/authority.sh` passes as before.
 - *Found on the way.*
   - **`t a join u a` was answered** (the lowering took the first of two entries of one name): refused now, `42712`'s `cannot-lower`, with the self-join's.
   - **5's composition was refused with an integer `b`**: `||` of a text and an integer is built (5's correction).
-  - **An `exists` over a self-join was tagged `reserved-word`**: answered now. A body refused for another reason still comes out under that tag.
+  - **An `exists` over a self-join was tagged `reserved-word`**: answered now. A body refused for another reason still comes out under that tag *(corrected by
+    6dq 2b: refused `subquery` now, the tag of `in (select` and `(select`)*.
   - A column named `x` in a test table met the differential's own alias of a snapshot: renamed. A token of three grants is past the login's 255 bytes (the
     gate's 3, corrected).
   - **Found by CI, after the build** (PostgreSQL 18.7 there, whose `right('abc', -2147483648)` is `''` where 16's is `abc`, had made `checks` fail for every
@@ -6484,7 +6485,8 @@ untouched, and `tests/authority.sh` passes as before.
   the gate's 3.
 - *Not yet.* 6: a correlated scalar subquery whose body holds a subquery of its own stays refused `subquery`; computed once for each outer row it would need
   a bound on the work, not designed. A self-join of tables read `AS OF` a commit; `string_agg(distinct ...)`; `sum(distinct ...)` of a `bigint` (PostgreSQL's
-  `numeric`); an interval's distinct values (as any aggregate of one); a table whose name has 62 or 63 bytes joined with itself; `md5($1)` of a parameter of
+  `numeric`); an interval's distinct values (as any aggregate of one); a table whose name has 62 or 63 bytes joined with itself *(and, found
+  by 6dq, one of 61 to 63 bytes refused `engine-too-big` when written as the first table: built in 6dq 2a)*; `md5($1)` of a parameter of
   no type; `repeat()`; `bytea` columns. A join condition with arithmetic (`a.k = b.k + 1`) is refused as before (6k). *Open, for an IR change:* none needed.
 
 ## 6dm. Building JSON: `json_build_object`, `json_agg`, `jsonb_pretty` and the casts; `lower` and `upper`; arithmetic of scalar subqueries (design, written before the code)
@@ -6711,7 +6713,8 @@ change: `docs/spec/ir.md` and the three verifiers are untouched, and `tests/auth
   an ORDER BY of `lower` or `upper`, or a sum of two counts, from a stream of their own (`SEED * 547 + 29`), put in where no transaction is open and the two
   processes still parted at the statement they parted at: 113, 112 and 114 put in for seeds 1 to 3, answered 105, 109 and 94 (read in one process, seeds 1 and 3: the rest refused
   for a table of the history not made yet, `unknown-table` or, for a sum of counts over one, `subquery`; three times as an order PostgreSQL does not promise;
-  twice `engine-unsupported` for a sum of two counts, not looked into further); the statements the histories had are otherwise the same
+  twice `engine-unsupported` for a sum of two counts, not looked into further *(corrected by 6dq: the table counted was not made yet, PostgreSQL's `42P01`, so
+  no answer lost; tagged `subquery` since)*); the statements the histories had are otherwise the same
   (checked: the history without them is the one d420b62 drew). `tests/engine_wire.py`: `jsons`, by the extended protocol, the composition with `$2` in two
   subqueries, its RowDescription 114, `json`, `jsonb` and text described 114, 3802 and 25, `jsonb_pretty`, `json_agg(...)::jsonb` in a scalar subquery beside
   a quotient of two (20, 3802), and an insert of a built object into a text column, whose log verifies at L2 with statements and by the three verifiers.
@@ -7192,7 +7195,8 @@ taken (measured as a refusal by `measure_key.py` before it was fixed).
    steps, which 6do 1 reaches only where any SELECT is refused and which then answer nothing found (a join of 1,125,000 rows with an item of
    10 values, by hand: refused `engine-too-big` by the build and by each of the four; so 6cy (c)'s form may be dead code, which is open);
    and parts of two types put together, refused the same because each value is written as the first part's type (`CORRUNSUP`'s integer and
-   text UNION, PostgreSQL's 42804). The server's (`wire`) mutants of the three files: 38, all killed.
+   text UNION, PostgreSQL's 42804). *(Corrected by 6dq 4: the two steps are reached, by a join in an `in` whose WHERE is not quiet, which the first try
+   refuses; the four are written back and killed by such statements, and "parts of two types" by a UNION of a `bigint` and a `text` of digits.)* The server's (`wire`) mutants of the three files: 38, all killed.
 
 **Found after the build.** *What trapped:* a SELECT the pass refuses (a `json_agg` of two sort keys, 6dm's, beside eight more scalar subqueries:
 1,044 bytes of text) ended the process, the test program's and the server's: `trap: region chunk exhausted`. `corr.rewrite` held a round's text and
@@ -7410,7 +7414,7 @@ mode `shapes`, the stream `SEED * 827 + 59`), `tests/engine_corr.py` (6 composit
   past, so a lifted `S1` whose WHERE may raise is refused.
 - *2's key column* is the first of `D`, wherever its pair stands (corrected above; found by the mutants, below).
 - *2's count of visits* is never the bound that refuses (corrected above): the mutant that drops it is equivalent, written down.
-- *1's statements that begin with a parenthesis* are refused `unsupported-statement` (corrected above; below).
+- *1's statements that begin with a parenthesis* are refused `unsupported-statement` (corrected above; below; their common forms answered since 6dq 7).
 - *6do's whole item among a call's arguments.* 6do's `shape` named a correlated subquery among a call's arguments as if it were the whole item
   (`json_build_object('n', (select count(*) ...), 'm', 1)` past the text forms was refused `syntax`, at 7ae28cc too): the item's depth is now required.
 - *The refusals' tags pinned.* `SHAPEUNSUP` takes a third field, the tag the engine must refuse with, where a mutant would change only the tag (the
@@ -7422,7 +7426,8 @@ not the subquery's item (6dp's design, found while measuring 5). (iv) 6do's whol
 began `(select` ended the process, the test program's and the server's (`(select 1)` from psql closed the connection and the server with it), at 7ae28cc
 too: `parse.kw`, `punct` and `opr` checked a token past the last but not one before the first, and the pass asks for the token before a subquery
 (`i - 1` of token 0). They answer false there now. Found by a probe of the UNION's forms while judging a mutant; nothing of the gate began with a
-parenthesis. Tests that would have caught it, each ending the program before the fix: three statements in `SHAPEUNSUP`, six forms in `shapes_long`
+parenthesis. Tests that would have caught it, each ending the program before the fix: three statements in `SHAPEUNSUP` (answered since 6dq 7, which
+writes them out of their parentheses first, so four that 6dq leaves as they are took their place: 6dq, found by CI), six forms in `shapes_long`
 (1, 3 and 30 parentheses deep), through the program and the server, and the mutant `shape: the token before the first is read`. (vi) *A wrong answer*:
 a correlation two levels down whose key was not its first pair (`exists (select 1 from a q where q.g = x.g and q.p = f.p)`, `q.g = x.g` naming the frame
 further out) gave a count of 0 for every row: `D`'s columns were written in the pairs' order and sorted by the first, and `check` and the search read the
@@ -7482,7 +7487,7 @@ first); four statements in `SHAPEFIXED` hold it, the key in each place.
    new, `shape: the reads of the statement before are a UNION's`, which survived at first and was killed by a check added to `tests/engine_wire.py` (an
    ordered UNION held to the token, and answered after a statement whose subquery read another table); all 39 killed.
 
-**Open.** A statement that begins with a parenthesis (refused `unsupported-statement`; PostgreSQL answers). NOT IN and NOT EXISTS two levels down, a
+**Open.** A statement that begins with a parenthesis (refused `unsupported-statement`; PostgreSQL answers; its common forms answered since 6dq 7). NOT IN and NOT EXISTS two levels down, a
 correlation two levels down under an OR or a NOT, or two frames out in two pairs (`subquery`). A `json_agg` or `string_agg` two levels down (a room
 holds no column of either). `cast((select ...) as t)`, a CASE's ELSE, and an item that goes on from the parentheses otherwise than by AS or an operator
 (`((select ...)) is null`, `between`, `in (...)`, `collate`): refused `subquery` (PostgreSQL answers). A cast to `varchar(n)` or `numeric(n)` of any value.
@@ -7545,7 +7550,7 @@ touched (`MUTANT_FILES=src/pass.cho,src/eval.cho,src/bytefn.cho,src/ptype.cho,sr
    *Built:* `execs.quiet_call`, and `quiet` takes a call it says is quiet. *Measured:* the coordinator's six forms answered as PostgreSQL's
    (`lower`, `upper`, `length`, `strpos` through a join and a left join); the client's composition, by the test program and by the extended
    protocol through the server, with `''`, `X`, `y` and a null for `p`: rows, types and names (`k`, `n`, `c1`, `c2`) as PostgreSQL's. Pinned as
-   refusals beside PostgreSQL's answer: `left` by a column and by `-1`, `split_part` of a field that is an expression and of 0 (`22023`), `chr`, a cast
+   refusals beside PostgreSQL's answer: `left` by a column and by `-1` (`-1` answered since 6dq 9, a negative integer constant quiet), `split_part` of a field that is an expression and of 0 (`22023`), `chr`, a cast
    from a text (`22P02`), `substr` of a negative count (`22011`).
    *Tests:* 14 statements added to `SHAPEFIXED` (144), 7 to `SHAPEUNSUP` (52), 6 forms to `shapes_long` (81: quiet calls nested 1, 30 and 200 deep, and
    1, 30 and 200 of them joined by OR), two statements of the client's composition in `tests/engine_corr.py`. *Mutants:* 7 written, labelled `shape:`
@@ -7556,9 +7561,10 @@ touched (`MUTANT_FILES=src/pass.cho,src/eval.cho,src/bytefn.cho,src/ptype.cho,sr
 *The gate* (`sh scripts/check.sh checks`, all green): one older list changed with 8, `UNSUP`'s `select k from fz where $1 = $2` (6w: refused, a parameter
 that met no type) is answered now, as PostgreSQL types both `text`, and moved to `UNSUPNOW`. The histories' SELECTs of the five, seeds 1 to 3: 51 of 53,
 57 of 57, 35 of 48 answered, as before. *Seen while measuring, not changed:* an expression of more than the evaluator's 1,024 nodes (200 `strpos(lower(c), '...') > 0` joined by OR) is refused
-`engine-malformed`, at eceaea0 too: a tag, no panic, but a misleading one (open). `offset n limit m` (OFFSET first) is refused `syntax` by the engine's parser in any SELECT, though 1's scanner takes
-either order; through the test program, an empty first parameter beside a second is refused (`where nm <> $1 and id > $2` with `''` and `1`, at eceaea0 too),
-which the server answers as PostgreSQL does; its cause is not traced here (open).
+`engine-malformed`, at eceaea0 too: a tag, no panic, but a misleading one (open; `engine-too-big` since 6dq 5). `offset n limit m` (OFFSET first) is refused `syntax` by the engine's parser in any SELECT, though 1's scanner takes
+either order (answered since 6dq 6); through the test program, an empty first parameter beside a second is refused (`where nm <> $1 and id > $2` with `''` and `1`, at eceaea0 too),
+which the server answers as PostgreSQL does; its cause is not traced here (open). *(Corrected by 6dq 8: it is not refused through `tests/engine_check.py`,
+which writes `.` for an empty value; a `!params` line with an empty field, written by hand, stopped the test program at `err params`, its own fault, fixed.)*
 
 *Found by CI, after the build:* the mutant `names: an item with its own name is refused` (in `src/pass.cho`, which 6dp touches; 6dp's runs of the older mutants did not
 find it living, and which change of the three rounds made it so is not traced) lived in CI's `mutants-b`. It leaves a scalar subquery named with `as` out of the pass's places; the pass then refuses the SELECT
@@ -7567,6 +7573,215 @@ later among the items, correlated or not, under `coalesce`, in a derived table, 
 INSERT ... SELECT, UPDATE and DELETE ... RETURNING), every answer and every refusal is the same: equivalent since 6dp, written down as such in
 `tests/mutants.py` and not run. The lesson is 6dl's again: a slice that widens what the fallback answers must run the older mutants again after
 its last change, every one whose refusal the fallback may now take over.
+
+## 6dq. Hardening: Bind's count, the refusals of the random histories, dead code, and the leftovers of 6dl to 6dp (design, written before the code)
+
+**Why.** 6dl to 6dp left items open or misleading (their "Open" and "Seen while measuring"), and the random histories end with PostgreSQL answering 86, 91
+and 86 statements (seeds 1 to 3, 3,000 statements each) that the engine refuses. Each item below was reproduced first at 21a4ae4 with `build/enginecheck`
+and `build/engine` beside PostgreSQL 16.15 (`sh scripts/pg_throwaway.sh start 5594`), then decided: built, or left refused with the reason written.
+
+*What each is, measured at 21a4ae4:*
+
+| | the item | PostgreSQL 16.15 | the engine at 21a4ae4 |
+|---|---|---|---|
+| 1 | Bind with more or fewer values than the statement's parameters | `08P01` at the Bind (`bind message supplies 2 parameters, but prepared statement "" requires 1`), no BindComplete; the rest skipped to the Sync, whose ReadyForQuery is `I` out of a transaction and `E` in one; the connection goes on | BindComplete, then `0A000` `engine-unsupported` at the Execute, more or fewer, the unnamed statement or a named one; in a transaction, failed as PostgreSQL's |
+| 2a | a table whose name is 61 to 63 bytes | created, written, read | created, read; an INSERT or UPDATE refused `engine-too-big` when its catalogue entry is the first after the generated columns' prefix (the first table, or the only one) |
+| 2b | `exists (<a SELECT the engine refuses>)` | answered, or its own error | refused `reserved-word` for every reason (a table unknown, a window, `1/0`), where `in (select` and `(select` say `subquery` |
+| 3 | the histories' refusals | answered | 263 over three seeds, broken down below |
+| 4 | 6cy's two steps of an `in` (`subq.joined`), and `pass`'s `named_item` | — | written down as dead behind 6do's fallback, four mutants and one of the pass's not run; the two steps are reached (below), `named_item` is not |
+| 5 | an expression past the evaluator's 1,024 nodes | answered | refused `engine-malformed` |
+| 6 | `offset n limit m` | the rows | refused `syntax` |
+| 7 | a statement that begins with a parenthesis | answered (its clauses merged with the ones after it, below) | refused `unsupported-statement` |
+| 8 | an empty first parameter beside a second, through the test program | answered | not reproduced through `tests/engine_check.py` (it writes an empty value `.`); `!params  31` (an empty field) ends the run with `err params` |
+| 9 | `left(x, -1)`, `right(x, -1)` in a join's WHERE | answered | refused `engine-unsupported` (6dp 9: a minus over a constant not taken as quiet) |
+
+*The histories' refusals, measured* (`ENGINE_CHECK_REFUSED=<file>`, added to `tests/engine_check.py` by this section: a line for each statement PostgreSQL answers and
+the engine refuses, its tag and the stream it came from; seeds 1 to 3, 3,000 statements; the evaluator's and executor's places told apart by a build that numbers
+each `unsupported()` it returns, not committed). 263 statements: 86, 91 and 86.
+
+| tag, place | count | what it is | decided |
+|---|---|---|---|
+| `engine-unsupported`, `exec.ev` | 34 | a parameter that is a whole item, an ORDER BY or a GROUP BY key (`select $1, k from t`) | built (3a) |
+| `engine-unsupported`, `eval` time from text | 29 | a text that is not ISO 8601 read as a time (`'Nov 27 2026'`) | left: PostgreSQL's date reading (`ParseDateTime`, its styles and words) is a design of its own |
+| `engine-unsupported`, `execs.cover` | 29 | `min` or `max` of a literal alone (`max('a')`, 21), a `sum` of a `bigint` (a `numeric`, 8) | `min`/`max` built (3b); `numeric` left (the engine has no `numeric`) |
+| `engine-unsupported`, a derived table read by `*` | 53 | two items of one name (`count(*), count(*)`, two literals) in `select * from (...) d` | left: 6dj's rule (a column is read by its name); 6dp 7's renaming fits a UNION's head, but a derived table's outer clauses name its columns, which a renaming would change |
+| `engine-unsupported`, a writing CTE | 16 | `returning` two columns of one name read by `*` | left, as the line before |
+| `engine-unsupported`, the lowering | 15 | an integer literal of 19 digits (`9223372036854775807`) | built (3c) |
+| `nondeterministic` | 15 | `nextval` twice in a row of a multi-row INSERT | left: the order PostgreSQL draws in is its plan's (6dn) |
+| `engine-unsupported`, a parameter that met no type | 10 + 16 | `$1 \|\| $2`, `$1 like ...`, `$1 between $1 and $2`, a parameter in an INSERT ... SELECT's `coalesce` | left: 6cg's rule (each use gives one type); PostgreSQL's resolution of `unknown` through operators is a design of its own |
+| `engine-unsupported`, `execs.quiet` | 10 | a join's ON or WHERE with a minus over a constant (`c < -3`) | built (9) |
+| `engine-unsupported`, RETURNING | 7 | a RETURNING item that is not quiet (arithmetic) | left: 6k |
+| `engine-unsupported`, GROUP BY | 6 + 2 | a column of a key grouped by (a functional dependency), a GROUP BY of a CASE | left |
+| `subquery` | 5 | a sum of two counts whose table is made later in the history, and other subqueries refused | left; see 6dm's note below |
+| `engine-order-dependent` | 5 | `json_agg` of ties (4 of 6dm's stream), one in the history | left: on purpose |
+| other | 10 | `alter column type` (3), a timestamp and an interval of months (2), `$1 in (k)` (2), a sequence of a table's name, `insert ... select` of a kind | left |
+
+*6dm's "two `engine-unsupported` on a sum of two counts"*: `select (select count(*) from tb) + (select count(*) from ta)` where the history had not yet made `tb`.
+PostgreSQL raises `42P01`, so it is no answer lost; at beeafc1 the engine tagged it `engine-unsupported`, now `subquery` (measured by the history run on a build of
+beeafc1). 6dm's note is corrected in place.
+
+**What the engine has to work with** (read: `src/messages.cho` `parse_message`, `bind_message`, `fails`; `src/serve.cho` `describe_statement`, the loop;
+`src/layout.cho` `index_size`; `src/wire.cho` `param_count`, `rows_kind`; `src/gencol.cho` `load`; `src/parse.cho` the reserved words; `src/eval.cho` `scan`,
+`eval`; `src/exec.cho` `ev`, `stat`; `src/execs.cho` `quiet`, `quiet_call`, `cover`, the items' and keys' `ev`; `src/lower.cho` `int_literal`; `src/stmt.cho` the
+LIMIT and OFFSET; `src/drive.cho` `prepare`; `src/pass.cho` `union_order`, `ok`; `src/subq.cho` `part_run`, `joined`; `proxy/enginecheck.cho` `set_param`). Sizes at
+21a4ae4: `src/lower.cho` 1,989 lines, `src/parse.cho` 1,958, `src/eval.cho` 1,954, `src/exec.cho` 1,943, `src/stmt.cho` 1,868, `src/serve.cho` 1,874,
+`src/execs.cho` 1,860, `src/pass.cho` 1,001, `src/messages.cho` 230.
+
+**1. Bind's count (choice: PostgreSQL's).** A statement's parameter count is the larger of the types its Parse declared (zeros counted) and the highest `$n` its
+text names (`wire.param_count`), as PostgreSQL counts it; the declared count is kept at Parse beside the statement (`xi`, a place for the unnamed and one for each
+named; `layout.index_size` grows by 65 ints). A Bind whose number of values is another is `08P01` with PostgreSQL's message, no BindComplete, and what follows is
+skipped to the Sync, after the checks PostgreSQL makes first (a portal's name, `26000`). A text naming a parameter past 64 is refused as before. The Describe of a
+statement answers that count in its ParameterDescription (a declared type the text does not use is described, `text` where it is 0).
+- *An error of the extended protocol in a transaction fails it* (a bug found measuring 1): `26000`, `34000` and now `08P01` left the engine's transaction
+  open (`T` at the Sync) where PostgreSQL's is failed (`E`). `messages.fails` marks an open transaction failed, as an error of a statement does.
+- *The simple protocol* has no Bind: a `$1` in a Query is a parameter with no value, measured and pinned beside PostgreSQL's `42P02` (unchanged).
+- *Not changed*: a portal executed twice is `34000` where PostgreSQL says `55000` (a portal the engine does not keep is not one it can call consumed).
+
+**2a. A name of 61 to 63 bytes (choice).** `gencol.load` reads the catalogue entry after the generated columns' prefix into a 64-byte key; a table's entry is its
+4-byte prefix and its name, past 64 at 61 bytes, and the read is refused `engine-too-big`. The key is made `btree.max_key()` long, as every other `next_after`'s
+(`checks`, `refs`, `merge`: 128 or 256).
+**2b. `exists (select ...)` refused for its SELECT (choice).** Where the word is `exists` followed by `(` and a query, the parser refuses at the query with
+`subquery`, the tag `in (select` and `(select` give; `exists` elsewhere (a column named so) stays `reserved-word`.
+
+**3. The cheap and general ones (choice), each held to PostgreSQL 16's answer.**
+- *3a. A parameter that is a whole item, ORDER BY key or GROUP BY key* is a `text` (PostgreSQL resolves an `unknown` output to `text`; measured with `prepare` and
+  `pg_prepared_statements`: `select $1 from t`, `order by $1`, `group by 1` over `$1` are `{text}`). Another use that gives it another type is refused as before
+  (6cg; PostgreSQL's `42P08`). A bare parameter elsewhere (a WHERE that is `$1`) is refused as before (PostgreSQL's type is `boolean` there).
+- *3b. `min` and `max` of a literal alone* are of `text` (PostgreSQL: `max('a')` is `text`). `sum` and `avg` of one stay refused.
+- *3c. An integer literal of 19 digits* that fits a `bigint` is one (PostgreSQL's `9223372036854775807` is `bigint`, `9223372036854775808` `numeric`, refused as
+  before; `-9223372036854775808` is `bigint` to PostgreSQL and stays refused here, a minus over a `numeric`).
+- *Left, each with its reason in the table above.* The derived table read by `*` (53) is the largest; it is 6dj's rule, and is open.
+
+**4. Dead code (measured).** `subq.joined` (6cy's two steps) is *reached*: a join in an `in` whose WHERE is not quiet (`where b.z + 0 = 5`) is refused by the
+first try (`scalar`, any SELECT: a join's WHERE must be quiet, 6k) and answered by the two steps; with them taken out (a build where `part_run` never calls
+`joined`) six such statements are refused `subquery`, which PostgreSQL answers. So 6do's "no statement found reaches the two steps" was false: the four
+mutants are written back and killed by statements of that form, and the fifth, "parts of two types", is judged again (killed by a text part of numeric
+strings, or written down with a reason). `pass`'s `named_item` is *redundant*: wherever it holds, `wlead` and `wgo` hold with `named` (its item is `wp..wq`, ended by
+`as`), so the term is taken out of `ok` with its equivalent mutant's note. Every mutant written down as equivalent over code this section touches is run again.
+
+**5. An expression past 1,024 nodes is `engine-too-big` (choice).** `eval.scan` answers -2 for an expression past `max_nodes()` (-1 stays a malformed IR), and
+`eval.eval` a code of its own, `too_many()` (-10), for that and for its stack past 1,024; `exec.stat` maps it to `exec.too_big()`. Every caller of `scan` that
+refuses a count below 0 refuses -2 as `too_big`. *Every other `engine-malformed` reachable from SQL* is looked for by the long forms (gate 2) and named in "As built".
+
+**6. `offset n limit m` (choice).** The SELECT's clauses are read in either order, each at most once (PostgreSQL: `multiple LIMIT clauses not allowed`, `42601`),
+and the IR is the same as for `limit m offset n`.
+
+**7. A statement that begins with a parenthesis (choice: PostgreSQL's grammar).** PostgreSQL merges a parenthesised SELECT's ORDER BY, LIMIT and OFFSET with
+the ones after its parentheses into one SELECT (`(select k from t limit 2) order by k` is `select k from t order by k limit 2`; one of each, else `42601`,
+"multiple ORDER BY clauses not allowed"). Before `union_order`, `drive.prepare` writes such a statement again into a buffer of its own (`Sub.pp`, 16 KiB on the
+heap):
+- `( Q ) tail`, `tail` only ORDER BY, LIMIT, OFFSET or nothing: the parentheses taken away, `Q`'s clauses at its depth and `tail`'s merged, written in the order
+  the parser reads (ORDER BY, LIMIT, OFFSET). Nested parentheses are taken in turn (to 64; past, refused as before). A clause in both is left written twice, and
+  the parser refuses it `syntax` (PostgreSQL's `42601`).
+- A UNION or UNION ALL whose parts are SELECTs or parenthesised SELECTs, the last part followed by a tail or not: a parenthesised part without clauses of its own
+  loses its parentheses; one with an ORDER BY, LIMIT or OFFSET of its own is written `select * from (Q) "#pN"`, a derived table (its rows cut before the UNION, as
+  PostgreSQL's). A part that is itself a UNION in parentheses, INTERSECT and EXCEPT anywhere, or anything else: written as it was, and refused with the tag it
+  had (`unsupported-statement`, `set-operation`).
+- *Where*: the plain mode, as 6dp 1 (`drive.prepare` runs only there): in a transaction such a statement is refused as before. The server's description of the
+  statement's rows (`wire.rows_kind`) and `drive.reads_only` look past the leading parentheses.
+
+**8. The empty first parameter (traced).** Through `tests/engine_check.py` the statement is answered (its `lines` writes `.` for an empty value); a run of the
+program fed `!params  31` by hand stops at `err params` (an empty field is no hex), which reads as a refusal. The fault is the test program's: an empty field
+is read as an empty value, as `.` is. 6dp's note ("refused through the test program") is corrected in place.
+
+**9. A negative integer constant is quiet (choice).** `execs.quiet` takes a minus over an integer constant (IR 7, op 1, over a Const of kind 1), which the
+evaluator reads as a negative literal and which raises nothing; `quiet_call` takes it as the count of `left` and `right` (a negative count is answered by
+PostgreSQL); `split_part`'s field stays one over 0 (`22023`). A minus over anything else stays not quiet.
+
+**Gate, written before the code.**
+1. *The differential* (`ENGINE_CHECK_ONLY=hard PG_E2E_PORT=5594 python3 tests/engine_check.py build/enginecheck`; the lists in a new `tests/engine_hard.py`):
+   `HARDFIXED`, each PostgreSQL 16's answer, none refused: 2a a 61-, 62- and 63-byte table written, updated and read, the first and the only table; 3a a bare
+   parameter as an item, ORDER BY and GROUP BY key, with another item of the same parameter cast; 3b `min` and `max` of a literal alone and grouped; 3c 19 digits
+   at the bound and below it, in a comparison and inserted; 4 the two steps' six statements (an inner join in an `in` with a WHERE that is not quiet, the ON's
+   sides each way, NOT IN, empty, a column of the other table as the item); 6 OFFSET first, with a parameter, in a derived table, a subquery, a UNION's tail; 7
+   `(select 1)`, `((select ...))`, a tail merged (ORDER BY after a LIMIT, LIMIT after an ORDER BY, OFFSET), a UNION of parenthesised parts with and without their
+   own clauses and an ORDER BY over the whole; 9 `left` and `right` of `-1` and `-3` in a join's WHERE and ON, a minus over a constant in a comparison. `HARDUNSUP`,
+   refused with its tag beside PostgreSQL's answer: 2b `exists` over an unknown table (`subquery`, PostgreSQL `42P01`); 3a a bare parameter in a WHERE; 3c the
+   20-digit literal and `-9223372036854775808`; 5 an expression of 2,000 nodes (`engine-too-big`); 6 two LIMITs (PostgreSQL `42601`); 7 a clause twice
+   (`syntax`, `42601`), INTERSECT of parenthesised parts, a parenthesised UNION as a part; 9 `split_part` of a field `-1`, a minus over a column.
+2. *Long and deep* (`engine_hard.hard_long`, through the program and through the server): parentheses 1 to 200 deep with and without tails, UNIONs of 2 to 200
+   parenthesised parts, OFFSET and LIMIT nested in derived tables 1 to 30 deep, expressions of 100 to 5,000 nodes (each answered or refused with a tag; none
+   `engine-malformed`), the program and the server going on.
+3. *Through the server* (`tests/engine_corr.py`): 1 by the extended protocol, with more and fewer values, the unnamed and a named statement, out of and in a
+   transaction: the error's code (`08P01`), no BindComplete, the ReadyForQuery's status, and a statement answered after it on the same connection, each beside
+   PostgreSQL 16's; a declared type the text does not use, its ParameterDescription. 7 by the simple and the extended protocol: rows, names and types beside
+   PostgreSQL's. The simple protocol's `select $1` beside `42P02`.
+4. *The histories*: unchanged statements (checked against 21a4ae4's, seeds 1 to 3); the refusals counted again and the table above written again as built.
+5. *Mutants*, one or more per change, labelled `hard:` and judged by `ENGINE_CHECK_ONLY=hard` (the server's by `tests/engine_corr.py`); the four of 4 back under
+   their 6cy labels; then every older mutant of the files touched (`MUTANT_FILES`), and every one whose refusal 6do's fallback may take over.
+
+**As built.** Built in one commit after the gate (0c3fadd), on the design above with the departures below; every count measured with the commands of the gate.
+Sizes: `src/lower.cho` 1,989 lines, `src/exec.cho` 1,972, `src/eval.cho` 1,968, `src/parse.cho` 1,961, `src/execs.cho` 1,884, `src/serve.cho` 1,880,
+`src/stmt.cho` 1,877, `src/drive.cho` 1,829, `src/subq.cho` 1,506, `src/pass.cho` 1,298 (`parens`, new), `src/messages.cho` 294; no file over 2,000.
+
+*Each item, as built.*
+
+| | the item | the engine now |
+|---|---|---|
+| 1 | Bind with more or fewer values | `08P01` at the Bind with PostgreSQL's message, no BindComplete, skipped to the Sync, `I` or `E` as PostgreSQL's, the connection kept: unnamed and named, more and fewer, a type declared and not used counted (an unnamed statement declaring two, bound with one, `08P01`) and described (`text` for a 0); measured beside PostgreSQL 16.15 in `tests/engine_corr.py` (18 exchanges) |
+| 2a | a name of 61 to 63 bytes | created, inserted, updated, read and dropped, the first table and the only one (`HARDFIXED`) |
+| 2b | `exists` over a SELECT refused | `subquery` (an unknown table, a window); `exists` elsewhere `reserved-word` |
+| 3 | the histories' refusals | 195 over three seeds (60, 72 and 63, from 86, 91 and 86): `engine-unsupported` 237 to 169, the others unchanged (`nondeterministic` 15, `subquery` 5, `engine-order-dependent` 5, `insert-select` 1). 3a, 3b, 3c and 9 were 80 of the 263; 68 are answered, the 12 left refused for a second reason in the same statement (`min($1)` beside `min('')`, `9223372036854775807 + 0`, a derived table read by `*`) |
+| 4 | the two steps of an `in` | reached and kept: six statements of `HARDFIXED`; the four 6cy mutants written back and killed, "parts of two types" killed by a UNION of a `bigint` and a `text` of digits (`42804`, `subquery`) |
+| 5 | an expression past 1,024 nodes | `engine-too-big` (`exec.scanned` at 18 places); a SELECT with no FROM past the 4,096 bytes it is lowered into or its 256-deep walk `engine-too-big` too (`exec.lowered`), where it was `engine-unsupported`; no `engine-malformed` among the long forms of 6dp (one at 21a4ae4) and 6dq, nor in the histories |
+| 6 | `offset n limit m` | answered, as `limit m offset n` (rendered so by `parse.render`); a clause twice `syntax` |
+| 7 | a statement that begins with a parenthesis | the forms of 7 answered (`(Q)`, nested, a tail merged, a UNION of parenthesised parts with and without clauses); a clause twice `syntax`; a parenthesised UNION as a part, INTERSECT, `(with ...)`, and anything but a SELECT inside the parentheses `unsupported-statement` (PostgreSQL's `42601` for `(insert ...)`) |
+| 8 | the empty first parameter | the test program reads an empty field as an empty value; `!params  31` answers as PostgreSQL does (`engine_hard.empty_field`, 4 rows) |
+| 9 | `left(x, -1)`, `right(x, -1)` in a join's WHERE | answered; `split_part(x, '.', -1)` and a minus over a column stay `engine-unsupported` |
+
+*Departures from the design, decided while building.*
+- *7: a parenthesised part of a UNION* with clauses of its own is written `select * from (Q) cdb_partN`, not `"#pN"`: `derived.spells_derived` refuses a quoted
+  name that begins with `#`, the engine's mark of a stored table. A statement in parentheses that is not a SELECT (`with`, `insert`, `delete`, `values`, `table`)
+  is left as it was and refused `unsupported-statement`: `(with ...)` written out through the force path was refused anyway, so the design's WITH is not built.
+- *1: a value bound to a declared parameter the text does not use* (two declared, two bound, the text naming `$1`) is refused `engine-unsupported` by 6w's rule
+  (the statement names every value it is given), where PostgreSQL ignores it; pinned beside PostgreSQL's answer in `tests/engine_corr.py`, open.
+- *5: the lowering of a SELECT with no FROM* fails past its buffers before the evaluator sees the expression, so `exec.lowered` maps that failure (`e_too_big`,
+  `e_nested_too_deep`) to `engine-too-big` at `nofrom.calls`, which runs first for every such SELECT. The evaluator's own `too_many()` and `exec.stat`'s mapping of it
+  are kept as guards and are unreachable: every place that evaluates over rows scans first, and no SELECT with no FROM reaches 1,024 nodes in 4,096 bytes.
+- *6: the parser's cases* (`tools/gen_stmt.py`) refused `offset 1 limit 2` `syntax`; the case is now answered, rendered `limit 2 offset 1`, and two refusals added
+  (`offset limit offset`, `limit offset limit`): 464 cases.
+
+*Bugs found while building, each fixed with a test.*
+- *19 digits made the program trap* (`int_literal`'s `v * 10 + ch - '0'` overflows before the subtraction at the bound): `v * 10 + (ch - '0')` and a guard
+  against the bound; two mutants.
+- *A Describe of a named statement read past a shorter name* (`same_word` before the length): the length first.
+- *An error of the extended protocol in a transaction* (`26000`, `34000`, `08P01`) left the transaction open (`T`), where PostgreSQL fails it (`E`): `messages.fails`
+  fails it (1 above).
+
+*Seen while measuring, not changed (open).* A SELECT with no FROM and an ORDER BY (`select 1 as a order by 1 desc`, and so `(select 1 as a) order by 1`) is
+refused `cannot-lower`, as at 21a4ae4; PostgreSQL answers. A statement in parentheses that does not close (`(select 1`) is `unsupported-statement`, where
+PostgreSQL says `42601`.
+
+*Tests.* `ENGINE_CHECK_ONLY=hard`: 75 statements none refused (agree-changes 17, ddl 12, facts 17, rows 49), 21 refused on purpose each with its tag beside
+PostgreSQL's answer, 50 long and deep forms (23 answered, 8 `engine-too-big`, 7 `nested-too-deep`, 4 `syntax`, 8 `unsupported-statement`, none
+`engine-malformed`), the empty field. `tests/engine_corr.py`: the Bind exchanges, the Describe of a declared type and of a statement in parentheses, the simple
+protocol's `select $1`, 15 statements in parentheses by both protocols, the 50 long forms through the server, which answers a new connection after them. Moved
+by the build: three statements in parentheses and `left(b.nm, -1)` from `SHAPEUNSUP` to `SHAPEFIXED`. Changed by the build, found by the gate: `tests/engine_wire.py`'s
+`too-many-values` bound 65 values to a statement of no parameter, which is now PostgreSQL's `08P01`; its statement declares 65 types, so the 65 values are as many
+as its parameters and the engine's own limit (64) is what refuses them. The histories (`tests/engine_check.py build/enginecheck 3000
+SEED`, seeds 1 to 3, every mode): passing; 3,375, 3,369 and 3,375 statements, as at 21a4ae4, with as many SELECTs put in by each stream (the generator draws from its seeds alone; the
+outputs compared line by line with 21a4ae4's).
+
+*Mutants.* New: 23 of the engine labelled `hard:` (judged by `ENGINE_CHECK_ONLY=hard`), all killed; 9 of the server's labelled `bind:` (judged by
+`tests/engine_corr.py`), all killed, three of them after the build by two exchanges added (an unnamed statement declaring two types bound with one value; the
+Describe of a statement in parentheses); one of the parser's (`stmt: the OFFSET written before the LIMIT`, killed by `tools/gen_stmt.py`'s case, moved there from
+`hard:` where it lived). Two written down as equivalent with their reason and not run: `exec.stat`'s mapping of `too_many()` and `eval.eval`'s (5, departures
+above). 4: the four 6cy mutants and "parts of two types" written back (`in:`), judged by the histories' run, killed; with the other `in:` and `join:` mutants,
+25 killed. Older mutants run again after the last change: every mutant's text found in its file (2,724; eight stale where this section's code moved:
+`stmt: LIMIT is an OFFSET`, `quiet: a cast to text is not quiet`, `json: arithmetic of a subquery is refused`, two `shape:`, `drivers: only a select may answer
+rows`, `beside: a statement that is no select reads`, `serve: a portal outlives the unnamed statement it was bound to`; re-anchored, each run and killed); of
+the engine, those of `src/pass.cho`, `src/subq.cho` and `src/nofrom.cho` (115, every one whose refusal 6do's fallback may take over among them), all killed;
+those of `src/execs.cho`, `src/exec.cho`, `src/eval.cho`, `src/lower.cho`, `src/ptype.cho`, `src/gencol.cho` and
+`src/oagg.cho` (325), all killed; of the server, those of `src/messages.cho` and `src/wire.cho` (47), all killed; of the parser, those of `src/stmt.cho` (108), all killed. *Not run again* (each anchor found, none changed but the eight above): the
+older mutants of `src/drive.cho`, `src/execd.cho`, `src/execw.cho`, `src/parse.cho`, `src/serve.cho` and `src/via.cho`, where this section changed a few lines each.
+
+*Found by CI, after the build:* the mutant `shape: the token before the first is read` (in `src/parse.cho`, one of the files whose older mutants
+were not re-run above) survived on mutants-g at dfd12ed: every statement 6dp gave it that began with a parenthesis is written out of its parentheses by
+7 before the pass asks for the token before the first, so none reached `parse.kw` at -1. The forms that 7 leaves as they are still reach it, and ended
+the program with the mutant (measured, a statement each: an INTERSECT of two parts in parentheses, a UNION in parentheses as a part, an `in` inside
+such a part, an unclosed `(select`); gate 7's hard part sends the first, but the `shape:` mutants are judged by the shapes and correlated parts only.
+Four such forms are in 6dp's refused list now (`tests/engine_shapes.py`), and the mutant is killed by them
+(`MUTANT_ONLY='shape: the token before the first' python3 tests/mutants.py engine`).
 
 ## 7. Taking over, safely
 

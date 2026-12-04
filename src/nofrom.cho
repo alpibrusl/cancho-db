@@ -83,7 +83,7 @@ pub fn calls[&q, &s, &t, &n, &k, &o](w: &!q exec.Work, sql: &s [byte], toks: &t 
         if ex >= 0 {
             let ln = lower.literal(sql, toks, nodes, kids, ex, contents(w.lrs), contents(w.lit), contents(w.lsc));
             if ln < 0 {
-                return exec.unsupported();
+                return exec.lowered(ln);
             }
             o = take(contents(w.lit)[0..ln], out, o);
             if o < 0 {
