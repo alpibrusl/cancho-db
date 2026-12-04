@@ -193,8 +193,9 @@ pub fn max_pending() -> [] int {
     return 16;
 }
 
+// (after the token's length, the count of the types each statement's Parse declared: the unnamed's, then the 64 named', src/messages.cho `declared_at`, 6dq 1)
 pub fn index_size() -> [] int {
-    return 8 + 4 * 64 + 1;
+    return 8 + 4 * 64 + 1 + 1 + 64;
 }
 
 pub fn token_len() -> [] int {

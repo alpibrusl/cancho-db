@@ -75,6 +75,7 @@ _D, _E, _S = ew.message(b"D", b"P\0"), ew.message(b"E", b"\0" + struct.pack(">I"
 BINDS = [("more", _p(b"", "select 1") + Client.bind(b"", ["5"]) + _D + _E + _S),
          ("fewer", _p(b"", "select $1::int + $2::int") + Client.bind(b"", ["5"]) + _D + _E + _S),
          ("after", _p(b"", "select 2") + Client.bind(b"", []) + _D + _E + _S),
+         ("unnamed, two declared, one bound", _p(b"", "select $1::text", (25, 23)) + Client.bind(b"", ["a"]) + _D + _E + _S),
          ("begin", _p(b"", "begin") + Client.bind(b"", []) + _E + _S),
          ("more in a transaction", _p(b"", "select 1") + Client.bind(b"", ["5"]) + _D + _E + _S),
          ("after, in the failed transaction", _p(b"", "select 3") + Client.bind(b"", []) + _D + _E + _S),
@@ -95,7 +96,7 @@ def bind_counts(c):
     out = []
     for name, data in BINDS:
         a = c.raw(data)
-        out.append((name, a[0], a[1] if a[0] == "08P01" else None, b"2" in a[6], a[4], c.status))
+        out.append((name, a[0], a[1] if a[0] == "08P01" else None, b"2" in a[6] if a[0] in (None, "08P01") else None, a[4], c.status))
     return out
 
 
@@ -107,10 +108,15 @@ def hardening(pg, d):
     pc.s.sendall(_p(b"h3", "select $1::text", (25, 23)) + ew.message(b"D", b"Sh3\0") + _S)
     pc.answer(pc.until_ready())
     pparams = pc.last_params
+    # (a statement that begins with a parenthesis described before it is bound: its rows' names and types, 6dq 7)
+    PDESC = _p(b"h4", "((select 1 as a, 'x' as b))") + ew.message(b"D", b"Sh4\0") + _S
+    pc.s.sendall(PDESC)
+    pdesc = pc.answer(pc.until_ready())
     psimple = pc.query("select $1")
     pc.close()
     fixed, _ = engine_hard.lists(ec.P)
-    setup = [x[0] for x in fixed if str(x[0]).startswith(("create table ht", "insert into ht"))]
+    # (hta's six rows, htb's six, htn's three, the tables of the two steps)
+    setup = engine_hard._setup(fixed)
     paren = [x for x in fixed if str(x[0]).startswith("(")]
     for s in setup:
         pg.query(s)
@@ -121,6 +127,8 @@ def hardening(pg, d):
     c.s.sendall(_p(b"h3", "select $1::text", (25, 23)) + ew.message(b"D", b"Sh3\0") + _S)
     c.answer(c.until_ready())
     eparams = c.last_params
+    c.s.sendall(PDESC)
+    edesc = c.answer(c.until_ready())
     esimple = c.query("select $1")
     made = [c.query(s) for s in setup]
     simple = [c.query(str(x[0])) if not getattr(x[0], "params", None) else c.extended(str(x[0]), x[0].params) for x in paren]
@@ -141,11 +149,18 @@ def hardening(pg, d):
         tried(lambda: alive.close())
     tried(lambda: c.close())
     tried(lambda: srv.stop())
-    for t in ("hta", "htb"):
+    for t in ("hta", "htb", "htn", "hja", "hjb", "hjc"):
         pg.query("drop table " + t)
+    # (a value bound to a declared parameter the text does not name: PostgreSQL ignores it; the engine refuses it, 6w's rule that the statement names every value)
+    pinned = [(e, w) for e, w in zip(egot, pwant) if e[0] == "two declared, two bound"]
     check("a Bind of more or fewer values than the statement's parameters, unnamed and named, out of and in a transaction: 08P01 at the Bind with PostgreSQL's message, "
-          "no BindComplete, the rest skipped to the Sync, the transaction failed, the connection kept; a declared type the text does not use counted and described",
-          egot == pwant and eparams == pparams == [25, 23], [(e, w) for e, w in zip(egot, pwant) if e != w] + [(eparams, pparams)])
+          "no BindComplete, the rest skipped to the Sync, the transaction failed, the connection kept; a declared type the text does not use counted and described; "
+          "a value for it refused engine-unsupported where PostgreSQL ignores it",
+          [e for e in egot if e[0] != "two declared, two bound"] == [w for w in pwant if w[0] != "two declared, two bound"] and eparams == pparams == [25, 23]
+          and len(pinned) == 1 and pinned[0][0][1] == "0A000" and pinned[0][1][1] is None and pinned[0][0][5] == pinned[0][1][5],
+          [(e, w) for e, w in zip(egot, pwant) if e != w] + [(eparams, pparams)])
+    check("a statement that begins with a parenthesis, described by a Describe of the statement: its columns' names and types PostgreSQL's",
+          edesc[0] is None and edesc[2:4] == pdesc[2:4] == ([b"a", b"b"], [23, 25]), (edesc[:4], pdesc[:4]))
     check("the simple protocol's `select $1`, a parameter with no value: refused with a SQLSTATE, where PostgreSQL says 42P02, the connection kept",
           psimple[0] == "42P02" and esimple[0] is not None, (psimple[:2], esimple[:2]))
 

@@ -248,11 +248,11 @@ fn opt[&z, &q, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [b
 }
 
 // A list of `n` expressions from `at` (each with no place of its own): where it ends, or a refusal.
-fn exprs[&z, &q, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], kinds: &k [int], at: int, n: int) -> [file_read] int {
+fn exprs[&z, &q, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], kinds: &k [int], at: int, n: int, ctx: int) -> [file_read] int {
     var q = at;
     var i = 0;
     while i < n && q >= 0 {
-        q = expr(p, w, root, e, kinds, q, 0);
+        q = expr(p, w, root, e, kinds, q, ctx);
         i = i + 1;
     }
     return q;
@@ -289,7 +289,8 @@ pub fn record[&z, &q, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
         if ni < 0 {
             return exec.malformed();
         }
-        q = exprs(p, w, root, e, kinds, q + 4, ni);
+        // (a parameter that is a whole item, GROUP BY or ORDER BY key is a text, as PostgreSQL resolves an output of no type: 6dq 3a)
+        q = exprs(p, w, root, e, kinds, q + 4, ni, 3);
         if q < 0 {
             return q;
         }
@@ -318,7 +319,7 @@ pub fn record[&z, &q, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
         if ng < 0 {
             return exec.malformed();
         }
-        q = exprs(p, w, root, e, kinds, q + 4, ng);
+        q = exprs(p, w, root, e, kinds, q + 4, ng, 3);
         if q < 0 {
             return q;
         }
@@ -333,7 +334,7 @@ pub fn record[&z, &q, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
         q = q + 4;
         i = 0;
         while i < no {
-            q = expr(p, w, root, e, kinds, q, 0);
+            q = expr(p, w, root, e, kinds, q, 3);
             if q < 0 {
                 return q;
             }

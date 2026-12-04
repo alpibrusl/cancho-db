@@ -1233,14 +1233,20 @@ fn describe_statement[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](he
     if sl < 0 {
         return messages.fails(out, at, st, "26000", "cancho-db: no prepared statement of that name", "");
     }
-    let np = wire.param_count(ar[sa..sa + sl]);
+    // (as many parameters as a Bind must give, a type the Parse declared and the text does not name among them: 6dq 1)
+    var which = 0 - 1;
+    if len(body) > 2 {
+        which = messages.named(ar, xi, body[1..len(body) - 1]);
+    }
+    let np = messages.required(xi, which, ar[sa..sa + sl]);
+    let decl = ar[sa + sl..sa + sl + 4 * xi[messages.declared_at(which)]];
     let kind = wire.rows_kind(ar[sa..sa + sl]);
     // (a SELECT that draws is described as one that reads, its draws not made: 6dn 7)
     let quiet = kind == 1 && drive.draws_only(sub, ar[sa..sa + sl]);
     if np < 0 || kind == 2 || kind == 1 && (!drive.reads_only(sub, ar[sa..sa + sl]) && !quiet || drive.locks(sub, ar[sa..sa + sl])) {
         return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "describe-statement");
     }
-    let p = wire.parameter_description(out, at, ar[sa..sa + sl], np);
+    let p = wire.parameter_description(out, at, ar[sa..sa + sl], np, decl);
     if kind == 0 {
         return wire.bare(out, p, 'n');
     }

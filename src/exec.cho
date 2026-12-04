@@ -12,6 +12,7 @@ import cdb.index;
 import cdb.large;
 import cdb.bytefn;
 import cdb.vtab;
+import cdb.parse;
 import std.crypto;
 
 // The executor of the engine (docs/m3-engine.md 6g): what the statements share. SELECT is in src/execs.cho, the statements that write in src/execw.cho.
@@ -779,7 +780,26 @@ pub fn stat[&q](w: &!q Work, r: int) -> [] int {
     if r == eval.malformed() {
         return malformed();
     }
+    if r == eval.too_many() {
+        return too_big();
+    }
     return unsupported();
+}
+
+// What a failed `lower.literal` is refused as: an expression past the bytes it is lowered into, or deeper than its walk's stack, is too big (6dq 5), anything else unsupported.
+pub fn lowered(ln: int) -> [] int {
+    if ln == 0 - parse.e_too_big() || ln == 0 - parse.e_nested_too_deep() {
+        return too_big();
+    }
+    return unsupported();
+}
+
+// What a count `eval.scan` answered below 0 is refused as: an expression past the evaluator's nodes is too big (6dq 5), anything else malformed.
+pub fn scanned(cnt: int) -> [] int {
+    if cnt == 0 - 2 {
+        return too_big();
+    }
+    return malformed();
 }
 
 // Evaluate the expression at `at` of `e` over the bound rows (`ntab` 1: the rows of every table of the statement) or over nothing (0): the evaluator's answer, the value in `ws` from `eval.max_nodes()`.
@@ -788,6 +808,15 @@ pub fn ev[&q, &x, &k](w: &!q Work, e: &x [byte], at: int, kinds: &k [int], ntab:
     if r > 0 {
         // a parameter and nothing else, where nothing gives it a type
         return unsupported();
+    }
+    return r;
+}
+
+// As `ev`, for an item, an ORDER BY key or a GROUP BY key: a parameter and nothing else is a text there, as PostgreSQL resolves an output of no type (6dq 3a).
+pub fn ev_item[&q, &x, &k](w: &!q Work, e: &x [byte], at: int, kinds: &k [int], ntab: int) -> [] int {
+    let r = ev_open(w, e, at, kinds, ntab);
+    if r > 0 {
+        return eval.assign(contents(w.ws), eval.max_nodes(), 3, contents(w.ar), contents(w.info));
     }
     return r;
 }
@@ -1466,7 +1495,7 @@ pub fn where_static[&q, &x, &k](w: &!q Work, e: &x [byte], kinds: &k [int], wpos
         if a + 2 <= len(e) && int_of(e[a]) == 5 && int_of(e[a + 1]) == 6 {
             let (cnt, end) = eval.scan(e, a + 2, contents(w.ws));
             if cnt < 0 {
-                return malformed();
+                return scanned(cnt);
             }
             if sp + 2 > 128 {
                 return too_big();

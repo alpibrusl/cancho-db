@@ -320,7 +320,7 @@ fn quiet[&x](e: &x [byte], from: int, to: int) -> [] bool {
         // `coalesce` raises nothing of its own (6cy): it is as quiet as what it is given
         let co = tag == 4 && at + 11 <= len(e) && commit.be(e, at + 1, 2) == 8 && exec.same(e, at + 3, 8, "coalesce", 0, 8);
         // `||` (16) neither: it joins a text to a text or to an integer's text, and refuses a json (docs/m3-engine.md 6dp 3)
-        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16) || tag == 7 && int_of(e[at + 1]) != 1 || to_text || co || tag == 4 && quiet_call(e, at);
+        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16) || tag == 7 && (int_of(e[at + 1]) != 1 || minus_int(e, at)) || to_text || co || tag == 4 && quiet_call(e, at);
         let n = eval.node_size(e, at);
         if end > at {
             at = end;
@@ -356,10 +356,22 @@ fn quiet_call[&x](e: &x [byte], at: int) -> [] bool {
         p = expr_end(e, p);
         k = k + 1;
     }
-    if p < 0 || p + 10 > len(e) || int_of(e[p]) != 1 || int_of(e[p + 1]) != 1 {
+    if p < 0 {
+        return false;
+    }
+    // (a count of `left` and `right` may be a minus over an integer, 6dq 9; a field of `split_part` may not)
+    if f != 13 && minus_int(e, p) {
+        p = p + 2;
+    }
+    if p + 10 > len(e) || int_of(e[p]) != 1 || int_of(e[p + 1]) != 1 {
         return false;
     }
     return f != 13 || row.int_at(e, p + 2) > 0;
+}
+
+// Whether the node at `at` is a minus over an integer constant (docs/m3-engine.md 6dq 9): the evaluator reads it as a negative literal, which raises nothing.
+fn minus_int[&x](e: &x [byte], at: int) -> [] bool {
+    return at + 12 <= len(e) && int_of(e[at]) == 7 && int_of(e[at + 1]) == 1 && int_of(e[at + 2]) == 1 && int_of(e[at + 3]) == 1;
 }
 
 // Where the expression at `at` ends, or -1.
@@ -402,7 +414,7 @@ fn join_load[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
     if wpos != 0 {
         let (cnt, end) = eval.scan(e, wpos, contents(w.ws));
         if cnt < 0 {
-            return exec.malformed();
+            return exec.scanned(cnt);
         }
         // (not where each table after the first is one of the room a correlated subquery is joined as: 6do 5)
         if !quiet(e, wpos, end) && !probe.only_marked(w) {
@@ -419,7 +431,7 @@ fn join_load[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
         if onpos != 0 {
             let (cnt, end) = eval.scan(e, onpos, contents(w.ws));
             if cnt < 0 {
-                return exec.malformed();
+                return exec.scanned(cnt);
             }
             if !quiet(e, onpos, end) {
                 return exec.unsupported();
@@ -656,7 +668,7 @@ fn cover[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], from: int,
     while at < to {
         let (cnt, end) = eval.scan(e, at, contents(w.ws));
         if cnt < 0 {
-            return exec.malformed();
+            return exec.scanned(cnt);
         }
         var g = 0 - 1;
         var j = 0;
@@ -1165,7 +1177,7 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
     exec.no_rows(w);
     i = 0;
     while i < ng {
-        let r = exec.ev(w, e, contents(w.pos)[exec.p_grp() + i], kinds, 1);
+        let r = exec.ev_item(w, e, contents(w.pos)[exec.p_grp() + i], kinds, 1);
         if r < 0 {
             let s = exec.stat(w, r);
             if s < 0 {
@@ -1215,9 +1227,13 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
                     exec.note(w, 5);
                 }
             } else if kind != 1 {
-                let ty = contents(w.ws)[b];
+                var ty = contents(w.ws)[b];
+                if ty == 0 && (kind == 3 || kind == 4) {
+                    // min and max of a literal alone are of text, as PostgreSQL resolves them (6dq 3b)
+                    ty = 3;
+                }
                 if ty == 0 || kind == 2 && ty == 1 {
-                    // a literal alone; and a sum of bigint, which PostgreSQL answers as a numeric
+                    // a sum of a literal alone; and a sum of bigint, which PostgreSQL answers as a numeric
                     return exec.unsupported();
                 }
                 if ty == row.t_interval() {
@@ -1340,7 +1356,12 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
                         contents(w.chg)[fill + 1] = byte_of(1);
                         fill = fill + 2;
                     } else {
-                        let r = exec.ev(w, e, ea, kinds, 1);
+                        var r = 0;
+                        if k < ng {
+                            r = exec.ev_item(w, e, ea, kinds, 1);
+                        } else {
+                            r = exec.ev(w, e, ea, kinds, 1);
+                        }
                         if r < 0 {
                             return exec.unsupported();
                         }
@@ -1475,7 +1496,7 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
     while i < ni {
         let (cnt, end) = eval.scan(e, at, contents(w.ws));
         if cnt < 0 {
-            return exec.malformed();
+            return exec.scanned(cnt);
         }
         contents(w.pos)[exec.p_item() + i] = at;
         contents(w.pos)[exec.p_iend() + i] = end;
@@ -1509,7 +1530,7 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
         if int_of(e[at + 1]) == 1 {
             let (cnt, end) = eval.scan(e, at + 2, contents(w.ws));
             if cnt < 0 {
-                return exec.malformed();
+                return exec.scanned(cnt);
             }
             contents(w.pos)[t + 5] = at + 2;
             at = end;
@@ -1526,7 +1547,7 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
         wpos = at + 1;
         let (cnt, end) = eval.scan(e, wpos, contents(w.ws));
         if cnt < 0 {
-            return exec.malformed();
+            return exec.scanned(cnt);
         }
         at = end;
     } else {
@@ -1544,7 +1565,7 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
     while i < ng {
         let (cnt, end) = eval.scan(e, at, contents(w.ws));
         if cnt < 0 {
-            return exec.malformed();
+            return exec.scanned(cnt);
         }
         contents(w.pos)[exec.p_grp() + i] = at;
         contents(w.pos)[exec.p_gend() + i] = end;
@@ -1559,7 +1580,7 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
         hpos = at + 1;
         let (cnt, end) = eval.scan(e, hpos, contents(w.ws));
         if cnt < 0 {
-            return exec.malformed();
+            return exec.scanned(cnt);
         }
         at = end;
     } else {
@@ -1579,7 +1600,10 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
     i = 0;
     while i < no {
         let (cnt, end) = eval.scan(e, at, contents(w.ws));
-        if cnt < 0 || end + 2 > len(e) {
+        if cnt < 0 {
+            return exec.scanned(cnt);
+        }
+        if end + 2 > len(e) {
             return exec.malformed();
         }
         contents(w.pos)[exec.p_ord() + i] = at;
@@ -1693,7 +1717,7 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
     // before any row: the types, and what is wrong with them
     i = 0;
     while i < ni {
-        let r = exec.ev(w, e, contents(w.pos)[exec.p_item() + i], kinds, 1);
+        let r = exec.ev_item(w, e, contents(w.pos)[exec.p_item() + i], kinds, 1);
         if r < 0 {
             let s = exec.stat(w, r);
             if s < 0 {
@@ -1717,7 +1741,7 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
     i = 0;
     while i < no {
         if contents(w.pos)[exec.p_oval() + i] >= ni {
-            let r = exec.ev(w, e, contents(w.pos)[exec.p_ord() + i], kinds, 1);
+            let r = exec.ev_item(w, e, contents(w.pos)[exec.p_ord() + i], kinds, 1);
             if r < 0 {
                 let s = exec.stat(w, r);
                 if s < 0 {
@@ -1813,7 +1837,7 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
                             j = j + 1;
                         }
                     }
-                    let r = exec.ev(w, e, ea, kinds, 1);
+                    let r = exec.ev_item(w, e, ea, kinds, 1);
                     if r < 0 {
                         return exec.unsupported();
                     }

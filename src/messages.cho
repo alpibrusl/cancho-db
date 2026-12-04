@@ -5,6 +5,7 @@ import cdb.commit;
 import cdb.exec;
 import cdb.wire;
 import cdb.cut;
+import cdb.session;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -49,10 +50,49 @@ pub fn named[&a, &x, &n](ar: &a [byte], xi: &x [int], name: &n [byte]) -> [] int
     return 0 - 1;
 }
 
-// An error of the extended protocol into `out` at `at`: what follows is skipped up to the Sync (`st[2]`).
-pub fn fails[&o, &t](out: &!o [byte], at: int, st: &!t [int], state: &static [byte], lead: &static [byte], rest: &static [byte]) -> [] int {
+// An error of the extended protocol into `out` at `at`: what follows is skipped up to the Sync (`st[2]`), and an open transaction has failed, as PostgreSQL's
+// (docs/m3-engine.md 6dq 1: before, a Bind's or an Execute's error left it open).
+pub fn fails[&o, &t, &r](out: &!o [byte], at: int, st: &!t [int], state: &static [byte], lead: &static [byte], rest: &r [byte]) -> [] int {
     st[2] = 1;
+    if st[8] == session.open_txn() {
+        st[8] = session.failed();
+    }
     return wire.error(out, at, false, state, lead, rest);
+}
+
+// Where the count of the types a statement's Parse declared is kept (6dq 1): `which` -1 for the unnamed statement, else the named one's number. The types
+// themselves, 4 bytes each, follow the statement's text in `ar`.
+pub fn declared_at(which: int) -> [] int {
+    return 8 + 4 * max_named() + 2 + which;
+}
+
+// How many values a Bind of the statement `which` must give (6dq 1): the types its Parse declared or the highest `$n` its text names, the larger, as PostgreSQL
+// counts them; -1 if the text names one past 64 (refused when it runs, as before).
+pub fn required[&x, &s](xi: &x [int], which: int, text: &s [byte]) -> [] int {
+    let pc = wire.param_count(text);
+    let nt = xi[declared_at(which)];
+    if pc < 0 || pc >= nt {
+        return pc;
+    }
+    return nt;
+}
+
+fn put_word[&o](out: &!o [byte], at: int, w: &static [byte]) -> [] int {
+    return exec.copy(w, 0, len(w), out, at);
+}
+
+fn put_count[&o](out: &!o [byte], at: int, v: int) -> [] int {
+    var d = 1;
+    while d * 10 <= v {
+        d = d * 10;
+    }
+    var p = at;
+    while d > 0 {
+        out[p] = byte_of('0' + v / d % 10);
+        p = p + 1;
+        d = d / 10;
+    }
+    return p;
 }
 
 // A message that cannot be read: the connection ends after the error is sent (`st[3]`).
@@ -81,9 +121,13 @@ pub fn parse_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &!a [byte], xi: &!
     if ne == 0 {
         // the unnamed statement: the one before it is gone, and the portal with it
         xi[0] = wire.typed(body[ne + 1..ne + 1 + sl], body, se + 3, nt, ar, 0, named_at());
-        if xi[0] < 0 {
+        if xi[0] < 0 || xi[0] + 4 * nt > named_at() {
+            xi[0] = 0 - 1;
             return fails(out, at, st, "54000", "cancho-db: refused ", "statement-size");
         }
+        // the types declared, after the text (6dq 1)
+        exec.copy(body, se + 3, 4 * nt, ar, xi[0]);
+        xi[declared_at(0 - 1)] = nt;
         if xi[3] == 0 - 1 {
             xi[3] = 0 - 2;
         }
@@ -104,11 +148,14 @@ pub fn parse_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &!a [byte], xi: &!
         xi[e + 1] = ne;
         xi[e + 2] = exec.copy(body, 0, ne, ar, xi[2]);
         xi[2] = wire.typed(body[ne + 1..ne + 1 + sl], body, se + 3, nt, ar, xi[e + 2], values_at());
-        if xi[2] < 0 {
+        if xi[2] < 0 || xi[2] + 4 * nt > values_at() {
             xi[2] = xi[e];
             return fails(out, at, st, "54000", "cancho-db: refused ", "statement-size");
         }
         xi[e + 3] = xi[2] - xi[e + 2];
+        // the types declared, after the text (6dq 1)
+        xi[2] = exec.copy(body, se + 3, 4 * nt, ar, xi[2]);
+        xi[declared_at(k)] = nt;
         if k == xi[1] {
             xi[1] = xi[1] + 1;
         }
@@ -157,14 +204,31 @@ pub fn bind_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &!a [byte], xi: &!x
         return fails(out, at, st, "26000", "cancho-db: no prepared statement of that name", "");
     }
     let nv = commit.be(body, fe, 2);
-    if nv > 64 || ve - fe - 2 - 4 * nv > 65536 - 256 {
-        return fails(out, at, st, "54000", "cancho-db: refused ", "too-many-values");
-    }
     var sa = 0;
     var sl = xi[0];
     if which >= 0 {
         sa = xi[8 + 4 * which + 2];
         sl = xi[8 + 4 * which + 3];
+    }
+    // as many values as the statement has parameters, else PostgreSQL's 08P01 at the Bind (6dq 1)
+    let need = required(xi, which, ar[sa..sa + sl]);
+    if need >= 0 && nv != need {
+        var r = 0;
+        region m {
+            let say = alloc_slice[m](256, byte_of(0));
+            var p = put_count(say, 0, nv);
+            p = put_word(say, p, " parameters, but prepared statement \"");
+            if se - pe - 1 <= 64 {
+                p = exec.copy(body, pe + 1, se - pe - 1, say, p);
+            }
+            p = put_word(say, p, "\" requires ");
+            p = put_count(say, p, need);
+            r = fails(out, at, st, "08P01", "bind message supplies ", say[0..p]);
+        }
+        return r;
+    }
+    if nv > 64 || ve - fe - 2 - 4 * nv > 65536 - 256 {
+        return fails(out, at, st, "54000", "cancho-db: refused ", "too-many-values");
     }
     var vend = 0 - 1;
     region bv {

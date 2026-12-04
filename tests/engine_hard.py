@@ -26,6 +26,8 @@ def lists(P):
         ("insert into hta values (1, 1, 'x'), (2, 1, 'ab'), (3, 2, null), (4, null, 'cd.e'), (5, 3, 'x'), (6, 2, 'q')", "write"),
         ("create table htb (id bigint primary key, g integer, nm text)", "ddl"),
         ("insert into htb values (1, 2, 'x.y'), (2, 1, 'ab'), (3, 3, 'pq.r'), (5, null, 'z'), (6, 2, null), (9, 1, 'ab.c')", "write"),
+        ("create table htn (id bigint primary key, s text)", "ddl"),
+        ("insert into htn values (1, '1'), (2, '2'), (3, '5')", "write"),
         ("create table hja (k bigint primary key, g integer, w integer)", "ddl"),
         ("insert into hja values (1, 1, 10), (2, 2, 20), (3, 3, 30), (4, null, 40)", "write"),
         ("create table hjb (k bigint primary key, h integer, z integer)", "ddl"),
@@ -82,12 +84,11 @@ def lists(P):
         ("(select id from hta) union all (select id from htb)", "set"),
         (P("(select id from hta where g = $1) order by id", "1"), "order"),
         (P("(select id from hta order by id limit $1) union all (select id from htb order by id offset $2) order by 1", "2", "4"), "order"),
-        ("(with w as (select 1 as x) select x from w)", "set"),
         # 9. a minus over an integer constant is quiet: left and right of a negative count, a comparison with one
         ("select a.id, b.id from hta a join htb b on b.g = a.g where left(b.nm, -1) = 'a' order by 1, 2", "order"),
         ("select a.id, b.id from hta a join htb b on b.g = a.g where right(b.nm, -2) = 'c' or right(a.nm, -1) = 'b' order by 1, 2", "order"),
         ("select a.id from hta a left join htb b on b.id = a.id and left(b.nm, -3) = '' where a.g > -3 order by 1", "order"),
-        ("select a.id, b.id from hta a join htb b on b.g = a.g where b.id > -1 and a.id < - 3 + 9 order by 1, 2", "order"),
+        ("select a.id, b.id from hta a join htb b on b.g = a.g where b.id > -1 and (a.id < - 3 or a.id > 2) order by 1, 2", "order"),
     ]
     unsup = [
         # 2b. `exists` over a SELECT the engine refuses: the tag of `in (select` and `(select`
@@ -98,8 +99,14 @@ def lists(P):
         # 3c. past a bigint
         ("select 99999999999999999999", None, "engine-unsupported"),
         ("select -9223372036854775808", None, "engine-unsupported"),
+        # 4. a UNION in an `in` of an integer and a text of digits (PostgreSQL's 42804; 6cy's 'parts of two types' would answer it)
+        ("select id from hta where id in (select id from htb union select s from htn) order by id", "42804", "subquery"),
         # 5. past the evaluator's 1,024 nodes
         ("select id from hta where " + " or ".join("strpos(lower(nm), 'x%d') > 0" % i for i in range(200)), None, "engine-too-big"),
+        # a constant SELECT is lowered into 4,096 bytes and a walk 256 deep, which no expression of 1,024 nodes reaches first: past either, too big (6dq 5)
+        ("select " + " + ".join("length('a%d')" % i for i in range(200)), None, "engine-too-big"),
+        ("select " + " + ".join("length('a')" for i in range(300)), None, "engine-too-big"),
+        ("select 1 where " + " + ".join("length('a')" for i in range(300)) + " > 0", None, "engine-too-big"),
         # 6. a clause twice
         ("select id from hta limit 1 limit 2", "42601", "syntax"),
         ("select id from hta offset 1 limit 1 offset 2", "42601", "syntax"),
@@ -108,6 +115,10 @@ def lists(P):
         ("(select id from hta order by id limit 2) limit 1", "42601", "syntax"),
         ("(select id from hta) intersect (select id from htb)", None, "unsupported-statement"),
         ("(select id from hta union select id from htb) union select 1", None, "unsupported-statement"),
+        ("(with w as (select 1 as x) select x from w)", None, "unsupported-statement"),
+        # only a SELECT is written out of its parentheses: a statement that changes rows inside them is PostgreSQL's syntax error, refused here
+        ("(insert into hta values (9, 'z'))", "42601", "unsupported-statement"),
+        ("(delete from hta)", "42601", "unsupported-statement"),
         # 9. a field of split_part below 1; a minus over a column
         ("select a.id from hta a join htb b on b.g = a.g where split_part(b.nm, '.', -1) = 'y'", None, "engine-unsupported"),
         ("select a.id from hta a join htb b on b.g = a.g where - b.g < 0", None, "engine-unsupported"),
@@ -142,7 +153,7 @@ def hard_long():
 
 
 def _setup(fixed):
-    return [x[0] for x in fixed if str(x[0]).startswith(("create table hta", "create table htb", "create table hj", "insert into hta", "insert into htb", "insert into hj"))]
+    return [x[0] for x in fixed if str(x[0]).startswith(("create table hta", "create table htb", "create table htn", "create table hj", "insert into hta", "insert into htb", "insert into htn", "insert into hj")) and "9223372036854775807" not in str(x[0])]
 
 
 def hard_long_check(ec, fixed):
@@ -186,6 +197,21 @@ def hard_refusals(pg, ec, fixed, unsup):
     return notes
 
 
+def empty_field(pg, ec, fixed):
+    """6dq 8: an empty value written as nothing between two spaces of `!params` (not as `.`, which `lines` writes) is an empty value, the answer PostgreSQL's."""
+    import os
+    import tempfile
+    sql = "select id from hta where nm <> $1 and id > $2 order by id"
+    with tempfile.TemporaryDirectory() as d:
+        eng = ec.run_engine(os.path.join(d, "hempty.db"), ec.lines(_setup(fixed)) + ["!params  31", sql])
+    err, _, rows, _ = pg.query(ec.P(sql, "", "1"))
+    got = [l[2:] for l in eng[-1] if l.startswith("R ")]
+    want = [" ".join(c.hex() for c in r) for r in rows]
+    if err is not None or got != want or not eng[-1][0].startswith("ok SELECT"):
+        raise SystemExit("engine_check: an empty field of !params: the engine says %s, PostgreSQL %s %s" % (eng[-1][:3], err, want))
+    print("engine_check: an empty field of !params is an empty value, the answer PostgreSQL's (%d rows)" % len(want))
+
+
 def hard(pg, ec):
     """HARDFIXED, none refused and each answer PostgreSQL's; then HARDUNSUP, and the long and deep forms (docs/m3-engine.md 6dq, gate 1 and 2)."""
     import os
@@ -204,6 +230,7 @@ def hard(pg, ec):
     notes = hard_refusals(pg, ec, fixed, unsup)
     print("engine_check: %d of them refused on purpose, each with its tag beside PostgreSQL's answer" % len(unsup))
     hard_long_check(ec, fixed)
-    for t in ("hta", "htb", "hja", "hjb", "hjc"):
+    empty_field(pg, ec, fixed)
+    for t in ("hta", "htb", "htn", "hja", "hjb", "hjc"):
         pg.query("drop table " + t)
     return fails, notes

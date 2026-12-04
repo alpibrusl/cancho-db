@@ -543,7 +543,7 @@ pub fn advisory_key[&q, &x, &k, &y](w: &!q exec.Work, e: &x [byte], kinds: &k [i
     while i < argc {
         let (cnt, end) = eval.scan(e, at, contents(w.ws));
         if cnt < 0 {
-            return exec.malformed();
+            return exec.scanned(cnt);
         }
         var arg = at;
         var want = row.t_int();

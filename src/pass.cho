@@ -171,6 +171,302 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
     return prepared(pg, w, b, sql, root, false, true);
 }
 
+// A statement that begins with a parenthesis, or a UNION one of whose parts is in parentheses (docs/m3-engine.md 6dq 7), written into `b.pp` as PostgreSQL's
+// grammar reads it: the ORDER BY, LIMIT and OFFSET inside a SELECT's parentheses and after them are one SELECT's (one of a kind in both is left written twice,
+// for the parser to refuse as PostgreSQL's 42601 says); a part of a UNION with clauses of its own is a derived table, its rows cut before the UNION. Its length;
+// 0 if the statement is none of these, or one not written here (a part that is a UNION in parentheses, an INTERSECT or EXCEPT, a FETCH): it runs as it is,
+// and is refused as before.
+pub fn parens[&b, &s](b: &!b subq.Sub, sql: &s [byte]) -> [] int {
+    if 4 * (len(sql) + 4) > 32768 || len(sql) + 256 > 16384 {
+        return 0;
+    }
+    let toks = contents(b.t2);
+    let n0 = lex.tokenize(sql, toks);
+    if n0 < 3 {
+        return 0;
+    }
+    // (a `;` that ends the text is not written)
+    var sz = len(sql);
+    if toks[4 * (n0 - 1)] == lex.t_semicolon() {
+        sz = toks[4 * (n0 - 1) + 1];
+    }
+    let text = sql[0..sz];
+    let n = lex.tokenize(text, toks);
+    if n < 3 || derived.spells_derived(text, toks, n) {
+        return 0;
+    }
+    let z = n;
+    // a part in parentheses at depth 0 (the first token, or after a UNION), and the UNIONs at depth 0
+    var any = false;
+    var unions = 0;
+    var d = 0;
+    var i = 0;
+    while i < z {
+        if subq.tok_is(text, toks, i, z, '(') {
+            if d == 0 && (i == 0 || parse.kw(text, toks, i - 1, z, "union") || parse.kw(text, toks, i - 1, z, "all") && parse.kw(text, toks, i - 2, z, "union")) {
+                any = true;
+            }
+            d = d + 1;
+        } else if subq.tok_is(text, toks, i, z, ')') {
+            d = d - 1;
+            if d < 0 {
+                return 0;
+            }
+        } else if d == 0 && (parse.kw(text, toks, i, z, "intersect") || parse.kw(text, toks, i, z, "except") || parse.kw(text, toks, i, z, "fetch")) {
+            return 0;
+        } else if d == 0 && parse.kw(text, toks, i, z, "union") {
+            unions = unions + 1;
+        }
+        i = i + 1;
+    }
+    if !any || d != 0 {
+        return 0;
+    }
+    let out = contents(b.pp);
+    var o = 0;
+    region r {
+        let fl = alloc_slice[r](2, 0);
+        if unions == 0 {
+            o = merged(text, toks, z, 0, z, out, 0, fl);
+        } else {
+            // each part, cut at a UNION at depth 0; the last one's clauses after its parentheses are the UNION's
+            var a = 0;
+            var part = 0;
+            while a < z && o >= 0 {
+                var e = a;
+                var dd = 0;
+                while e < z && !(dd == 0 && parse.kw(text, toks, e, z, "union")) {
+                    if subq.tok_is(text, toks, e, z, '(') {
+                        dd = dd + 1;
+                    } else if subq.tok_is(text, toks, e, z, ')') {
+                        dd = dd - 1;
+                    }
+                    e = e + 1;
+                }
+                var pe = e;
+                if e == z && subq.tok_is(text, toks, a, z, '(') {
+                    pe = closing(text, toks, a, z) + 1;
+                }
+                if part > 0 && o >= 0 {
+                    o = put_safe(out, o, " ");
+                }
+                if pe <= a {
+                    o = 0 - 1;
+                } else if subq.tok_is(text, toks, a, z, '(') {
+                    // `select * from (` written first, and taken away if the part has no clauses of its own
+                    let w0 = o;
+                    o = merged(text, toks, z, a, pe, out, o + 15, fl);
+                    if o >= 0 && fl[1] != 0 {
+                        // a UNION in parentheses as a part: not written here
+                        o = 0 - 1;
+                    } else if o >= 0 && fl[0] != 0 {
+                        if o + 32 > len(out) {
+                            o = 0 - 1;
+                        } else {
+                            subq.put_text(out, w0, "select * from (");
+                            o = put_safe(out, o, ") cdb_part");
+                            o = put_count(out, o, part);
+                        }
+                    } else if o >= 0 {
+                        var k = w0 + 15;
+                        while k < o {
+                            out[k - 15] = out[k];
+                            k = k + 1;
+                        }
+                        o = o - 15;
+                    }
+                } else {
+                    o = subq.put_range(text, subq.raw_at(toks, a, n, len(text)), subq.raw_at(toks, pe, n, len(text)), out, o);
+                }
+                // the UNION and its ALL, or the clauses after the last part
+                if o >= 0 && pe < z {
+                    var nx = e + 1;
+                    if e < z && (parse.kw(text, toks, nx, z, "all") || parse.kw(text, toks, nx, z, "distinct")) {
+                        nx = nx + 1;
+                    }
+                    if e == z {
+                        nx = z;
+                    }
+                    o = put_safe(out, o, " ");
+                    o = subq.put_range(text, subq.raw_at(toks, pe, n, len(text)), subq.raw_at(toks, nx, n, len(text)), out, o);
+                    a = nx;
+                } else {
+                    a = z;
+                }
+                part = part + 1;
+            }
+        }
+    }
+    if o <= 0 {
+        return 0;
+    }
+    return o;
+}
+
+// The token of the `)` that closes the `(` at token `a`, or -1.
+fn closing[&s, &t](sql: &s [byte], toks: &t [int], a: int, z: int) -> [] int {
+    var d = 0;
+    var i = a;
+    while i < z {
+        if subq.tok_is(sql, toks, i, z, '(') {
+            d = d + 1;
+        } else if subq.tok_is(sql, toks, i, z, ')') {
+            d = d - 1;
+            if d == 0 {
+                return i;
+            }
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+// Which clause the token `i` begins at depth 0: 0 ORDER BY, 1 LIMIT, 2 OFFSET, -1 none.
+fn clause_kind[&s, &t](sql: &s [byte], toks: &t [int], i: int, z: int) -> [] int {
+    if parse.kw(sql, toks, i, z, "order") && parse.kw(sql, toks, i + 1, z, "by") {
+        return 0;
+    }
+    if parse.kw(sql, toks, i, z, "limit") {
+        return 1;
+    }
+    if parse.kw(sql, toks, i, z, "offset") {
+        return 2;
+    }
+    return 0 - 1;
+}
+
+// `( ... ( Q ) tail ... ) tail` of tokens `a` to `z`, written into `out` at `at` as one SELECT: `Q` without its clauses, then the ORDER BY, the LIMIT and the
+// OFFSET of `Q` and of the tails, each where it was; where one is in two places, every clause as it came (the parser refuses it). Where it ends, or -1: a tail
+// that is not those clauses, a `Q` that is no SELECT (a WITH among them), deeper than 64. `fl[0]`: whether it has clauses; `fl[1]`: whether `Q` is a UNION.
+fn merged[&s, &t, &o, &f](sql: &s [byte], toks: &t [int], n: int, a: int, z: int, out: &!o [byte], at: int, fl: &!f [int]) -> [] int {
+    fl[0] = 0;
+    fl[1] = 0;
+    var lo = a;
+    var hi = z;
+    var o = at;
+    region r {
+        // the tails, innermost last: where each begins and ends
+        let tl = alloc_slice[r](2 * 64 + 2, 0);
+        var nt = 0;
+        while o >= 0 && subq.tok_is(sql, toks, lo, n, '(') {
+            let c = closing(sql, toks, lo, hi);
+            if c < 0 || nt >= 64 || c + 1 < hi && clause_kind(sql, toks, c + 1, n) < 0 {
+                o = 0 - 1;
+            } else {
+                tl[2 * nt] = c + 1;
+                tl[2 * nt + 1] = hi;
+                nt = nt + 1;
+                lo = lo + 1;
+                hi = c;
+            }
+        }
+        if o >= 0 && !parse.kw(sql, toks, lo, n, "select") {
+            o = 0 - 1;
+        }
+        // `Q`'s own clauses: from the first at its depth 0
+        var qc = hi;
+        var d = 0;
+        var i = lo;
+        while o >= 0 && i < hi {
+            if subq.tok_is(sql, toks, i, n, '(') {
+                d = d + 1;
+            } else if subq.tok_is(sql, toks, i, n, ')') {
+                d = d - 1;
+            } else if d == 0 && parse.kw(sql, toks, i, n, "union") {
+                fl[1] = 1;
+            } else if d == 0 && qc == hi && clause_kind(sql, toks, i, n) >= 0 {
+                qc = i;
+            }
+            i = i + 1;
+        }
+        // the clauses, `Q`'s and then each tail's from the innermost: each kind's tokens, or twice
+        let cs = alloc_slice[r](6, 0 - 1);
+        var twice = false;
+        var k = nt;
+        while o >= 0 && k >= 0 {
+            var s0 = qc;
+            var s1 = hi;
+            if k < nt {
+                s0 = tl[2 * k];
+                s1 = tl[2 * k + 1];
+            }
+            var j = s0;
+            while j < s1 {
+                let kind = clause_kind(sql, toks, j, n);
+                var e = j + 1;
+                var dd = 0;
+                while e < s1 && !(dd == 0 && clause_kind(sql, toks, e, n) >= 0) {
+                    if subq.tok_is(sql, toks, e, n, '(') {
+                        dd = dd + 1;
+                    } else if subq.tok_is(sql, toks, e, n, ')') {
+                        dd = dd - 1;
+                    }
+                    e = e + 1;
+                }
+                if kind < 0 {
+                    o = 0 - 1;
+                } else if cs[2 * kind] >= 0 {
+                    twice = true;
+                } else {
+                    cs[2 * kind] = j;
+                    cs[2 * kind + 1] = e;
+                }
+                j = e;
+            }
+            k = k - 1;
+        }
+        if o >= 0 {
+            o = subq.put_range(sql, subq.raw_at(toks, lo, n, len(sql)), subq.raw_at(toks, qc, n, len(sql)), out, o);
+        }
+        if o >= 0 && twice {
+            // every clause as it came: `Q`'s, then the tails from the innermost
+            fl[0] = 1;
+            if qc < hi {
+                o = put_safe(out, o, " ");
+                o = subq.put_range(sql, subq.raw_at(toks, qc, n, len(sql)), subq.raw_at(toks, hi, n, len(sql)), out, o);
+            }
+            k = nt - 1;
+            while o >= 0 && k >= 0 {
+                o = put_safe(out, o, " ");
+                o = subq.put_range(sql, subq.raw_at(toks, tl[2 * k], n, len(sql)), subq.raw_at(toks, tl[2 * k + 1], n, len(sql)), out, o);
+                k = k - 1;
+            }
+        } else {
+            k = 0;
+            while o >= 0 && k < 3 {
+                if cs[2 * k] >= 0 {
+                    fl[0] = 1;
+                    o = put_safe(out, o, " ");
+                    o = subq.put_range(sql, subq.raw_at(toks, cs[2 * k], n, len(sql)), subq.raw_at(toks, cs[2 * k + 1], n, len(sql)), out, o);
+                }
+                k = k + 1;
+            }
+        }
+    }
+    return o;
+}
+
+fn put_count[&o](out: &!o [byte], at: int, v: int) -> [] int {
+    var d = 1;
+    while d * 10 <= v {
+        d = d * 10;
+    }
+    var p = at;
+    while d > 0 {
+        out[p] = byte_of('0' + v / d % 10);
+        p = p + 1;
+        d = d / 10;
+    }
+    return p;
+}
+
+fn put_safe[&o](out: &!o [byte], at: int, t: &static [byte]) -> [] int {
+    if at < 0 || at + len(t) > len(out) {
+        return 0 - 1;
+    }
+    return subq.put_text(out, at, t);
+}
+
 // A UNION ordered or cut as a whole (docs/m3-engine.md 6dp 1): a SELECT whose SELECTs are joined by UNION at its own depth, the last followed by an ORDER BY, a LIMIT
 // or an OFFSET at that depth, written into `b.ct` as `select * from (<the SELECTs>) "#u" <the ORDER BY, LIMIT, OFFSET>`. Its length; 0 if the statement is not
 // one (it is prepared as it is); -2 if its parameters are not ones the engine reads (it runs as it is, and is refused); -3 if it is refused here: an ORDER BY key
@@ -881,7 +1177,8 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
             let named_item = named && lead && depth == 0 && parse.kw(sql, contents(b.t2), j, n, "as");
             // (an item that begins with it and goes on by an operator, `(select ...) + 1`, is an expression the subquery is a value of, named `?column?`: 6dm 9)
             let arith = named && lead && depth == 0 && j < n && contents(b.t2)[4 * j] == lex.t_operator();
-            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || named_item || arith || tw || named && depth == 0 && wlead && wgo;
+            // (an item with its own name is taken by the last term: its `wp` and `wq` are its own start and its `as`, 6dq 4)
+            let ok = subq.value_place(sql, contents(b.t2), i, n) || whole || arith || tw || named && depth == 0 && wlead && wgo;
             if !ok || depth != 0 || through {
                 return 0 - 2;
             }

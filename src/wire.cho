@@ -388,6 +388,22 @@ pub fn param_oid[&s](text: &s [byte], num: int) -> [] int {
     return 0;
 }
 
+// The oid a declared type is described by: the first that `declared` gives its name, as `cast_oid` reads a cast; 0 for none (6dq 1).
+fn described(oid: int) -> [] int {
+    let name = declared(oid);
+    if len(name) <= 1 {
+        return 0;
+    }
+    var o = 0;
+    while o < 1200 {
+        if len(declared(o)) == len(name) && same_word(declared(o), 0, name) {
+            return o;
+        }
+        o = o + 1;
+    }
+    return 0;
+}
+
 // The type named by `::name` at `at` of `text`, if it is one `declared` names: its oid, else 0.
 fn cast_oid[&s](text: &s [byte], at: int) -> [] int {
     if at + 2 > len(text) || int_of(text[at]) != ':' || int_of(text[at + 1]) != ':' {
@@ -639,12 +655,16 @@ pub fn param_count[&s](text: &s [byte]) -> [] int {
     return most;
 }
 
-// ParameterDescription for the `n` parameters of `text`: each the type its cast says (6cz), else `text` (25).
-pub fn parameter_description[&o, &s](out: &!o [byte], at: int, text: &s [byte], n: int) -> [] int {
+// ParameterDescription for the `n` parameters of `text`: each the type its cast says (6cz), else the type its Parse declared if the text does not name it
+// (`decl`, 4 bytes each, 6dq 1), else `text` (25).
+pub fn parameter_description[&o, &s, &d](out: &!o [byte], at: int, text: &s [byte], n: int, decl: &d [byte]) -> [] int {
     var p = be(out, open(out, at, 't'), n, 2);
     var k = 1;
     while k <= n {
         var oid = param_oid(text, k);
+        if oid == 0 && 4 * k <= len(decl) {
+            oid = described(commit.be(decl, 4 * (k - 1), 4));
+        }
         if oid == 0 {
             oid = 25;
         }
@@ -675,7 +695,12 @@ pub fn rows_kind[&s](text: &s [byte]) -> [] int {
             i = e;
         }
     }
-    if word_after(text, 0, "select") >= 0 || word_after(text, 0, "with") >= 0 || word_after(text, 0, "values") >= 0 || word_after(text, 0, "table") >= 0 || word_after(text, 0, "show") >= 0 {
+    // (past the parentheses a statement may begin with, 6dq 7)
+    var s = 0;
+    while s < len(text) && (cut.blank(int_of(text[s])) || int_of(text[s]) == '(') {
+        s = s + 1;
+    }
+    if word_after(text, s, "select") >= 0 || word_after(text, s, "with") >= 0 || word_after(text, s, "values") >= 0 || word_after(text, s, "table") >= 0 || word_after(text, s, "show") >= 0 {
         return 1;
     }
     return 0;
