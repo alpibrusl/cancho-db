@@ -7426,7 +7426,8 @@ not the subquery's item (6dp's design, found while measuring 5). (iv) 6do's whol
 began `(select` ended the process, the test program's and the server's (`(select 1)` from psql closed the connection and the server with it), at 7ae28cc
 too: `parse.kw`, `punct` and `opr` checked a token past the last but not one before the first, and the pass asks for the token before a subquery
 (`i - 1` of token 0). They answer false there now. Found by a probe of the UNION's forms while judging a mutant; nothing of the gate began with a
-parenthesis. Tests that would have caught it, each ending the program before the fix: three statements in `SHAPEUNSUP`, six forms in `shapes_long`
+parenthesis. Tests that would have caught it, each ending the program before the fix: three statements in `SHAPEUNSUP` (answered since 6dq 7, which
+writes them out of their parentheses first, so four that 6dq leaves as they are took their place: 6dq, found by CI), six forms in `shapes_long`
 (1, 3 and 30 parentheses deep), through the program and the server, and the mutant `shape: the token before the first is read`. (vi) *A wrong answer*:
 a correlation two levels down whose key was not its first pair (`exists (select 1 from a q where q.g = x.g and q.p = f.p)`, `q.g = x.g` naming the frame
 further out) gave a count of 0 for every row: `D`'s columns were written in the pairs' order and sorted by the first, and `check` and the search read the
@@ -7773,6 +7774,14 @@ the engine, those of `src/pass.cho`, `src/subq.cho` and `src/nofrom.cho` (115, e
 those of `src/execs.cho`, `src/exec.cho`, `src/eval.cho`, `src/lower.cho`, `src/ptype.cho`, `src/gencol.cho` and
 `src/oagg.cho` (325), all killed; of the server, those of `src/messages.cho` and `src/wire.cho` (47), all killed; of the parser, those of `src/stmt.cho` (108), all killed. *Not run again* (each anchor found, none changed but the eight above): the
 older mutants of `src/drive.cho`, `src/execd.cho`, `src/execw.cho`, `src/parse.cho`, `src/serve.cho` and `src/via.cho`, where this section changed a few lines each.
+
+*Found by CI, after the build:* the mutant `shape: the token before the first is read` (in `src/parse.cho`, one of the files whose older mutants
+were not re-run above) survived on mutants-g at dfd12ed: every statement 6dp gave it that began with a parenthesis is written out of its parentheses by
+7 before the pass asks for the token before the first, so none reached `parse.kw` at -1. The forms that 7 leaves as they are still reach it, and ended
+the program with the mutant (measured, a statement each: an INTERSECT of two parts in parentheses, a UNION in parentheses as a part, an `in` inside
+such a part, an unclosed `(select`); gate 7's hard part sends the first, but the `shape:` mutants are judged by the shapes and correlated parts only.
+Four such forms are in 6dp's refused list now (`tests/engine_shapes.py`), and the mutant is killed by them
+(`MUTANT_ONLY='shape: the token before the first' python3 tests/mutants.py engine`).
 
 ## 7. Taking over, safely
 

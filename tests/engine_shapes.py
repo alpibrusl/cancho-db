@@ -211,6 +211,12 @@ def lists(P):
         ("select a.id, (select json_agg(f.nm order by f.w, f.id) from shb f where f.p in (select id from sha q where q.g = a.g))::text as j from sha a", None),
         # (a cast to `varchar(n)`: its name is taken through it, but the evaluator has no varchar cast of any value, `engine-unsupported` as before; 6dp As built)
         ("select (select max(nm) from sha)::varchar(3)", None),
+        # (a statement that begins with a parenthesis and is no form 6dq 7 writes out of it: before 6dp, one read the token before the first and ended the
+        # program and the server; since 6dq these, not the three answered above, are what reach it: 6dp As built, 6dq's CI)
+        ("(select id from sha) intersect (select id from shb)", None, "unsupported-statement"),
+        ("(select id from sha union select id from shb) union select 1", None, "unsupported-statement"),
+        ("(select id from sha where id in (select 1)) intersect select 1", None, "unsupported-statement"),
+        ("(select id from sha", "42601", "unsupported-statement"),
         # (found by 6dp's mutants; the third field the tag the engine refuses with, where another refusal would hide a fault)
         ("select id from sha except select id from shb union select id from shc order by 1 limit 3", None, "set-operation"),
         ("select count(*) from sha a join shb b on b.p = a.id / (a.g - a.g)", "22012", "engine-unsupported"),
