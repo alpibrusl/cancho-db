@@ -8039,7 +8039,10 @@ run again with 6dr built (6df above): a correlated EXISTS whose correlation is n
 with the inner row's), refused `subquery`; a regular expression in the WHERE of a join, refused `engine-unsupported`; `repeat`.
 
 *Mutants.* New: 46 of the engine labelled `sib:` (judged by `ENGINE_CHECK_ONLY=sibling`), all killed; 4 of the server's labelled `sibw:` (judged by
-`tests/engine_corr.py`), all killed (one first by PostgreSQL closing its connection, run again alone and killed by a check). Older engine mutants run
+`tests/engine_corr.py`), all killed. *(Corrected, found by CI: "all killed" was false. `sibw: a transaction's end keeps its temporary tables`
+survived in the gate's shard: no check made a temporary table that is not `on commit drop` in a transaction rolled back, and the kills seen here came
+from the four mutants run at once sharing PostgreSQL's databases `cdb_sib` and `cdb_corr`. Now each run has its own (`E2E_DB`), and the first check
+makes such a table, rolls back and reads it (PostgreSQL's 42P01); run again, the 4 `sibw:` and the 9 `bind:` mutants each killed by its own check.)* Older engine mutants run
 again: 591, thirteen of them stale where this section's code moved, re-anchored, each run and killed. The rest of the server's mutants are judged by
 the gate's three shards of them.
 

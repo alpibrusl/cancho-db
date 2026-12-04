@@ -108,7 +108,7 @@ def bind_counts(c):
 
 def hardening(pg, d):
     """6dq: Bind's count (1) and statements that begin with a parenthesis (7), through the server, beside PostgreSQL 16."""
-    pc = Client(ec.PORT, database="cdb_corr", user="postgres")
+    pc = Client(ec.PORT, database=CORRDB, user="postgres")
     pc.strict = False  # (PostgreSQL's errors have more fields than the engine's)
     pwant = bind_counts(pc)
     pc.s.sendall(_p(b"h3", "select $1::text", (25, 23)) + ew.message(b"D", b"Sh3\0") + _S)
@@ -183,6 +183,9 @@ def hardening(pg, d):
 
 SIBSET = [x[0] for x in engine_sibling.SETUP if x[0].startswith(("create table own", "insert into own", "create table itm", "insert into itm", "create table tg",
                                                                     "insert into tg", "create table note0"))]
+# the PostgreSQL databases, one per run (the mutants run four at once)
+SIBDB = "cdb_sib" + os.environ.get("E2E_DB", "")
+CORRDB = "cdb_corr" + os.environ.get("E2E_DB", "")
 SIBTX = ["begin", engine_sibling.GONE, "select * from gone order by id", "select count(*) from itm where own_id in (select id from gone)",
          "delete from itm where own_id in (select id from gone)", "delete from tg t where exists (select 1 from gone g where g.id = t.own_id)", "commit",
          "select * from gone", "select id from itm order by id", "select id from tg order by id"]
@@ -196,9 +199,9 @@ SIBMSG = ["create table ck (id bigint primary key, code text check (length(code)
 
 def sibling(d):
     """6dr through the server: temporary tables, connections apart, the erase beside one, the constraints' messages, the long and deep forms."""
-    ec.admin("drop database if exists cdb_sib")
-    ec.admin("create database cdb_sib encoding 'UTF8' lc_collate 'C' lc_ctype 'C' template template0")
-    pc = Client(ec.PORT, database="cdb_sib", user="postgres")
+    ec.admin("drop database if exists " + SIBDB)
+    ec.admin("create database " + SIBDB + " encoding 'UTF8' lc_collate 'C' lc_ctype 'C' template template0")
+    pc = Client(ec.PORT, database=SIBDB, user="postgres")
     pc.strict = False
     srv = Server(os.path.join(d, "sib.db"), login=True)
     tok = mint("password", "--effects", ew.ALL)
@@ -220,7 +223,9 @@ def sibling(d):
         both(lambda x: x.query(s))
     pairs.append(both(lambda x: x.query("; ".join(SIBTX[:7]))))
     pairs.append(both(lambda x: x.query("select * from gone")))
-    check("6dr: a temporary table made by a SELECT in a transaction, read in FROM, `in` and EXISTS, two DELETEs that use it, committed and gone; by the simple "
+    # a table made in a transaction rolled back is gone with it, though it is not `on commit drop`
+    pairs += [both(lambda x: x.query(s)) for s in ("begin", "create temp table rb as select id from own", "rollback", "select * from rb")]
+    check("6dr: a temporary table made by a SELECT in a transaction, read in FROM, `in` and EXISTS, two DELETEs that use it, committed and gone, and one made in a transaction rolled back gone with it; by the simple "
           "protocol, the extended one and in one Query of several statements: each answer PostgreSQL's (42P01 the engine's `unknown-table` refusal)",
           all(key(e) == key(p) or (p[0] == "42P01" and e[0] is not None and "unknown-table" in (e[1] or "")) for e, p in pairs),
           [(i, e[:2], p[:2], e[4][:3], p[4][:3], e[5], p[5]) for i, (e, p) in enumerate(pairs) if not (key(e) == key(p) or (p[0] == "42P01" and "unknown-table" in (e[1] or "")))][:4])
@@ -229,7 +234,7 @@ def sibling(d):
     # another connection does not see the first's table, and makes its own of that name
     mine = both(lambda x: x.query("create temp table kept as select id, nm from own where id < 3"))
     c2 = Client(srv.port, password=tok, database="main")
-    p2 = Client(ec.PORT, database="cdb_sib", user="postgres")
+    p2 = Client(ec.PORT, database=SIBDB, user="postgres")
     p2.strict = False
     other = (c2.query("select * from kept"), p2.query("select * from kept"))
     own2 = (c2.query("create temp table kept as select id from own where id > 3"), p2.query("create temp table kept as select id from own where id > 3"))
@@ -267,7 +272,7 @@ def sibling(d):
         tried(lambda: alive.close())
     tried(lambda: c.close())
     tried(lambda: srv.stop())
-    ec.admin("drop database if exists cdb_sib")
+    ec.admin("drop database if exists " + SIBDB)
     check("%d long and deep forms of 6dr, by the simple and the extended protocol: each answered or refused with a SQLSTATE, none engine-malformed, the connection "
           "kept, and the server answering a new connection after them" % len(longs),
           all((a[0] is not None) != (a[5] is not None) and "engine-malformed" not in (a[1] or "") for a in lsimple + lext) and kept != "closed" and after[0] is None,
@@ -275,9 +280,9 @@ def sibling(d):
 
 
 def main():
-    ec.admin("drop database if exists cdb_corr")
-    ec.admin("create database cdb_corr encoding 'UTF8' lc_collate 'C' lc_ctype 'C' template template0")
-    pg = ec.Pg("cdb_corr")
+    ec.admin("drop database if exists " + CORRDB)
+    ec.admin("create database " + CORRDB + " encoding 'UTF8' lc_collate 'C' lc_ctype 'C' template template0")
+    pg = ec.Pg(CORRDB)
     for s in SETUP:
         pg.query(s)
     want = []
@@ -365,7 +370,7 @@ def main():
               ([(a[0], a[5]) for a in simple + ext if (a[0] is not None) == (a[5] is not None)][:4], kept, after[:1], after[4]))
         hardening(pg, d)
         sibling(d)
-    ec.admin("drop database if exists cdb_corr")
+    ec.admin("drop database if exists " + CORRDB)
     if ew.FAILED:
         print("FAIL engine corr: %d failed" % len(ew.FAILED))
         return 1
