@@ -8065,7 +8065,7 @@ scripts/pg_throwaway.sh start 5594`, a database `encoding 'UTF8' lc_collate 'C' 
 
 | | the construct | PostgreSQL 16.15 | the engine at c9ef243 |
 |---|---|---|---|
-| 1a | `begin; create temp table tk on commit drop as select name as k from pfx where len = 2; delete from node n where substr(n.path, 1, length('acct_7.')) = 'acct_7.' or exists (select 1 from tk t where substr(n.path, 1, length(t.k) + 1) = t.k \|\| '.'); commit` | `DELETE 4`, committed | the DELETE refused `subquery`; the transaction failed, its COMMIT a ROLLBACK |
+| 1a | `begin; create temp table tk on commit drop as select name as k from pfx where len = 2; delete from node n where substr(n.path, 1, length('box_77.')) = 'box_77.' or exists (select 1 from tk t where substr(n.path, 1, length(t.k) + 1) = t.k \|\| '.'); commit` | `DELETE 4`, committed | the DELETE refused `subquery`; the transaction failed, its COMMIT a ROLLBACK |
 | 1b | the same EXISTS in a SELECT's WHERE, over an ordinary table: `select id from node n where exists (select 1 from pfx t where substr(n.path, 1, length(t.name) + 1) = t.name \|\| '.')` | the rows 2, 3, 4 | refused `engine-unsupported` (6do's room joined with that ON, which is not quiet, 6k) |
 | 1c | `not exists (... where n.path like t.name \|\| '.%')` in a SELECT | 5 rows | refused `engine-unsupported` |
 | 1d | `update node n set kind = kind + 10 where exists (select 1 from pfx t where substr(n.path, 1, t.len) = t.name)`; a DELETE of the same over the empty `emp0` | `UPDATE 5`; `DELETE 0` | each refused `subquery` (6do 9: a write keeps 6ci's text forms, which need `inner = outer`) |

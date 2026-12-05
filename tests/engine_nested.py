@@ -7,10 +7,10 @@ Every table here is this repository's own invention.
 
 SETUP = [
     ("create table node (id bigint primary key, path text, kind integer, flag boolean)", "ddl"),
-    ("insert into node values (1, 'acct_7.a', 1, true), (2, 'k1.a', 2, false), (3, 'k1.b.c', 1, null), (4, 'g1.x', 3, true), (5, null, 1, false), "
-     "(6, 'k1', 2, true), (7, 'k10.z', 1, true), (8, 'zz', 4, null), (9, 'q.r', 5, false), (10, 'Q.R', 6, true), (11, 'zz.top', 7, true), (12, 'acct_7', 8, false)", "write"),
+    ("insert into node values (1, 'box_77.a', 1, true), (2, 'k1.a', 2, false), (3, 'k1.b.c', 1, null), (4, 'g1.x', 3, true), (5, null, 1, false), "
+     "(6, 'k1', 2, true), (7, 'k10.z', 1, true), (8, 'zz', 4, null), (9, 'q.r', 5, false), (10, 'Q.R', 6, true), (11, 'zz.top', 7, true), (12, 'box_77', 8, false)", "write"),
     ("create table pfx (id bigint primary key, name text, len integer)", "ddl"),
-    ("insert into pfx values (1, 'k1', 2), (2, 'g1', 2), (3, null, 0), (4, 'q', 1), (5, 'acct_7', 6), (6, 'zz', null)", "write"),
+    ("insert into pfx values (1, 'k1', 2), (2, 'g1', 2), (3, null, 0), (4, 'q', 1), (5, 'box_77', 6), (6, 'zz', null)", "write"),
     ("create table grp (id bigint primary key, name text)", "ddl"),
     ("insert into grp values (1, 'g1'), (2, 'zz')", "write"),
     ("create table emp0 (id bigint primary key, name text)", "ddl"),
@@ -32,7 +32,7 @@ TX = [
     ("create temp table ntk on commit drop as select name as k from pfx where len = 2", "ddl"),
     ("create temp table ntg on commit drop as select name from grp", "ddl"),
     ("select count(*) from node n where exists (select 1 from ntk t where substr(n.path, 1, length(t.k) + 1) = t.k || '.')", "set"),
-    ("delete from node n where substr(n.path, 1, length('acct_7.')) = 'acct_7.' or exists (select 1 from ntk t where substr(n.path, 1, length(t.k) + 1) = t.k || '.') "
+    ("delete from node n where substr(n.path, 1, length('box_77.')) = 'box_77.' or exists (select 1 from ntk t where substr(n.path, 1, length(t.k) + 1) = t.k || '.') "
      "or exists (select 1 from ntg g where substr(n.path, 1, length(g.name) + 1) = g.name || '.')", "write", None, "node"),
     ("select id, path from node order by id", "order"),
     ("commit", "ddl"),
@@ -98,7 +98,7 @@ def lists(P):
     fixed += TX
     fixed += [
         ("select id from node order by id", "order"),
-        ("delete from nd n where substr(n.path, 1, length('acct_7.')) = 'acct_7.' or exists (select 1 from pfx t where substr(n.path, 1, length(t.name) + 1) = t.name || '.') "
+        ("delete from nd n where substr(n.path, 1, length('box_77.')) = 'box_77.' or exists (select 1 from pfx t where substr(n.path, 1, length(t.name) + 1) = t.name || '.') "
          "or exists (select 1 from grp g where substr(n.path, 1, length(g.name) + 1) = g.name || '.')", "write", None, "nd"),
         ("select id from nd order by id", "order"),
     ]
