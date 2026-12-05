@@ -4,7 +4,8 @@
     PG_E2E_PORT=5532 python3 tests/regex_check.py build/enginecheck PATTERNS SEED
 
 A table of texts (ASCII of every kind, letters beyond ASCII, the empty text, a null). For each of PATTERNS random patterns of the subset the engine reads, and a fixed
-list of them: the rows `s ~ pattern` and `s !~ pattern` choose must be the rows PostgreSQL chooses. For patterns outside the subset, or that are no pattern: the
+list of them: the rows `s ~ pattern`, `s !~ pattern`, `s ~* pattern` and `s !~* pattern` choose must be the rows PostgreSQL chooses (6ds 3), and the fixed ones in
+a join's WHERE and ON (6ds 2). For patterns outside the subset, or that are no pattern: the
 engine refuses, whatever PostgreSQL does with them (it answers some and has an error for others; which is written beside each). And `length`, `char_length`,
 `octet_length` of every text. The database's collation is C, as the engine's is, so `[:alpha:]` and its kin are ASCII's on both sides.
 """
@@ -70,12 +71,20 @@ def main():
         raise SystemExit("regex_check: " + r.stderr)
     pg = ec.Pg(ec.DB)
     setup = ["create table rp (k integer primary key, s text)", "insert into rp values " + ", ".join("(%d, %s)" % (i + 1, lit(p)) for i, p in enumerate(FIXED)),
-             "create table rx (k integer primary key, s text)", "insert into rx values " + ", ".join("(%d, %s)" % (i + 1, lit(t)) for i, t in enumerate(TEXTS)) + ", (%d, null)" % (len(TEXTS) + 1)]
+             "create table rx (k integer primary key, s text)", "insert into rx values " + ", ".join("(%d, %s)" % (i + 1, lit(t)) for i, t in enumerate(TEXTS)) + ", (%d, null)" % (len(TEXTS) + 1),
+             "create table rk (k integer primary key)", "insert into rk values " + ", ".join("(%d)" % (i + 1) for i in range(len(TEXTS) + 2))]
     pats = FIXED + [pattern(rng) for _ in range(N)]
     asks = []
     for p in pats:
         asks.append("select k from rx where s ~ %s order by k" % lit(p))
         asks.append("select k from rx where s !~ %s order by k" % lit(p))
+        # the same with the case ignored (6ds 3)
+        asks.append("select k from rx where s ~* %s order by k" % lit(p))
+        asks.append("select k from rx where s !~* %s order by k" % lit(p))
+    for p in FIXED:
+        # in a join's WHERE and ON, where a pattern that is a literal of the subset is quiet (6ds 2)
+        asks.append("select a.k from rx a join rk b on b.k = a.k where a.s ~ %s order by a.k" % lit(p))
+        asks.append("select a.k, b.k from rk b left join rx a on a.k = b.k and a.s !~* %s order by b.k" % lit(p))
     asks.append("select k, length(s), char_length(s), octet_length(s) from rx order by k")
     asks.append("select k from rx where length(s) > 5 and s ~ '^[a-z]' order by k")
     asks.append("select k, s ~ '^a' from rx order by k")
@@ -110,13 +119,15 @@ def main():
         else:
             refused += 1
     pg.query("drop table rx")
+    pg.query("drop table rk")
     pg.query("drop table rp")
     for b in bad[:8]:
         print("FAIL", *b)
     if bad:
         print("regex_check: %d disagreements" % len(bad))
         return 1
-    print("regex_check: %d patterns, each with ~ and !~ over %d texts: the rows are PostgreSQL's (%d rows chosen by ~); %d patterns outside the subset refused; ok" % (len(pats), len(TEXTS) + 1, chosen, refused))
+    print("regex_check: %d patterns, each with ~, !~, ~* and !~* over %d texts, and %d of them in a join's WHERE and ON: the rows are PostgreSQL's (%d rows chosen by ~); %d patterns outside the subset refused; ok"
+          % (len(pats), len(TEXTS) + 1, len(FIXED), chosen, refused))
     return 0
 
 

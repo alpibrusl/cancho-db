@@ -620,5 +620,12 @@ pub fn op_text(code: int) -> [] &static [byte] {
     if code == 26 {
         return "!~";
     }
+    // `~*` and `!~*` (docs/m3-engine.md 6ds 3)
+    if code == 28 {
+        return "~*";
+    }
+    if code == 29 {
+        return "!~*";
+    }
     return "not in";
 }

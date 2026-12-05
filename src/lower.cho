@@ -837,13 +837,17 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
         }
         if step == 0 {
             sc[4] = 0;
-            if data == 25 || data == 26 {
+            if data == 25 || data == 26 || data == 28 || data == 29 {
                 // `~` and `!~` are calls of PostgreSQL's own functions for them (docs/m3-engine.md 6by): the IR's operators are a closed list, its calls are not
                 r = w8(out, sc, 4);
                 if r >= 0 && data == 25 {
                     r = wname_lit(out, sc, "textregexeq");
-                } else if r >= 0 {
+                } else if r >= 0 && data == 26 {
                     r = wname_lit(out, sc, "textregexne");
+                } else if r >= 0 && data == 28 {
+                    r = wname_lit(out, sc, "texticregexeq");
+                } else if r >= 0 {
+                    r = wname_lit(out, sc, "texticregexne");
                 }
                 if r >= 0 {
                     r = w32(out, sc, 2);

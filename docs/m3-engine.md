@@ -3929,7 +3929,8 @@ column.*
 **The functions** (what PostgreSQL 16 does, run before it was written here; each held to it by a differential):
 
 - `substr(text, from [, count])`: the characters from `from` (counted from 1; one before it shortens the count, as
-  `substr('abcdef', 0, 3)` is `ab`), `count` of them or all; a negative count is 22011. Characters are UTF-8's.
+  `substr('abcdef', 0, 3)` is `ab`), `count` of them or all; a negative count is 22011. Characters are UTF-8's. *(Corrected by 6ds: an end,
+  `from + count`, below 0 gave all of the text, `substr('xyz', -3, 2)` `xyz` where PostgreSQL's is the empty text; fixed, C274.)*
 - `encode(bytea, format)`: `hex` (lower case) or `base64` (a line break after every 76 characters, `=` to pad); the format's name
   in any case; another name is 22023 (`escape` too, here: it is PostgreSQL's and not built).
 - `decode(text, format)`: `hex` (spaces, tabs and line breaks skipped before a pair, an odd count or another character 22023) or
@@ -4163,6 +4164,9 @@ of 6ac's parser rewritten with `nullif` among the calls. *The sibling:* **68 of 
 
 *Found by the sibling's queries (6bx): about 30 of the 55 it still sends that are refused are refused for a subquery that names a
 column of the statement around it (an `exists`, a scalar subquery, an `in (select ...)`), and so is its last migration.*
+
+*(Corrected by 6ds: an EXISTS whose subquery is an aggregate, `exists (select count(*) from cb where cb.x = ca.y)`, true for every row, was keyed
+as the others and answered otherwise than PostgreSQL; it is refused `subquery` now, C274.)*
 
 **What PostgreSQL does** (16.15, `ca(k, y)` and `cb(k, x, z)` with a null among each's values):
 
@@ -5412,6 +5416,10 @@ the same 4 checks on PostgreSQL 16 (its own expectation, not the engine); 4 fail
 transaction is rolled back); 3 fail only on statements of the checks themselves: a catalogue the engine does not have (2), a regular expression
 in the WHERE of a join (refused `engine-unsupported`, 1) and a function the engine does not have (1). The export the sibling makes is answered
 whole.)*
+*(With 6ds built, measured again: of those seven, the 4 that failed on the transaction that makes temporary tables pass all their checks but those
+that make the transaction fail on purpose with a trigger (3 pass whole; 1 fails 4 checks, the engine having no triggers), and that transaction
+commits; the regular expression in a join and the function are answered (1 more script passes whole); what is left fails only on the catalogue
+(2 scripts, 3 checks).)*
 (b) **Its own end-to-end check, with its database on the engine's server** (new, and the measure that counts): **1,592 of 1,599** checks
 pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`. *(Measured again with 6dh built, the engine at
 the commit that builds it: **1,599 of 1,599**.)*
@@ -7234,6 +7242,9 @@ input are bytes of at most a statement's 16 KiB, and are not this slice's.
 - Two mutants, `corr: a round's text, tokens and output are a region's` and `corr: the statement's tokens are a region's` (the buffers put back
   where 7b34b66 had them): both killed.
 
+*(Corrected by 6ds: a WHERE `a or b and c` in a room's subquery was cut into `a or b` and `c`, and an EXISTS of an aggregate was joined as any
+other; each answered otherwise than PostgreSQL at c9ef243 and is fixed, C274.)*
+
 ## 6dp. The last shapes: a UNION ordered as a whole, a correlation two levels down, a key of an expression, ordered aggregates of several keys, a cast of a scalar subquery (design, written before the code)
 
 **Why.** 6df's "Done is" asks that every statement of measure (a) run as the client completes it. After 6do, four complete statements of the client are still
@@ -8045,6 +8056,199 @@ from the four mutants run at once sharing PostgreSQL's databases `cdb_sib` and `
 makes such a table, rolls back and reads it (PostgreSQL's 42P01); run again, the 4 `sibw:` and the 9 `bind:` mutants each killed by its own check.)* Older engine mutants run
 again: 591, thirteen of them stale where this section's code moved, re-anchored, each run and killed. The rest of the server's mutants are judged by
 the gate's three shards of them.
+
+## 6ds. What the sibling's checks found after 6dr: a correlated EXISTS or `in` whose correlation is no equality of columns, a pattern in a join, `~*` and `repeat` (design, written before the code)
+
+**Why.** 6dr's "Open" lists three refusals found by the sibling's end-to-end checks run again with 6dr built: a correlated EXISTS whose correlation
+compares a function of the outer row with a function of the inner row (refused `subquery`), a regular expression in the WHERE of a join (refused
+`engine-unsupported`), and `repeat`. The sibling's statements are not here (6bx); each construct is written again below over tables of this
+repository's own (`node`, `pfx`, `emp0`, `ta`, `tb`), and measured with `build/enginecheck` at c9ef243 beside PostgreSQL 16.15 (`sh
+scripts/pg_throwaway.sh start 5594`, a database `encoding 'UTF8' lc_collate 'C' lc_ctype 'C'` as the tests make).
+
+*What each is, measured at c9ef243* (`node` of 8 rows with a null `path`, `pfx` of 4 with a null `name`, `emp0` empty, `ta` and `tb` of 4):
+
+| | the construct | PostgreSQL 16.15 | the engine at c9ef243 |
+|---|---|---|---|
+| 1a | `begin; create temp table tk on commit drop as select name as k from pfx where len = 2; delete from node n where substr(n.path, 1, length('box_77.')) = 'box_77.' or exists (select 1 from tk t where substr(n.path, 1, length(t.k) + 1) = t.k \|\| '.'); commit` | `DELETE 4`, committed | the DELETE refused `subquery`; the transaction failed, its COMMIT a ROLLBACK |
+| 1b | the same EXISTS in a SELECT's WHERE, over an ordinary table: `select id from node n where exists (select 1 from pfx t where substr(n.path, 1, length(t.name) + 1) = t.name \|\| '.')` | the rows 2, 3, 4 | refused `engine-unsupported` (6do's room joined with that ON, which is not quiet, 6k) |
+| 1c | `not exists (... where n.path like t.name \|\| '.%')` in a SELECT | 5 rows | refused `engine-unsupported` |
+| 1d | `update node n set kind = kind + 10 where exists (select 1 from pfx t where substr(n.path, 1, t.len) = t.name)`; a DELETE of the same over the empty `emp0` | `UPDATE 5`; `DELETE 0` | each refused `subquery` (6do 9: a write keeps 6ci's text forms, which need `inner = outer`) |
+| 1e | `exists (... where n.path < t.name and t.len > 1)`, `exists (... where n.path <> t.name and t.id = 4)` among the items, `n.path in (select t.name \|\| '.a' from pfx t where t.len < length(n.path))`, in a SELECT | answered | answered (6do's room: each ON is quiet) |
+| 2a | `select count(*) from ta a join tb b on b.x = a.x where a.t !~ '^1 [0-9]+ 0 '`; `~` in an ON | `1`, `1` | each refused `engine-unsupported` (6k: a call of `textregexeq` is not quiet) |
+| 2b | `like 'a%'` in a left join's WHERE, `ilike 'A%'` in a comma join's, `substr(a.t, 1, 1) = 'a'` in a join's WHERE | `1`, `1`, `1` | each refused `engine-unsupported` |
+| 2c | `a.t like b.u` (a pattern that is a column) in a join | `0` | refused `engine-unsupported` |
+| 3 | `select t ~* 'ab', t !~* 'ab' from ta` | `f t`, `t f`, nulls, `t f` (`AB` matches) | refused `unsupported-operator` (the parser has no `~*`) |
+| 4 | `select repeat('ab', 3), repeat('x', 0), repeat('x', -1), repeat(null, 2), repeat('x', null)` | `ababab`, the empty text twice, two nulls | refused `engine-unsupported` |
+
+*Measured on PostgreSQL 16.15 here* (each a statement of the gate below):
+
+- *An invalid regular expression* in a join's WHERE is `2201B` over two empty tables (the planner reads a constant pattern while it plans); a LIKE
+  pattern that ends in a lone backslash (`'%\'`) is answered `0` over empty tables and is `22025` only at a row it is computed for.
+- *`~*` in a database of `lc_ctype 'C'`*: ASCII letters only are folded (`'É' ~* 'é'` is false, `'abC' ~* 'ABC'` true); a bracket matches a letter
+  of either case (`'abC' ~* '[a-c]+$'` true; `'abC' !~* '[^A-Z]'` true: no character outside the letters); `[[:lower:]]{3}` and `[[:upper:]]{3}`
+  both match `abC` (PostgreSQL makes either class `alpha` when the case is ignored).
+- *`repeat(text, integer)`*: a count of 0 or less is the empty text; a null of either is null; `repeat('x', 3::bigint)` and `repeat(1, 2)` are
+  `42883` (no such function: a `bigint` is not cast to `integer` implicitly); `repeat('x', 300000)` is answered; `repeat('x', 2147483647)` and
+  `repeat('xy', 1073741823)` are `54000` (`requested length too large`, past 1 GB).
+
+**What the engine has to work with** (read: `src/pass.cho` `pass`, its EXISTS and `in` branches; `src/subq.cho` `keyed`, `keyed_list`, `sub_run_by`,
+`scalar`, `put_const`, `type_name`, `in_list`; `src/corr.cho` `rewrite`, `candidate`; `src/drive.cho` `prepare_text`; `src/execs.cho` `quiet`,
+`quiet_call`, `join_load`; `src/eval.cho` `scalar_fn`, `text_fn`, `bytes_fn`; `src/regex.cho`; `src/parse.cho` the operators and their
+precedence; `src/lower.cho` the `~` call). Sizes at c9ef243: `src/lower.cho` 1,989 lines, `src/exec.cho` 1,980, `src/eval.cho` 1,974,
+`src/parse.cho` 1,961, `src/execs.cho` 1,884, `src/pass.cho` 1,333, `src/subq.cho` 1,514, `src/regex.cho` 425.
+
+- A subquery is computed before its statement and written into the statement's text (6ci, 6ck, 6cl), or joined to a SELECT as a table of the
+  room (6do), where `src/pass.cho` refuses. 6ci takes an EXISTS whose correlations are `inner column = outer column`; anything else in a write is
+  refused `subquery`; in a SELECT it goes to 6do's room, joined with the correlation as its ON, which must be quiet (6k).
+- A statement of one table is not held to 6k's rule: every row of it is computed, as PostgreSQL's scan computes it.
+
+**1. A correlated EXISTS or `in` whose correlation is no equality of columns: its inner rows written into the statement, after a nested loop
+that finds any error (choice).** Where 6ci does not take an `exists (...)` and 6ck does not take an `x [not] in (select ...)`:
+
+- *The shape taken.* The subquery is `select <items> from T [[as] a] where C`: one table `T` (stored, a temporary table, or another of the room),
+  nothing after its WHERE (no GROUP BY, HAVING, ORDER BY, LIMIT, UNION); for `in`, one item `y` that names `T` alone, and `x` a column. It stands in
+  a *frame*, the SELECT, UPDATE or DELETE whose clause holds it (the statement, a subquery's SELECT, a derived table's, an `insert ... select`'s
+  SELECT), whose FROM (the table of an UPDATE or a DELETE) is **one table** with or without an alias.
+- *Its parts.* `C` is cut at its ANDs; a conjunct that lowers over `T` alone is *own*, every other a *correlation* (at least one). In a correlation,
+  each name of a column that lowers over `T` alone (`t.k`, or a bare name `T` has: the nearest scope first, as SQL's) is an *inner column*; at most 16.
+- *The rows.* `R` = `select distinct <the inner columns> from T` (every row of `T`); `D` = the same with `where <the own conjuncts>` (and `y` among
+  its items, for `in`). Each at most **64 rows**; past that a write is refused `engine-too-big`, and a SELECT is left to 6do's room as before.
+- *The nested loop (the probe).* Each correlation, its inner columns written as each row of `R`'s values (`('v'::type)`, `null::type` for a null),
+  is computed over **every row of the frame's table** by the engine's own statements, `select count((c')), count((c'')), ... from <the frame's
+  FROM>`, in parts of at most 4 KiB and 200 items. An error among them refuses the statement `engine-order-dependent`. Why: PostgreSQL computes a
+  correlation only for an outer row that reaches the subquery (after the conjuncts its planner puts first) and only for the inner rows its scan
+  meets before one matches, in an order that is its plan's; every such pair is a row of the frame's table and a row of `T`, and the probe computes
+  them all. If none raises, no order of PostgreSQL's raises there; if one does, which statement raises is PostgreSQL's plan's (6do 5's rule).
+- *The place.* For EXISTS, `(<d1> or <d2> or ...)` over the rows of `D`, each `<dj>` = `(coalesce((c1j), false) and coalesce((c2j), false) ...)`,
+  the correlations with the inner columns written as row `j`'s values; `(false)` if `D` has no row. A NOT before it stays. For `x in (...)`,
+  `(<d1> or ...)` with `<dj>` = `(coalesce((c1j), false) and ... and (x) = <yj>)`, `(false)` for no row, and `not` before it for NOT IN.
+- *Why it is exact.* EXISTS is true if a row of `T` meets every conjunct, never null; `D` holds every row that meets the own conjuncts, as the
+  values the correlations read (rows that read alike give one disjunct: an OR does not count); a correlation is a function of the outer row and
+  of those values. `in` is PostgreSQL's three values: true if a row of the subquery equals `x`, else null if one compares as null, else false;
+  `coalesce(c, false) and x = yj` is false for a row the subquery does not give, and `x = yj` for one it gives.
+- *Where it may stand.* Anywhere a value stands in its frame (WHERE, an item, ORDER BY, a SET, a RETURNING): it is an expression of the frame's
+  row. A frame of a join or a comma is not taken (the probe would have to follow PostgreSQL's pushing down of conditions; 6do's room stays).
+- *Order of the forms.* 6ci first (keyed), then this, then 6do's room (a SELECT). So what 6ci answers is unchanged; a SELECT 6do answered with a
+  quiet ON and an inner table of at most 64 rows is answered by this form now, with the same rows.
+- *Errors computing `R` or `D`* (an own conjunct that raises): refused `engine-order-dependent` (6do 5).
+- *Recorded and held to the token as 6ci's* (6co): `R`, `D` and the probes are reads of `T` and of the frame's table, kept as the statement's reads;
+  the statement is recorded as written again. No IR, spec or verifier change.
+- *Cost, said plainly.* The probe computes each correlation for every row of the frame's table and of `R` (at most 64 times the table's rows),
+  whatever the statement's own WHERE would keep; `T` is read twice and the frame's table once for each part of the probe.
+- *Not built (open).* A correlated scalar subquery whose correlation is no key (6do 9, `subquery` as before); a subquery over a join, or with
+  GROUP BY, ORDER BY, LIMIT or UNION; a frame of more than one table; an `in` whose left side is no column; an inner column of a type no constant
+  is written for (`subq.type_name`).
+
+**2. A pattern, a `substr` and a `repeat` in a join's conditions are quiet (choice).** 6k's list gains:
+
+- `~`, `!~`, `~*`, `!~*` whose pattern is a string literal that the engine's subset compiles (6by): it raises nothing for any row (the pattern is
+  read before a row, and a text past the matcher's 65,535 characters is refused, never an error). A pattern outside the subset stays refused.
+- `like`, `ilike`, `not like`, `not ilike` whose pattern is a string literal that does not end in a lone backslash (the one error of a pattern).
+- `substr(x, <integer literal>)` and `substr(x, <integer literal>, <integer literal not negative>)` (its one error is a negative length, 22011).
+  *(Widened while building, see "As built": a start of any quiet expression, since no start raises; the count still a literal not below 0.)*
+- `repeat(x, n)`: PostgreSQL raises only past 1 GB (54000); the engine refuses long before (4 below).
+- A pattern that is a column, a parameter, a cast or an expression, and `substr` of anything else, stay not quiet: refused `engine-unsupported` in a
+  join, as before (a column's pattern may be one PostgreSQL rejects, for rows the engine's plan does not meet).
+- *Siblings left (open), each refused as before in a join:* a cast from a text, `chr`, `decode`, `to_char`, `split_part` with a field that is no
+  literal, arithmetic (overflow).
+
+**3. `~*` and `!~*` (choice).** PostgreSQL's `texticregexeq` and `texticregexne`: the parser reads them as `~` (the same precedence), the lowering
+writes the call. The pattern is 6by's subset; a character, and a bracket expression, take a character if they take it or the same ASCII letter in
+the other case (PostgreSQL's in `lc_ctype 'C'`: letters beyond ASCII keep their case). In a SELECT, a WHERE, a join (2) and anywhere `~` is.
+
+**4. `repeat(text, integer)` (choice).** PostgreSQL's: a count of 0 or less is the empty text; a null is null; a count that is a `bigint`, or a first
+argument that is no text, is `42883`. A result past the room the evaluator has for a value (the arena of 256 KiB, less what the statement uses)
+is refused `engine-too-big` (PostgreSQL answers up to 1 GB, and raises `54000` past it).
+
+**Gate, written before the code.**
+1. *The differential* (`ENGINE_CHECK_ONLY=nested PG_E2E_PORT=5594 python3 tests/engine_check.py build/enginecheck`; the lists in a new
+   `tests/engine_nested.py`). `NESTFIXED`, each PostgreSQL 16's answer, none refused: the transaction of 1a with a temporary table (and two
+   EXISTS over two temporary tables, OR'd with a plain conjunct, then the rows left read; committed), the same over ordinary tables; SELECT, UPDATE
+   and DELETE with a correlation by `=` of expressions, `<`, `<>`, `like`, `ilike`, `~`, `is not distinct from`; nulls in the inner and the outer
+   columns; an empty inner table; NOT EXISTS; own conjuncts beside; a parameter in a correlation; among the items and in ORDER BY; in a scalar
+   subquery's frame and a derived table's; `in` and `not in` with nulls on each side; 2's forms in a join's WHERE, an ON, a left and a comma join;
+   `~*` and `!~*` over letters, brackets, classes and letters beyond ASCII; `repeat` with each count, nulls, a parameter, in a WHERE and an UPDATE,
+   `42883` for a `bigint` count and an integer text. `NESTUNSUP`, refused with its tag beside PostgreSQL's answer: an inner table past 64 rows in
+   a DELETE (`engine-too-big`); a correlation that raises for a pair PostgreSQL does not reach (`engine-order-dependent`); a frame of a join with a
+   correlation that is not quiet (`engine-unsupported`); a correlated scalar subquery (`subquery`); a pattern that is a column, a parameter, or a
+   LIKE pattern ending in a backslash, in a join (`engine-unsupported`; `22025` for the last); `repeat` past the arena (`engine-too-big`).
+2. *Random patterns* (`tests/regex_check.py`): every pattern with `~*` and `!~*` too, over the same texts, and the fixed ones in a join's WHERE.
+3. *Long and deep* (`engine_nested.nest_long`): an inner table of 1, 2, 32, 64 and 65 rows; 1 to 16 inner columns and a 17th; 1 to 30 correlated
+   EXISTS OR'd in one WHERE; an EXISTS of this form inside 1 to 8 nested frames; `repeat` up to the arena and past it; a pattern of 64 atoms under
+   `~*`; each answered or refused with a tag (none `engine-malformed`), the program going on.
+4. *Through the server* (`tests/engine_corr.py`): the transaction of 1a by the simple protocol (one Query of several statements too) and by the
+   extended protocol, beside PostgreSQL's answers and rows.
+5. *The histories*: seeds 1 to 3, the refused counts against the gate before; any statement whose outcome moves is written down.
+6. *Mutants*, one or more per change, labelled `nest:` and judged by `ENGINE_CHECK_ONLY=nested`; then the older mutants of the files touched
+   (`src/pass.cho`, `src/subq.cho`, `src/execs.cho`, `src/eval.cho`, `src/regex.cho`, `src/parse.cho`, `src/lower.cho`) and `corr:` (1 moves
+   statements from 6do's room), each judged by its own part.
+
+**As built** (5 Dec 2026). 1 to 4 are built. Commits: the design (881fe4d), the gate before the code (0f9c444, which fails at c9ef243), the code with
+this section. Every count below is measured with the commands of the gate, against PostgreSQL 16.15 (`sh scripts/pg_throwaway.sh start 5594`). Sizes:
+`src/eval.cho` 1,993 lines, `src/lower.cho` 1,993, `src/parse.cho` 1,976, `src/execs.cho` 1,950, `src/corr.cho` 1,616, `src/subq.cho` 1,547,
+`src/pass.cho` 1,364, `src/bytefn.cho` 888, `src/regex.cho` 449; the new file `src/spell.cho` 558; no source file over 2,000.
+
+*Each item, as built.*
+
+| | the item | the engine now |
+|---|---|---|
+| 1 | a correlated EXISTS, NOT EXISTS, `x [not] in` whose correlation is no equality of columns | answered in a SELECT, an UPDATE and a DELETE of one table (the transaction of 1a with two temporary tables OR'd, committed; by the test program and the server, both protocols), with `=` of expressions, `<`, `<>`, `like`, `ilike`, `~`, nulls on either side, an empty inner table, own conjuncts, a parameter cast, among the items and in ORDER BY, in a scalar subquery's and a derived table's frame; an inner table past 64 rows in a write `engine-too-big`; a correlation that raises for a pair `engine-order-dependent` |
+| 2 | a pattern, `substr` and `repeat` in a join | answered in a WHERE, an ON, a left and a comma join: `~`, `!~`, `~*`, `!~*` of a literal of the subset (56 patterns of `tests/regex_check.py` in a WHERE and in a left join's ON), `like`, `ilike` and their NOT of a literal, `substr` with a literal count not below 0, `repeat`; a pattern that is a column or a parameter, a LIKE pattern ending in a backslash, a count that is a column, refused `engine-unsupported` as before |
+| 3 | `~*`, `!~*` | answered wherever `~` is: ASCII letters folded, letters beyond ASCII kept, a bracket and a class of either case; 456 patterns of `tests/regex_check.py` with all four operators |
+| 4 | `repeat(text, integer)` | answered; a count of 0 or less the empty text, nulls null, a `bigint` count and an integer first argument `42883`; past the arena `engine-too-big` |
+
+*Departures from the design, decided while building.*
+- *1: what is left to the forms after it.* `spell` declines (the statement goes on to 6do's room for a SELECT, `subquery` for a write, as before) for a
+  subquery with another SELECT inside it, for a parameter with no cast (`$1` alone: its type is the frame's to infer, and the probe would give it
+  another; corr answers the one in the gate), and for an inner table past 64 rows in a SELECT. A frame of a comma (`from nu n, tq a`) is refused
+  `subquery` (6do's room does not take it either).
+- *1: ORDER BY is a place of a value* for every text form (`subq.value_place` reads `by`), so 6ci's and this form's EXISTS in an ORDER BY are written
+  there; one statement of the seed-2 history moves with it (below).
+- *2: `substr`'s start* is quiet whatever it is (the walker still holds the expression to 6k's rule): no start raises in PostgreSQL 16.15, one past
+  the text, before it, or with a count past the integers being the empty text or the rest (measured, `engine_nested`'s `substr(path, -2147483647, 2)`,
+  `substr(path, 2147483647, 2147483647)`; a `bigint` start `42883` on both sides). The count is still a literal not below 0.
+- *The gate, adjusted where it was wrong, each said beside it in `tests/engine_nested.py`:* the engine's parser does not read `is not distinct from`,
+  so the gate writes `a = b or a is null and b is null`; its tables are named `nta`, `ntb`, `ntk`, `ntg` (the histories' `ta` and `tb` met them in one
+  database) and no column is named `x` (the harness reads PostgreSQL's written rows as `to_jsonb(x)`); three statements of an aggregate's EXISTS and one
+  of an untyped parameter moved to the refusals (bugs, below); an OR'd form, a frame of a comma, an inner table of 70 rows in a SELECT, two `in`s over a
+  join and the `substr` of a column's start added.
+
+*Bugs found while building, each fixed with a test.*
+- *An OR cut at its ANDs* (6do, C265): a subquery's WHERE `a or b and c` was cut into the conjuncts `a or b` and `c`, and `c` kept as a filter of
+  the room: `select id from node n where exists (select 1 from pbig t where n.path = t.name or n.path is null and t.name is null)` answered 1 row
+  of PostgreSQL's 2 at c9ef243. `subq.conjuncts` takes a WHERE with an OR at its own depth as one conjunct now.
+- *An EXISTS of an aggregate* (6ci, C234; 6do, C265): `exists (select count(*) from pfq t where t.name = n.path)` is true for every row (an
+  aggregate gives a row over none), and 6ci wrote it as `n.path in (values ...)`: `UPDATE 1` where PostgreSQL says `UPDATE 3`, and 6do's room
+  `1` where PostgreSQL counts `3`. Each now asks `subq.no_row_over_none` (the items computed over `where false` give no row) and refuses `subquery`
+  where they give one.
+- *`substr` with an end before the first character* (6cc, C228): `substr('xyz', -3, 2)` was all of the text, PostgreSQL's the empty text (the
+  end, `from + count`, was read as "to the end" when below 0). `bytefn.substr_at` returns the empty text for any end at or before 1, and
+  `tests/bytefn_check.py` has three such expressions (34 disagreements at c9ef243).
+
+- *`~*` written back as `not in`* (found by the gate's parser cases, in this build before its commit): `lex.op_text` had no text for the parser's
+  new codes 28 and 29, and `parse.render`, by which the proxy's guard writes the statements it sends on, wrote `a ~* b` as `a not in b`. Both
+  are written now; `tools/gen_parse.py`'s cases `a ~* b` and `a !~* b`, refused `unsupported-operator` before, are four cases parsed and
+  rendered (with `||`, `+` and `=` around them).
+
+*Older checks moved, each answered now and agreeing with PostgreSQL:* `md5(repeat('a', 3))` from `FUNCUNSUP` to `FUNCFIXED` and two EXISTS of
+`UNSUP` to `UNSUPNOW` (`tests/engine_check.py`); `l.p = o.p + 0` from 6dp's refusals to its answers (`tests/engine_shapes.py`).
+
+*The differential* (`ENGINE_CHECK_ONLY=nested`): 93 statements as PostgreSQL 16.15 answers them (61 of rows, 18 of changes, 16 of facts, 12 of DDL,
+2 errors); 16 refused on purpose, each beside PostgreSQL's answer. *The long and deep forms* (gate 3): 37, 25 answered, 5 `engine-too-big`, 3
+`engine-unsupported`, 4 `subquery`; none `engine-malformed`, the program going on. *Through the server* (gate 4): `tests/engine_corr.py` passes.
+*The histories* (gate 5): PostgreSQL answers 60, 71 and 63 that the engine refuses (60, 72 and 63 before); the one that moves, in seed 2, is
+`select (select count(*) from ta), ... group by (select count(*) from ta), ...`, answered now that `by` is a place of a value, as PostgreSQL answers it.
+
+*Mutants.* New: 39 of the engine labelled `nest:` (judged by `ENGINE_CHECK_ONLY=nested`) and 3 labelled `nestrx:` (judged by
+`tests/regex_check.py`), all 42 killed (`MUTANT_ONLY=nest`, each by a statement of the part it breaks). Two of the parser labelled `parse:` (`~*` and `!~*` written back otherwise), judged by
+its cases: the `parse` group, 76, all killed. No server code changed, so no `wire` mutant.
+Older mutants whose text this section moved, re-anchored and killed: 12 (`in:` 2, `regex:` 1, `join:` 1, `shape:` 5, `parse:` 3); `nest: an OR is
+cut at its ANDs` points at `subq.conjuncts`. The rest are run by the gate (`scripts/check.sh checks`).
+
+*Open.* A correlated scalar subquery whose correlation is no key; a subquery over a join, or with GROUP BY, ORDER BY, LIMIT or UNION; a frame of more
+than one table; an `in` whose left side is no column; an inner table past 64 rows in a write; an EXISTS of an aggregate; `is [not] distinct from`;
+in a join, a cast from a text, `chr`, `decode`, `to_char`, `split_part` with a field that is no literal, arithmetic, a pattern or a `substr` count
+that is a column or a parameter.
 
 ## 7. Taking over, safely
 

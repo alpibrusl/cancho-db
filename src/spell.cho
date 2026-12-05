@@ -1,0 +1,558 @@
+edition 9;
+module cdb.spell;
+
+import cdb.lex;
+import cdb.parse;
+import cdb.pager;
+import cdb.exec;
+import cdb.subq;
+import cdb.tables;
+
+// SPDX-License-Identifier: EUPL-1.2
+//
+// A correlated EXISTS or `in` whose correlation is no equality of columns (docs/m3-engine.md 6ds 1): its inner rows written into the statement, after a
+// nested loop that finds any error. Where 6ci (`subq.keyed`) does not take an `exists (...)` and 6ck (`subq.in_list`) does not take an `x [not] in (select
+// ...)`, src/pass.cho asks `spell`. The subquery is `select <items> from T [[as] a] where C`, one table and nothing after its WHERE; it stands in a frame (the
+// SELECT, UPDATE or DELETE whose clause holds it) whose FROM is one table. C's conjuncts that lower over T alone are its own, the others correlations; the
+// names in a correlation that lower over T are its inner columns. R, the inner columns' distinct values over every row of T, and D, the same under the own
+// conjuncts (with the item, for `in`), are computed, at most `max_rows()` rows each; every correlation is computed for every row of the frame's table and
+// every row of R (the probe: an error there is `engine-order-dependent`, 6do 5's rule); and the subquery is written as `(<d1> or <d2> ...)`, `<dj>` the
+// correlations over row j of D, each `coalesce((c), false)`, and for `in` `(x) = <yj>` beside them.
+
+pub fn max_rows() -> [] int {
+    return 64;
+}
+
+// The inner columns a subquery may have.
+fn max_refs() -> [] int {
+    return 16;
+}
+
+// The items of one statement of the probe.
+fn max_items() -> [] int {
+    return 200;
+}
+
+fn name_tok[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+    if i < 0 || i >= n {
+        return false;
+    }
+    if toks[4 * i] == lex.t_quoted() {
+        return true;
+    }
+    return toks[4 * i] == lex.t_ident() && !parse.is_reserved(sql, toks[4 * i + 1], toks[4 * i + 2]);
+}
+
+// Whether tokens `a` to `z` (exclusive) are one table: `T`, `T a` or `T as a`.
+fn one_table[&s, &t](sql: &s [byte], toks: &t [int], a: int, z: int, n: int) -> [] bool {
+    if z - a == 1 {
+        return name_tok(sql, toks, a, n);
+    }
+    if z - a == 2 {
+        return name_tok(sql, toks, a, n) && name_tok(sql, toks, a + 1, n);
+    }
+    return z - a == 3 && name_tok(sql, toks, a, n) && parse.kw(sql, toks, a + 1, n, "as") && name_tok(sql, toks, a + 2, n);
+}
+
+// Whether token `i` ends a FROM at its own depth.
+fn ends_from[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+    if toks[4 * i] != lex.t_ident() {
+        return subq.tok_is(sql, toks, i, n, ')') || toks[4 * i] == lex.t_semicolon();
+    }
+    return parse.kw(sql, toks, i, n, "where") || parse.kw(sql, toks, i, n, "group") || parse.kw(sql, toks, i, n, "having") || parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "limit") || parse.kw(sql, toks, i, n, "offset") || parse.kw(sql, toks, i, n, "union") || parse.kw(sql, toks, i, n, "except") || parse.kw(sql, toks, i, n, "intersect") || parse.kw(sql, toks, i, n, "returning") || parse.kw(sql, toks, i, n, "window") || parse.kw(sql, toks, i, n, "for") || parse.kw(sql, toks, i, n, "fetch") || parse.kw(sql, toks, i, n, "on") || parse.kw(sql, toks, i, n, "using") || parse.kw(sql, toks, i, n, "set");
+}
+
+// The frame of the token `at`: the tokens of its one table, (from, to), or (-1, -1) if its frame is not a SELECT, UPDATE or DELETE of one table.
+fn frame_table[&s, &t](sql: &s [byte], toks: &t [int], n: int, at: int) -> [] (int, int) {
+    // the innermost parenthesis open at `at`, and where it closes
+    var fa = 0;
+    var fz = n;
+    var depth = 0;
+    var j = at - 1;
+    while j >= 0 {
+        if subq.tok_is(sql, toks, j, n, ')') {
+            depth = depth + 1;
+        } else if subq.tok_is(sql, toks, j, n, '(') {
+            if depth == 0 {
+                fa = j + 1;
+                fz = subq.after_close(sql, toks, j, n) - 1;
+                j = 0;
+            } else {
+                depth = depth - 1;
+            }
+        }
+        j = j - 1;
+    }
+    if fz < 0 {
+        return (0 - 1, 0 - 1);
+    }
+    // the last SELECT, UPDATE or DELETE at its own depth before `at`
+    var k = 0 - 1;
+    depth = 0;
+    j = fa;
+    while j < at {
+        if subq.tok_is(sql, toks, j, n, '(') {
+            depth = depth + 1;
+        } else if subq.tok_is(sql, toks, j, n, ')') {
+            depth = depth - 1;
+        } else if depth == 0 && (parse.kw(sql, toks, j, n, "select") || parse.kw(sql, toks, j, n, "update") || parse.kw(sql, toks, j, n, "delete")) {
+            k = j;
+        } else if depth == 0 && parse.kw(sql, toks, j, n, "with") {
+            return (0 - 1, 0 - 1);
+        }
+        j = j + 1;
+    }
+    if k < 0 {
+        return (0 - 1, 0 - 1);
+    }
+    var t0 = 0 - 1;
+    if parse.kw(sql, toks, k, n, "update") {
+        t0 = k + 1;
+    } else if parse.kw(sql, toks, k, n, "delete") {
+        if !parse.kw(sql, toks, k + 1, n, "from") {
+            return (0 - 1, 0 - 1);
+        }
+        t0 = k + 2;
+    } else {
+        // the SELECT's FROM at its own depth
+        depth = 0;
+        j = k + 1;
+        while j < fz && t0 < 0 {
+            if subq.tok_is(sql, toks, j, n, '(') {
+                depth = depth + 1;
+            } else if subq.tok_is(sql, toks, j, n, ')') {
+                depth = depth - 1;
+            } else if depth == 0 && (parse.kw(sql, toks, j, n, "union") || parse.kw(sql, toks, j, n, "except") || parse.kw(sql, toks, j, n, "intersect")) {
+                j = fz;
+            } else if depth == 0 && parse.kw(sql, toks, j, n, "from") {
+                t0 = j + 1;
+            }
+            j = j + 1;
+        }
+    }
+    if t0 < 0 || t0 >= fz {
+        return (0 - 1, 0 - 1);
+    }
+    var t1 = t0;
+    while t1 < fz && !ends_from(sql, toks, t1, n) {
+        t1 = t1 + 1;
+    }
+    if !one_table(sql, toks, t0, t1, n) {
+        return (0 - 1, 0 - 1);
+    }
+    // an UPDATE's FROM or a DELETE's USING is a join: not here
+    depth = 0;
+    j = t1;
+    while j < fz {
+        if subq.tok_is(sql, toks, j, n, '(') {
+            depth = depth + 1;
+        } else if subq.tok_is(sql, toks, j, n, ')') {
+            depth = depth - 1;
+        } else if depth == 0 && (parse.kw(sql, toks, j, n, "from") || parse.kw(sql, toks, j, n, "using")) && !parse.kw(sql, toks, k, n, "select") {
+            return (0 - 1, 0 - 1);
+        }
+        j = j + 1;
+    }
+    return (t0, t1);
+}
+
+// The rows in `w` (`nc` values each) as constants into `buf`, `('v'::type)` or `(null::type)`, value c of row r from `off[r * nc + c]` to the next: the bytes
+// used, or -1 if a type has no constant written for it or they do not fit.
+fn snapshot[&q, &b, &u, &f](w: &!q exec.Work, b: &!b subq.Sub, nc: int, buf: &!u [byte], off: &!f [int]) -> [] int {
+    var c = 0;
+    while c < nc {
+        if len(subq.type_name(exec.type_of(w, c))) == 0 {
+            return 0 - 1;
+        }
+        c = c + 1;
+    }
+    var p = 0;
+    var r = 0;
+    while r < exec.count_of(w) {
+        var at = exec.row_at(w, r);
+        c = 0;
+        while c < nc {
+            off[r * nc + c] = p;
+            if p + 40 > len(buf) {
+                return 0 - 1;
+            }
+            p = subq.put_text(buf, p, "(");
+            let ty = exec.type_of(w, c);
+            let m = subq.put_const(w, b, ty, at, buf, p);
+            if m == 0 - 2 {
+                p = subq.put_text(buf, p, "null::");
+                p = subq.put_text(buf, p, subq.type_name(ty));
+            } else if m < 0 || m + 2 > len(buf) {
+                return 0 - 1;
+            } else {
+                p = m;
+            }
+            p = subq.put_text(buf, p, ")");
+            let l = tables.stored_len(exec.rows_of(w), at);
+            if l < 0 {
+                return 0 - 1;
+            }
+            at = at + l;
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+    off[exec.count_of(w) * nc] = p;
+    return p;
+}
+
+// The conjunct of tokens `a` to `z` into `out` from `q`, each inner column in it (`refs`, `nr` of them, two ints each, in the order of the text) written as
+// value `r` of `buf`/`off` (`nc` values a row): where it ends, or -1.
+fn put_spelled[&s, &t, &f, &u, &g, &o](sql: &s [byte], toks: &t [int], n: int, a: int, z: int, refs: &f [int], nr: int, buf: &u [byte], off: &g [int], nc: int, r: int, out: &!o [byte], q: int) -> [] int {
+    var p = subq.raw_at(toks, a, n, len(sql));
+    var o = q;
+    var k = 0;
+    while k < nr && o >= 0 {
+        if refs[2 * k] >= a && refs[2 * k] < z {
+            o = subq.put_range(sql, p, subq.raw_at(toks, refs[2 * k], n, len(sql)), out, o);
+            o = subq.put_range(buf, off[r * nc + k], off[r * nc + k + 1], out, o);
+            p = subq.raw_at(toks, refs[2 * k + 1], n, len(sql));
+        }
+        k = k + 1;
+    }
+    return subq.put_range(sql, p, subq.raw_at(toks, z, n, len(sql)), out, o);
+}
+
+// What `spell` answers: (where the text it wrote into `out` ends, 0); (-1, 0) when this form does not take the subquery (the statement goes on as before);
+// (-1, code) when the statement is refused with `code`. `at` is the token where what it replaces begins (`exists`, or the left side of an `in`), `s0` the
+// subquery's `select`, `s1` its closing parenthesis; `x0` to `x1` the left side of an `in` (-1 for an EXISTS), `neg` a NOT IN.
+pub fn spell[&z, &q, &b, &s, &t, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], toks: &t [int], n: int, at: int, s0: int, s1: int, x0: int, x1: int, neg: bool, root: int, out: &!o [byte], o: int) -> [file_read] (int, int) {
+    let write = parse.kw(sql, toks, 0, n, "update") || parse.kw(sql, toks, 0, n, "delete") || parse.kw(sql, toks, 0, n, "insert");
+    let (ft0, ft1) = frame_table(sql, toks, n, at);
+    if ft0 < 0 {
+        return (0 - 1, 0);
+    }
+    // the subquery: its FROM and WHERE at its own depth, nothing after them, no subquery in it
+    var f0 = 0 - 1;
+    var w0 = 0 - 1;
+    var depth = 0;
+    var i = s0 + 1;
+    while i < s1 {
+        if subq.tok_is(sql, toks, i, n, '(') {
+            depth = depth + 1;
+        } else if subq.tok_is(sql, toks, i, n, ')') {
+            depth = depth - 1;
+        } else if parse.kw(sql, toks, i, n, "select") {
+            return (0 - 1, 0);
+        } else if toks[4 * i] == lex.t_param() && !(i + 1 < n && toks[4 * (i + 1)] == lex.t_cast()) {
+            // a parameter whose type the statement does not say: its uses in the probe's statements, noted as each is computed, would type it apart from
+            // the statement's own (found after the build: one 6do's room answered was refused)
+            return (0 - 1, 0);
+        } else if depth == 0 {
+            if parse.kw(sql, toks, i, n, "from") && f0 < 0 {
+                f0 = i + 1;
+            } else if parse.kw(sql, toks, i, n, "where") && w0 < 0 {
+                w0 = i;
+            } else if parse.kw(sql, toks, i, n, "group") || parse.kw(sql, toks, i, n, "having") || parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "limit") || parse.kw(sql, toks, i, n, "offset") || parse.kw(sql, toks, i, n, "union") || parse.kw(sql, toks, i, n, "except") || parse.kw(sql, toks, i, n, "intersect") || parse.kw(sql, toks, i, n, "window") || parse.kw(sql, toks, i, n, "fetch") {
+                return (0 - 1, 0);
+            } else if x0 >= 0 && f0 < 0 && subq.tok_is(sql, toks, i, n, ',') {
+                // `in` takes one item
+                return (0 - 1, 0);
+            }
+        }
+        i = i + 1;
+    }
+    if f0 < 0 || w0 < 0 || w0 <= f0 || !one_table(sql, toks, f0, w0, n) || x0 >= 0 && f0 - 1 <= s0 + 1 {
+        return (0 - 1, 0);
+    }
+    // (an aggregate among its items gives a row whatever the WHERE: not this form)
+    if !subq.no_row_over_none(pg, w, b, sql, toks, n, s0 + 1, f0 - 1, f0, w0, root) {
+        return (0 - 1, 0);
+    }
+    var got = 0 - 1;
+    var code = 0;
+    region g {
+        let cj = alloc_slice[g](64, 0);
+        let own = alloc_slice[g](32, 0);
+        let kept = alloc_slice[g](64, 0);
+        let refs = alloc_slice[g](2 * max_refs() + 2, 0);
+        let one = alloc_slice[g](2, 0);
+        // (an OR at its own depth makes the WHERE one conjunct: `subq.conjuncts`)
+        let nj = subq.conjuncts(sql, toks, n, w0 + 1, s1, cj, 0);
+        var nk = 0;
+        var ncorr = 0;
+        var nr = 0;
+        var ok = nj > 0 && nj <= 32;
+        var k = 0;
+        while ok && k < nj {
+            one[0] = cj[2 * k];
+            one[1] = cj[2 * k + 1];
+            if subq.sub_run(pg, w, b, sql, toks, n, one, 1, f0, w0, kept, 0, true, root) == 0 {
+                own[k] = 1;
+                kept[2 * nk] = cj[2 * k];
+                kept[2 * nk + 1] = cj[2 * k + 1];
+                nk = nk + 1;
+            } else {
+                own[k] = 0;
+                ncorr = ncorr + 1;
+                // its inner columns: a name (`c`, `a.c`) that is no call's, no type's, no alias, and lowers over T alone
+                var j = cj[2 * k];
+                while ok && j < cj[2 * k + 1] {
+                    var e = j + 1;
+                    if subq.tok_is(sql, toks, j + 1, n, '.') && name_tok(sql, toks, j + 2, n) {
+                        e = j + 3;
+                    }
+                    let after_dot = j > 0 && subq.tok_is(sql, toks, j - 1, n, '.');
+                    let after_cast = j > 0 && (toks[4 * (j - 1)] == lex.t_cast() || parse.kw(sql, toks, j - 1, n, "as"));
+                    if name_tok(sql, toks, j, n) && !after_dot && !after_cast && !subq.tok_is(sql, toks, e, n, '(') {
+                        one[0] = j;
+                        one[1] = e;
+                        if subq.sub_run(pg, w, b, sql, toks, n, one, 1, f0, w0, kept, 0, true, root) == 0 {
+                            if nr >= max_refs() {
+                                ok = false;
+                            } else {
+                                refs[2 * nr] = j;
+                                refs[2 * nr + 1] = e;
+                                nr = nr + 1;
+                            }
+                        }
+                        j = e;
+                    } else {
+                        j = j + 1;
+                    }
+                }
+            }
+            k = k + 1;
+        }
+        if ok && ncorr > 0 {
+            let (r, c) = rows_then(pg, w, b, sql, toks, n, ft0, ft1, f0, w0, s0, cj, nj, own, kept, nk, refs, nr, x0, x1, neg, write, root, out, o);
+            got = r;
+            code = c;
+        }
+    }
+    return (got, code);
+}
+
+// The rest of `spell`, once the conjuncts are sorted: R and the probe, then D and the text.
+fn rows_then[&z, &q, &b, &s, &t, &c, &w, &k, &f, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], toks: &t [int], n: int, ft0: int, ft1: int, f0: int, w0: int, s0: int, cj: &c [int], nj: int, own: &w [int], kept: &k [int], nk: int, refs: &f [int], nr: int, x0: int, x1: int, neg: bool, write: bool, root: int, out: &!o [byte], o: int) -> [file_read] (int, int) {
+    var got = 0 - 1;
+    var code = 0;
+    // R: every row of T
+    let rc = subq.sub_run(pg, w, b, sql, toks, n, refs, nr, f0, w0, kept, 0, false, root);
+    if rc > 0 {
+        return (0 - 1, exec.order_dependent());
+    }
+    if rc < 0 {
+        return (0 - 1, 0);
+    }
+    if exec.count_of(w) > max_rows() {
+        if write {
+            return (0 - 1, exec.too_big());
+        }
+        return (0 - 1, 0);
+    }
+    region g {
+        let rbuf = alloc_slice[g](12288, byte_of(0));
+        let roff = alloc_slice[g](max_rows() * max_refs() + 1, 0);
+        let nrow = exec.count_of(w);
+        var used = 0;
+        if nr > 0 {
+            used = snapshot(w, b, nr, rbuf, roff);
+        }
+        if used < 0 {
+            if write {
+                code = exec.too_big();
+            }
+        } else {
+            let pc = probe(pg, w, b, sql, toks, n, ft0, ft1, cj, nj, own, refs, nr, rbuf, roff, nrow, root);
+            if pc == exec.order_dependent() || pc == exec.too_big() && write {
+                code = pc;
+            } else if pc == 0 {
+                let (r, c) = place(pg, w, b, sql, toks, n, f0, w0, s0, cj, nj, own, kept, nk, refs, nr, x0, x1, neg, write, root, out, o);
+                got = r;
+                code = c;
+            }
+        }
+    }
+    return (got, code);
+}
+
+// The probe: every correlation, over every row of R, computed for every row of the frame's table (tokens `ft0` to `ft1`) as `select count((c')), ... from
+// <the table>`, in statements of at most 4 KiB and `max_items()` items. 0 when none raises; `exec.order_dependent()` when one does; `exec.too_big()` when one
+// item does not fit a statement; another refusal (below 0) when a statement is not computed.
+fn probe[&z, &q, &b, &s, &t, &c, &w, &f, &u, &g](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], toks: &t [int], n: int, ft0: int, ft1: int, cj: &c [int], nj: int, own: &w [int], refs: &f [int], nr: int, rbuf: &u [byte], roff: &g [int], nrow: int, root: int) -> [file_read] int {
+    var rc = 0;
+    region h {
+        let text = alloc_slice[h](4096, byte_of(0));
+        let tail = alloc_slice[h](512, byte_of(0));
+        var tl = subq.put_text(tail, 0, " from ");
+        tl = subq.put_range(sql, subq.raw_at(toks, ft0, n, len(sql)), subq.raw_at(toks, ft1, n, len(sql)), tail, tl);
+        if tl < 0 {
+            rc = exec.too_big();
+        }
+        var q = 0;
+        var items = 0;
+        var k = 0;
+        while k < nj && rc == 0 {
+            if own[k] == 0 {
+                var r = 0;
+                while r < nrow && rc == 0 {
+                    let start = q;
+                    var p = q;
+                    if items == 0 {
+                        p = subq.put_text(text, p, "select count((");
+                    } else {
+                        p = subq.put_text(text, p, ", count((");
+                    }
+                    p = put_spelled(sql, toks, n, cj[2 * k], cj[2 * k + 1], refs, nr, rbuf, roff, nr, r, text, p);
+                    if p >= 0 && p + 2 + tl < len(text) {
+                        q = subq.put_text(text, p, "))");
+                        items = items + 1;
+                        r = r + 1;
+                    } else if items == 0 {
+                        rc = exec.too_big();
+                    } else {
+                        q = start;
+                    }
+                    if rc == 0 && (q == start || items == max_items()) {
+                        // this statement is full: computed, and the next begun
+                        rc = run_probe(pg, w, b, text, q, tail, tl, root);
+                        q = 0;
+                        items = 0;
+                    }
+                }
+            }
+            k = k + 1;
+        }
+        if rc == 0 && items > 0 {
+            rc = run_probe(pg, w, b, text, q, tail, tl, root);
+        }
+    }
+    return rc;
+}
+
+fn run_probe[&z, &q, &b, &x, &y](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, text: &!x [byte], q: int, tail: &y [byte], tl: int, root: int) -> [file_read] int {
+    let e = subq.put_range(tail, 0, tl, text, q);
+    if e < 0 {
+        return exec.too_big();
+    }
+    let rc = subq.scalar(pg, w, b, text[0..e], root);
+    if rc > 0 {
+        return exec.order_dependent();
+    }
+    return rc;
+}
+
+// D: the inner columns (and the item, for `in`) under the own conjuncts; then the subquery's text into `out` from `o`.
+fn place[&z, &q, &b, &s, &t, &c, &w, &k, &f, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], toks: &t [int], n: int, f0: int, w0: int, s0: int, cj: &c [int], nj: int, own: &w [int], kept: &k [int], nk: int, refs: &f [int], nr: int, x0: int, x1: int, neg: bool, write: bool, root: int, out: &!o [byte], o: int) -> [file_read] (int, int) {
+    var got = 0 - 1;
+    var code = 0;
+    region g {
+        let items = alloc_slice[g](2 * max_refs() + 4, 0);
+        var ni = 0;
+        while ni < nr {
+            items[2 * ni] = refs[2 * ni];
+            items[2 * ni + 1] = refs[2 * ni + 1];
+            ni = ni + 1;
+        }
+        if x0 >= 0 {
+            items[2 * ni] = s0 + 1;
+            items[2 * ni + 1] = f0 - 1;
+            ni = ni + 1;
+        }
+        let rc = subq.sub_run(pg, w, b, sql, toks, n, items, ni, f0, w0, kept, nk, false, root);
+        if rc > 0 {
+            code = exec.order_dependent();
+        } else if rc < 0 {
+            code = 0;
+        } else if exec.count_of(w) > max_rows() || exec.columns_of(w) != ni && ni > 0 {
+            if write {
+                code = exec.too_big();
+            }
+        } else {
+            let dbuf = alloc_slice[g](12288, byte_of(0));
+            let doff = alloc_slice[g](max_rows() * (max_refs() + 1) + 1, 0);
+            let nd = exec.count_of(w);
+            var used = 0;
+            if ni > 0 {
+                used = snapshot(w, b, ni, dbuf, doff);
+            }
+            if used >= 0 {
+                got = write_place(sql, toks, n, cj, nj, own, refs, nr, ni, dbuf, doff, nd, x0, x1, neg, out, o);
+            }
+            if got < 0 && write {
+                code = exec.too_big();
+            }
+        }
+    }
+    return (got, code);
+}
+
+// `(<d1> or ...)` into `out` from `o`, `<dj>` = `(coalesce((c1j), false) and ... [and (x) = <yj>])` over row j of D (`nd` rows of `ni` values in `dbuf`),
+// `(false)` for none, a NOT IN's `not` before: where it ends, or -1 if it does not fit.
+fn write_place[&s, &t, &c, &w, &f, &u, &g, &o](sql: &s [byte], toks: &t [int], n: int, cj: &c [int], nj: int, own: &w [int], refs: &f [int], nr: int, ni: int, dbuf: &u [byte], doff: &g [int], nd: int, x0: int, x1: int, neg: bool, out: &!o [byte], o: int) -> [] int {
+    if o < 0 || o + 16 > len(out) {
+        return 0 - 1;
+    }
+    var q = o;
+    if neg {
+        q = subq.put_text(out, q, "(not ");
+    }
+    q = subq.put_text(out, q, "(");
+    if nd == 0 {
+        q = subq.put_text(out, q, "false");
+    }
+    var r = 0;
+    while r < nd && q >= 0 {
+        if q + 48 > len(out) {
+            q = 0 - 1;
+        } else {
+            if r > 0 {
+                q = subq.put_text(out, q, " or ");
+            }
+            q = subq.put_text(out, q, "(");
+        }
+        var first = true;
+        var k = 0;
+        while k < nj && q >= 0 {
+            if own[k] == 0 {
+                if q + 24 > len(out) {
+                    q = 0 - 1;
+                } else {
+                    if !first {
+                        q = subq.put_text(out, q, " and ");
+                    }
+                    q = subq.put_text(out, q, "coalesce((");
+                    q = put_spelled(sql, toks, n, cj[2 * k], cj[2 * k + 1], refs, nr, dbuf, doff, ni, r, out, q);
+                    if q >= 0 && q + 12 < len(out) {
+                        q = subq.put_text(out, q, "), false)");
+                    } else {
+                        q = 0 - 1;
+                    }
+                    first = false;
+                }
+            }
+            k = k + 1;
+        }
+        if x0 >= 0 && q >= 0 && q + 16 < len(out) {
+            // `in`: the left side equal to the item, its value last in the row
+            q = subq.put_text(out, q, " and (");
+            q = subq.put_range(sql, subq.raw_at(toks, x0, n, len(sql)), subq.raw_at(toks, x1, n, len(sql)), out, q);
+            if q >= 0 && q + 8 < len(out) {
+                q = subq.put_text(out, q, ") = ");
+            }
+            q = subq.put_range(dbuf, doff[r * ni + ni - 1], doff[r * ni + ni], out, q);
+        } else if x0 >= 0 {
+            q = 0 - 1;
+        }
+        if q >= 0 && q + 2 < len(out) {
+            q = subq.put_text(out, q, ")");
+        } else {
+            q = 0 - 1;
+        }
+        r = r + 1;
+    }
+    if q < 0 || q + 4 > len(out) {
+        return 0 - 1;
+    }
+    q = subq.put_text(out, q, ")");
+    if neg {
+        q = subq.put_text(out, q, ")");
+    }
+    return q;
+}

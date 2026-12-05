@@ -22,7 +22,7 @@ TEXTS = ["", "aGk=", "aGk", "aG==", "a=Gk", "aG=x", "aGk= ", " a G k = ", "aGVsb
          "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6ur", "x" * 90, "Zm9v\nYmFy", "Zm9vYmFy===="]
 FIXED = ["substr(encode(sha256(decode(s, 'base64')), 'hex'), 1, 14 * (s <> '')::int)", "encode(decode(s, 'base64'), 'hex')", "encode(decode(s, 'hex'), 'base64')",
          "encode(decode(s, 'base64'), 'base64')", "encode(decode(s, 'HEX'), 'Hex')", "decode(s, 'base64')", "decode(s, 'hex')", "encode(sha256(decode(s, 'hex')), 'hex')",
-         "substr(s, 2, 3)", "substr(s, 0, 3)", "substr(s, -2, 5)", "substr(s, 4)", "substr(s, 1, 0)", "substr(s, 100)", "substr(s, 2, -1)", "substring(s, 3, 2)",
+         "substr(s, 2, 3)", "substr(s, 0, 3)", "substr(s, -2, 5)", "substr(s, -3, 2)", "substr(s, -1, 2)", "substr(s, 0, 1)", "substr(s, 4)", "substr(s, 1, 0)", "substr(s, 100)", "substr(s, 2, -1)", "substring(s, 3, 2)",
          "encode(decode(s, 'base64'), 'escape')", "decode(s, 'rot13')", "sha256(s)", "encode(s, 'hex')", "length(encode(decode(s, 'hex'), 'base64'))",
          "encode(sha256(''), 'hex')", "encode(sha256('abc'), 'base64')", "substr(s, k, 2)", "substr(s, 1, k - 3)",
          "encode(decode(encode(decode(s, 'base64'), 'base64'), 'base64'), 'hex')"]

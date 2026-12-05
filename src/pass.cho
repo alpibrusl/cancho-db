@@ -9,6 +9,7 @@ import cdb.exec;
 import cdb.ptype;
 import cdb.answer;
 import cdb.subq;
+import cdb.spell;
 import cdb.vtab;
 import cdb.derived;
 import cdb.insel;
@@ -921,9 +922,17 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
             }
             if rc != 0 {
                 // one that names the statement around it, by one equality (6ci)
-                let kq = subq.keyed(pg, w, b, sql, contents(b.t2), n, i + 2, close, root, contents(b.text), o);
+                var kq = subq.keyed(pg, w, b, sql, contents(b.t2), n, i + 2, close, root, contents(b.text), o);
                 if kq < 0 {
-                    return 0 - 2;
+                    // one whose correlation is no equality of columns (6ds 1)
+                    let (sq, why) = spell.spell(pg, w, b, sql, contents(b.t2), n, i, i + 2, close, 0 - 1, 0 - 1, false, root, contents(b.text), o);
+                    if why != 0 {
+                        return derived.refuse(b, why);
+                    }
+                    if sq < 0 {
+                        return 0 - 2;
+                    }
+                    kq = sq;
                 }
                 o = kq;
             } else {
@@ -1114,9 +1123,6 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
             let z = contents(b.t2)[4 * close + 1];
             // its SELECTs, joined by UNION or not, each computed, a join of two tables in two steps (6cy)
             let (lf, values, nulls, ty) = subq.in_list(pg, w, b, sql[a..z], root);
-            if lf < 0 || values > subq.text_values(sql, contents(b.t2), n, values) {
-                return 0 - 2;
-            }
             // the left side, for an empty subquery: a column, after a NOT if there is one
             var nt = i - 1;
             if parse.kw(sql, contents(b.t2), nt - 1, n, "not") {
@@ -1128,54 +1134,79 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
             } else if nt >= 1 && subq.is_column(sql, contents(b.t2), nt - 1, nt, n) && !subq.tok_is(sql, contents(b.t2), nt - 2, n, '.') {
                 ls = nt - 1;
             }
-            var start = contents(b.t2)[4 * i + 1];
-            if values == 0 && !nulls {
-                if ls < 0 {
+            if lf < 0 && ls >= 0 && subq.raw_at(contents(b.t2), ls, n, len(sql)) >= from {
+                // a correlated one whose correlation is no equality of columns (6ds 1), the left side a column: `x [not] in (...)` written whole
+                let ss = subq.raw_at(contents(b.t2), ls, n, len(sql));
+                if o + (ss - from) + 64 > 16384 {
                     return 0 - 2;
                 }
-                start = subq.raw_at(contents(b.t2), ls, n, len(sql));
-            }
-            if o + (start - from) + 64 > 16384 {
-                return 0 - 2;
-            }
-            var k = from;
-            while k < start {
-                contents(b.text)[o] = sql[k];
-                o = o + 1;
-                k = k + 1;
-            }
-            if values == 0 && !nulls {
-                // false whatever the left side is, the comparison still made; NOT IN the negation
-                if nt < i - 1 {
-                    o = subq.put_text(contents(b.text), o, "(not ");
+                var k = from;
+                while k < ss {
+                    contents(b.text)[o] = sql[k];
+                    o = o + 1;
+                    k = k + 1;
                 }
-                o = subq.put_text(contents(b.text), o, "(false and ");
-                o = subq.put_range(sql, subq.raw_at(contents(b.t2), ls, n, len(sql)), subq.raw_at(contents(b.t2), nt, n, len(sql)), contents(b.text), o);
-                if o < 0 || o + 40 > 16384 {
+                let (sq, why) = spell.spell(pg, w, b, sql, contents(b.t2), n, ls, i + 1, close, ls, nt, nt < i - 1, root, contents(b.text), o);
+                if why != 0 {
+                    return derived.refuse(b, why);
+                }
+                if sq < 0 {
                     return 0 - 2;
                 }
-                o = subq.put_text(contents(b.text), o, " in (null::");
-                o = subq.put_text(contents(b.text), o, subq.type_name(ty));
-                o = subq.put_text(contents(b.text), o, "))");
-                if nt < i - 1 {
+                o = sq;
+            } else {
+                if lf < 0 || values > subq.text_values(sql, contents(b.t2), n, values) {
+                    return 0 - 2;
+                }
+                var start = contents(b.t2)[4 * i + 1];
+                if values == 0 && !nulls {
+                    if ls < 0 {
+                        return 0 - 2;
+                    }
+                    start = subq.raw_at(contents(b.t2), ls, n, len(sql));
+                }
+                if o + (start - from) + 64 > 16384 {
+                    return 0 - 2;
+                }
+                var k = from;
+                while k < start {
+                    contents(b.text)[o] = sql[k];
+                    o = o + 1;
+                    k = k + 1;
+                }
+                if values == 0 && !nulls {
+                    // false whatever the left side is, the comparison still made; NOT IN the negation
+                    if nt < i - 1 {
+                        o = subq.put_text(contents(b.text), o, "(not ");
+                    }
+                    o = subq.put_text(contents(b.text), o, "(false and ");
+                    o = subq.put_range(sql, subq.raw_at(contents(b.t2), ls, n, len(sql)), subq.raw_at(contents(b.t2), nt, n, len(sql)), contents(b.text), o);
+                    if o < 0 || o + 40 > 16384 {
+                        return 0 - 2;
+                    }
+                    o = subq.put_text(contents(b.text), o, " in (null::");
+                    o = subq.put_text(contents(b.text), o, subq.type_name(ty));
+                    o = subq.put_text(contents(b.text), o, "))");
+                    if nt < i - 1 {
+                        o = subq.put_text(contents(b.text), o, ")");
+                    }
+                } else {
+                    o = subq.put_text(contents(b.text), o, "(");
+                    o = subq.put_range(subq.list(b), 0, lf, contents(b.text), o);
+                    let any = values > 0;
+                    if o < 0 || o + 32 > 16384 {
+                        return 0 - 2;
+                    }
+                    if nulls {
+                        // a null among the values: what matches nothing is null, as PostgreSQL's is
+                        if any {
+                            o = subq.put_text(contents(b.text), o, ", ");
+                        }
+                        o = subq.put_text(contents(b.text), o, "null::");
+                        o = subq.put_text(contents(b.text), o, subq.type_name(ty));
+                    }
                     o = subq.put_text(contents(b.text), o, ")");
                 }
-            } else {
-                o = subq.put_text(contents(b.text), o, "(");
-                o = subq.put_range(subq.list(b), 0, lf, contents(b.text), o);
-                let any = values > 0;
-                if o < 0 || o + 32 > 16384 {
-                    return 0 - 2;
-                }
-                if nulls {
-                    // a null among the values: what matches nothing is null, as PostgreSQL's is
-                    if any {
-                        o = subq.put_text(contents(b.text), o, ", ");
-                    }
-                    o = subq.put_text(contents(b.text), o, "null::");
-                    o = subq.put_text(contents(b.text), o, subq.type_name(ty));
-                }
-                o = subq.put_text(contents(b.text), o, ")");
             }
             from = z + 1;
             i = after;
