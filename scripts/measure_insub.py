@@ -12,6 +12,8 @@ best of three. The rows of both are compared. Nothing else is asserted: it is th
   count   the same `in` under `count(*)`, no OR and no NOT EXISTS
   plain   `count(*)` over an `in` of one SELECT of one table (6do's room, as before)
   join    the self-join alone, counted: a join's first table filtered by its own condition first (6dw 2)
+  left    the shape beside a LEFT JOIN of `look` (the odd ids, half of N) by its key, its columns under coalesce (6dw 4): the nested loop reads `look` whole
+          for each row of `pal`, so it is quadratic, and past 6dt's 2^28 of a join's work it is refused `engine-too-big`
 
 The NOT EXISTS's correlation is an OR, so its room is read unkeyed (6do 6): every row of `pal` that matches none visits every pair of `mute`, and past
 1,000,000 visits the statement is refused `engine-too-big` (at 20,000 rows, 50 pairs are past it). That bound is 6do's, not the `in`'s.
@@ -36,6 +38,8 @@ STMTS = [
     ("count", "select count(*) from pal p where p.id in (" + UNION + ")"),
     ("plain", "select count(*) from pal p where p.id in (select id from crew)"),
     ("join", "select count(*) from crew m1 join crew m2 on m1.team = m2.team where m1.id = 1"),
+    ("left", "select p.id, coalesce(v.tone, -1), coalesce(v.hue, '-') from pal p left join look v on v.id = p.id where (p.id = 1 or (p.id in (" + UNION + ") "
+     + NOTEX + ")) order by p.id limit 200"),
 ]
 
 
@@ -44,13 +48,15 @@ def setup(n):
            "create table crew (team text, id bigint, primary key (team, id))",
            "create table seat (box bigint, id bigint, primary key (box, id))",
            "create table mute (a bigint, b bigint, primary key (a, b))",
+           "create table look (id bigint primary key, tone bigint, hue text)",
            "insert into mute select 1, g * 7 from generate_series(1, 10) g",
            "insert into mute select g * 11, 1 from generate_series(1, 10) g"]
     for a in range(1, n + 1, 50000):
         z = min(n, a + 49999)
         out += ["insert into pal select g, 'n' || g from generate_series(%d, %d) g" % (a, z),
                 "insert into crew select 't', g from generate_series(%d, %d) g" % (a, z),
-                "insert into seat select 2 - g %% 2, g from generate_series(%d, %d) g" % (a, z)]
+                "insert into seat select 2 - g %% 2, g from generate_series(%d, %d) g" % (a, z),
+                "insert into look select g, g * 10, 'h' from generate_series(%d, %d, 2) g" % (a if a % 2 else a + 1, z)]
     return out
 
 

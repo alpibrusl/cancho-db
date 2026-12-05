@@ -435,7 +435,8 @@ def catalog(d):
 
 def insub(d):
     """6dw through the server: the shape of an `in` of a UNION past 48 values beside a correlated NOT EXISTS, at 70 and at 3,000 rows, by the simple protocol
-    and by the extended one with its sizes as parameters; a write past 63 values refused engine-too-big; each beside PostgreSQL's answer."""
+    and by the extended one with its sizes as parameters; beside a LEFT JOIN by the extended protocol; a write past 63 values refused engine-too-big; each beside
+    PostgreSQL's answer."""
     ec.admin("drop database if exists " + INSUBDB)
     ec.admin("create database " + INSUBDB + " encoding 'UTF8' lc_collate 'C' lc_ctype 'C' template template0")
     pc = Client(ec.PORT, database=INSUBDB, user="postgres")
@@ -456,13 +457,19 @@ def insub(d):
         pairs.append(both(lambda x: x.query(engine_insub.SHAPE % (n, n // 2, engine_insub.NOTEX))))
         pairs.append(both(lambda x: x.extended(shape, [str(n), str(n // 2), "1"])))
     pairs.append(both(lambda x: x.extended("select count(*) from pal p where p.id not in (select v from nul where id <= $1::bigint union all select id from seat where box = $2::bigint)", ["300", "1"])))
+    # beside a LEFT JOIN (6dw 4), the shape's literals as parameters, the joined table's columns under coalesce
+    lshape = (engine_insub.LSHAPE.replace("m1.id = 1", "m1.id = $1::bigint").replace("a1.id = 1", "a1.id = $1::bigint").replace("p.id = 1 or", "p.id = $1::bigint or")
+              % (3000, 1500, engine_insub.NOTEX.replace("b.a = 1", "b.a = $1::bigint").replace("b.b = 1", "b.b = $1::bigint")))
+    for one in ("1", "5"):
+        pairs.append(both(lambda x: x.extended(lshape, [one])))
     written = both(lambda x: x.extended("delete from gone where id in (select id from crew where team = 'u' and id <= $1::bigint union select id from seat where box = 1)", ["600"]))
     pc.close()
     c.close()
     srv.stop()
     ec.admin("drop database if exists " + INSUBDB)
     check("6dw: the shape of an `in` of a UNION of two self-joins past 48 values, under an OR beside a correlated NOT EXISTS, at 70 and 3,000 rows, by the simple "
-          "protocol and by the extended one with its sizes as parameters, and a `not in` of a UNION ALL with nulls: each answer PostgreSQL's; a DELETE past 63 "
+          "protocol and by the extended one with its sizes as parameters, beside a LEFT JOIN with its literals as parameters, and a `not in` of a UNION ALL with "
+          "nulls: each answer PostgreSQL's; a DELETE past 63 "
           "values refused engine-too-big where PostgreSQL deletes",
           all(e[0] is None and p[0] is None for e, p in made) and all(key(e) == key(p) and e[0] is None for e, p in pairs)
           and written[0][0] == "0A000" and "engine-too-big" in (written[0][1] or "") and written[1][0] is None,

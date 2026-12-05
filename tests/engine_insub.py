@@ -27,11 +27,18 @@ SETUP = [
     ("create table none0 (id bigint primary key, v bigint)", "ddl"),
     ("create table gone (id bigint primary key, v bigint, note text)", "ddl"),
     ("insert into gone select g, g * 2, 'g' || g from generate_series(1, 3000) g", "write"),
+    # a table left joined by its key (6dw 4): every third id, some tones null, ids past `pal`'s that match no row
+    ("create table look (id bigint primary key, tone bigint, hue text)", "ddl"),
+    ("insert into look select g, case when g % 4 = 0 then null else g * 10 end, 'h' || (g % 3) from generate_series(1, 3200, 3) g", "write"),
 ]
 
 SHAPE = ("select p.id from pal p where (p.id = 1 or p.id in (select m2.id from crew m1 join crew m2 on m1.team = m2.team where m1.id = 1 and m2.id <= %d "
          "union select a2.id from seat a1 join seat a2 on a1.box = a2.box where a1.id = 1 and a2.id <= %d)) %sorder by p.id limit 200")
 NOTEX = "and not exists (select 1 from mute b where (b.a = 1 and b.b = p.id) or (b.a = p.id and b.b = 1)) "
+# the shape over a frame with a LEFT JOIN, several columns of the joined table under coalesce (6dw 4)
+LSHAPE = ("select p.id, coalesce(v.tone, -1), coalesce(v.hue, '-'), p.nick from pal p left join look v on v.id = p.id where (p.id = 1 or (p.id in (select m2.id "
+          "from crew m1 join crew m2 on m1.team = m2.team where m1.id = 1 and m2.id <= %d union select a2.id from seat a1 join seat a2 on a1.box = a2.box "
+          "where a1.id = 1 and a2.id <= %d) %s)) order by p.id limit 200")
 
 
 def lists(P):
@@ -54,6 +61,11 @@ def lists(P):
             ("select count(*) from pal p where p.id in (select v from dup where id <= %d union all select v from dup where id <= %d union all select id from crew where team = 'u' and id <= %d)" % (n, n, n), "set"),
             ("select count(*) from pal p where p.id in (select w from nul where id <= %d union select id from crew where team = 't' and id <= %d)" % (n, n), "set"),
             ("select count(*) from pal p where p.id in (select id from none0 union select id from crew where team = 't' and id <= %d)" % n, "set"),
+            # 4. the same beside a LEFT JOIN: matched and unmatched rows, a null tone, coalesce
+            (LSHAPE % (n, n // 2, ""), "order"),
+            (LSHAPE % (n, n // 2, NOTEX), "order"),
+            ("select count(*), count(v.id), count(v.tone), max(coalesce(v.tone, 0)) from pal p left join look v on v.id = p.id where p.id not in (select id from crew where team = 'u' and id <= %d "
+             "union select v from nul where id <= %d)" % (n, n), "set"),
         ]
     fixed += [
         # every part empty; the left side null; an empty table on the left
@@ -84,6 +96,19 @@ def lists(P):
         (P("select count(*) from crew c where $1::bigint in (select id from seat union select id from crew where team = 'u')", "2500"), "set"),
         (P("select count(*) from crew c where $1::bigint not in (select id from seat union select id from crew where team = 'u')", "2501"), "set"),
         (P("select count(*) from crew c where $1::bigint in (select id from none0 union select v from none0)", "3"), "set"),
+        # 4. a LEFT JOIN beside the rooms by the extended protocol, the literals of the shape as parameters; a left join of no row; two left joins; a CASE in a
+        # join's WHERE (quiet: it raises nothing of its own)
+        (P(LSHAPE.replace("m1.id = 1", "m1.id = $1::bigint").replace("a1.id = 1", "a1.id = $1::bigint").replace("p.id = 1 or", "p.id = $1::bigint or")
+           % (3000, 1500, NOTEX.replace("b.a = 1", "b.a = $1::bigint").replace("b.b = 1", "b.b = $1::bigint")), "1"), "order"),
+        (P(LSHAPE.replace("m1.id = 1", "m1.id = $1::bigint").replace("a1.id = 1", "a1.id = $1::bigint").replace("p.id = 1 or", "p.id = $1::bigint or")
+           % (500, 250, NOTEX.replace("b.a = 1", "b.a = $1::bigint").replace("b.b = 1", "b.b = $1::bigint")), "5"), "order"),
+        (P("select p.id, coalesce(v.tone, $2::bigint), v.hue from pal p left join look v on v.id = p.id where p.id in (select id from crew where team = 'u' and id <= $1::bigint "
+           "union select id from seat where box = 3) order by p.id limit 120", "900", "-7"), "order"),
+        ("select count(*) from pal p left join none0 z on z.id = p.id where p.id in (select id from crew where team = 't' and id <= 700 union select id from seat)", "set"),
+        ("select p.id, v.tone, d.s from pal p left join look v on v.id = p.id left join dup d on d.id = p.id where p.id in (select id from crew where team = 'u' "
+         "union select id from seat where box = 3) order by p.id limit 90", "order"),
+        ("select count(*) from crew a join seat b on b.id = a.id where case when a.id > 5 then b.box = 1 else false end", "set"),
+        ("select a.id, case when b.box = 1 then 'one' else 'two' end from crew a left join seat b on b.id = a.id where a.team = 'u' and a.id < 60 order by 1", "order"),
         # 2. a join's first table filtered by its own conditions: of the first, of the second, of both, an OR, a left join, a parameter, nulls, three tables
         ("select count(*) from crew m1 join crew m2 on m1.team = m2.team where m1.id = 1", "set"),
         ("select m2.id from crew m1 join crew m2 on m1.team = m2.team where m1.id = 5 and m2.id < 40 order by 1", "order"),
@@ -132,6 +157,8 @@ def lists(P):
         # error of the other, which the engine refuses as order-dependent where PostgreSQL's order computes the first)
         ("select count(*) from pal p where p.id > 2 and 10 / (p.id - 1) > 0 and exists (select 1 from gone g where g.id = p.id)", None, "engine-order-dependent"),
         # a join's WHERE that is not quiet: refused as before
+        ("select count(*) from pal p left join look v on v.id = p.id where 10 / (p.id - 1) > 0 and p.id in (select id from crew union select id from seat)", "22012", "engine-unsupported"),
+        ("select count(*) from crew a join seat b on b.id = a.id where case when a.id > 5 then 10 / (a.id - 6) > 0 else false end", "22012", "engine-unsupported"),
         ("select count(*) from crew a join seat b on b.id = a.id where 10 / a.id > 1", None, "engine-unsupported"),
         # a correlated part (open): as before
         ("select count(*) from pal p where p.id in (select id from crew c where c.id = p.id and c.team = 'u' union select id from seat)", None, "subquery"),
@@ -156,6 +183,8 @@ UNSUP_SETUP = [
     "insert into gone select g, g from generate_series(1, 700) g",
     "create table longs (t text primary key)",
     "insert into longs select repeat('x', 80) || g from generate_series(1, 300) g",
+    "create table look (id bigint primary key, tone bigint, hue text)",
+    "insert into look select g, g * 10, 'h' from generate_series(1, 700, 3) g",
 ]
 
 # past the room (6dw 3): a part of more than 262,144 rows, refused engine-too-big where PostgreSQL answers

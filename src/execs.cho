@@ -322,7 +322,8 @@ fn quiet[&x](e: &x [byte], from: int, to: int) -> [] bool {
         // `coalesce` raises nothing of its own (6cy): it is as quiet as what it is given
         let co = tag == 4 && at + 11 <= len(e) && commit.be(e, at + 1, 2) == 8 && exec.same(e, at + 3, 8, "coalesce", 0, 8);
         // `||` (16) neither: it joins a text to a text or to an integer's text, and refuses a json (docs/m3-engine.md 6dp 3)
-        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16 || like_lit(e, at)) || tag == 7 && (int_of(e[at + 1]) != 1 || minus_int(e, at)) || to_text || co || tag == 4 && quiet_call(e, at);
+        // a CASE (9) neither: it chooses among what it is given, each walked here as well (docs/m3-engine.md 6dw 4)
+        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16 || like_lit(e, at)) || tag == 7 && (int_of(e[at + 1]) != 1 || minus_int(e, at)) || to_text || co || tag == 9 || tag == 4 && quiet_call(e, at);
         let n = eval.node_size(e, at);
         if end > at {
             at = end;

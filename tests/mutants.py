@@ -4182,6 +4182,9 @@ ENGINE = [
     ('insub: the second room says whether a value is there', 'src/corr.cho', '                    put(et, st, ") is null) as \\"#n\\", true as \\"#m\\" from ");\n                }\n                put_raw(et, st, sql, toks, n, pt[7 * p + 2] + 1, pt[7 * p + 3]);', '                    put(et, st, ") is not null) as \\"#n\\", true as \\"#m\\" from ");\n                }\n                put_raw(et, st, sql, toks, n, pt[7 * p + 2] + 1, pt[7 * p + 3]);'),
     ("insub: a part's WHERE is dropped", 'src/corr.cho', '                    put(et, st, " where (");\n                    put_raw(et, st, sql, toks, n, pt[7 * p + 4] + 1, pt[7 * p + 5]);\n                    put(et, st, ")");', '                    put(et, st, " where (true");\n                    put(et, st, ")");'),
     ('insub: the first room is never keyed', 'src/corr.cho', '            let ck = check(w, num, two == 0, false, false);', '            let ck = check(w, num, false, false, false);'),
+    # 4: a CASE is quiet (src/execs.cho quiet), so a frame joined to the rooms beside a LEFT JOIN is taken
+    ("insub: a CASE is not quiet", 'src/execs.cho', '|| to_text || co || tag == 9 || tag == 4 && quiet_call(e, at);', '|| to_text || co || tag == 4 && quiet_call(e, at);'),
+    ("insub: a CASE is quiet whatever its parts", 'src/execs.cho', '        if end > at {\n            at = end;\n        } else if !ok || n < 1 {', '        if tag == 9 {\n            return true;\n        } else if end > at {\n            at = end;\n        } else if !ok || n < 1 {'),
     # (equivalent, measured and retired, each run with every statement of 6dw agreeing:
     # - 'an aggregate is a part's item' and 'a correlated part is taken' (`in_union`'s guards): such a part is written into the room's SELECT alone, where
     #   the aggregate stands in a WHERE and the outer name is no table's, so `derived.compute` refuses it and the subquery is left as before, refused by the
