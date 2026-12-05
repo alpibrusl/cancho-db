@@ -8551,7 +8551,10 @@ by conditions.
    `erase-unindexed`: its past could not be found without reading all of it (bring it over with a trim, 6bi). More notes in one statement than the
    room holds: `engine-too-big`, the statement not run.
 6. *A start* (choice, for every server, not only the mode): before the start's sweep both superblocks are made to name the current tree (one commit
-   of the page file more), so the sweep keeps nothing of the state before a crash. This closes 10 for `cancho_erase` too.
+   of the page file more), so the sweep keeps nothing of the state before a crash. This closes 10 for `cancho_erase` too. *(Corrected as built: the
+   commit before the sweep failed on a full disk, `tests/engine_wire.py` `disk_full`, the server not starting where it must: its catalog page needs
+   room the sweep has not yet taken back. A start now sweeps, commits once more, and sweeps again. The second sweep's time at a start is not
+   measured.)*
 
 **What it does not do, and says.** A copy of the page file made before the erasure (`cp`, `logexport ... pages`, a backup, a snapshot of the disk)
 still holds the values: what is erased is erased in this file. The disk under the file system (a journal, a drive that remaps a sector written

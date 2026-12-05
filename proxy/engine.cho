@@ -114,16 +114,24 @@ fn listen_on[&h, &n, &o, &k, &z, &q, &b, &y, &j, &f, &e, &d, &s](heap: &!h Heap,
             let rs = contents(rw);
             let gs = contents(gw);
             var seq = pstore.load(pg, exec.scratch(w), rs);
+            var loaded = false;
             if seq == pstore.no_database() {
                 seq = pstore.init(pg, exec.scratch(w));
             } else {
-                // both superblocks made to name the trees as they are, so that the sweep below keeps nothing of the state before (docs/m3-engine.md 6du)
-                seq = serve.start_clean(pg, w, rs, seq);
+                loaded = true;
             }
             // before anyone is served, the pages the last run left behind are taken back (docs/m3-engine.md 6ay): a server stopped by a full disk starts again with
             // the room there is in its own file
             if seq >= 0 && serve.reclaim(heap, gs, pg, w, rs, true) < 0 {
                 seq = 0 - 1;
+            }
+            // then both superblocks are made to name the trees as they are (one commit more, in the room just taken back), and the pages of the state before
+            // are taken back too: a crash between an erase's two commits leaves nothing of what it erased (docs/m3-engine.md 6du)
+            if seq >= 0 && loaded {
+                seq = serve.start_clean(pg, w, rs, seq);
+                if seq >= 0 && serve.reclaim(heap, gs, pg, w, rs, true) < 0 {
+                    seq = 0 - 1;
+                }
             }
             // the branches the file has, by name (docs/m3-engine.md 6dc): a login reads no file
             if seq >= 0 && serve.branches_load(pg, w, rs, gs) < 0 {
