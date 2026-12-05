@@ -8836,6 +8836,102 @@ login. A token of `read:*,write:*,ddl:*,nondet:*` (264) is refused `effect-denie
 Its client takes the 270 characters; the 255-character limit above is `cancho-hooks`'s.
 
 
+## 6dw. An `in` subquery of more than a few dozen rows: a UNION in the room, and a join's first table filtered first (design, written before the code)
+
+*Design, written before the code. Each statement is a choice (marked), a read (with the file), or measured (with its command), or open.*
+
+**Why.** A client's SELECT of the shape below is answered while its subquery gives 48 values or fewer, and refused `0A000 cancho-db: refused
+subquery` past them, where PostgreSQL answers it. The client's statement is not here (6bx); the shape is written again over tables of this
+repository's own (`pal`, `crew`, `seat`, `mute`):
+
+```
+create table pal (id bigint primary key, nick text);
+create table crew (team text, id bigint, primary key (team, id));
+create table seat (box bigint, id bigint, primary key (box, id));
+create table mute (a bigint, b bigint, primary key (a, b));
+select p.id from pal p
+ where (p.id = 1 or p.id in (select m2.id from crew m1 join crew m2 on m1.team = m2.team where m1.id = 1
+                             union select a2.id from seat a1 join seat a2 on a1.box = a2.box where a1.id = 1))
+ order by p.id limit 200;
+```
+
+*Measured at 5551029* (`build/enginecheck` over a page file of its own; `pal` of ids 1 to N, `crew` of `('t', 1..N)`, `seat` empty; the shapes
+one at a time):
+
+| the shape | N = 48 | N = 49 | N = 70 | N = 2,000 | N = 20,000 |
+|---|---|---|---|---|---|
+| the statement above | answered | **refused `subquery`** | refused `subquery` | refused `subquery` | refused `subquery` |
+| `p.id in (select id from crew union select id from seat)`, and with `union all`, `not in`, under `count(*)` | answered | refused `subquery` | refused `subquery` | refused `subquery` | refused `subquery` |
+| `p.id in (select m2.id from crew m1 join crew m2 on m1.team = m2.team where m1.id = 1)`, no UNION, with the OR and without | answered | answered | answered | **refused `engine-too-big`** (1,500 answered in 2.1 s; 2,000 refused after 2.6 s) | refused `engine-too-big` |
+| `p.id in (select id from crew)` | answered | answered | answered | answered | answered (80 ms) |
+| a correlated `not exists (select 1 from mute b where (b.a = 1 and b.b = p.id) or (b.a = p.id and b.b = 1))` beside the first | as the first alone | | | | |
+| `delete from pal where id in (select id from crew)`, and an UPDATE by a UNION | answered | answered | **refused `nested-too-deep`** (63 answered, 64 refused) | refused `subquery` (600: `nested-too-deep`) | refused `subquery` |
+
+**So there are two bounds, and a third for writes** (read: `src/subq.cho` `text_values`, `in_list`; `src/pass.cho` the `in (select` branch;
+`src/corr.cho` `shape`, `room`; `src/execs.cho` `join_load`, `rows_next`, `max_work`):
+
+1. *48 values, then a UNION has nowhere to go.* An uncorrelated `in`'s values are computed by the pass and written into the statement as constants
+   (6ck, 6cy). A SELECT's list takes at most 48 (`text_values`, 6do 3: the parser's value stack is 64). Past 48 the pass refuses, and 6do's rewrite
+   joins the subquery to the frame as two tables of the room (`DA` keyed by the item, `DB` saying whether a null is there). But `corr.shape` takes a
+   UNION only in an EXISTS: for an `in` whose subquery has a UNION at its own depth it leaves the subquery as it is (`pz < c && kind != k_exists()`),
+   and the pass's refusal stands, tagged `subquery`. So the bound is **48 non-null values of the union's parts together, counted before any
+   duplicate is removed** (`in_list` writes each part's rows; an `in` of 49 rows that are 49 copies of one value is refused too), and it is the union,
+   not the join and not the OR: the same subquery without the UNION is answered past 48 by the room, and so is the OR.
+2. *The join inside a part, quadratic.* The room computes a part as any SELECT, and a join is 6k's nested loop in the order the FROM is written: every
+   row of `m1` with every row of `m2`, and only then the WHERE (`m1.id = 1`). Every pair counts against 6dt's 2^28 (`max_work`), so a self-join of N
+   rows of one team is refused `engine-too-big` from about 1,750 rows (measured: 1,500 answered in 2.1 s, 2,000 refused after 2.6 s). PostgreSQL
+   scans `m1` with its filter, one row, and joins `m2` to it.
+3. *A write has no room* (6do 3): its list is the parser's, 63 values, past which `nested-too-deep`; past the 16 KiB of the list's text, `subquery`.
+
+**1. An `in` of a UNION, not correlated, joined as two rooms (choice).** In `corr.shape`, an `x [not] in (S1 union [all] S2 ...)` (up to 16 parts,
+`in_list`'s number) whose parts name nothing of the statement around them is joined as 6do joins an `in` of one SELECT: `DA` and `DB`, the same ON,
+the same place `(case when "#dA"."#m" is not null then true when "#dB"."#m" is not null then null::boolean else false end)`, `not` before it for NOT
+IN. Each room is computed from **one** SELECT that is the parts written again and joined by UNION:
+
+- `DA`: `select distinct (y1) as "#k", true as "#m" from <F1> where (<W1>) and (y1) is not null union select distinct (y2) as "#k", ... from <F2> ...`
+- `DB`: `select distinct ((y1) is null) as "#n", true as "#m" from <F1> where (<W1>) union select distinct ((y2) is null) ... from <F2> ...`
+
+Exact for the same reason as 6cy (b): `in` asks only whether a value is among the parts' values, and whether a null is; UNION and UNION ALL give the
+same answer to both, so the rooms always use UNION. The room's UNION is `derived.compute`'s (6dj): each part run as any SELECT, integers of two widths
+widened, and after each part one row of each (`one_of_each`), which sorts the rows; so `DA` comes out sorted by `"#k"` and is keyed (`check`), searched
+by halving for each row of the frame. A part is taken only in the form 6do takes one SELECT of an `in`: one item, DISTINCT or not, no aggregate, a FROM
+`from_names` reads (no comma), a WHERE, and nothing after it (no GROUP BY, HAVING, ORDER BY, LIMIT or OFFSET); a part not of this form leaves the
+subquery as before. A correlated part is left as before (open). An error computing a room is 6do 5's: `engine-order-dependent`.
+
+**2. A join's first table filtered by its own conditions first (choice).** In 6k's nested loop (`rows_next`), a row of the first table is dropped at
+once when a conjunct of the WHERE (the operands of its top-level ANDs, `where_static`'s list) that names columns of the first table only is not true
+for it, before any row of the tables after it is bound. Taken only where the whole WHERE is quiet (6k: no row can raise an error), so computing those
+conjuncts first can neither find an error PostgreSQL would not nor miss one; and only for the first table, which no join of the engine's (inner, left)
+fills with nulls, so a row dropped there is a row the WHERE drops after any join. At most 5 such conjuncts are kept (in `pos`, the first table's free
+slots of `p_tab`); the rest are computed with the WHERE as before. The WHERE is still computed whole for each set of rows, as now. A row dropped this way
+costs the loop no work (2^28 counts the rows bound after the first table), so the self-join above is linear: `m1`'s one row, then `m2`'s N.
+
+**3. Past the bounds: `engine-too-big`, not `subquery` (choice).** Where the pass's values are past the text's bound (48 for a SELECT, 63 for any other
+statement) or past the 16 KiB of the list, or a part is too big to run (`exec.too_big`), the pass refuses `engine-too-big` (`derived.refuse`), not
+`subquery`; for a SELECT the rewrite of 6do is still tried first and answers where it can, and its own bounds (the room's 262,144 rows and 16 MiB,
+1,000,000 rows visited, 2^28 of a join's work) are `engine-too-big` already. *A narrowing, stated:* none; a write's 64 to 600 values said
+`nested-too-deep` and say `engine-too-big`.
+
+**Not built (open).** A write's `in` past 63 values (a write still has no room: lifting it means a write that reads a table of the room, or a
+semi-join in the write's executor); a correlated part of an `in`'s UNION; a part with GROUP BY, an aggregate, ORDER BY or LIMIT, or a FROM with a comma,
+past 48 values; a condition of a table after the first computed before the tables after it.
+
+**Gate, written before the code.**
+
+1. *The differential* (`ENGINE_CHECK_ONLY=insub PG_E2E_PORT=5594 python3 tests/engine_check.py build/enginecheck`, its lists in a new
+   `tests/engine_insub.py`), each answer PostgreSQL 16's, none refused, over tables of 0, 1, 48, 49, 50, 70, 130, 500 and 3,000 rows with nulls and
+   duplicates: the shape above with and without the correlated `not exists`; `in` and `not in` of `union` and `union all`, of two and three parts, a
+   join inside each part, a null in a part (on either side of `not in`), duplicates within a part and across parts, an empty part, all parts empty,
+   integers of two widths; under an OR, under a NOT, under `count(*)`, among the items, in a derived table; a join's WHERE with conjuncts of the first
+   table, of the second, of both, under a left join, with an OR, with a parameter; by the extended protocol with parameters (`$1` in a part's WHERE
+   and as the left side). UPDATE and DELETE by `in (select ... union ...)` at 48 and 63 values answered, and past 63 refused `engine-too-big`.
+2. *Refused on purpose*, each beside PostgreSQL's answer: a part with GROUP BY or LIMIT past 48 values, a correlated part, a write past 63 values;
+   each with its tag, none `subquery` where the cause is a size.
+3. *Through the server* (`tests/engine_corr.py`): the shape at 70 and 3,000 rows by the simple and the extended protocol, against PostgreSQL.
+4. *The cost* (`python3 scripts/measure_insub.py build/enginecheck`): the shape at 50, 500, 5,000 and 20,000 rows, the engine beside PostgreSQL 16.
+5. *Mutants* labelled `insub:`: every change above, each killed by 1 to 3, or measured as equivalent and retired with its reason.
+
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
