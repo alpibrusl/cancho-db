@@ -181,6 +181,46 @@ pub fn entry[&x, &d, &r, &k, &o](ix: &x [byte], at: int, def: &d [byte], r: &r [
     return w + len(pk);
 }
 
+// A row written over or removed while the statement erases what it writes over (docs/m3-engine.md 6du): the name of its table, its tree key `k` and the entry each
+// of the table's `n` indexes (`ix`, from `load`) had of it as it was (`old`, a row of `def`), appended to `notes` from `fill[3]`, which moves past them: a byte
+// and the name, a byte and the key, a byte that counts the entries, each a `u16` length and the entry. False if there is no room (nothing is written).
+pub fn note[&x, &d, &n, &k, &o, &b, &f](ix: &x [byte], n: int, def: &d [byte], name: &n [byte], k: &k [byte], old: &o [byte], notes: &!b [byte], fill: &!f [int]) -> [] bool {
+    var at = fill[3];
+    if len(name) > 255 || len(k) < 4 || len(k) > 255 || at + 3 + len(name) + len(k) + n * (2 + btree.max_key()) > len(notes) {
+        return false;
+    }
+    notes[at] = byte_of(len(name));
+    var i = 0;
+    while i < len(name) {
+        notes[at + 1 + i] = name[i];
+        i = i + 1;
+    }
+    at = at + 1 + len(name);
+    notes[at] = byte_of(len(k));
+    i = 0;
+    while i < len(k) {
+        notes[at + 1 + i] = k[i];
+        i = i + 1;
+    }
+    at = at + 1 + len(k);
+    let count = at;
+    var m = 0;
+    at = at + 1;
+    i = 0;
+    while i < n {
+        let l = entry(ix, i * rec(), def, old, k[4..len(k)], notes[at + 2..len(notes)]);
+        if l > 0 {
+            build.put_be(notes, at, l, 2);
+            at = at + 2 + l;
+            m = m + 1;
+        }
+        i = i + 1;
+    }
+    notes[count] = byte_of(m);
+    fill[3] = at;
+    return true;
+}
+
 // After a row of the table was written, removed or changed: each of the table's `n` indexes (`ix`, from `load`) loses the entry of the row as it was (`old`, if
 // `has_old`) and gains the entry of the row as it is (`new`, if `has_new`); an entry that stays the same is not touched. The new root, or an error (`btree.err_big()`:
 // an entry longer than a key may be). `a` and `b` are scratch, 256 bytes each.

@@ -16,7 +16,10 @@ import tls;
 
 // The engine's server (docs/m3-engine.md 6al): PostgreSQL's protocol in front of the engine, with no PostgreSQL behind it.
 //
-//     engine PAGEFILE PORT [KEYFILE [ROOTFILE [IDLE_MS WRITE_MS [REVOKEDFILE]]]] [tls=DIRECTORY] [places=N] [check-purge]
+//     engine PAGEFILE PORT [KEYFILE [ROOTFILE [IDLE_MS WRITE_MS [REVOKEDFILE]]]] [tls=DIRECTORY] [places=N] [logins=challenge] [deletes=erase] [check-purge]
+//
+// `deletes=erase` (docs/m3-engine.md 6du): every statement that writes over or removes a row erases that row's past, and every commit that did so is made twice and the
+// file purged before it is answered, as `cancho_erase` is: no byte of what it removed or wrote over is left in the page file.
 //
 // `tls=DIRECTORY` (docs/m3-engine.md 6bq): the directory holds `chain.pem` and `key.pem` (ECDSA P-256), and a client that asks for TLS is given it. A directory whose
 // files cannot be read or are refused is a refusal to start (status 2), with the reason on standard error.
@@ -95,7 +98,7 @@ fn number_of[&t](text: &t [byte]) -> [] int {
     return v;
 }
 
-fn listen_on[&h, &n, &o, &k, &z, &q, &b, &y, &j, &f, &e, &d, &s](heap: &!h Heap, io: &!o Io, net: &n Net(""), clk: &k Clock, port: int, idle_ms: int, write_ms: int, checks: int, key: &y [byte], rootkey: &j [byte], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, revoked: &!f File, eng: &!e tls.Engine, secure: bool, challenge: bool, nplaces: int, dir: &d Dir, seen: &!s [byte]) -> [heap, err_write, dir_read, net_in(""), conn_accept, conn_read, conn_write, poll, clock, file_read, file_write] int {
+fn listen_on[&h, &n, &o, &k, &z, &q, &b, &y, &j, &f, &e, &d, &s](heap: &!h Heap, io: &!o Io, net: &n Net(""), clk: &k Clock, port: int, idle_ms: int, write_ms: int, checks: int, key: &y [byte], rootkey: &j [byte], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, revoked: &!f File, eng: &!e tls.Engine, secure: bool, challenge: bool, erasing: bool, nplaces: int, dir: &d Dir, seen: &!s [byte]) -> [heap, err_write, dir_read, net_in(""), conn_accept, conn_read, conn_write, poll, clock, file_read, file_write] int {
     var roots = box_slice(heap, 16, 0);
     var globals = box_slice(heap, layout.globals(), 0);
     var states = box_slice(heap, layout.stride() * nplaces, 0);
@@ -111,13 +114,24 @@ fn listen_on[&h, &n, &o, &k, &z, &q, &b, &y, &j, &f, &e, &d, &s](heap: &!h Heap,
             let rs = contents(rw);
             let gs = contents(gw);
             var seq = pstore.load(pg, exec.scratch(w), rs);
+            var loaded = false;
             if seq == pstore.no_database() {
                 seq = pstore.init(pg, exec.scratch(w));
+            } else {
+                loaded = true;
             }
             // before anyone is served, the pages the last run left behind are taken back (docs/m3-engine.md 6ay): a server stopped by a full disk starts again with
             // the room there is in its own file
             if seq >= 0 && serve.reclaim(heap, gs, pg, w, rs, true) < 0 {
                 seq = 0 - 1;
+            }
+            // then both superblocks are made to name the trees as they are (one commit more, in the room just taken back), and the pages of the state before
+            // are taken back too: a crash between an erase's two commits leaves nothing of what it erased (docs/m3-engine.md 6du)
+            if seq >= 0 && loaded {
+                seq = serve.start_clean(pg, w, rs, seq);
+                if seq >= 0 && serve.reclaim(heap, gs, pg, w, rs, true) < 0 {
+                    seq = 0 - 1;
+                }
             }
             // the branches the file has, by name (docs/m3-engine.md 6dc): a login reads no file
             if seq >= 0 && serve.branches_load(pg, w, rs, gs) < 0 {
@@ -137,6 +151,10 @@ fn listen_on[&h, &n, &o, &k, &z, &q, &b, &y, &j, &f, &e, &d, &s](heap: &!h Heap,
                 if challenge {
                     // a client must log in by challenge (docs/m3-engine.md 6de): no password that carries the key is taken
                     gs[layout.g_challenge()] = 1;
+                }
+                if erasing {
+                    // every DELETE and UPDATE erases (docs/m3-engine.md 6du)
+                    gs[layout.g_erasing()] = 1;
                 }
                 if len(rootkey) == 32 {
                     gs[layout.g_login()] = 1;
@@ -246,7 +264,7 @@ fn begins[&w](word: &w [byte], lit: &static [byte]) -> [] bool {
 
 // Whether a word is one of the options that come after the words that have a place: `tls=DIRECTORY` (6bq), `places=N` (6bt).
 fn is_option[&w](word: &w [byte]) -> [] bool {
-    return begins(word, "tls=") || begins(word, "places=") || bytes_equal(word, "logins=challenge");
+    return begins(word, "tls=") || begins(word, "places=") || bytes_equal(word, "logins=challenge") || bytes_equal(word, "deletes=erase");
 }
 
 fn bytes_equal[&w](word: &w [byte], lit: &static [byte]) -> [] bool {
@@ -485,7 +503,7 @@ fn main(world: World) -> [] int {
                                                                                             if refused {
                                                                                                 status = 2;
                                                                                             } else {
-                                                                                                status = listen_on(hh, oo, nn, kk, number_of(arg(g, 2)), idle_ms, write_ms, checks, keyseed[0..32 * keyed], rootkey[0..32 * rooted], pp, ww, sb, rw, ee, secure, option_at(g, "logins=challenge") >= 0, places(g), dd, seen);
+                                                                                                status = listen_on(hh, oo, nn, kk, number_of(arg(g, 2)), idle_ms, write_ms, checks, keyseed[0..32 * keyed], rootkey[0..32 * rooted], pp, ww, sb, rw, ee, secure, option_at(g, "logins=challenge") >= 0, option_at(g, "deletes=erase") >= 0, places(g), dd, seen);
                                                                                             }
                                                                                         }
                                                                                     }

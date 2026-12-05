@@ -4167,6 +4167,34 @@ ENGINE = [
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
 WIRE = [
+    # a server whose DELETEs and UPDATEs erase (docs/m3-engine.md 6du): held to tests/engine_wipe.py
+    ('erase2: the mode is never on', 'src/wipe.cho', '        contents(w.lin)[2] = 1;\n    }', '        contents(w.lin)[2] = 0;\n    }'),
+    ('erase2: a tree whose history is not findable by key is not refused', 'src/wipe.cho', '        if ig == btree.not_found() {\n            out = codes.erase_unindexed();', '        if false {\n            out = codes.erase_unindexed();'),
+    ('erase2: the index entries of the row as the statement found it stay in the internal pages', 'src/wipe.cho', 'let s = btree.scrub(p, contents(w.sc), nroot, ents[at + 2..at + 2 + l]);', 'let s = nroot;'),
+    ('erase2: the history entries of the key stay', 'src/wipe.cho', 'out = entry_out(p, w, out, k, hk[0..hl], hv, ix);', 'out = out + 0;'),
+    ('erase2: the by-key entries stay', 'src/wipe.cho', '                            out = gone(p, w, out, nk2[0..nk]);', '                            out = out + 0;'),
+    ('erase2: the key of a row gone stays in the internal pages', 'src/wipe.cho', 'let s = btree.scrub(p, contents(w.sc), out, k);', 'let s = out;'),
+    ('erase2: the index entries of the past versions stay in the internal pages', 'src/wipe.cho', 'let s = btree.scrub(p, contents(w.sc), nroot, ix[0..l]);', 'let s = nroot;'),
+    ('erase2: the large values of the past versions are not noted', 'src/wipe.cho', 'let lr = exec.lose_row(w, k, len(k), hv[0..hg], 33);', 'let lr = 0;'),
+    ('erase2: a history entry is not removed', 'src/wipe.cho', '    return gone(p, w, nroot, hk);', '    return nroot;'),
+    ('erase2: a key is not deleted, only scrubbed', 'src/wipe.cho', 'let d = btree.del(p, contents(w.sc), nroot, key);', 'let d = btree.not_found();'),
+    ('erase2: a key deleted is not scrubbed', 'src/wipe.cho', 'let s = btree.scrub(p, contents(w.sc), nroot, key);', 'let s = nroot;'),
+    ('erase2: the history of an index lost after the first table', 'src/wipe.cho', '        while i < w.nix {', '        while i < 1 {'),
+    ('erase2: a row written over is not noted', 'src/exec.cho', 'if how == 1 && !wipe_note(w, k, kn, old) {', 'if false {'),
+    ('erase2: a row removed is not noted', 'src/exec.cho', '    if !wipe_note(w, k, kn, old) {', '    if false {'),
+    ('erase2: no index entry is noted', 'src/index.cho', '        if l > 0 {\n            build.put_be(notes, at, l, 2);', '        if false {\n            build.put_be(notes, at, l, 2);'),
+    ('erase2: the past of what a statement noted is not erased', 'src/drive.cho', 'let wr = wipe.past(pg, w, root, exec.root_of(w));', 'let wr = exec.root_of(w);'),
+    ('erase2: an erasing commit is not purged', 'src/serve.cho', 'let erasing = (el >= 0 && o == drive.o_ok() || st[30] == 1) && pre == 0;', 'let erasing = el >= 0 && o == drive.o_ok() && pre == 0;'),
+    ('erase2: a fork does not bar an erasure', 'src/serve.cho', '    if branches.count(gs, layout.g_names()) > 1 {\n        return 11;', '    if false {\n        return 11;'),
+    ('erase2: a transaction beside the others does not bar an erasure', 'src/serve.cho', '    if gs[layout.g_sides()] > 0 {\n        return 6;', '    if false {\n        return 6;'),
+    ('erase2: a COMMIT barred is answered', 'src/serve.cho', '                } else if wp != 0 {', '                } else if false {'),
+    ('erase2: a statement of its own barred is answered', 'src/serve.cho', '                    if session.state(st[8..16]) == session.idle() {\n                        pre = wipe_bar(gs, st);', '                    if false {\n                        pre = wipe_bar(gs, st);'),
+    ('erase2: a transaction is not marked as erasing', 'src/serve.cho', '                    st[30] = 1;', '                    st[30] = 0;'),
+    ('erase2: the mark outlives its transaction', 'src/serve.cho', '                    st[30] = 0;\n', '\n'),
+    # ('erase2: an erase notes its own rows' is retired as equivalent: it differs only for a merge that writes over more rows than the notes' room
+    # holds, some 20,000, and a merge of more than 4,000 to 6,000 rows is refused commit-too-large first (measured, docs/m3-engine.md 6du, as built;
+    # tests/engine_wipe.py `bigmerge`, a merge of 4,000 under the mode, is answered); an erase is by key, one row a call)
+    ('erase2: the file is served as found', 'src/serve.cho', '    return pstore.commit(pg, exec.scratch(w), roots, seq);', '    if false {\n        return pstore.commit(pg, exec.scratch(w), roots, seq);\n    }\n    return seq;'),
     # a table joined with itself under one name, as a statement over tables read as of a commit is run (docs/m3-engine.md 6dl 1: refused, tests/engine_wire.py `functions`)
     ('join: a table joined to itself is taken', 'src/exec.cho', '    if tid == w.tid && !again {\n        return unsupported();\n    }', '    if false {\n        return unsupported();\n    }'),
     # an interval's size, as the server describes it (docs/m3-engine.md 6di)
@@ -5202,7 +5230,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -5222,7 +5250,7 @@ def run_wire(cancho):
             if b.returncode != 0:
                 return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
             try:
-                test = "tests/engine_attest.py" if label.startswith("attest") else "tests/engine_challenge.py" if label.startswith("challenge") else "tests/engine_merge.py" if label.startswith("merge") else "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_corr.py" if label.startswith(("bind", "sibw", "catw")) else "tests/engine_wire.py"
+                test = "tests/engine_wipe.py" if label.startswith("erase2") else "tests/engine_attest.py" if label.startswith("attest") else "tests/engine_challenge.py" if label.startswith("challenge") else "tests/engine_merge.py" if label.startswith("merge") else "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_corr.py" if label.startswith(("bind", "sibw", "catw")) else "tests/engine_wire.py"
                 r = subprocess.run([sys.executable, str(ROOT / test), str(exe), str(ROOT / "build/enginecheck"), "300", "1"], capture_output=True, text=True, timeout=600, env=dict(os.environ, E2E_DB=db))
                 rc, out = r.returncode, r.stdout + r.stderr
             except subprocess.TimeoutExpired:
@@ -5267,7 +5295,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant

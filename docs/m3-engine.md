@@ -8479,6 +8479,181 @@ since 7, and the test of it is gone from `compile`). The rest are run by the mut
 parameter compared with a view's column; a join method other than the nested loop (a hash join would answer what 8 refuses); where the count of 8
 is otherwise set to 0 between statements.
 
+## 6du. Erasure a client can rely on: a server whose DELETEs and UPDATEs erase (design, written before the code)
+
+**Why.** A client erases a person as **one transaction of ordinary statements**: DELETEs across several tables, and UPDATEs that set columns to
+null, committed as a unit. On the engine a value deleted or written over stays readable in the page file. Measured here at 68b0e33 with invented
+names (`shelf`, `crate`, values such as `box_77_owner_qzx`), through `build/engine` with a key, one client: `begin; delete from crate where shelf =
+1; update shelf set owner = null, note = null where k = 1; commit`; the page file then holds the deleted key `crate_77_key_pq` 19 times, the
+deleted `label_77_secret_mn` 4 times, each overwritten value 5 times; after 30 more commits 169, 34 and 35 times (each commit copies pages that
+hold the past); after `cancho_erase` of the two keys, none. `cancho_erase` cannot serve this client: it is a statement of its own outside a
+transaction (`erase-in-transaction`) and names one row by a key of one column, while the client's erasure is one transaction whose rows are chosen
+by conditions.
+
+**Where a deleted or overwritten value is, after its commit** (read: `src/exec.cho` `remember`, `src/execw.cho` `erase`, `src/pstore.cho`
+`sweep` and `purge`, `src/largex.cho`, `src/temp.cho`, `src/facts.cho`, `proxy/engine.cho`):
+
+1. *The history* (6n): the value before each write is kept as an entry under the transaction's number, and by its key (6bi). That is the
+   product: `AS OF`, a merge's base and replay read it (6o: "a delete is not an erasure"). This is where most copies are.
+2. *Old pages*: every commit writes new pages and leaves the old ones (D-M3-1); they hold the value until a sweep or a purge zeroes them (6aw, 6bh).
+3. *The older superblock*: a sweep keeps what either of the file's two last states names (6bf), so the state before the commit is kept with it.
+4. *Bounds in internal pages* (6bc): a key deleted from a leaf may stay as the bound of a child, whole or its first bytes: the row's key, the
+   keys of its history entries, and the **entries of its table's indexes**, which hold up to 24 bytes of each indexed value (6bo).
+5. *Large values* (6dh): parts of their own, kept while any version of the key names them.
+6. *Free pages*: the free list holds page numbers only; a page is zeroed when it is made free by a sweep or a purge, and a page a read of the past gave
+   back is zeroed by the next erase (6bh).
+7. *A temporary table made by a SELECT* (6dr 1): in the server's memory only, never in the page file, the tree, the log or a commit (read: `src/temp.cho`).
+8. *The commit's record and facts* (6as, 6ag): the record names statements and effects; a fact is a commitment to the key and salted hashes of the
+   images. The salts live with the row and its past and go with them, so the hashes say nothing after. *The statements' records* (6au) hold the shape
+   and a hash of the constants, never the constants, nor the salt of that hash (`build.stmt3` with `erased`).
+9. *What the engine writes elsewhere*: nothing but the page file. The export tool (`logexport`, 6av, 6bn) writes what it is asked to its output: the log,
+   the facts and the statements as in 8, the tokens, a dump of the rows there are, a copy of the page file. Each reflects the file when it is run.
+10. *A crash* between the two commits of an erase: the older superblock names the state before; the sweep a start makes keeps it (read: `proxy/engine.cho`,
+    `serve.reclaim`), so a crash there leaves the value in the file after the start, for `cancho_erase` too. *(Read, not measured; closed by design point
+    6 and measured as closed, as built, below.)*
+
+**What was weighed** (each a choice).
+
+- *(a) as the default*, every DELETE and UPDATE erasing: refused. It removes the history of every row, which `AS OF`, a merge's base and replay
+  are made of (D-M3-2, 6n); a database that keeps its past is the engine's point.
+- *(a) as a mode of the server*: **built.** `deletes=erase` on the server's command line: every statement that writes over or removes a row erases
+  that row's past, and every commit that did so is made twice and purged before it is answered. **No client change**: the client's transaction runs
+  as written. Its cost is paid by the commits that delete or update, and measured below; what it gives up is the past of those rows.
+- *(b) an `erase` form inside a transaction*: not built. The client chooses its rows by conditions over several tables; naming each by its key is a
+  rewrite of the client, and the form would be the engine's own syntax, which PostgreSQL refuses.
+- *(c) a statement that marks one transaction*, `set local cancho.erase = on`: not built, **the next step if the mode's cost or its loss of the
+  past is too much for a database**. PostgreSQL 16 takes it unchanged (a placeholder variable, one statement more in the client's transaction), and
+  the engine would run that transaction as the mode runs every one: the mechanism below is the same, only the switch differs.
+
+**Design.**
+
+1. *Noted when written* (choice). In the mode, each row `exec.row_put` writes over (an UPDATE, an `on conflict do update`, a cascade's `set null`)
+   and each row `exec.row_del` removes (a DELETE, a cascade, TRUNCATE, DROP TABLE) is noted: its table, its tree key, and the entry each of its
+   table's built indexes had of it as it was (`index.note`, into a room of the `Work`). An insert is not noted (its history entry holds no value),
+   nor a row an `alter table ... add column` writes again (the values are the same).
+2. *Erased when the statement ends* (choice; `src/wipe.cho`, called by `drive.run` before `largex.settle`). For each note, on the tree the statement
+   left: the noted index entries are scrubbed from the internal pages; every history entry of the key (found by its key, 6bi), **the transaction's own
+   included**, is removed with its by-key entry, each scrubbed, with the index entries of the version it held scrubbed and its large values noted
+   (`exec.lose_row`), so that `largex.settle` takes out their parts; and the key is scrubbed if the row is gone. The table's indexes are those of the
+   tree the statement began on, where a table the statement dropped is still found. *Why per statement and not at the commit:* a row written twice in
+   one transaction has its middle version in no history entry at the commit; erased after each statement, each version has been the transaction's
+   entry, or was noted, when it is overwritten. *Rollback:* nothing of this is committed; the transaction's tree is thrown away and the rows and
+   their past are as they were.
+3. *What `AS OF` then reads*: a row deleted is in no earlier state; a row updated is, as of any earlier commit, as it is now (its earlier versions
+   are gone). That is what `cancho_erase` already does to a row's past (6o).
+4. *Committed as an erase is* (6bf, 6bh): a transaction that noted a row, or a statement outside one, commits twice so that both superblocks name
+   the state without the values, and the garbage is purged (or the file swept when there is no base) **before the client is answered**. A
+   transaction that noted nothing (inserts, reads, definitions) commits as before.
+5. *Refused, each with its tag*, as for `cancho_erase` and for the same reasons: the commit of such a transaction, or such a statement outside one,
+   while the file has more than one branch (`erase-branches`, 55000: a fork shares the pages); while a transaction beside the others is open, or
+   when it is one (`erase-beside-transaction`, 25001: its tree is pages no committed tree names, and a purge would free them). The transaction is
+   rolled back and the client told at its COMMIT. A tree whose history is not all findable by key (a file from before 6bi) refuses the statement,
+   `erase-unindexed`: its past could not be found without reading all of it (bring it over with a trim, 6bi). More notes in one statement than the
+   room holds: `engine-too-big`, the statement not run.
+6. *A start* (choice, for every server, not only the mode): before the start's sweep both superblocks are made to name the current tree (one commit
+   of the page file more), so the sweep keeps nothing of the state before a crash. This closes 10 for `cancho_erase` too. *(Corrected as built: the
+   commit before the sweep failed on a full disk, `tests/engine_wire.py` `disk_full`, the server not starting where it must: its catalog page needs
+   room the sweep has not yet taken back. A start now sweeps, commits once more, and sweeps again. The second sweep's time at a start is not
+   measured.)*
+
+**What it does not do, and says.** A copy of the page file made before the erasure (`cp`, `logexport ... pages`, a backup, a snapshot of the disk)
+still holds the values: what is erased is erased in this file. The disk under the file system (a journal, a drive that remaps a sector written
+again) is not this program's. The server's memory (a temporary table made by a SELECT before, the buffers of a statement) holds a copy until it is
+dropped or written over: it is in no file. A merge's own writes keep their past (a merge needs two branches, under which an erasing commit is
+refused anyway). Without the mode nothing changes.
+
+**Gates, written before the code** (`tests/engine_wipe.py`, through `build/engine` started with `deletes=erase`, beside PostgreSQL 16).
+
+1. *The differential*: random erasing transactions over three tables (a key of text, one of an integer with an index on a text column, a reference
+   with `on delete cascade`): DELETEs by conditions, UPDATEs that set columns to null or to other values, `on conflict do update`, rows inserted and
+   then deleted in the same transaction, some rolled back; every statement's answer and every table after each transaction equal to PostgreSQL's.
+2. *The file, after each commit*: the page file, and every output of the export tool (`log`, `facts`, `tokens`, `stmts`, `live`, `pages`), searched
+   for every value a committed statement deleted or wrote over, whole and its first 12 bytes (each value invented and distinct): none. Every value
+   still in a row is found where a row has it.
+3. *Rollback*: the same transaction rolled back leaves its values in the file and the rows as they were.
+4. *Large values*: texts of 20 to 60 kB deleted and written over: no byte of them (their first 12 bytes and a middle piece) in the file.
+5. *A crash*: the fsync shim of 6bm fails each sync of an erasing transaction's commit and purge in turn; after a start without it, if the
+   transaction is there no value of it is in the file, and if it is not, the rows are as before it.
+6. *The refusals*: a fork, then an erasing transaction's COMMIT (`erase-branches`); a transaction beside the others open meanwhile
+   (`erase-beside-transaction`); each rolled back, the values still there.
+7. *`AS OF`* a commit before the erasure: the deleted rows are not there, the updated ones are as they are now.
+8. *Without the mode*: the same transaction leaves the values (the server's default is unchanged).
+9. *Mutants*, labelled `erase2:`, judged by this test.
+10. *The cost*, `scripts/measure_wipe.py`: one-row UPDATEs, each its own commit, with and without the mode; the erasure transaction alone; the file's size.
+
+### 6du, as built
+
+`src/wipe.cho` (the pass), `index.note` and `exec.wipe_note` (the notes), `drive.run` (the pass after each statement), `serve.wipe_bar`,
+`serve.start_clean` and `st[30]` (the commit and its refusals), `deletes=erase` in `proxy/engine.cho`.
+
+**Measured** (`PG_E2E_PORT=5541 python3 tests/engine_wipe.py build/engine build/enginecheck 600 SEED`, seeds 1 to 6, beside PostgreSQL 16.15):
+
+- *The differential*: per seed 50 to 56 erasing transactions committed and 12 to 14 rolled back, 988 to 1,052 statements, every answer and every
+  table after each transaction PostgreSQL's. Rows chosen by conditions, a cascade (`on delete cascade`) and a `set null`, `on conflict do update`,
+  rows put in and removed in one transaction, a third of the transactions sent as one Query of several statements.
+- *The file*: after each committed erasure the page file was searched for every value the test had written that no row holds (13,899 to 16,747
+  searches a seed, whole or the first 12 bytes, and a piece of the middle of each of the texts of 20 to 60 kB): none found; every value a row holds was
+  found. At the end the same of the six outputs of the export tool (`log`, `facts`, `tokens`, `stmts`, `live`, `pages`; a row's values are searched
+  for in hexadecimal too, as `live` writes them): none, and `live` has every value a row holds.
+- *Indexes, internal pages included*: 1,500 rows of a table of two indexes, written over by a server without the mode and then by one with it, and
+  1,500 put in and written over in one transaction (their first values in no history entry, only in the notes), and half of 1,500 rows of a table
+  of text keys deleted: none of the 11,250 earlier values and deleted keys in the file, and each key kept found. Each value is written over by one
+  that keeps its place in the index, and only every other row is deleted, so that the leaves stay and the bound a deleted first entry of a leaf
+  leaves in the internal page above stays with them: with the index entries of the past versions not scrubbed (a mutant) 62 values are found, 31 in
+  each index; with the history's keys not scrubbed once deleted, 115.
+- *Rollback*: the values stay and the rows are as they were. **A correction to "nothing of this is committed" (design 2):** that is so, but the
+  pages a rolled-back transaction wrote are free and not zeroed until the next commit that erases: 15 to 31 values a seed that only the rolled-back
+  transactions had written (inserted, never committed) were still in the file after the rollback, and none after the next erasing commit. Stated as a limit below.
+- *`AS OF`* a commit before the erasure: the crate and the box deleted are in no earlier state; the shelf updated is as it is now.
+- *TRUNCATE, DROP TABLE*, a DELETE of its own outside a transaction: none of their values.
+- *The refusals*: a fork: `erase-branches` (55000) at the COMMIT, and for a DELETE of its own; a transaction beside the others open meanwhile, or the
+  erasure itself one: `erase-beside-transaction` (25001); a tree from before 6bi: `erase-unindexed` (0A000) for the DELETE. Each leaves the rows and
+  their values; once nothing bars it the same erasure commits and leaves none. A rolled-back erasure does not bar the next transaction; a merge that
+  writes over a row is not refused (its writes are its own).
+- *Without the mode*: the same erasure leaves all six of its values in the file (the gate can fail).
+- *A crash*: the shim of 6bm failed each of 16 syncs of a run that erases in turn (7 during the erasure or after it); after a start without the fault,
+  either the erasure is there and none of its values is in the file, or it is not and the rows are as before. Point 10 is closed (design 6).
+
+**The cost** (`python3 scripts/measure_wipe.py build/engine 300 ROWS`, one machine of 4 processors, three runs of 2,000 rows and two of 20,000, each
+its own commit, the server without `check-purge`): an insert, 1.3 to 1.6 ms either way (the mode has nothing to do); an UPDATE of one row, 1.2 to 1.6
+ms without the mode and 2.6 to 3.4 ms with it; an erasure as a client makes one (BEGIN, a DELETE, an UPDATE to null, COMMIT), 2.5 to 2.9 ms
+without and 3.6 to 4.4 ms with. The same at 2,000 rows and at 20,000: the purge works from the base (6bh), not the file. The file is smaller with
+the mode (11.5 MB against 13.7 MB, 34 MB against 38.7 MB): the past of the rows written over is not kept. **That cost is the choice's ground:**
+about twice an UPDATE's commit, one and a half times an erasure's, nothing for an insert or a read, so the mode is offered to a database that is
+written over mostly to erase; (c) remains the next step for one that is not.
+
+**Mutants** (`MUTANT_ONLY=erase2: python3 tests/mutants.py wire ...`, judged by `tests/engine_wipe.py`): 25; 24 killed, one standing, explained
+below *(corrected in place: that one is retired as equivalent, below, so 24, all killed)*. The first runs left more standing, each a hole in the test, closed: the index entries of the row as the statement found it, of the past
+versions, of a second index, and the history's keys not scrubbed once deleted (the test's tables had one index and few rows, so whether an entry was
+a leaf's bound was chance: one run killed the last of these and the next did not; the test of 1,500 rows above makes the bounds); the mark outliving
+a rolled-back transaction (the check of the transaction after a rollback); and the server's own side transaction (`st[23]`), which `g_sides`
+counts already, so the bar is `g_sides` alone (two mutants made one). One mutant was not built (an effect row is exact): it is written so that it
+builds.
+
+*Standing:* `erase2: an erase notes its own rows` (the notes kept on for `cancho_erase` and `cancho_merge` too). Neither is run by the statement
+pass that reads the notes: an erase removes the row's past itself, and a merge is run by `branches`, so its notes are never read and the next
+statement forgets them (measured: a merge that writes over a row, under the mode, is answered as without it). The two differ only where a merge
+writes over more rows than the notes' room holds (2 MiB, some 20,000 rows of one index), which the mutant would refuse `engine-too-big`; the test
+does not make a merge that large. The condition is kept so that a merge is never refused for the mode. *(Corrected in place, after CI's
+`mutants-j` reported it as surviving: no merge that large can be made. A merge of 4,000 rows of a table and its index commits; one of 6,000,
+8,000, 10,000 or more is refused `commit-too-large` (`54000`) first, with the mode or without it (measured with `tests/engine_wipe.py`'s
+`bigmerge` at each size). An erase is by key, a row a call. So the mutant is equivalent, and it is retired; `bigmerge`, a merge of 4,000 rows
+under the mode, is in the test.)*
+
+*The older mutants of the files this touched*: every mutant of `src/exec.cho`, `src/serve.cho`, `src/drive.cho`, `src/index.cho`,
+`src/layout.cho`, `src/codes.cho` and `proxy/engine.cho` still finds its text once (399); the 42 of the server's group in `src/drive.cho`,
+`src/exec.cho` and `src/index.cho` were run again (`MUTANT_FILES=...`): all killed. The 204 of `src/serve.cho` and those of the engine's group were
+not run again here: that is open, for CI's shards.
+
+**What it still does not do** (limits, beside those above). Values that a transaction rolled back had written stay in free pages until the next
+commit that erases (above). A backup or any copy of the file made before the erasure holds the values. The server's memory is not wiped. A merge
+keeps the past of what it writes. A file with a fork refuses every erasure until the branch is gone.
+
+**Measured with the sibling** (its own check of a person's erasure, run against this build; counts only, its repository being private): its
+end-to-end check passes 1,599 of 1,599 with `deletes=erase`, and its feature scripts give the same counts as without the mode. After its
+erasure check, 4 distinctive values of the accounts it erases are found **0 times** in the page file with `deletes=erase` and **135 times**
+without it (`grep -a -c -F` on the file kept at the server's end); a value of an account it does not erase is found in both, as it should be.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

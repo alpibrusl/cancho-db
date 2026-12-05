@@ -63,6 +63,9 @@ pub fn refusal_name(code: int) -> [] &static [byte] {
     if code == cat_temporary() {
         return "catalog-temporary";
     }
+    if code == erase_unindexed() {
+        return "erase-unindexed";
+    }
     return "engine-unsupported";
 }
 
@@ -101,6 +104,12 @@ pub fn cat_type() -> [] int {
 
 pub fn cat_temporary() -> [] int {
     return 0 - 47;
+}
+
+// A statement of a server whose DELETEs and UPDATEs erase (docs/m3-engine.md 6du), on a tree whose history is not all findable by key (a file from before 6bi): the
+// past of what it removed could not be found without reading all of it.
+pub fn erase_unindexed() -> [] int {
+    return 0 - 48;
 }
 
 // The errors of 6dj, after src/exec.cho's (1 to 25).
