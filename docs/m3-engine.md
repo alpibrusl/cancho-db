@@ -8645,6 +8645,11 @@ not run again here: that is open, for CI's shards.
 commit that erases (above). A backup or any copy of the file made before the erasure holds the values. The server's memory is not wiped. A merge
 keeps the past of what it writes. A file with a fork refuses every erasure until the branch is gone.
 
+**Measured with the sibling** (its own check of a person's erasure, run against this build; counts only, its repository being private): its
+end-to-end check passes 1,599 of 1,599 with `deletes=erase`, and its feature scripts give the same counts as without the mode. After its
+erasure check, 4 distinctive values of the accounts it erases are found **0 times** in the page file with `deletes=erase` and **135 times**
+without it (`grep -a -c -F` on the file kept at the server's end); a value of an account it does not erase is found in both, as it should be.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
