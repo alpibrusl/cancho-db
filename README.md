@@ -114,6 +114,9 @@ private):
   tables (where a `select` is not answered as a join against the room), or in a write over an inner table of more than 64 rows
   (`engine-too-big`); an `exists` of an aggregate (`exists (select count(*) ...)`, refused `subquery`); `is [not] distinct from`; in a join's
   conditions, a pattern that is a column or a parameter, a cast from a text, `chr` or `decode` (6ds);
+- past 48 values, an `in` of a UNION one of whose parts has GROUP BY, HAVING, an aggregate, ORDER BY or LIMIT or names the statement around
+  it, or whose left side is a cast column; a write's `in` past 63 values or 16 KiB of values (refused `engine-too-big`,
+  `engine-unsupported` for the cast, `subquery` for a part that names the statement around it; 6dw);
 - the rest of the catalogue: `pg_catalog`'s relations (`pg_class`, `pg_tables`), every other view of `information_schema`, the views'
   `..._catalog` columns, PostgreSQL's own rows in them (a statement they could reach is refused `catalog-system`), a temporary table's rows
   (a view read while one is held is refused `catalog-temporary`), `column_default` where it depends on how a default was written, an identity's
@@ -121,7 +124,7 @@ private):
   with a view's column where PostgreSQL gives `name`;
 - a join whose nested loop passes a bound of work (refused after 2 to 9 seconds, measured: three derived tables of 303 rows or four views
   of 301 joined by a comma, two tables of 7,400 rows joined by an `on`) is refused `engine-too-big` where PostgreSQL's hash join answers:
-  no join method but the nested loop (6dt 8);
+  no join method but the nested loop, whose only shortcut is to filter the first table by its own conditions first (6dt 8, 6dw 2);
 - a merge that carries a schema change, or merges counters;
 - a record of what was read (reads make no commit);
 - an `interval` column, an interval sorted, grouped or made distinct, a zone other than UTC (named zones would come from

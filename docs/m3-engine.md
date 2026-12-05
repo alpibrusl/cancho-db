@@ -8896,7 +8896,9 @@ same answer to both, so the rooms always use UNION. The room's UNION is `derived
 widened, and after each part one row of each (`one_of_each`), which sorts the rows; so `DA` comes out sorted by `"#k"` and is keyed (`check`), searched
 by halving for each row of the frame. A part is taken only in the form 6do takes one SELECT of an `in`: one item, DISTINCT or not, no aggregate, a FROM
 `from_names` reads (no comma), a WHERE, and nothing after it (no GROUP BY, HAVING, ORDER BY, LIMIT or OFFSET); a part not of this form leaves the
-subquery as before. A correlated part is left as before (open). An error computing a room is 6do 5's: `engine-order-dependent`.
+subquery as before. A correlated part is left as before (open). An error computing a room is 6do 5's: `engine-order-dependent`. *(Corrected
+when built: no such error reaches the room. The pass's `in_list` runs every part first, and a part that raises is refused `subquery`, as an `in` of
+one SELECT that raises is (measured: `10 / (id - 5)` in a part, PostgreSQL's 22012); the branch that would say `engine-order-dependent` is not reached.)*
 
 **2. A join's first table filtered by its own conditions first (choice).** In 6k's nested loop (`rows_next`), a row of the first table is dropped at
 once when a conjunct of the WHERE (the operands of its top-level ANDs, `where_static`'s list) that names columns of the first table only is not true
@@ -8931,6 +8933,52 @@ past 48 values; a condition of a table after the first computed before the table
 4. *The cost* (`python3 scripts/measure_insub.py build/enginecheck`): the shape at 50, 500, 5,000 and 20,000 rows, the engine beside PostgreSQL 16.
 5. *Mutants* labelled `insub:`: every change above, each killed by 1 to 3, or measured as equivalent and retired with its reason.
 
+
+**As built.** `src/corr.cho` `in_union` (1); `left_side`, the left side of an `in` (1, found while testing: in `$1::bigint in (...)` the type
+`bigint` was read as a column, and the ON compared it); `src/via.cho` `lead_calm`, `lead_list`, `first_only`, `lead_pass` and `src/execs.cho`
+`join_load`, `rows_next` (2), in `pos`'s first-table slots `p_tab() + 2` (how many) and `+ 3` to `+ 7` (where in `p_conj`); `src/subq.cho` `in_list`
+and `src/pass.cho` the `in (select` branch (3). Three things differ from the design:
+
+- *A write past 16 KiB of its list* said `subquery`, not `nested-too-deep` as the table above has it only for 64 to 600 values; both say
+  `engine-too-big` now (measured: `delete from longs where t in (select t from longs ...)` over 300 texts of 81 to 83 bytes).
+- *A cast left side of a column* (`p.id::bigint in (...)`) is read now, but the ON it makes, `"#dA"."#k" = (p.id::bigint)`, is not quiet (6k: a cast
+  may raise), so the statement is refused `engine-unsupported` as a join's ON that can raise is; a parameter cast (`$1::bigint`) is answered.
+- *The NOT EXISTS of the shape* is 6do's unkeyed room (its correlation is an OR, 6do 6): every row of `pal` that the rest keeps visits every row of
+  `mute`, so at 20,000 rows a `mute` of 50 pairs passes the 1,000,000 visits and the shape is refused `engine-too-big`; with 20 pairs it is answered.
+  That bound is 6do's, not this section's (open).
+
+**Measured.** `ENGINE_CHECK_ONLY=insub PG_E2E_PORT=5594 python3 tests/engine_check.py build/enginecheck`: 164 statements as PostgreSQL 16.15
+answers them (rows 139, changes 17, facts 17, DDL 8), 108 of them refused at 5551029 (90 `subquery`, 16 `engine-too-big`, 2 `engine-unsupported`);
+16 refused on purpose, each beside PostgreSQL's answer; 5 forms past the room (a part of 200,000 rows answered, 270,003 refused `engine-too-big`).
+`tests/engine_corr.py`: the shape at 70 and 3,000 rows by the simple and the extended protocol, a `not in` with parameters, a DELETE past 63 values
+refused `engine-too-big`, the server going on.
+
+The cost (`python3 scripts/measure_insub.py build/enginecheck`, best of three, the engine's process time less an empty run's; PostgreSQL 16 over one
+connection; every row the same as PostgreSQL's; one machine of 4 processors):
+
+| N | shape (ms, engine / PostgreSQL) | count | plain (6do's room, as before) | join (the self-join alone) |
+|---|---|---|---|---|
+| 50 | 2.2 / 0.6 | 1.5 / 0.4 | 0.2 / 0.2 | 0.0 / 0.2 |
+| 500 | 21.6 / 1.2 | 12.4 / 0.5 | 1.5 / 0.3 | 1.7 / 0.2 |
+| 5,000 | 204.9 / 3.4 | 147.2 / 5.2 | 18.5 / 1.6 | 27.0 / 0.8 |
+| 20,000 | 805.0 / 12.4 | 598.9 / 13.4 | 76.8 / 3.4 | 110.2 / 2.7 |
+
+So the bound of 48 values is gone for an `in` of a UNION of parts of 6do's form: the shape is answered to 20,000 rows and more, linear in N (about
+40 microseconds a row, 16 to 65 times PostgreSQL's time), up to the room's 262,144 rows a part; the self-join that was refused from 1,750 rows costs
+110 ms at 20,000.
+
+**Mutants.** 32 written, labelled `insub:` (`MUTANT_ONLY=insub: python3 tests/mutants.py engine`, judged by `ENGINE_CHECK_ONLY=insub`): 26 killed
+and kept; 6 measured as equivalent and retired, each with its reason in `tests/mutants.py` (two guards of `in_union` that the room's own SELECT
+repeats, two refusals passed on that the pass gives with the same tag, the error branch no error reaches, and a sixth first-table condition that
+costs a room's search but not its rows). One survived at first and was killed by a test added: past the 16 KiB of a write's list (`longs`). The 14
+older mutants within 15 lines of a change were run again: 13 killed; `corr: integers of two widths are not widened` survived, since a SELECT whose
+parts the pass cannot widen now goes to the room, which widens them, and is killed by a write added to `ENGINE_CHECK_ONLY=correlated` (an UPDATE by
+an `in` of an `integer` part and a `bigint` part). Four older mutants whose anchors the change moved were anchored again, and two whose anchors
+`in_union` repeats were made unique.
+
+**Open.** A write's `in` past 63 values; a correlated part, or a part with GROUP BY, HAVING, an aggregate, ORDER BY or LIMIT, past 48 values; a column
+cast on the left side (its ON is not quiet); a condition of a later table computed before the tables after it; the NOT EXISTS of the shape past 6do's
+1,000,000 visits (a room unkeyed by its OR); a join method but the nested loop.
 
 ## 7. Taking over, safely
 
