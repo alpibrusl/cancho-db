@@ -305,7 +305,7 @@ def nested(d):
         both(lambda x: x.query(s))
     tx = [x[0] for x in engine_nested.TX]
     again = ["delete from node", engine_nested.SETUP[1][0]]
-    pairs = [both(lambda x: x.query(s)) for s in tx + ["select id, path from node order by id", "select * from tk"]]
+    pairs = [both(lambda x: x.query(s)) for s in tx + ["select id, path from node order by id", "select * from ntk"]]
     for s in again:
         both(lambda x: x.query(s))
     pairs += [both(lambda x: x.extended(s, [])) for s in tx + ["select id, path from node order by id"]]

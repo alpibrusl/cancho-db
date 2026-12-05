@@ -873,6 +873,12 @@ fn bytes_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int
             ar[start + 2] = byte_of(128 + n % 64);
             end = start + 3;
         }
+    } else if which == 26 {
+        // repeat(text, n) (6ds 4): past the arena, engine-too-big
+        end = bytefn.repeat(ar, sa, sn, ws[top - 6 + 2], start);
+        if end < 0 {
+            return too_many();
+        }
     } else if which >= 17 {
         // left(text, n), right(text, n) (6dl 3): a part of the text, by characters
         let (p0, p1) = bytefn.left_right(ar, sa, sa + sn, ws[top - 6 + 2], which == 18);
@@ -933,7 +939,7 @@ fn bytes_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int
 // `~`, `!~`, `length`, `char_length`, `octet_length` (docs/m3-engine.md 6by), `strpos` (6dp 8): `which` as `scalar_fn` numbers them, the operands at `top` and below.
 fn text_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int, ws: &!w [int], ar: &!a [byte], info: &!n [int]) -> [] int {
     var want = 1;
-    if which <= 5 || which == 23 {
+    if which <= 5 || which >= 23 {
         want = 2;
     }
     if ops != want {
@@ -967,7 +973,7 @@ fn text_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int,
         m = m + 1;
     }
     var ty = 2;
-    if which >= 6 {
+    if which >= 6 && which != 24 && which != 25 {
         ty = 5;
     }
     if failed != 0 {
@@ -1008,6 +1014,9 @@ fn text_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int,
     region g {
         let prog = alloc_slice[g](regex.room(), 0);
         found = regex.compile(ar[pa..pa + pn], prog);
+        if found >= 0 && which >= 24 {
+            regex.fold(prog);
+        }
         if found >= 0 {
             found = regex.matches(ar[pa..pa + pn], prog, ar[sa..sa + sn]);
         }
@@ -1016,7 +1025,7 @@ fn text_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int,
         // a pattern outside the subset: refused, whatever the rows
         return unsupported();
     }
-    if which == 5 {
+    if which == 5 || which == 25 {
         found = 1 - found;
     }
     return set(ws, out, ty, 0, found, 0, all_const);
@@ -1601,10 +1610,10 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
     } else if tag == 4 {
         // COALESCE, GREATEST, LEAST (docs/m3-engine.md 6ab); any other call is not here
         let which = scalar_fn(e, p);
-        if which == 23 {
+        if which >= 23 && which <= 25 {
             return text_fn(which, ops, top, out, all_const, ws, ar, info);
         }
-        if which >= 19 {
+        if which >= 19 && which <= 22 {
             // json_build_object, jsonb_pretty, lower, upper (docs/m3-engine.md 6dm)
             return json.call(which, ops, top, out, all_const, ws, ar, info);
         }
@@ -1802,6 +1811,16 @@ pub fn scalar_fn[&x](e: &x [byte], at: int) -> [] int {
     // docs/m3-engine.md 6dp 8
     if name_is(e, at + 3, nl, "strpos") {
         return 23;
+    }
+    // `~*` and `!~*`, and repeat (6ds 3, 4)
+    if name_is(e, at + 3, nl, "texticregexeq") {
+        return 24;
+    }
+    if name_is(e, at + 3, nl, "texticregexne") {
+        return 25;
+    }
+    if name_is(e, at + 3, nl, "repeat") {
+        return 26;
     }
     return 0;
 }

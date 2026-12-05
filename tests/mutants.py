@@ -754,13 +754,15 @@ def run_unit(table, test_files, src_names, cancho):
 PARSE = [
     ("parse: a parameter is not an atom", "src/parse.cho", "} else if kind == lex.t_param() {", "} else if false {"),
     ("parse: a parameter is written back without its $", "src/parse.cho", "if kind == n_num() || kind == n_param() {\n        return put_text(out, p, sql, tstart(toks, data), tlen(toks, data), false);", "if kind == n_num() || kind == n_param() {\n        return put_text(out, p, sql, tstart(toks, data) + 1, tlen(toks, data) - 1, false);"),
-    ('parse: ~ binds tighter than everything', 'src/parse.cho', '    if code == o_concat() || code == o_rematch() || code == o_nrematch() {', '    if code == o_concat() || code == o_nrematch() {'),
+    ('parse: ~ binds tighter than everything', 'src/parse.cho', '    if code == o_concat() || code >= o_rematch() && code <= o_nrematch() || code == o_irematch() || code == o_nirematch() {', '    if code == o_concat() || code == o_nrematch() || code == o_irematch() || code == o_nirematch() {'),
     ('parse: !~ is written back as ~', 'src/lex.cho', '    if code == 26 {\n        return "!~";', '    if code == 26 {\n        return "~";'),
+    ('parse: ~* is written back as not in', 'src/lex.cho', '    if code == 28 {\n        return "~*";', '    if code == 28 {\n        return "not in";'),
+    ('parse: !~* is written back as ~*', 'src/lex.cho', '    if code == 29 {\n        return "!~*";', '    if code == 29 {\n        return "~*";'),
     ('parse: !~ is read as ~', 'src/parse.cho', '    if word_is(sql, a, n, "!~") {\n        return o_nrematch();', '    if word_is(sql, a, n, "!~") {\n        return o_rematch();'),
     ("parse: AND binds like OR", "src/parse.cho", "if code == o_and() {\n        return 2;", "if code == o_and() {\n        return 1;"),
     ("parse: NOT binds tighter than comparison", "src/parse.cho", "if code == o_not() {\n        return 3;", "if code == o_not() {\n        return 6;"),
-    ("parse: || binds like +", "src/parse.cho", "|| code == o_nrematch() {\n        return 7;", "|| code == o_nrematch() {\n        return 8;"),
-    ("parse: || binds tighter than *", "src/parse.cho", "|| code == o_nrematch() {\n        return 7;", "|| code == o_nrematch() {\n        return 10;"),
+    ('parse: || binds like +', 'src/parse.cho', '|| code == o_nirematch() {\n        return 7;', '|| code == o_nirematch() {\n        return 8;'),
+    ('parse: || binds tighter than *', 'src/parse.cho', '|| code == o_nirematch() {\n        return 7;', '|| code == o_nirematch() {\n        return 10;'),
     ("parse: + binds like *", "src/parse.cho", "if code == o_add() || code == o_sub() {\n        return 8;", "if code == o_add() || code == o_sub() {\n        return 9;"),
     ("parse: - is looser than +", "src/parse.cho", "if code == o_add() || code == o_sub() {", "if code == o_add() {"),
     ("parse: unary minus is loose", "src/parse.cho", "    return 11;\n}\n\nfn nonassoc", "    return 7;\n}\n\nfn nonassoc"),
@@ -1877,9 +1879,9 @@ ENGINE = [
     ('names: an uncorrelated whole item is not named', 'src/pass.cho', '                o = subq.put_text(contents(b.text), o, ")");\n                if whole {\n                    o = item_name(', '                o = subq.put_text(contents(b.text), o, ")");\n                if false {\n                    o = item_name('),
     ('names: under a cast or an ELSE is answered', 'src/pass.cho', '            if !ok || depth != 0 || through {', '            if !ok || depth != 0 {'),
     # (6dq 4: 'names: an item with its own name is refused', equivalent since 6dp, is gone with its term: `named_item` was implied by the last term of `ok`)
-    ('in: a null among the values is left out', 'src/pass.cho', '                if nulls {\n                    // a null among the values', '                if false {\n                    // a null among the values'),
+    ('in: a null among the values is left out', 'src/pass.cho', '                    if nulls {\n                        // a null among the values', '                    if false {\n                        // a null among the values'),
     ('in: an empty subquery is a null', 'src/pass.cho', '                o = subq.put_text(contents(b.text), o, "(false and ");', '                o = subq.put_text(contents(b.text), o, "(");'),
-    ('in: NOT IN of an empty subquery is IN', 'src/pass.cho', '                if nt < i - 1 {\n                    o = subq.put_text(contents(b.text), o, "(not ");', '                if false {\n                    o = subq.put_text(contents(b.text), o, "(not ");'),
+    ('in: NOT IN of an empty subquery is IN', 'src/pass.cho', '                    if nt < i - 1 {\n                        o = subq.put_text(contents(b.text), o, "(not ");', '                    if false {\n                        o = subq.put_text(contents(b.text), o, "(not ");'),
     ('in: the values are computed after the statement', 'src/subq.cho', '            } else if r != 0 || exec.columns_of(w) != 1 ||', '            } else if r != 0 || exec.columns_of(w) != 9 ||'),
     ('string_agg: DESC is ascending', 'src/oagg.cho', '    if desc {\n        return 0 - c;\n    }', '    if false {\n        return 0 - c;\n    }'),
     ('string_agg: nulls are always last', 'src/oagg.cho', '    let first = dir / 2 % 2 == 1 || desc && dir / 4 % 2 == 0;', '    let first = false;'),
@@ -2095,7 +2097,7 @@ ENGINE = [
     ('regex: a range that runs backwards is read', 'src/regex.cho', '                if hi < lo {\n                    return unsupported();\n                }', ''),
     ('regex: a class of any name is read', 'src/regex.cho', '            if e + 1 >= b || !named_ok(p, k + 2, e) {', '            if e + 1 >= b {'),
     ('regex: [= is read as characters', 'src/regex.cho', "        } else if int_of(p[k]) == '[' && k + 1 < b && (int_of(p[k + 1]) == '.' || int_of(p[k + 1]) == '=') {", "        } else if int_of(p[k]) == '[' && k + 1 < b && int_of(p[k + 1]) == '.' {"),
-    ('regex: !~ is ~', 'src/eval.cho', '    if which == 5 {\n        found = 1 - found;', '    if false {\n        found = 1 - found;'),
+    ('regex: !~ is ~', 'src/eval.cho', '    if which == 5 || which == 25 {\n        found = 1 - found;', '    if which == 25 {\n        found = 1 - found;'),
     ('regex: length counts bytes', 'src/eval.cho', '            if c < 128 || c >= 192 {\n                chars = chars + 1;', '            if true {\n                chars = chars + 1;'),
     ('regex: octet_length counts characters', 'src/eval.cho', '    if which == 7 {\n        return set(ws, out, ty, 0, sn, 0, all_const);', '    if false {\n        return set(ws, out, ty, 0, sn, 0, all_const);'),
     ('regex: char_length is octet_length', 'src/eval.cho', 'name_is(e, at + 3, nl, "length") || name_is(e, at + 3, nl, "char_length")', 'name_is(e, at + 3, nl, "length")'),
@@ -2280,7 +2282,7 @@ ENGINE = [
     ('grouped: a constant under a minus is grouped by', 'src/execs.cho',
      '        } else if minus_constant(e, ga) {\n',
      '        } else if false {\n'),
-    ('join: arithmetic counted as unable to raise', 'src/execs.cho', 'tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16) || tag == 7', 'tag == 5 || tag == 7'),
+    ('join: arithmetic counted as unable to raise', 'src/execs.cho', 'tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16 || like_lit(e, at)) || tag == 7', 'tag == 5 || tag == 7'),
     ('join: a WHERE that can raise is taken', 'src/execs.cho',
      '        if !quiet(e, wpos, end) && !probe.only_marked(w) {\n            return exec.unsupported();\n        }',
      '        if false {\n            return exec.unsupported();\n        }'),
@@ -3894,8 +3896,8 @@ ENGINE = [
     ("shape: a UNION's parameters are not tested whole", 'src/pass.cho', '    if !ptype.params_fit(w, sql, toks, n, false) {\n        return 0 - 2;\n    }\n    let cut', '    if false {\n        return 0 - 2;\n    }\n    let cut'),
     ("shape: a UNION's text is prepared as any", 'src/drive.cho', '        r = pass.prepare_union(pg, w, b, sql, root);', '        r = pass.prepare(pg, w, b, sql, root);'),
     ("shape: an `in`'s UNION ordered as a whole is computed by its parts", 'src/subq.cho', '                np = 16;\n', ''),
-    ('shape: `||` is not quiet', 'src/execs.cho', 'tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16)', 'tag == 5 && int_of(e[at + 1]) <= 7'),
-    ('shape: `||` of any operator is quiet', 'src/execs.cho', 'tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16)', 'tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) >= 9)'),
+    ('shape: `||` is not quiet', 'src/execs.cho', 'tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16 || like_lit(e, at))', 'tag == 5 && (int_of(e[at + 1]) <= 7 || like_lit(e, at))'),
+    ('shape: `||` of any operator is quiet', 'src/execs.cho', 'tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16 || like_lit(e, at))', 'tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) >= 9 || like_lit(e, at))'),
     ('shape: a json_agg of an even count is taken', 'src/execs.cho', 'which == 10 && (argc < 3 || argc % 2 != 1)', 'which == 10 && argc < 3'),
     ('shape: a string_agg of an odd count is taken', 'src/execs.cho', 'which == 5 && (argc < 4 || argc % 2 != 0)', 'which == 5 && argc < 4'),
     ('shape: an entry keeps its first key only', 'src/execs.cho', '        let kl = oagg.skip(contents(w.chg), key, nk) - key;', '        let kl = oagg.skip(contents(w.chg), key, 1 + 0 * nk + 0 * k0) - key;'),
@@ -3940,7 +3942,7 @@ ENGINE = [
     ("shape: an item ends at a comma in parentheses", 'src/pass.cho', "            if end || d == 0 && subq.tok_is(sql, toks, i, n, ',') {", "            if end || subq.tok_is(sql, toks, i, n, ',') {"),
     # found after the build (6dp 8): strpos, and the type of a parameter beside a string literal or under lower, upper or strpos
     ('shape: strpos is no call the evaluator computes', 'src/eval.cho', '    if name_is(e, at + 3, nl, "strpos") {\n        return 23;', '    if name_is(e, at + 3, nl, "strpos") {\n        return 0;'),
-    ('shape: strpos takes one operand', 'src/eval.cho', '    if which <= 5 || which == 23 {', '    if which <= 5 {'),
+    ('shape: strpos takes one operand', 'src/eval.cho', '    if which <= 5 || which >= 23 {', '    if which <= 5 || which >= 24 {'),
     ("shape: strpos's operands are read the other way", 'src/eval.cho', 'bytefn.strpos(ar, sa, sa + sn, ar, ta, ta + ws[top - 6 + 3])', 'bytefn.strpos(ar, ta, ta + ws[top - 6 + 3], ar, sa, sa + sn)'),
     ('shape: strpos counts bytes', 'src/bytefn.cho', '            return chars(s, a, i) + 1;', '            return i - a + 1;'),
     ('shape: strpos does not look at the last place', 'src/bytefn.cho', '    while i + (d - c) <= b {', '    while i + (d - c) < b {'),
@@ -3951,8 +3953,8 @@ ENGINE = [
     ("shape: any call's argument is a text", 'src/ptype.cho', 'eval.scalar_fn(e, par) >= 21 && eval.scalar_fn(e, par) <= 23', 'eval.scalar_fn(e, par) >= 1'),
     # found after the build (6dp 9): the calls that are quiet in a join's WHERE
     ("shape: no call is quiet", 'src/execs.cho', ' || co || tag == 4 && quiet_call(e, at);', ' || co;'),
-    ('shape: strpos is not quiet', 'src/execs.cho', '    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 23 {', '    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 {'),
-    ('shape: chr is quiet', 'src/execs.cho', '    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 23 {', '    if f == 6 || f == 7 || f == 12 || f == 16 || f == 21 || f == 22 || f == 23 {'),
+    ('shape: strpos is not quiet', 'src/execs.cho', '    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 23 || f == 26 {', '    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 26 {'),
+    ('shape: chr is quiet', 'src/execs.cho', '    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 23 || f == 26 {', '    if f == 6 || f == 7 || f == 12 || f == 16 || f == 21 || f == 22 || f == 23 || f == 26 {'),
     ('shape: a field 0 is quiet', 'src/execs.cho', '    return f != 13 || row.int_at(e, p + 2) > 0;', '    return true;'),
     ("shape: a count of a column is quiet", 'src/execs.cho', '    if p + 10 > len(e) || int_of(e[p]) != 1 || int_of(e[p + 1]) != 1 {\n        return false;\n    }\n    return f != 13', '    if p + 10 > len(e) {\n        return false;\n    }\n    return f != 13'),
     ("shape: the count read is the first argument", 'src/execs.cho', '    while k < ops && p > 0 {', '    while k < 1 && p > 0 {'),
@@ -4033,6 +4035,53 @@ ENGINE = [
     ("sib: a DELETE's reference is not named", 'src/refs.cho', '                            cmsg.fk_in(w, cname[0..r % 1024], ent[6..6 + dl], col);', '                            cmsg.unknown(w);'),
     ('sib: two messages are not refused', 'src/drive.cho', '    if rc > 0 && cmsg.several(w) && cmsg.worded(rc) {', '    if false {'),
     ("sib: a statement keeps the last one's message", 'src/drive.cho', '    exec.stmts_clear(w);\n    cmsg.clear(w);', '    exec.stmts_clear(w);'),
+    # what the sibling's checks found after 6dr (docs/m3-engine.md 6ds), judged by its part of the differential (ENGINE_CHECK_ONLY=nested); `nestrx:` by the
+    # pattern operators' differential (tests/regex_check.py)
+    # 1: the spelled form (src/spell.cho), and the aggregate items 6ci and 6do's room took
+    ('nest: no correlation is probed', 'src/spell.cho', '        while k < nj && rc == 0 {\n            if own[k] == 0 {', '        while k < nj && rc == 0 {\n            if own[k] == 9 {'),
+    ("nest: a probe's error is not refused", 'src/spell.cho', '    let rc = subq.scalar(pg, w, b, text[0..e], root);\n    if rc > 0 {\n        return exec.order_dependent();', '    let rc = subq.scalar(pg, w, b, text[0..e], root);\n    if rc > 0 {\n        return 0;'),
+    ('nest: an inner table of 65 rows is taken', 'src/spell.cho', 'pub fn max_rows() -> [] int {\n    return 64;', 'pub fn max_rows() -> [] int {\n    return 65;'),
+    ('nest: a write past the rows goes on as before', 'src/spell.cho', '        if write {\n            return (0 - 1, exec.too_big());', '        if false {\n            return (0 - 1, exec.too_big());'),
+    ('nest: the own conjuncts do not choose the rows', 'src/spell.cho', 'items, ni, f0, w0, kept, nk, false, root);', 'items, ni, f0, w0, kept, 0, false, root);'),
+    ('nest: a null correlation is true', 'src/spell.cho', '                        q = subq.put_text(out, q, "), false)");', '                        q = subq.put_text(out, q, "), true)");'),
+    ("nest: the rows' disjuncts are and-ed", 'src/spell.cho', '            if r > 0 {\n                q = subq.put_text(out, q, " or ");', '            if r > 0 {\n                q = subq.put_text(out, q, " and ");'),
+    ('nest: no row is true', 'src/spell.cho', '    if nd == 0 {\n        q = subq.put_text(out, q, "false");', '    if nd == 0 {\n        q = subq.put_text(out, q, "true");'),
+    ('nest: a correlation is dropped from its disjunct', 'src/spell.cho', '            if own[k] == 0 {\n                if q + 24 > len(out) {', '            if own[k] == 0 && k > 0 {\n                if q + 24 > len(out) {'),
+    ('nest: NOT IN is IN', 'src/spell.cho', '        q = subq.put_text(out, q, "(not ");', '        q = subq.put_text(out, q, "((");'),
+    ("nest: in's item is not compared", 'src/spell.cho', '                q = subq.put_text(out, q, ") = ");', '                q = subq.put_text(out, q, ") <> ");'),
+    ('nest: an OR is cut at its ANDs', 'src/subq.cho', '        } else if depth == 0 && parse.kw(sql, toks, k, n, "or") {\n            if z <= a', '        } else if false {\n            if z <= a'),
+    ('nest: an inner column is written as itself', 'src/spell.cho', '            o = subq.put_range(buf, off[r * nc + k], off[r * nc + k + 1], out, o);\n            p = subq.raw_at(toks, refs[2 * k + 1], n, len(sql));', '            p = subq.raw_at(toks, refs[2 * k], n, len(sql));'),
+    ('nest: a frame of a join is taken', 'src/spell.cho', '    if !one_table(sql, toks, t0, t1, n) {', '    if false {'),
+    ('nest: a parameter of no type is taken', 'src/spell.cho', '        } else if toks[4 * i] == lex.t_param() && !(i + 1 < n && toks[4 * (i + 1)] == lex.t_cast()) {', '        } else if false {'),
+    ("nest: an aggregate's EXISTS is spelled", 'src/spell.cho', '    if !subq.no_row_over_none(pg, w, b, sql, toks, n, s0 + 1, f0 - 1, f0, w0, root) {', '    if false {'),
+    ("nest: an aggregate's EXISTS is keyed", 'src/subq.cho', ' || w0 <= f0 || !no_row_over_none(pg, w, b, sql, toks, n, s0 + 1, f0 - 1, f0, w0, root) {', ' || w0 <= f0 {'),
+    ("nest: an aggregate's EXISTS is joined", 'src/corr.cho', '            if kind == k_exists() && !subq.no_row_over_none(', '            if false && !subq.no_row_over_none('),
+    ('nest: every item gives no row over none', 'src/subq.cho', '== 0 && exec.count_of(w) == 0;', '== 0 && exec.count_of(w) >= 0;'),
+    ("nest: the spelled EXISTS's refusal is dropped", 'src/pass.cho', 'false, root, contents(b.text), o);\n                    if why != 0 {', 'false, root, contents(b.text), o);\n                    if false {'),
+    ("nest: NOT IN's not is lost", 'src/pass.cho', 'close, ls, nt, nt < i - 1, root, contents(b.text), o);', 'close, ls, nt, false, root, contents(b.text), o);'),
+    ('nest: ORDER BY is no place of a value', 'src/subq.cho', ' || parse.kw(sql, toks, p, n, "on") || parse.kw(sql, toks, p, n, "by");', ' || parse.kw(sql, toks, p, n, "on");'),
+    # 2: what is quiet in a join (src/execs.cho)
+    ('nest: a LIKE pattern ending in a backslash is quiet', 'src/execs.cho', '    return slashes % 2 == 0;', '    return true;'),
+    ('nest: NOT LIKE is not quiet', 'src/execs.cho', '    if op < 12 || op > 15 {', '    if op < 12 || op > 13 {'),
+    ('nest: a LIKE pattern of a column is quiet', 'src/execs.cho', '    let pa = arg_at(e, at, 1);\n    if pa < 0 || pa + 6 > len(e) || int_of(e[pa]) != 1 || int_of(e[pa + 1]) != 2 {\n        return false;\n    }\n    var k', '    let pa = arg_at(e, at, 1);\n    if pa < 0 || pa + 6 > len(e) || int_of(e[pa]) != 1 && int_of(e[pa]) != 0 {\n        return false;\n    }\n    if int_of(e[pa]) == 0 {\n        return true;\n    }\n    var k'),
+    ('nest: ~* is not quiet', 'src/execs.cho', '    if f == 4 || f == 5 || f == 24 || f == 25 {', '    if f == 4 || f == 5 || f == 25 {'),
+    ('nest: repeat is not quiet', 'src/execs.cho', ' || f == 22 || f == 23 || f == 26 {', ' || f == 22 || f == 23 {'),
+    ("nest: substr's count of a column is quiet", 'src/execs.cho', '        return ops == 2 || a2 >= 0 && int_lit(e, a2) && row.int_at(e, a2 + 2) >= 0;', '        return ops == 2 || a2 >= 0;'),
+    ("nest: substr's start of a column is not quiet", 'src/execs.cho', '        if size < 1 || a1 < 0 {', '        if size < 1 || a1 < 0 || !int_lit(e, a1) {'),
+    ("nest: an end before the first character is all of the text", 'src/bytefn.cho', '        if !over && last <= first {', '        if last >= 0 && last <= first {'),
+    # 3 and 4: `~*`, `!~*`, repeat (src/parse.cho, src/lower.cho, src/eval.cho, src/bytefn.cho, src/regex.cho)
+    ('nest: ~* is as tight as + and -', 'src/parse.cho', ' || code == o_irematch() || code == o_nirematch() {\n        return 7;', ' {\n        return 7;'),
+    ('nest: ~* is ~', 'src/lower.cho', '                    r = wname_lit(out, sc, "texticregexeq");', '                    r = wname_lit(out, sc, "textregexeq");'),
+    ('nest: !~* is not negated', 'src/eval.cho', '    if which == 5 || which == 25 {', '    if which == 5 {'),
+    ('nest: ~* is an integer', 'src/eval.cho', '    if which >= 6 && which != 24 && which != 25 {', '    if which >= 6 && which != 25 {'),
+    ('nest: ~* is no text function', 'src/eval.cho', '        if which >= 23 && which <= 25 {', '        if which == 23 {'),
+    ('nest: repeat is no function', 'src/eval.cho', '    if name_is(e, at + 3, nl, "repeat") {\n        return 26;', '    if name_is(e, at + 3, nl, "repeat") {\n        return 0;'),
+    ('nest: repeat past the arena is unsupported', 'src/eval.cho', '        if end < 0 {\n            return too_many();', '        if end < 0 {\n            return unsupported();'),
+    ('nest: repeat once less', 'src/bytefn.cho', '    var k = 0;\n    while k < n {\n        var i = 0;\n        while i < sn {', '    var k = 1;\n    while k < n {\n        var i = 0;\n        while i < sn {'),
+    ('nestrx: the case is never ignored', 'src/regex.cho', '    prog[room() - 1] = 1;', '    prog[room() - 1] = 0;'),
+    ("nestrx: a character's other case is not taken", 'src/regex.cho', '        return c == prog[o + 1] || c2 == prog[o + 1];', '        return c == prog[o + 1];'),
+    ("nestrx: a bracket's other case is not taken", 'src/regex.cho', ' == 1 || c2 != c && in_class(p, prog[o + 1], prog[o + 2], c2) == 1;', ' == 1;'),
+    ('nest: letters beyond ASCII are folded', 'src/regex.cho', '    if c >= \'A\' && c <= \'Z\' {\n        return c + 32;\n    }\n    return c;', '    if c >= \'A\' && c <= \'Z\' {\n        return c + 32;\n    }\n    if c >= 192 && c <= 222 {\n        return c + 32;\n    }\n    if c >= 224 && c <= 254 {\n        return c - 32;\n    }\n    return c;'),
 ]
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
@@ -5070,7 +5119,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "front.cho", "temp.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "front.cho", "temp.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -5135,7 +5184,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "front.cho", "temp.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "front.cho", "temp.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -5237,6 +5286,21 @@ def run_engine(cancho):
                     first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
                     return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
                 return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("nest: "):
+                # what the sibling's checks found after 6dr (docs/m3-engine.md 6ds) is judged by its part of the differential, which runs alone
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="nested"))
+                if r.returncode != 0:
+                    first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                    return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("nestrx: "):
+                # `~*` and `!~*` (6ds 3) are judged by the pattern operators' differential (tests/regex_check.py), on two seeds
+                for seed in ("1", "2"):
+                    r = subprocess.run([sys.executable, str(ROOT / "tests/regex_check.py"), str(exe), "200", seed], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db))
+                    if r.returncode != 0:
+                        first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")]
+                        return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every pattern chooses PostgreSQL's rows" % label, True
             if label.startswith("hard: "):
                 # hardening (docs/m3-engine.md 6dq) is judged by its part of the differential, which runs alone
                 r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="hard"))

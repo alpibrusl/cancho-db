@@ -2572,12 +2572,10 @@ UNSUP = [
     (P("select fz.k from fz join fw on fw.wk = fz.k and fw.m = $1", "abc"), "22P02"),
     (P("select fz.k from fz join fw on fw.wk = fz.k + 100 where fz.n = $1", "abc"), "22P02"),        # and no pair of rows to compute it at
     # a disjunction deeper down, inside a disjunct (6cr): not spread, and the disjunct that holds it does not lower
-    # an EXISTS with two disjunctions among its conjuncts (6cr): the last is spread, and the other, which names the statement around, does not lower
-    ("select k from fz where exists (select 1 from fw where fw.wk = fz.k and (fw.m = 1 or fw.m = fz.n) and (fw.m = 2 or fw.wk = fz.n))", None),
+    # an EXISTS with two disjunctions among its conjuncts (6cr): the last is spread, and the other, which names the statement around, does not lower (answered since 6ds 1: UNSUPNOW)
     ("select split_part(s, ',') from ft", "42883"),                                     # beyond U+D7FF: PostgreSQL has it (in UTF8), the engine does not write it
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s)", "42883"),                 # integer = text
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s and fz.k > 99)", "42883"),   # and over no value
-    ("select k from fz where exists (select 1 from fw where fw.wk = fz.k + 1)", None),               # an expression of the outer row
     ("select k from fz where exists (select 1 from fw join fz z2 on z2.k = fz.k where fw.wk = fz.k)", None),   # in a join's ON
     ("select nullif('a', s) from ft", None),                # a string first: its type is the one it meets
     (P("select nullif($1, k) from fz", "1"), None),          # a parameter first
@@ -2800,6 +2798,9 @@ UNSUPNOW = [
     ("select string_agg(s, ',' order by s, k) from ft", "set"),
     ("select k from fz union select n from fz order by 1", "order"),
     ("select k from fz union select n from fz order by 1 limit 1", "order"),
+    # (and by 6ds 1: a correlation that is no equality of columns, computed for every pair of rows first, none raising)
+    ("select k from fz where exists (select 1 from fw where fw.wk = fz.k and (fw.m = 1 or fw.m = fz.n) and (fw.m = 2 or fw.wk = fz.n)) order by k", "order"),
+    ("select k from fz where exists (select 1 from fw where fw.wk = fz.k + 1) order by k", "order"),
     ("update fz set n = n returning k::text || 'z'", "write"),
     ("update fz set n = 1 returning k || 'x'", "write"),
 ]
@@ -4160,6 +4161,7 @@ FUNCFIXED = [
     ("select left(5, 1)", "set"),
     ("select left(v, 2::bigint) from fn1", "set"),
     ("select left(v, k) from fn1", "set"),
+    ("select md5(repeat('a', 3))", "set"),  # (refused here until docs/m3-engine.md 6ds 4 built `repeat`)
     ("select * from fn3 order by k", "order"),
 ]
 # Refused on purpose (docs/m3-engine.md 6dl), each beside PostgreSQL 16's answer (None: an answer).
@@ -4178,7 +4180,6 @@ FUNCUNSUP = [
     ("select count(distinct case when k = 1 then interval '1 day' else interval '24 hours' end) from fn1", None),
     ("select sum(distinct k) from fn1", None),
     ("select count(distinct v) over () from fn1", "0A000"),
-    ("select md5(repeat('a', 3))", None),
     ("select id, (select count(*) from fn1 f where f.g in (select series from fn2 s where s.series = (select series from fn2 where id = o.parent))) from fn2 o", None),
 ]
 

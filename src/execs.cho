@@ -15,6 +15,7 @@ import cdb.aggd;
 import cdb.oagg;
 import cdb.json;
 import cdb.probe;
+import cdb.regex;
 
 // SELECT of the engine (docs/m3-engine.md 6g to 6i) over one table: the rows the WHERE lets through, their items, ORDER BY, DISTINCT, LIMIT and OFFSET; and, grouped, aggregates, GROUP BY and HAVING.
 
@@ -320,7 +321,7 @@ fn quiet[&x](e: &x [byte], from: int, to: int) -> [] bool {
         // `coalesce` raises nothing of its own (6cy): it is as quiet as what it is given
         let co = tag == 4 && at + 11 <= len(e) && commit.be(e, at + 1, 2) == 8 && exec.same(e, at + 3, 8, "coalesce", 0, 8);
         // `||` (16) neither: it joins a text to a text or to an integer's text, and refuses a json (docs/m3-engine.md 6dp 3)
-        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16) || tag == 7 && (int_of(e[at + 1]) != 1 || minus_int(e, at)) || to_text || co || tag == 4 && quiet_call(e, at);
+        let ok = tag == 0 || tag == 1 || tag == 2 || tag == 8 || tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16 || like_lit(e, at)) || tag == 7 && (int_of(e[at + 1]) != 1 || minus_int(e, at)) || to_text || co || tag == 4 && quiet_call(e, at);
         let n = eval.node_size(e, at);
         if end > at {
             at = end;
@@ -337,10 +338,36 @@ fn quiet[&x](e: &x [byte], from: int, to: int) -> [] bool {
 // `strpos`, `length`, `char_length`, `octet_length`, `md5` of a text raise nothing; `left` and `right` nothing for any count, taken only with a count that is an
 // integer written in the statement; `split_part` 22023 for a field 0, taken only with a field written as an integer over 0. A type that is not the call's is
 // 42883, the same for every row and raised before them (as `coalesce`'s, 6cy). Any other call (a cast from a text, `chr`, `decode`, `~`, `substr`, ...) is not.
+//
+// 6ds 2: `~`, `!~`, `~*`, `!~*` raise nothing for a pattern of the subset written in the statement (PostgreSQL's 2201B for one that is no pattern comes when it
+// plans, before any row, and the engine refuses such a one before any row as well); `substr` nothing for any start (one past the text, or a start and a count
+// past the integers, is the empty text, not 22003, measured), with a count written as an integer not below 0 (22011 for one below); `repeat` nothing (54000 past a gigabyte, which the engine refuses `engine-too-big` before).
 fn quiet_call[&x](e: &x [byte], at: int) -> [] bool {
     let f = eval.scalar_fn(e, at);
-    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 23 {
+    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 23 || f == 26 {
         return true;
+    }
+    if f == 4 || f == 5 || f == 24 || f == 25 {
+        let pa = arg_at(e, at, 1);
+        if pa < 0 || pa + 6 > len(e) || int_of(e[pa]) != 1 || int_of(e[pa + 1]) != 2 {
+            return false;
+        }
+        let pn = commit.be(e, pa + 2, 4);
+        var ok = false;
+        region g {
+            let prog = alloc_slice[g](regex.room(), 0);
+            ok = pa + 6 + pn <= len(e) && regex.compile(e[pa + 6..pa + 6 + pn], prog) >= 0;
+        }
+        return ok;
+    }
+    if f == 8 {
+        let (size, ops) = eval.node(e, at);
+        let a1 = arg_at(e, at, 1);
+        let a2 = arg_at(e, at, 2);
+        if size < 1 || a1 < 0 {
+            return false;
+        }
+        return ops == 2 || a2 >= 0 && int_lit(e, a2) && row.int_at(e, a2 + 2) >= 0;
     }
     if f != 13 && f != 17 && f != 18 {
         return false;
@@ -367,6 +394,45 @@ fn quiet_call[&x](e: &x [byte], at: int) -> [] bool {
         return false;
     }
     return f != 13 || row.int_at(e, p + 2) > 0;
+}
+
+// Where argument `k` (from 0) of the call at `at` begins, or -1.
+fn arg_at[&x](e: &x [byte], at: int, k: int) -> [] int {
+    let (size, ops) = eval.node(e, at);
+    if size < 1 || k >= ops {
+        return 0 - 1;
+    }
+    var p = at + size;
+    var i = 0;
+    while i < k && p > 0 {
+        p = expr_end(e, p);
+        i = i + 1;
+    }
+    return p;
+}
+
+fn int_lit[&x](e: &x [byte], at: int) -> [] bool {
+    return at + 10 <= len(e) && int_of(e[at]) == 1 && int_of(e[at + 1]) == 1;
+}
+
+// Whether the LIKE, ILIKE, NOT LIKE or NOT ILIKE at `at` (6ds 2) has a pattern written in the statement that does not end in a `\` escaping nothing: PostgreSQL's
+// 22025 for that one comes at a row, which order the rows come in decides; any other pattern raises nothing.
+fn like_lit[&x](e: &x [byte], at: int) -> [] bool {
+    let op = int_of(e[at + 1]);
+    if op < 12 || op > 15 {
+        return false;
+    }
+    let pa = arg_at(e, at, 1);
+    if pa < 0 || pa + 6 > len(e) || int_of(e[pa]) != 1 || int_of(e[pa + 1]) != 2 {
+        return false;
+    }
+    var k = pa + 6 + commit.be(e, pa + 2, 4) - 1;
+    var slashes = 0;
+    while k >= pa + 6 && int_of(e[k]) == '\\' {
+        slashes = slashes + 1;
+        k = k - 1;
+    }
+    return slashes % 2 == 0;
 }
 
 // Whether the node at `at` is a minus over an integer constant (docs/m3-engine.md 6dq 9): the evaluator reads it as a negative literal, which raises nothing.

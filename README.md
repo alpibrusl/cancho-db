@@ -38,7 +38,8 @@ transaction):
     subqueries in it);
   - `insert ... select ... from` (the tables read as they were, each row assigned as a `values` row is), and `with`: CTEs that read, and one
     that writes, its returned rows read by the `select` after it;
-  - subqueries in `in`, `exists` and as a scalar, correlated by equality or not, a scalar one with `order by ... limit` (`21000` where PostgreSQL
+  - subqueries in `in`, `exists` and as a scalar, correlated by equality or not (an `exists` or `in` whose correlation is no equality, in a
+    `select`, an `update` or a `delete` of one table, over an inner table of up to 64 rows), a scalar one with `order by ... limit` (`21000` where PostgreSQL
     raises it); subqueries in `from`, with or without an alias, with `union` or `distinct on` inside; subqueries within subqueries, four deep;
     `distinct on`;
   - a table joined with itself, by two aliases (`from t a join t b`), three times or beside other tables; `count`, `sum`, `min` and `max` of
@@ -57,6 +58,8 @@ transaction):
     versions of its row share, and every expression reads it whole;
   - advisory locks by key, `pg_advisory_xact_lock` for a transaction and `pg_advisory_lock` and `pg_advisory_unlock` for a
     connection, with their waits and deadlocks;
+  - `~`, `!~`, `~*` and `!~*` (a subset of PostgreSQL's regular expressions: no group, no alternation), `like` and `ilike`, `substr` and `repeat`,
+    in a join's conditions too where the pattern is written in the statement;
   - `check` constraints of any expression it computes, including `~`, `!~` and `length`;
   - references to another table's key, with `on delete cascade` and `set null`.
 - **History**: `AS OF` a commit, and an erase that removes a row and every past version of it from the file,
@@ -106,6 +109,10 @@ private):
   with itself; `generate_series` of a column (`lateral`), of times or of `smallint`s; FILTER on `json_agg` and the boolean aggregates;
   the DETAIL of a broken constraint (its primary message is PostgreSQL's), and its message where two rows or two unique indexes could
   name another (6dr);
+- a correlated `exists` or `in` whose correlation is no equality, over a join, with `group by`, `limit` or `union`, in a frame of several
+  tables (where a `select` is not answered as a join against the room), or in a write over an inner table of more than 64 rows
+  (`engine-too-big`); an `exists` of an aggregate (`exists (select count(*) ...)`, refused `subquery`); `is [not] distinct from`; in a join's
+  conditions, a pattern that is a column or a parameter, a cast from a text, `chr` or `decode` (6ds);
 - a merge that carries a schema change, or merges counters;
 - a record of what was read (reads make no commit);
 - an `interval` column, an interval sorted, grouped or made distinct, a zone other than UTC (named zones would come from

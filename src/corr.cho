@@ -737,6 +737,10 @@ fn shape[&z, &q, &b, &s, &t, &d, &e, &u, &f, &m](pg: &!z pager.Pager, w: &!q exe
             if fo != 0 || ff != 0 || pcl[2] >= 0 || pcl[3] >= 0 || pcl[6] >= 0 {
                 return 1;
             }
+            // an EXISTS of an aggregate has a row whatever its WHERE (6ds As built, found after the build): not a join
+            if kind == k_exists() && !subq.no_row_over_none(pg, w, b, sql, toks, n, pa + 1, pcl[0], pcl[0] + 1, pcl[7], root) {
+                return 1;
+            }
             var wz = pz;
             var nj = 0;
             if pcl[1] >= 0 {

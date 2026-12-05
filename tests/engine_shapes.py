@@ -183,6 +183,8 @@ def lists(P):
         (P("select x.id as k, x.nm as n, (select count(*) from shb f where f.p = x.id) as c1, (select count(*) from shc c where c.g = x.g) as c2 from (select distinct on (a.id) a.id, a.nm, a.g, b.nm as bn from sha a left join shb b on b.id = a.p where ($1 = '' or strpos(lower(a.nm), lower($1)) > 0 or b.nm = upper($1)) and a.id between $2 and $3 order by a.id, b.nm) x order by n, k", "X", "1", "8"), "order"),
         (P("select x.id as k, x.nm as n, (select count(*) from shb f where f.p = x.id) as c1, (select count(*) from shc c where c.g = x.g) as c2 from (select distinct on (a.id) a.id, a.nm, a.g, b.nm as bn from sha a left join shb b on b.id = a.p where ($1 = '' or strpos(lower(a.nm), lower($1)) > 0 or b.nm = upper($1)) and a.id between $2 and $3 order by a.id, b.nm) x order by n, k", "y", "1", "8"), "order"),
         (P("select x.id as k, x.nm as n, (select count(*) from shb f where f.p = x.id) as c1, (select count(*) from shc c where c.g = x.g) as c2 from (select distinct on (a.id) a.id, a.nm, a.g, b.nm as bn from sha a left join shb b on b.id = a.p where ($1 = '' or strpos(lower(a.nm), lower($1)) > 0 or b.nm = upper($1)) and a.id between $2 and $3 order by a.id, b.nm) x order by n, k", None, "1", "8"), "order"),
+        # (refused here as "an expression that may raise is no key" until docs/m3-engine.md 6ds 1: its correlation computed for every pair first, none raising)
+        ("select count(*) from sha o where exists (select 1 from shb l where l.p = o.p + 0)", "set"),
     ]
     unsup = [
         # 1: the ORDER BY forms PostgreSQL refuses or the engine does not take, a UNION ordered inside a derived table or a subquery
@@ -200,8 +202,6 @@ def lists(P):
         ("select a.id, (select count(*) from shb f where f.p in (select id from sha q where q.g < a.g)) from sha a", None),
         ("select a.id, (select count(*) from shb f where f.w = 1 or f.p in (select id from sha q where q.g = a.g)) from sha a", None),
         ("select a.id, (select count(*) from shb f where f.p in (select id from sha q where q.g = a.g limit 2)) from sha a", None),
-        # 3: an expression that may raise is no key
-        ("select count(*) from sha o where exists (select 1 from shb l where l.p = o.p + 0)", None),
         # 4: several keys in another aggregate: cannot-lower, as one key
         ("select array_agg(nm order by g, id) from sha", None),
         ("select max(nm order by g, id) from sha", None),

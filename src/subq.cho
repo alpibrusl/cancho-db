@@ -242,7 +242,7 @@ pub fn value_place[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> []
     }
     if toks[4 * (i - 1)] == lex.t_ident() || toks[4 * (i - 1)] == lex.t_quoted() {
         let p = i - 1;
-        return parse.kw(sql, toks, p, n, "and") || parse.kw(sql, toks, p, n, "or") || parse.kw(sql, toks, p, n, "not") || parse.kw(sql, toks, p, n, "when") || parse.kw(sql, toks, p, n, "then") || parse.kw(sql, toks, p, n, "else") || parse.kw(sql, toks, p, n, "where") || parse.kw(sql, toks, p, n, "having") || parse.kw(sql, toks, p, n, "between") || parse.kw(sql, toks, p, n, "on");
+        return parse.kw(sql, toks, p, n, "and") || parse.kw(sql, toks, p, n, "or") || parse.kw(sql, toks, p, n, "not") || parse.kw(sql, toks, p, n, "when") || parse.kw(sql, toks, p, n, "then") || parse.kw(sql, toks, p, n, "else") || parse.kw(sql, toks, p, n, "where") || parse.kw(sql, toks, p, n, "having") || parse.kw(sql, toks, p, n, "between") || parse.kw(sql, toks, p, n, "on") || parse.kw(sql, toks, p, n, "by");
     }
     return true;
 }
@@ -388,6 +388,20 @@ pub fn sub_run_by[&z, &q, &b, &s, &t, &i, &k](pg: &!z pager.Pager, w: &!q exec.W
     return rc;
 }
 
+// Whether the items of tokens `a` to `z` give no row over no row of the subquery's tables (`select <items> from ... where false`): an aggregate gives one,
+// and then the subquery has a row whatever its WHERE (an EXISTS of it is true, docs/m3-engine.md 6ds As built, found after the build); false too if it is
+// not computed.
+pub fn no_row_over_none[&z, &q, &b, &s, &t](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], toks: &t [int], n: int, a: int, z: int, f0: int, w0: int, root: int) -> [file_read] bool {
+    var none = false;
+    region g {
+        let items = alloc_slice[g](2, 0);
+        items[0] = a;
+        items[1] = z;
+        none = z > a && sub_run_by(pg, w, b, sql, toks, n, items, 1, f0, w0, items, 0, true, false, 0, root) == 0 && exec.count_of(w) == 0;
+    }
+    return none;
+}
+
 // An EXISTS whose subquery (tokens `s0`, its `select`, to `s1`, its closing parenthesis) names the statement around it only in one conjunct of its WHERE,
 // `inner = outer` (docs/m3-engine.md 6ci): computed once, as `select distinct inner ... where` the other conjuncts, and written into `out` from `o` as
 // `coalesce((outer) in (v1::type, ...), false)`. Where it ends, or -1 (the statement is then refused as it was).
@@ -413,7 +427,7 @@ pub fn keyed[&z, &q, &b, &s, &t, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &
         }
         i = i + 1;
     }
-    if f0 < 0 || w0 < 0 || w0 <= f0 {
+    if f0 < 0 || w0 < 0 || w0 <= f0 || !no_row_over_none(pg, w, b, sql, toks, n, s0 + 1, f0 - 1, f0, w0, root) {
         return 0 - 1;
     }
     // a WHERE that is a disjunction at its own depth: an EXISTS of each disjunct, or'd (an EXISTS of `a or b` is the EXISTS of `a` or the EXISTS of `b`)
@@ -611,6 +625,25 @@ pub fn keyed_part[&z, &q, &b, &s, &t, &o](pg: &!z pager.Pager, w: &!q exec.Work,
 pub fn conjuncts[&s, &t, &c](sql: &s [byte], toks: &t [int], n: int, a: int, z: int, cj: &!c [int], at: int) -> [] int {
     var nj = at;
     var depth = 0;
+    // an OR at their own depth binds looser than every AND there: `a or b and c` is one conjunct, not `a or b` and `c` (docs/m3-engine.md 6ds As built,
+    // found after the build: 6do's room kept `c` as a filter of its own, and answered one row of four)
+    var k = a;
+    while k < z {
+        if tok_is(sql, toks, k, n, '(') {
+            depth = depth + 1;
+        } else if tok_is(sql, toks, k, n, ')') {
+            depth = depth - 1;
+        } else if depth == 0 && parse.kw(sql, toks, k, n, "or") {
+            if z <= a || 2 * nj + 2 > len(cj) {
+                return 0 - 1;
+            }
+            cj[2 * nj] = a;
+            cj[2 * nj + 1] = z;
+            return nj + 1;
+        }
+        k = k + 1;
+    }
+    depth = 0;
     var x0 = a;
     var i = a;
     while i <= z {

@@ -532,6 +532,15 @@ fn o_attz() -> [] int {
     return 27;
 }
 
+// `~*` and `!~*` (docs/m3-engine.md 6ds 3): `~` and `!~` with the case ignored
+fn o_irematch() -> [] int {
+    return 28;
+}
+
+fn o_nirematch() -> [] int {
+    return 29;
+}
+
 fn f_paren() -> [] int {
     return 30;
 }
@@ -571,7 +580,7 @@ fn prec_of(code: int) -> [] int {
     if code >= o_like() && code <= o_nin() || code == o_between() || code == o_nbetween() {
         return 6;
     }
-    if code == o_concat() || code == o_rematch() || code == o_nrematch() {
+    if code == o_concat() || code >= o_rematch() && code <= o_nrematch() || code == o_irematch() || code == o_nirematch() {
         return 7;
     }
     if code == o_add() || code == o_sub() {
@@ -718,6 +727,12 @@ fn infix_code[&s, &t](sql: &s [byte], toks: &t [int], i: int) -> [] int {
     }
     if word_is(sql, a, n, "!~") {
         return o_nrematch();
+    }
+    if word_is(sql, a, n, "~*") {
+        return o_irematch();
+    }
+    if word_is(sql, a, n, "!~*") {
+        return o_nirematch();
     }
     return 0;
 }
