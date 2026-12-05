@@ -35,6 +35,7 @@ import engine_sibling  # noqa: E402  (what the private sibling's checks found, d
 import engine_nested  # noqa: E402  (what they found after 6dr, docs/m3-engine.md 6ds)
 import engine_catalog  # noqa: E402  (a read-only catalogue, docs/m3-engine.md 6dt)
 import engine_insub  # noqa: E402  (an `in` subquery of more than a few dozen rows, docs/m3-engine.md 6dw)
+import engine_keyjoin  # noqa: E402  (a joined table searched by its key, docs/m3-engine.md 6dx)
 
 EXE = sys.argv[1]
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 1500
@@ -5477,6 +5478,15 @@ def main():
             print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
         if bfails:
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (bfails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
+    if os.environ.get("ENGINE_CHECK_ONLY") == "keyjoin":
+        # (6dx's part, run alone by scripts/check.sh and by its mutants: tests/mutants.py)
+        kfails, notes = engine_keyjoin.keyjoin(pg, sys.modules[__name__])
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if kfails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (kfails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
     if os.environ.get("ENGINE_CHECK_ONLY") == "interval":

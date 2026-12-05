@@ -97,6 +97,8 @@ echo "== the engine's statements against PostgreSQL (docs/m3-engine.md 6g, 6h): 
 quiet 4 python3 tests/engine_check.py build/enginecheck 3000 1
 quiet 4 python3 tests/engine_check.py build/enginecheck 3000 2
 quiet 4 python3 tests/engine_check.py build/enginecheck 3000 3
+echo "== a joined table searched by its key (docs/m3-engine.md 6dx): inner and left joins of two and three tables, first tables of 0 to 100,000 rows, against PostgreSQL"
+ENGINE_CHECK_ONLY=keyjoin quiet 3 python3 tests/engine_check.py build/enginecheck
 echo "== large values against PostgreSQL (docs/m3-engine.md 6dh): texts of 0 to 60,000 bytes through every statement; what goes out of the page file with the versions that let it go; the past and a fork"
 quiet 3 python3 tests/engine_large.py build/enginecheck 400 1
 quiet 3 python3 tests/engine_large.py build/enginecheck 400 2
@@ -182,6 +184,8 @@ echo "== what erasing DELETEs and UPDATEs cost (docs/m3-engine.md 6du): a smoke 
 quiet 2 python3 scripts/measure_wipe.py build/engine 20 500
 echo "== an in of a UNION past 48 values (docs/m3-engine.md 6dw): a smoke run of the measure, the engine beside PostgreSQL (the numbers are in claims C284)"
 quiet 2 python3 scripts/measure_insub.py build/enginecheck 50 500
+echo "== a join by a key (docs/m3-engine.md 6dx): a smoke run of the measure, the engine beside PostgreSQL (the numbers are in claims C286)"
+quiet 2 python3 scripts/measure_keyjoin.py build/enginecheck 50 500
 echo "== the engine's server under load for a minute (docs/m3-engine.md 6az): money never made or lost, the journal, a copy of the log kept up beside it, kills;"
 echo "   and beside those (6bg) definitions, erases and reads as of a commit, with the log archived and the history trimmed"
 quiet 12 python3 tests/engine_soak.py build/engine build/enginecheck 60 1 archive,mixed
