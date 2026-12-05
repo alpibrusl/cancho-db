@@ -34,6 +34,7 @@ import engine_hard  # noqa: E402  (hardening, docs/m3-engine.md 6dq)
 import engine_sibling  # noqa: E402  (what the private sibling's checks found, docs/m3-engine.md 6dr)
 import engine_nested  # noqa: E402  (what they found after 6dr, docs/m3-engine.md 6ds)
 import engine_catalog  # noqa: E402  (a read-only catalogue, docs/m3-engine.md 6dt)
+import engine_insub  # noqa: E402  (an `in` subquery of more than a few dozen rows, docs/m3-engine.md 6dw)
 
 EXE = sys.argv[1]
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 1500
@@ -4573,6 +4574,8 @@ CORRFIXED = [
     # (integers of two widths among an `in`'s parts: widened, as PostgreSQL widens them)
     ("select o.k from cra o where o.k in (select k from crq where n > 1 union select k from crm where g = 30) order by 1", "order"),
     ("select q.k from crq q where q.n in (select k from cra where vis = 4 union select n from crq where k = 1) order by 1", "order"),
+    # (and in a write, which has no room to widen them since 6dw: the pass's list must)
+    ("update crq set n = n where k in (select k from crq where n > 1 union select k from crm where g = 30)", "write"),
     # 2: a correlated NOT EXISTS whose WHERE is an OR of two conjunctions; on the wide tables past the text forms
     (P("select o.k from cra o where " + CORR_NB % {"o": "o"} + " order by 1", "1"), "order"),
     (P("select count(*) from cro o where not exists (select 1 from crw w where (w.j = $1 and w.z = o.s) or (w.z = $1 and w.j = o.y))", "3"), "set"),
@@ -5467,6 +5470,15 @@ def main():
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (afails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
+    if os.environ.get("ENGINE_CHECK_ONLY") == "insub":
+        # (6dw's part alone, which its mutants are judged by: tests/mutants.py)
+        bfails, notes = engine_insub.insub(pg, sys.modules[__name__])
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if bfails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (bfails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
     if os.environ.get("ENGINE_CHECK_ONLY") == "interval":
         # (the intervals' part alone, which their mutants are judged by: tests/mutants.py)
         ifails, notes = intervals(pg)
@@ -5564,6 +5576,9 @@ def main():
     afails, anotes = engine_catalog.catalog(pg, sys.modules[__name__])
     fails += afails
     inotes += anotes
+    bfails, bnotes = engine_insub.insub(pg, sys.modules[__name__])
+    fails += bfails
+    inotes += bnotes
     with tempfile.TemporaryDirectory() as d:
         ueng = run_engine(os.path.join(d, "uniq.db"), lines(u[0] for u in UNIQFIXED))
     ucounts, ufails, _, _ = compare(pg, [(sql, how, "fubr" if " fubr" in sql else "fub" if " fub" in sql else "fuh" if " fuh" in sql else "fui" if " fui" in sql else "fua") for sql, how in UNIQFIXED], ueng, True)

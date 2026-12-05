@@ -473,16 +473,20 @@ fn constant_end[&x](e: &x [byte], at: int) -> [] int {
 // Before the rows of a join are read: every condition must be quiet (6k), each ON a boolean; then the rows of every table after the first are read into `jbuf`. 0 or a refusal.
 fn join_load[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], kinds: &k [int], wpos: int) -> [file_read] int {
     let b = eval.max_nodes();
+    var calm = false;
     if wpos != 0 {
         let (cnt, end) = eval.scan(e, wpos, contents(w.ws));
         if cnt < 0 {
             return exec.scanned(cnt);
         }
+        calm = quiet(e, wpos, end);
         // (not where each table after the first is one of the room a correlated subquery is joined as: 6do 5)
-        if !quiet(e, wpos, end) && !probe.only_marked(w) {
+        if !calm && !probe.only_marked(w) {
             return exec.unsupported();
         }
     }
+    // the first table's own conditions, computed before the tables after it (docs/m3-engine.md 6dw 2)
+    via.lead_calm(w, calm);
     exec.no_rows(w);
     var fill = 0;
     var n = 0;
@@ -596,12 +600,14 @@ fn rows_next[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
             if rl < 0 {
                 return rl;
             }
-            level = 1;
-            contents(w.pos)[exec.p_tab() + 8 + 3] = 0;
-            contents(w.pos)[exec.p_tab() + 8 + 6] = 0;
-            let pr = probe.enter(w, e, kinds, 1);
-            if pr < 0 {
-                return pr;
+            if via.lead_pass(w, e, kinds) {
+                level = 1;
+                contents(w.pos)[exec.p_tab() + 8 + 3] = 0;
+                contents(w.pos)[exec.p_tab() + 8 + 6] = 0;
+                let pr = probe.enter(w, e, kinds, 1);
+                if pr < 0 {
+                    return pr;
+                }
             }
         } else {
             let t = exec.p_tab() + 8 * level;

@@ -1143,7 +1143,8 @@ pub fn list[&b](b: &b Sub) -> [] &b [byte] {
 
 // The values of an `in`'s subquery, the text `sql` from its `select` to its closing parenthesis (6ck, 6cy): each SELECT of a UNION (or UNION ALL) computed
 // (a join of two tables in two steps, `joined`), and the values that are not null written into `list(b)` as `'v'::type, ...`. (how much of it they fill,
-// how many there are, whether a null is among them, their type); a fill of -1 if they are not computed so (the statement is then refused as it was).
+// how many there are, whether a null is among them, their type); a fill of -1 if they are not computed so (the statement is then refused as it was), -2
+// if they are too many for the list or a part too big to run (docs/m3-engine.md 6dw 3).
 pub fn in_list[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub, sql: &s [byte], root: int) -> [file_read] (int, int, bool, int) {
     let n = lex.tokenize(sql, contents(b.tb));
     if n < 0 || len(sql) + 4 > 4096 {
@@ -1192,7 +1193,10 @@ pub fn in_list[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
         while p < np && fill >= 0 {
             let r = part_run(pg, w, b, sql[cut[2 * p]..cut[2 * p + 1]], root);
             let pt = exec.type_of(w, 0);
-            if r == 0 && exec.columns_of(w) == 1 && !wide && ty >= 0 && pt != ty && is_int(pt) && is_int(ty) {
+            if r == exec.too_big() {
+                // a part too big to run (docs/m3-engine.md 6dw 3)
+                fill = 0 - 2;
+            } else if r == 0 && exec.columns_of(w) == 1 && !wide && ty >= 0 && pt != ty && is_int(pt) && is_int(ty) {
                 wide = true;
                 fill = 0;
                 values = 0;
@@ -1214,7 +1218,12 @@ pub fn in_list[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b Sub
                         if values > 0 {
                             fill = put_text(contents(b.lst), fill, ", ");
                         }
-                        fill = put_const_as(w, b, pt, ty, at, contents(b.lst), fill);
+                        let f2 = put_const_as(w, b, pt, ty, at, contents(b.lst), fill);
+                        fill = f2;
+                        if f2 == 0 - 1 {
+                            // past the list's 16 KiB (6dw 3)
+                            fill = 0 - 2;
+                        }
                         values = values + 1;
                     }
                     k = k + 1;

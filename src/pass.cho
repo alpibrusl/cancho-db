@@ -1134,6 +1134,10 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
             } else if nt >= 1 && subq.is_column(sql, contents(b.t2), nt - 1, nt, n) && !subq.tok_is(sql, contents(b.t2), nt - 2, n, '.') {
                 ls = nt - 1;
             }
+            if lf == 0 - 2 || lf >= 0 && values > subq.text_values(sql, contents(b.t2), n, 63) {
+                // past the text's values, the list's bytes, or a part too big to run (docs/m3-engine.md 6dw 3): a SELECT's goes to the room (6do 4) first
+                return derived.refuse(b, exec.too_big());
+            }
             if lf < 0 && ls >= 0 && subq.raw_at(contents(b.t2), ls, n, len(sql)) >= from {
                 // a correlated one whose correlation is no equality of columns (6ds 1), the left side a column: `x [not] in (...)` written whole
                 let ss = subq.raw_at(contents(b.t2), ls, n, len(sql));
@@ -1155,7 +1159,7 @@ fn pass[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, 
                 }
                 o = sq;
             } else {
-                if lf < 0 || values > subq.text_values(sql, contents(b.t2), n, values) {
+                if lf < 0 {
                     return 0 - 2;
                 }
                 var start = contents(b.t2)[4 * i + 1];

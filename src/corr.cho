@@ -667,13 +667,8 @@ fn shape[&z, &q, &b, &s, &t, &d, &e, &u, &f, &m](pg: &!z pager.Pager, w: &!q exe
             nt = nt - 1;
             negated = true;
         }
-        if nt >= 3 && subq.is_column(sql, toks, nt - 3, nt, n) {
-            x0 = nt - 3;
-        } else if nt >= 1 && subq.is_column(sql, toks, nt - 1, nt, n) && !is(sql, toks, nt - 2, n, '.') {
-            x0 = nt - 1;
-        } else if nt >= 1 && toks[4 * (nt - 1)] == lex.t_param() {
-            x0 = nt - 1;
-        } else {
+        x0 = left_side(sql, toks, n, nt);
+        if x0 < 0 {
             return 1;
         }
         x1 = nt;
@@ -717,9 +712,21 @@ fn shape[&z, &q, &b, &s, &t, &d, &e, &u, &f, &m](pg: &!z pager.Pager, w: &!q exe
         let pcl = alloc_slice[g](8, 0);
         let cj = alloc_slice[g](64, 0);
         let rooms = alloc_slice[g](8, 0);
-        // the parts of an EXISTS's UNION; one part for the others
+        // the parts of an EXISTS's UNION; one part for the others; an `in`'s UNION that names nothing around it, two rooms of its parts (6dw 1)
         var nr = 0;
         var pa = i + 1;
+        if kind == k_in() && derived.union_at(sql, toks, i + 1, c) < c {
+            let rk = in_union(pg, w, b, sql, toks, n, i, c, x0, x1, root, ed, et, st, onm, subq.raw_at(toks, fcl[7], n, len(sql)));
+            if rk < 0 - 1 {
+                return rk;
+            }
+            if rk < 0 {
+                return 1;
+            }
+            rooms[0] = rk;
+            nr = 1;
+            pa = c;
+        }
         while pa < c {
             var pz = derived.union_at(sql, toks, pa, c);
             if pz > c {
@@ -880,6 +887,34 @@ fn eq_at[&s, &t](sql: &s [byte], toks: &t [int], n: int, a: int, z: int) -> [] i
             return j;
         }
         j = j + 1;
+    }
+    return 0 - 1;
+}
+
+// Where the left side of an `in` that ends before token `nt` begins: a column, a table's column, or a parameter, each perhaps cast to a type
+// named by one word; -1 for any other.
+fn left_side[&s, &t](sql: &s [byte], toks: &t [int], n: int, nt: int) -> [] int {
+    if nt >= 3 && toks[4 * (nt - 2)] == lex.t_cast() {
+        // a parameter or a column cast to a type named by one word (6dw, found while testing: the type was taken for a column)
+        if toks[4 * (nt - 3)] == lex.t_param() {
+            return nt - 3;
+        }
+        if nt >= 5 && subq.is_column(sql, toks, nt - 5, nt - 2, n) {
+            return nt - 5;
+        }
+        if subq.is_column(sql, toks, nt - 3, nt - 2, n) && !is(sql, toks, nt - 4, n, '.') {
+            return nt - 3;
+        }
+        return 0 - 1;
+    }
+    if nt >= 3 && subq.is_column(sql, toks, nt - 3, nt, n) {
+        return nt - 3;
+    }
+    if nt >= 1 && subq.is_column(sql, toks, nt - 1, nt, n) && !is(sql, toks, nt - 2, n, '.') {
+        return nt - 1;
+    }
+    if nt >= 1 && toks[4 * (nt - 1)] == lex.t_param() {
+        return nt - 1;
     }
     return 0 - 1;
 }
@@ -1256,6 +1291,149 @@ fn room[&z, &q, &b, &s, &t, &p, &i, &o, &c, &x, &d, &e, &u](pg: &!z pager.Pager,
     return out;
 }
 
+// An `x [not] in (S1 union [all] S2 ...)`, tokens `i` to `c` its parentheses, whose parts name nothing of the SELECT around it (docs/m3-engine.md 6dw 1): its
+// two rooms as `room` makes an `in`'s, each computed from one SELECT, the parts written again and joined by UNION (`in` asks membership and whether a null is
+// there, which UNION ALL does not change), and their ONs inserted at `at`. (the first room's number and 64 times the second's), -1 if a part is not of the form
+// taken (one item, no aggregate, a FROM `from_names` reads, a WHERE and nothing after it), or a refusal.
+fn in_union[&z, &q, &b, &s, &t, &d, &e, &u, &m](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], toks: &t [int], n: int, i: int, c: int, x0: int, x1: int, root: int, ed: &!d [int], et: &!e [byte], st: &!u [int], onm: &m [int], at: int) -> [file_read] int {
+    var out = 0;
+    region g {
+        let pcl = alloc_slice[g](8, 0);
+        let inner = alloc_slice[g](18, 0);
+        // each part: its `select`, where its item begins and ends, its FROM, its WHERE (or -1), where it ends
+        let pt = alloc_slice[g](7 * 16, 0);
+        var np = 0;
+        var pa = i + 1;
+        while pa < c {
+            var pz = derived.union_at(sql, toks, pa, c);
+            if pz > c {
+                pz = c;
+            }
+            if np >= 16 || !kw(sql, toks, pa, n, "select") || !clauses(sql, toks, n, pa, pz, pcl) || !from_names(sql, toks, n, pcl[0] + 1, pcl[7], inner) {
+                return 0 - 1;
+            }
+            if pcl[2] >= 0 || pcl[3] >= 0 || pcl[4] >= 0 || pcl[5] >= 0 || pcl[6] >= 0 {
+                return 0 - 1;
+            }
+            var ia = pa + 1;
+            if kw(sql, toks, ia, n, "distinct") {
+                ia = ia + 1;
+            }
+            let iz = pcl[0];
+            if iz <= ia || comma_in(sql, toks, n, ia, iz) || aggregate(sql, toks, n, ia, iz) != 0 {
+                return 0 - 1;
+            }
+            let (o, own) = refs(sql, toks, n, pa, pz, inner, onm);
+            if o != 0 {
+                return 0 - 1;
+            }
+            pt[7 * np] = pa;
+            pt[7 * np + 1] = ia;
+            pt[7 * np + 2] = iz;
+            pt[7 * np + 3] = pcl[7];
+            pt[7 * np + 4] = pcl[1];
+            pt[7 * np + 5] = pz;
+            np = np + 1;
+            pa = pz + 1;
+            if kw(sql, toks, pa, n, "all") {
+                pa = pa + 1;
+            }
+        }
+        var two = 0;
+        while two < 2 {
+            let num = vtab.count(contents(w.vti));
+            let t0 = st[1];
+            put(et, st, " left join ");
+            put_name(et, st, w, num);
+            put(et, st, " on ");
+            if two == 0 {
+                put_name(et, st, w, num);
+                put(et, st, ".\"#k\" = (");
+                put_raw(et, st, sql, toks, n, x0, x1);
+                put(et, st, ") ");
+            } else {
+                put(et, st, "(");
+                put_name(et, st, w, num);
+                put(et, st, ".\"#n\" or (");
+                put_raw(et, st, sql, toks, n, x0, x1);
+                put(et, st, ") is null) ");
+            }
+            if st[1] < 0 {
+                return 0 - 1;
+            }
+            let t1 = st[1];
+            // the rooms' SELECT, after the ON in `et` (it is not kept there)
+            let qs = alloc_q(et, st);
+            var p = 0;
+            while p < np {
+                if p > 0 {
+                    put(et, st, " union ");
+                }
+                if two == 0 {
+                    put(et, st, "select distinct (");
+                    put_raw(et, st, sql, toks, n, pt[7 * p + 1], pt[7 * p + 2]);
+                    put(et, st, ") as \"#k\", true as \"#m\" from ");
+                } else {
+                    put(et, st, "select distinct ((");
+                    put_raw(et, st, sql, toks, n, pt[7 * p + 1], pt[7 * p + 2]);
+                    put(et, st, ") is null) as \"#n\", true as \"#m\" from ");
+                }
+                put_raw(et, st, sql, toks, n, pt[7 * p + 2] + 1, pt[7 * p + 3]);
+                if pt[7 * p + 4] >= 0 {
+                    put(et, st, " where (");
+                    put_raw(et, st, sql, toks, n, pt[7 * p + 4] + 1, pt[7 * p + 5]);
+                    put(et, st, ")");
+                    if two == 0 {
+                        put(et, st, " and (");
+                    }
+                } else if two == 0 {
+                    put(et, st, " where (");
+                }
+                if two == 0 {
+                    put_raw(et, st, sql, toks, n, pt[7 * p + 1], pt[7 * p + 2]);
+                    put(et, st, ") is not null");
+                }
+                p = p + 1;
+            }
+            if st[1] < 0 {
+                return 0 - 1;
+            }
+            let rc = derived.compute(pg, w, b, et[qs..st[1]], root, et[qs..st[1]], toks, 0, 0 - 1, 0 - 1);
+            st[1] = t1;
+            if rc == exec.too_big() {
+                return rc;
+            }
+            if rc > 0 {
+                // an error of a row: whether PostgreSQL meets that row is its plan's (6do 5)
+                return exec.order_dependent();
+            }
+            if rc != 0 || vtab.count(contents(w.vti)) != num + 1 {
+                return 0 - 1;
+            }
+            // the first sorted by its key, as UNION's one of each leaves it, and so keyed
+            let ck = check(w, num, two == 0, false, false);
+            if ck < 0 {
+                return ck;
+            }
+            var fl = vtab.semi();
+            if ck == 1 {
+                fl = fl + vtab.keyed();
+            }
+            vtab.set_flags(contents(w.vti), num, fl);
+            if !edit(ed, st, at, at, t0) {
+                return 0 - 1;
+            }
+            if two == 0 {
+                out = num;
+            } else {
+                out = out + 64 * num;
+            }
+            two = two + 1;
+        }
+    }
+    return out;
+}
+
 // What tokens `a` to `z` name (6dp 2): 1 a column of the subquery's own (`ref_at` 3 or 1), 2 one of the SELECT around it (`outer`), 4 one of a SELECT further
 // out (a table neither names), added; 8 if they are no plain operand: a word of a predicate, a comparison, a subquery at their depth.
 fn sides[&s, &t, &i, &o](sql: &s [byte], toks: &t [int], n: int, a: int, z: int, inner: &i [int], outer: &o [int]) -> [] int {
@@ -1313,13 +1491,8 @@ fn lift[&z, &q, &b, &s, &t, &d, &e, &u, &f, &m](pg: &!z pager.Pager, w: &!q exec
         if kw(sql, toks, nt - 1, n, "not") {
             return 1;
         }
-        if nt >= 3 && subq.is_column(sql, toks, nt - 3, nt, n) {
-            x0 = nt - 3;
-        } else if nt >= 1 && subq.is_column(sql, toks, nt - 1, nt, n) && !is(sql, toks, nt - 2, n, '.') {
-            x0 = nt - 1;
-        } else if nt >= 1 && toks[4 * (nt - 1)] == lex.t_param() {
-            x0 = nt - 1;
-        } else {
+        x0 = left_side(sql, toks, n, nt);
+        if x0 < 0 {
             return 1;
         }
         x1 = nt;
