@@ -3671,7 +3671,7 @@ expression can say these.*
 | a character; `.`; `\` before a character that is no letter or digit | `\` before a letter or a digit (`\d`, `\w`, `\m`, a back reference) |
 | a bracket expression: characters, ranges, `^` for all but, `\` as outside | `[.x.]`, `[=x=]`, a class by a name not on the list |
 | the classes `alpha digit alnum upper lower space punct xdigit cntrl blank` | `print`, `graph` |
-| `*`, `+`, `?`, `{m}`, `{m,}`, `{m,n}` (to 255, as PostgreSQL) after one of the above | a quantifier after a quantifier (`a+?` is PostgreSQL's non-greedy), a group, an alternation |
+| `*`, `+`, `?`, `{m}`, `{m,}`, `{m,n}` (to 255, as PostgreSQL) after one of the above | a quantifier after a quantifier (`a+?` is PostgreSQL's non-greedy), a group, an alternation *(since 6dt 7, an alternation at the top is read: branches of this subset, any of them)* |
 | `^` first, `$` last | an anchor anywhere else; `(?i)` and the other openings |
 
 Why this and no more: it is what the sibling's patterns are (measured below), and with no group and no alternation a pattern is a
@@ -8347,8 +8347,12 @@ columns as a superuser sees them (209 and 2,055, measured; a new file of names, 
 evaluator reads the column as a `text`). An item that is the column itself is answered with the column's type, and a derived table or a
 temporary table made of it keeps it. An item whose PostgreSQL type follows such a column's (`coalesce`, `nullif`, `greatest`, `least`, a CASE)
 is refused `catalog-type`. A scalar subquery, an `in`'s list and `insert ... select` write values as constants of their type (6ci, 6dk) and have
-none for these (refused as they refuse an unknown type); a UNION of one with a text is refused (6dj: its parts' columns of one type). `||`, a
-function, a comparison and an aggregate give their own types, PostgreSQL's (`text`, `boolean`, `bigint`).
+none for these (refused as they refuse an unknown type) *(corrected in place when built: an `in`'s list of one is answered, its values compared as
+texts, as PostgreSQL compares a `name` with a `text`, PostgreSQL's rows on 2 statements of the gate; the scalar subquery is refused `subquery`,
+`insert ... select` `engine-unsupported`)*; a UNION of one with a text is refused (6dj: its parts' columns of one type; the tag is `cannot-lower`,
+measured). `||`, a function, a comparison and an aggregate give their own types, PostgreSQL's (`text`, `boolean`, `bigint`). *(A Describe of a
+statement says `text` (25) for a parameter compared with such a column, as for every parameter whose type the statement does not write (6dq 1);
+PostgreSQL says `name` (19). Found by gate 3, which expected 19, and written down there.)*
 
 **4. A connection's temporary tables (choice).** While the connection holds one, a statement that reads a view is refused `catalog-temporary`:
 PostgreSQL lists it under a schema whose number is its backend's.
@@ -8363,6 +8367,24 @@ DROP TABLE or ALTER TABLE of a relation of either schema, or of a bare name of `
 before). A view is no stored table: a statement that reads only views is held to the token and recorded as one that reads no stored table (6dj's
 `vtab.shape`); one that also reads tables, as what it reads of them. *Open*: a token that may read only some tables does not hide the others'
 names and columns from the catalogue.
+
+**7. A pattern of branches (choice, written when the build found it).** The typical use `column_name ~ 'size|weight|count'` is an
+alternation, which 6by's subset refuses (`select 'size' ~ 'size\|weight'` is refused `engine-unsupported` at 2417f2c, over any row); so
+the probe of it, and the statement, would be refused. An alternation at the top of a pattern (not in a group, which stays refused) is read as
+PostgreSQL reads it, binding least: the text matches if any branch does, each branch a pattern of the subset with its own anchors, every branch
+compiled whatever the row (src/regex.cho `search`); `|` inside a bracket expression or after `\` is a character; an empty branch is refused.
+Held to PostgreSQL by tests/regex_check.py (a quarter of its random patterns of branches, ten fixed ones, and `a|`, `|a`, `a||b`, `a|(b)`
+refused).
+
+**8. The work of a join's nested loop (choice, written when the build found it).** Gate 3 found the server answering nothing for more than its
+client's 20 seconds: by the extended protocol, after the long forms' 300 tables, `select count(*) from information_schema.tables t0, ... t3 where
+t0.table_schema = 'public' and t0.table_name = 'wide' and ...` (four views of 303 rows) is 6k's nested loop over 303^4 sets of rows, its WHERE
+computed for each. It is no fault of the views: at 2417f2c's loop, three derived tables of 303 rows each joined by a comma (`(select id from m) a0,
+(select id from m) a1, (select id from m) a2 where a0.id = 1 and ...`) took 15.3 s to answer, four more than 20 s (measured through the server). So
+the loop counts its work, from 0 for each statement: for each row it binds of a table after the first, 2 and a quarter of the row's bytes; for each
+set of rows the statement's WHERE is computed over, half the statement's bytes (the WHERE's cost is the loop's cost where a comma joins, and grows
+with the WHERE). Past 2^28 the statement is refused `engine-too-big` (`src/execs.cho` `max_work`), which every client of the engine already handles.
+What it costs: a join a client used to wait for is now refused; measured below (as built).
 
 **Bounds.** A view's table takes one of the room's 16 tables and a row a table or a column; the probe's table (209 or 2,055 rows) is made and
 dropped for each view. Past the room: `engine-too-big`.
@@ -8390,6 +8412,70 @@ refused); every other view and table of the catalogue; `current_database()`, `cu
 4. *The histories*: seeds 1 to 3, the refused counts against the gate before; any statement whose outcome moves is written down.
 5. *Mutants*, one or more per change, labelled `cat:` and judged by `ENGINE_CHECK_ONLY=catalog` (the server's by `tests/engine_corr.py`); then the
    older mutants of the files touched, each judged by its own part.
+
+**As built** (5 Dec 2026). 1 to 8 are built. Commits: the design (d517aea), the gate before the code (f575bda, which fails at 2417f2c), the code with
+this section. Every count below is measured with the commands of the gate, against PostgreSQL 16.15 (`sh scripts/pg_throwaway.sh start 5594`). Sizes:
+`src/eval.cho` 1,988 lines, `src/execs.cho` 1,970, `src/front.cho` 730, `src/row.cho` 618, `src/regex.cho` 552, `src/answer.cho` 284; the new files
+`src/isch.cho` 1,314, `src/otype.cho` 109 and `src/pgnames.cho` 11 (one line of PostgreSQL's names, written by `tools/gen_pgnames.py`, which
+`--check` holds to a server); no source file over 2,000.
+
+*Each item, as built.*
+
+| | the item | the engine now |
+|---|---|---|
+| 1 | `information_schema.tables`, `information_schema.columns` | answered wherever a table is read: a SELECT, a join with a table and with each other, a derived table, `in`, EXISTS, a CTE, a temporary table made by a SELECT; 38 columns of `columns` (a definition of 722 bytes), 10 of `tables` |
+| 2 | PostgreSQL's own rows | the probe over 209 relations and 2,055 columns (`src/pgnames.cho`, equal to what PostgreSQL 16.15 lists); refused `catalog-system` where a row of them could reach the answer, an outer join, no WHERE |
+| 3 | the types | `name` (19, `typlen` 64) and `character varying` (1043) in the RowDescription, as PostgreSQL's; `coalesce`, `nullif`, `greatest`, `least`, a CASE of one refused `catalog-type` |
+| 4 | a temporary table held | `catalog-temporary` |
+| 5 | the rest of the catalogue, writes | `catalog-relation`; `catalog-write` (PostgreSQL's `55000`, `42809`) |
+| 6 | where | in `front.body`, after FILTER and before the names; a write in `front.rewrite` |
+| 7 | a pattern of branches | answered (`regex.search`, `regex.check`) |
+| 8 | the nested loop's work | `engine-too-big` past 2^28 (`execs.max_work`) |
+
+*Departures from the design, decided while building.*
+- *3, an `in`'s list* is answered (corrected in place above); a scalar subquery is refused `subquery`, `insert ... select` `engine-unsupported`, a
+  UNION with a text `cannot-lower`.
+- *3, Describe*: a parameter compared with a view's column is described as `text` (25), PostgreSQL's `name` (19), as for every parameter the statement
+  does not type (6dq 1); the gate expected 19 and now says 25 beside PostgreSQL's 19 (`tests/engine_corr.py`).
+- *7 and 8* were not in the design: each was found by the gate and written above before its code.
+- *What a refusal names*: a statement that names a column of a view the row does not know (a `serial`'s `column_default`) is refused
+  `catalog-column` whichever view comes after it in the statement (the marks of every view read are joined).
+- *Retired as written*: the design's 6dt 3 kept `storage_tag` for the two types; no stored table can have one (`tables.entry_ok`), so `row.storage_tag`
+  is as it was, and its mutant (`a view's value is stored as an integer`, which survived) is gone with it.
+
+*Bugs found while building, each fixed with a test.*
+- *The server stopped answering* (gate 3): four views of 301 rows joined by a comma, after 300 tables, ran past the client's 20 s; three derived tables of
+  303 rows took 15.3 s at 2417f2c, four more than 20 s. Decision 8, measured through the server now: three or four derived tables of 303 rows refused
+  in 2.2 and 2.7 s; 3, 4 and 8 views of 301 rows in 3.3 to 4.8 s; two stored tables joined by `on b.id = a.id` answered at 7,300 rows each (6.6 s),
+  refused at 7,400 (8.6 s). The test program holds the long forms to 120 seconds, so a loop past its work fails the gate rather than stalling it.
+
+*The differential* (`ENGINE_CHECK_ONLY=catalog`): main 100 statements (35 refused on purpose, each beside PostgreSQL's answer), marks 11 (6), known 2,
+bigd 3 (1), worded 2 (1), empty 3: 18 `agree-ddl`, 58 `agree-rows`, 5 `agree-changes`, 3 `agree-facts`; the 44 refusals 13 `catalog-column`, 10
+`catalog-system`, 7 `catalog-write`, 5 `catalog-relation`, 4 `catalog-type`, 1 `catalog-temporary`, 1 `subquery`, 1 `cannot-lower`, 1 `unknown-column`. *The long and deep forms* (gate 2): 350, 338
+answered, 7 `engine-too-big` (the three past the nested loop's work among them), 2 `cannot-lower`, 2 `subquery`, 1 `catalog-system`; none
+`engine-malformed`, the program going on. *Through the server* (gate 3): 16 statements answered with PostgreSQL's rows and types, 6 refused with their
+tags, the Describe, and the 350 long forms by both protocols; `tests/engine_corr.py` passes. *Patterns* (`tests/regex_check.py`, seeds 1 and 2):
+266 patterns, a quarter of them branches, each PostgreSQL's rows (466 in the gate's run of 400); 36 outside the subset refused (`a|`, `|a`, `a||b`, `a|(b)` among them, and
+`a|(b)` in a join's WHERE over no row). *The histories* (gate 4): PostgreSQL answers 60, 71 and 63 that the engine refuses, as before: no
+statement moves.
+
+*Mutants.* New: 62 of the engine labelled `cat:` (judged by `ENGINE_CHECK_ONLY=catalog`), 6 labelled `regex:` for 7 (judged by
+`tests/regex_check.py`), 1 of the server labelled `catw:` (judged by `tests/engine_corr.py`); all killed. Of the first run's 61 `cat:`, six survived and one did
+not build: four were killed by statements added to `tests/engine_catalog.py` (a column of PostgreSQL's that is not the first of its relation,
+`relname`; a second view probed as its own kind, not the first's; `tables` asked for `column_name`, PostgreSQL's 42703 beside the engine's
+`unknown-column`; a `serial`'s `column_default` read beside a second view), one was retired with the code it judged (above), `no WHERE is answered`
+was retired as equivalent (the probe of no condition is refused all the same), and the one that did not build (`the views are not computed`) now
+mutates `src/isch.cho`. For 8, three more, killed by the long forms' last three statements and the 120 seconds. One more is not a mutant: without `join_load`'s 0 the count of work is found at 0 at the start of
+each statement all the same, by a path this build did not find (the 24 joins of a tenth of the work each are answered under it); the 0 is kept as the
+statement of the rule. Older mutants of the files this section touched, run again: 34 of the engine within 15 lines of a change, the 34 older
+`regex:`, 4 of `row:` and 3 of the server's; all killed. Re-anchored: `select: a literal's type is unknown` (the item's type now passes `otype.item`)
+and `regex: a group is read as its characters`; retired: `regex: an alternation is read as its characters` (a branch holds no `|` for `compile`
+since 7, and the test of it is gone from `compile`). The rest are run by the mutant shards of `scripts/check.sh`.
+
+*Open.* The `..._catalog` columns, `current_database()`; `column_default` where it depends on how a default was written; an identity's columns;
+`generation_expression`; a temporary table's rows; PostgreSQL's own rows; every other view and relation of the catalogue; the type of an uncast
+parameter compared with a view's column; a join method other than the nested loop (a hash join would answer what 8 refuses); where the count of 8
+is otherwise set to 0 between statements.
 
 ## 7. Taking over, safely
 

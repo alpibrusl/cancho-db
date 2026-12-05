@@ -49,6 +49,14 @@ pub fn oid(ty: int) -> [] int {
     if ty == row.t_jsonb() {
         return 3802;
     }
+    if ty == row.t_name() {
+        // the catalogue's `sql_identifier`, sent as its base type (docs/m3-engine.md 6dt 3)
+        return 19;
+    }
+    if ty == row.t_varchar() {
+        // its `character_data` and `yes_or_no`
+        return 1043;
+    }
     // a literal that never met a type: PostgreSQL's `unknown`, which it does not send for a column (the executor makes it text first)
     return 705;
 }

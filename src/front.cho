@@ -12,10 +12,12 @@ import cdb.subq;
 import cdb.derived;
 import cdb.codes;
 import cdb.eval;
+import cdb.isch;
+import cdb.pager;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
-// What `drive.prepare` writes before anything else (docs/m3-engine.md 6dr): a temporary table's CREATE (1), cut to its SELECT, the table to be made of its
+// What `drive.prepare` writes before anything else (docs/m3-engine.md 6dr; the catalogue's views and writes to it, 6dt, src/isch.cho): a temporary table's CREATE (1), cut to its SELECT, the table to be made of its
 // answer (`temp.pend`); a FILTER written as a CASE in its aggregate's argument (4b); a `generate_series` of a FROM computed into a table of the room (4c); and
 // the name of each temporary table of the connection, where it stands as a table, written as its place in the room (1). The text goes to `b.fa`.
 //
@@ -85,13 +87,17 @@ fn told[&b](b: &!b subq.Sub, r: int) -> [] int {
     return derived.refuse(b, r);
 }
 
-pub fn rewrite[&q, &b, &s](w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte]) -> [] int {
+pub fn rewrite[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {
     if len(sql) + 256 > 16384 || 4 * (len(sql) + 8) > len(contents(b.fk)) {
         return 0 - 1;
     }
     let n = lex.tokenize(sql, contents(b.fk));
     if n < 1 {
         return 0 - 1;
+    }
+    if isch.writes(sql, contents(b.fk), n) {
+        // a write to the catalogue (docs/m3-engine.md 6dt 5)
+        return derived.refuse(b, codes.cat_write());
     }
     let mine = vtab.kept(contents(w.vti)) > 0;
     if mine && derived.spells_derived(sql, contents(b.fk), n) {
@@ -106,12 +112,12 @@ pub fn rewrite[&q, &b, &s](w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte]) ->
         if c < 0 {
             return told(b, c);
         }
-        return body(w, b, sql[c..len(sql)], true);
+        return body(pg, w, b, sql[c..len(sql)], true, root);
     }
     if mine && writes(w, sql, contents(b.fk), n) {
         return derived.refuse(b, codes.temp_table());
     }
-    return body(w, b, sql, false);
+    return body(pg, w, b, sql, false, root);
 }
 
 // `create temp[orary] table N [on commit drop | on commit preserve rows] as <SELECT>`: where the SELECT begins, the CREATE pending (`temp.pend`); -1 if the
@@ -226,7 +232,7 @@ fn is_temp[&q, &s, &t](w: &q exec.Work, sql: &s [byte], toks: &t [int], i: int) 
 }
 
 // The text after FILTER (written as a CASE, one at a time, the last first) and after the names and the series (`names`), into `b.fa`.
-fn body[&q, &b, &s](w: &!q exec.Work, b: &!b subq.Sub, text: &s [byte], force: bool) -> [] int {
+fn body[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, text: &s [byte], force: bool, root: int) -> [file_read] int {
     if len(text) > room() {
         return derived.refuse(b, exec.too_big());
     }
@@ -255,6 +261,14 @@ fn body[&q, &b, &s](w: &!q exec.Work, b: &!b subq.Sub, text: &s [byte], force: b
             l = exec.copy(contents(b.fb), 0, r, contents(b.fa), 0);
             changed = true;
         }
+    }
+    // the catalogue's views, each computed into a table of the room (docs/m3-engine.md 6dt)
+    let ci = isch.rewrite(pg, w, b, l, root);
+    if ci >= 0 {
+        l = exec.copy(contents(b.fb), 0, ci, contents(b.fa), 0);
+        changed = true;
+    } else if ci != 0 - 1 {
+        return told(b, ci);
     }
     let n = lex.tokenize(contents(b.fa)[0..l], contents(b.fk));
     if n < 0 {

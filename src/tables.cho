@@ -351,6 +351,14 @@ pub fn entry_ok[&e](ent: &e [byte]) -> [] bool {
         return false;
     }
     var at = 6 + dl;
+    var c = 0;
+    while c < n {
+        // (the catalogue's types are the room's, never a stored table's: docs/m3-engine.md 6dt 3)
+        if row.is_catalogue(row.col_type(ent[6..6 + dl], c)) {
+            return false;
+        }
+        c = c + 1;
+    }
     var k = 0;
     while k < n {
         if at >= len(ent) {

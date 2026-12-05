@@ -74,6 +74,21 @@ pub fn t_jsonb() -> [] int {
     return 17;
 }
 
+// PostgreSQL's `name` and `character varying` (docs/m3-engine.md 6dt 3): the types of the catalogue's columns in the room, sent as 19 and 1043. A value of
+// either is a text to the evaluator; no stored table has a column of them (`tables.entry_ok`).
+pub fn t_name() -> [] int {
+    return 18;
+}
+
+pub fn t_varchar() -> [] int {
+    return 19;
+}
+
+// Whether `ty` is one of the two types of the catalogue, a text stored and computed.
+pub fn is_catalogue(ty: int) -> [] bool {
+    return ty == 18 || ty == 19;
+}
+
 pub fn is_json(ty: int) -> [] bool {
     return ty == 16 || ty == 17;
 }
@@ -145,7 +160,7 @@ pub fn max_columns() -> [] int {
     return 64;
 }
 
-// The number of columns of the definition `def`, or -1 if it is not a well formed definition (a count of 1 to 64, known types, key places that are 1..k each once, names of at least one byte, no bytes over).
+// The number of columns of the definition `def`, or -1 if it is not a well formed definition (a count of 1 to 64, known types (the catalogue's two among them, 6dt), key places that are 1..k each once, names of at least one byte, no bytes over).
 pub fn columns[&d](def: &d [byte]) -> [] int {
     if len(def) < 2 {
         return 0 - 1;
@@ -165,7 +180,7 @@ pub fn columns[&d](def: &d [byte]) -> [] int {
         let ty = int_of(def[at]);
         let pk = int_of(def[at + 1]);
         let nl = commit.be(def, at + 2, 2);
-        if ty < 1 || ty > 8 || nl < 1 || at + 4 + nl > len(def) || pk > n {
+        if (ty < 1 || ty > 8) && ty != 18 && ty != 19 || nl < 1 || at + 4 + nl > len(def) || pk > n {
             return 0 - 1;
         }
         if pk > 0 {

@@ -45,6 +45,24 @@ pub fn refusal_name(code: int) -> [] &static [byte] {
     if code == erase_temp() {
         return "erase-beside-temporary";
     }
+    if code == cat_relation() {
+        return "catalog-relation";
+    }
+    if code == cat_column() {
+        return "catalog-column";
+    }
+    if code == cat_system() {
+        return "catalog-system";
+    }
+    if code == cat_write() {
+        return "catalog-write";
+    }
+    if code == cat_type() {
+        return "catalog-type";
+    }
+    if code == cat_temporary() {
+        return "catalog-temporary";
+    }
     return "engine-unsupported";
 }
 
@@ -56,6 +74,33 @@ pub fn temp_table() -> [] int {
 // An erase while a connection holds a temporary table (6dr 1).
 pub fn erase_temp() -> [] int {
     return 0 - 41;
+}
+
+// The catalogue (docs/m3-engine.md 6dt): a relation of it other than `information_schema.tables` and `.columns` (5); a column of theirs not built, or not known for
+// a row they hold, or `*` (1); a statement PostgreSQL's own rows could reach the answer of (2); a write to the catalogue (5); an item whose type follows a column
+// of theirs (3); a view read while the connection holds a temporary table (4).
+pub fn cat_relation() -> [] int {
+    return 0 - 42;
+}
+
+pub fn cat_column() -> [] int {
+    return 0 - 43;
+}
+
+pub fn cat_system() -> [] int {
+    return 0 - 44;
+}
+
+pub fn cat_write() -> [] int {
+    return 0 - 45;
+}
+
+pub fn cat_type() -> [] int {
+    return 0 - 46;
+}
+
+pub fn cat_temporary() -> [] int {
+    return 0 - 47;
 }
 
 // The errors of 6dj, after src/exec.cho's (1 to 25).

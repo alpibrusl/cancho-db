@@ -56,7 +56,7 @@ pub fn free[&h](heap: &!h Heap, b: subq.Sub) -> [heap] int {
 pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {
     let (p0, i0, e0) = corr.params(w);
     // a temporary table's CREATE, FILTER, `generate_series` in a FROM, a temporary table's name (6dr): the text src/front.cho writes, prepared as the driver's
-    let fl = front.rewrite(w, b, sql);
+    let fl = front.rewrite(pg, w, b, sql, root);
     if fl == 0 - 3 {
         return fl;
     }

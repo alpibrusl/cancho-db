@@ -2075,8 +2075,8 @@ ENGINE = [
     ('regex: ? may come any number of times', 'src/regex.cho', "            } else if i < n && int_of(p[i]) == '?' {\n                lo = 0;", "            } else if i < n && int_of(p[i]) == '?' {\n                lo = 0;\n                hi = 0 - 1;"),
     ('regex: {m,} is {m}', 'src/regex.cho', "                if int_of(p[i]) == ',' {\n                    hi = 0 - 1;", "                if int_of(p[i]) == ',' {\n                    hi = m;"),
     ('regex: the n of {m,n} is not read', 'src/regex.cho', '                        hi = m2;', '                        hi = 0 - 1;'),
-    ('regex: a group is read as its characters', 'src/regex.cho', "            if c == '(' || c == ')' || c == '|' ||", "            if c == '|' ||"),
-    ('regex: an alternation is read as its characters', 'src/regex.cho', "            if c == '(' || c == ')' || c == '|' ||", "            if c == '(' || c == ')' ||"),
+    ('regex: a group is read as its characters', 'src/regex.cho', "            if c == '(' || c == ')' || c == '^' ||", "            if c == '^' ||"),
+    # ('regex: an alternation is read as its characters' is retired: since 6dt 7 a branch holds no `|` for `compile` to refuse; the `regex:` mutants of 6dt 7 hold the cut)
     ('regex: a backslash before a letter is the letter', 'src/regex.cho', "            if c == '\\\\' {\n                if i + 1 >= n || is_alnum(int_of(p[i + 1])) {", "            if c == '\\\\' {\n                if i + 1 >= n {"),
     ('regex: a backslash before a letter in brackets is the letter', 'src/regex.cho', "            if int_of(p[k]) == '\\\\' {\n                if k + 1 >= b || is_alnum(int_of(p[k + 1])) {", "            if int_of(p[k]) == '\\\\' {\n                if k + 1 >= b {"),
     ('regex: [^ is not all but', 'src/regex.cho', '                    kind = 3;', '                    kind = 2;'),
@@ -2508,8 +2508,8 @@ ENGINE = [
      '            slot = place - 1;',
      '            slot = 0;'),
     ("select: a literal's type is unknown", 'src/execs.cho',
-     '        } else {\n            var ty = contents(w.ws)[b];\n            if ty == 0 {\n                ty = 3;\n            }\n            contents(w.pos)[exec.p_itype() + i] = ty;',
-     '        } else {\n            var ty = contents(w.ws)[b];\n            contents(w.pos)[exec.p_itype() + i] = ty;'),
+     '        } else {\n            var ty = contents(w.ws)[b];\n            if ty == 0 {\n                ty = 3;\n            }\n            ty = otype.item(w, e, contents(w.pos)[exec.p_item() + i], ty);',
+     '        } else {\n            var ty = contents(w.ws)[b];\n            ty = otype.item(w, e, contents(w.pos)[exec.p_item() + i], ty);'),
     ('select: an error in a row is no error', 'src/execs.cho',
      '                    if contents(w.ws)[b + 1] == 2 {\n                        exec.note(w, contents(w.ws)[b + 2] - 1);\n                        bad = true;',
      '                    if contents(w.ws)[b + 1] == 2 {\n                        bad = true;'),
@@ -4082,6 +4082,87 @@ ENGINE = [
     ("nestrx: a character's other case is not taken", 'src/regex.cho', '        return c == prog[o + 1] || c2 == prog[o + 1];', '        return c == prog[o + 1];'),
     ("nestrx: a bracket's other case is not taken", 'src/regex.cho', ' == 1 || c2 != c && in_class(p, prog[o + 1], prog[o + 2], c2) == 1;', ' == 1;'),
     ('nest: letters beyond ASCII are folded', 'src/regex.cho', '    if c >= \'A\' && c <= \'Z\' {\n        return c + 32;\n    }\n    return c;', '    if c >= \'A\' && c <= \'Z\' {\n        return c + 32;\n    }\n    if c >= 192 && c <= 222 {\n        return c + 32;\n    }\n    if c >= 224 && c <= 254 {\n        return c - 32;\n    }\n    return c;'),
+    # a read-only catalogue (docs/m3-engine.md 6dt), judged by its part of the differential (ENGINE_CHECK_ONLY=catalog); its patterns of branches (6dt 7) by the
+    # pattern operators' differential (`regex:`, tests/regex_check.py)
+    # 5: writes and the rest of the catalogue (src/isch.cho, src/front.cho)
+    ('cat: a write to information_schema is taken', 'src/isch.cho', '            if name_is(sql, toks, j, n, "information_schema") || name_is(sql, toks, j, n, "pg_catalog") {', '            if name_is(sql, toks, j, n, "pg_catalog") {'),
+    ("cat: a write to a bare name of pg_catalog's is taken", 'src/isch.cho', '        } else if in_pg_catalog(sql, toks, j, n) {\n            return true;', '        } else if false {\n            return true;'),
+    ('cat: no write is looked at', 'src/front.cho', '    if isch.writes(sql, contents(b.fk), n) {', '    if false {'),
+    ("cat: another view of information_schema is read as one of the two", 'src/isch.cho', '            if k == 0 || !place(sql, toks, i, n) ||', '            if !place(sql, toks, i, n) ||'),
+    ("cat: pg_catalog's relations are read", 'src/isch.cho', '        } else if name_is(sql, toks, i, n, "pg_catalog") && is(sql, toks, i + 1, n, \'.\')', '        } else if name_is(sql, toks, i, n, "pg_catalogue") && is(sql, toks, i + 1, n, \'.\')'),
+    ("cat: a bare name of pg_catalog's is read as a table", 'src/isch.cho', ' && place(sql, toks, i, n) && in_pg_catalog(sql, toks, i, n) {\n            return codes.cat_relation();', ' && place(sql, toks, i, n) && false {\n            return codes.cat_relation();'),
+    ("cat: the names of pg_catalog's are not found", 'src/isch.cho', '            if same2(t[s..e], nm) {', '            if same2(t[a..e], nm) {'),
+    ('cat: the views are not computed', 'src/isch.cho', '        } else if nv > 0 {\n            var flags = 0;', '        } else if false {\n            var flags = 0;'),
+    ("cat: the catalogue's refusal is lost", 'src/front.cho', '    } else if ci != 0 - 1 {\n        return told(b, ci);', '    } else if false {\n        return told(b, ci);'),
+    # 4: the connection's temporary tables
+    ('cat: a view is read beside a temporary table', 'src/isch.cho', '    if held {\n        // the connection', '    if false {\n        // the connection'),
+    # 1: the columns not built, not known, and `*`
+    ('cat: a column not built is read', 'src/isch.cho', '        if unbuilt(sql, toks, i, n) {', '        if false {'),
+    ('cat: a column not known is read', 'src/isch.cho', '            if unknown(sql, toks, i, n, flags) {', '            if false {'),
+    ("cat: the identity's columns are known", 'src/isch.cho', '    if flags / 2 % 2 == 1 && (name_is(sql, toks, i, n, "is_identity")', '    if flags / 2 % 2 == 7 && (name_is(sql, toks, i, n, "is_identity")'),
+    ('cat: generation_expression is known', 'src/isch.cho', '    return flags / 4 % 2 == 1 && name_is(sql, toks, i, n, "generation_expression");', '    return false;'),
+    ("cat: one view's flags are the last's", 'src/isch.cho', '                        flags = either(flags, f);\n                    }\n                }\n                v = v + 1;', '                        flags = f;\n                    }\n                }\n                v = v + 1;'),
+    ("cat: `*` is read", 'src/isch.cho', "int_of(sql[toks[4 * j + 1]]) == '*' && (j == s0 + 1", "int_of(sql[toks[4 * j + 1]]) == '#' && (j == s0 + 1"),
+    # 2: PostgreSQL's own rows (the probe)
+    ('cat: an outer join is read', 'src/isch.cho', '            if (kw(sql, toks, j, n, "left") || kw(sql, toks, j, n, "right") || kw(sql, toks, j, n, "full"))', '            if (kw(sql, toks, j, n, "lefty") || kw(sql, toks, j, n, "right") || kw(sql, toks, j, n, "full"))'),
+    ("cat: a probe that counts PostgreSQL's rows is let through", 'src/isch.cho', '            if exec.row_byte(w, at) == 1 && row.int_at(exec.rows_of(w), at + 1) == 0 {', '            if exec.row_byte(w, at) == 1 {'),
+    ("cat: the probe holds no row of PostgreSQL's", 'src/isch.cho', '                ok = o > 0 && vtab.add(contents(w.vti), contents(w.vt), one[0..o]);', '                ok = o > 0;'),
+    ("cat: the probe holds the first column of each relation only", 'src/isch.cho', '                    c = e + 1;\n                }', '                    c = z;\n                }'),
+    ('cat: an OR beside the ANDs is cut at them', 'src/isch.cho', '                    } else if !has_or {\n                        cut = true;', '                    } else {\n                        cut = true;'),
+    ("cat: a BETWEEN's AND cuts the condition", 'src/isch.cho', '                    if between {\n                        between = false;\n                    } else if', '                    if false {\n                        between = false;\n                    } else if'),
+    ('cat: the last condition is not probed', 'src/isch.cho', '            var cut = j == z;', '            var cut = false;'),
+    ("cat: a column the probe has not is usable", 'src/isch.cho', '                if !single || !probed(sql, toks, j, n, kind) {\n                    return false;', '                if false {\n                    return false;'),
+    ('cat: column_name is probed of `tables`', 'src/isch.cho', ' || kind == 2 && name_is(sql, toks, j, n, "column_name");', ' || name_is(sql, toks, j, n, "column_name");'),
+    ('cat: the probe is the first view\'s for each', 'src/isch.cho', '                        rc = run_probe(pg, w, b, text[0..pl], kind, root);', '                        rc = run_probe(pg, w, b, text[0..pl], vs[1], root);'),
+    # 1: the rows
+    ("cat: a table's type is a view's", 'src/isch.cho', '                o = text_s(one, o, "BASE TABLE");', '                o = text_s(one, o, "VIEW");'),
+    ('cat: a table is not insertable into', 'src/isch.cho', '                o = text_s(one, o, "YES");\n                o = text_s(one, o, "NO");', '                o = text_s(one, o, "NO");\n                o = text_s(one, o, "NO");'),
+    ("cat: a key's column may be null", 'src/isch.cho', '    if tables.not_null(e, c) || row.col_pk(def, c) > 0 || ident {', '    if tables.not_null(e, c) || ident {'),
+    ("cat: a text's octet length is null", 'src/isch.cho', '    if ty == row.t_text() {\n        o = int_v(out, o, 1073741824);', '    if false {\n        o = int_v(out, o, 1073741824);'),
+    ("cat: an integer's precision is 64 bits", 'src/isch.cho', '            bits = 32;', '            bits = 64;'),
+    ('cat: every type has a datetime precision', 'src/isch.cho', '    if row.is_time(ty) {\n        o = int_v(out, o, 6);', '    if true {\n        o = int_v(out, o, 6);'),
+    ('cat: ordinal_position counts from 0', 'src/isch.cho', '    o = int_v(out, o, c + 1);', '    o = int_v(out, o, c);'),
+    ('cat: dtd_identifier counts from 0', 'src/isch.cho', '    o = num_v(out, o, c + 1);', '    o = num_v(out, o, c);'),
+    ('cat: a generated column is NEVER', 'src/isch.cho', '    if gen {\n        o = text_s(out, o, "ALWAYS");', '    if false {\n        o = text_s(out, o, "ALWAYS");'),
+    ("cat: a time's udt_name is its data_type", 'src/isch.cho', '    if ty == row.t_ts() {\n        return "timestamp";', '    if ty == row.t_ts() {\n        return "timestamp without time zone";'),
+    ("cat: an identity's is_nullable is YES", 'src/isch.cho', '    if tables.not_null(e, c) || row.col_pk(def, c) > 0 || ident {', '    if tables.not_null(e, c) && !ident || row.col_pk(def, c) > 0 && !ident {'),
+    ("cat: only the first table's columns", 'src/isch.cho', '                    c = c + 1;\n                }\n            }\n        }\n    }\n    if rc < 0 {\n        return (rc, 0);\n    }\n    vtab.keep(contents(w.vti));\n    return (k, flags);', '                    c = c + 1;\n                }\n                going = false;\n            }\n        }\n    }\n    if rc < 0 {\n        return (rc, 0);\n    }\n    vtab.keep(contents(w.vti));\n    return (k, flags);'),
+    ('cat: a counter of a table is a table', 'src/isch.cho', '        if !(t == 1 || t == 2 || t == 3 || t == 4 || t == 9 || t == 10 || t == 11 || t == 12) {', '        if !(t == 1 || t == 3 || t == 4 || t == 9 || t == 10 || t == 11 || t == 12) {'),
+    # 1: column_default as PostgreSQL writes it
+    ("cat: a negative integer's default is bare", 'src/isch.cho', '                l = put_s(t, l, "\'::integer");', '                l = put_s(t, l, "\'");'),
+    ("cat: a text's default is not cast", 'src/isch.cho', '                l = put_s(t, l, "\'::text");', '                l = put_s(t, l, "\'");'),
+    ("cat: a quote in a text's default is not doubled", 'src/isch.cho', "                    if int_of(s[i]) == '\\'' {", '                    if false {'),
+    ('cat: a text a bare number could give is known', 'src/isch.cho', '            if !bare_like(s) {', '            if true {'),
+    ("cat: a bigint's default in integer's range is known", 'src/isch.cho', '            } else if ty == row.t_int() && !small {', '            } else if ty == row.t_int() {'),
+    ("cat: a time's default is a timestamp with time zone", 'src/isch.cho', '            if ty == row.t_tstz() {\n                l = put_s(t, l, "\'::timestamp with time zone");', '            if true {\n                l = put_s(t, l, "\'::timestamp with time zone");'),
+    ("cat: now() is not the default", 'src/isch.cho', '        o = text_s(out, o, "now()");', '        o = null_v(out, o);'),
+    ("cat: false is true", 'src/isch.cho', '            if int_of(e[da + 1]) == 1 {\n                l = put_s(t, 0, "true");', '            if true {\n                l = put_s(t, 0, "true");'),
+    ("cat: a negative number is written as its digits", 'src/isch.cho', "        out[o + k] = byte_of('0' - x % 10);", "        out[o + k] = byte_of('0' + x % 10);"),
+    # 3: the types (src/otype.cho, src/eval.cho, src/answer.cho, src/row.cho, src/derived.cho, src/temp.cho)
+    ("cat: a view's column is answered as a text", 'src/otype.cho', '        if row.is_catalogue(c) {\n            return c;', '        if false {\n            return c;'),
+    ('cat: coalesce of a view\'s column is a text', 'src/otype.cho', '    return word(f, "coalesce") || word(f, "nullif")', '    return word(f, "nullif")'),
+    ("cat: a CASE of a view's column is a text", 'src/otype.cho', '    if tag == 9 || tag == 4 && follows(e, at) {', '    if tag == 4 && follows(e, at) {'),
+    ("cat: a grouped item's type is the evaluator's", 'src/execs.cho', '            ty = otype.item(w, e, expr_at(w, i), ty);', '            ty = ty + 0;'),
+    ("cat: an item's type is the evaluator's", 'src/execs.cho', '            ty = otype.item(w, e, contents(w.pos)[exec.p_item() + i], ty);', '            ty = ty + 0;'),
+    ("cat: a name is sent as a text", 'src/answer.cho', '        // the catalogue\'s `sql_identifier`, sent as its base type (docs/m3-engine.md 6dt 3)\n        return 19;', '        return 25;'),
+    ("cat: a character varying is sent as a text", 'src/answer.cho', "        // its `character_data` and `yes_or_no`\n        return 1043;", '        return 25;'),
+    ("cat: the evaluator reads a view's column as its own type", 'src/eval.cho', '        if row.is_catalogue(ty) {\n            // (a column of the catalogue\'s is a text to every operator: docs/m3-engine.md 6dt 3)\n            ty = 3;', '        if false {\n            ty = 3;'),
+    ("cat: a derived table of a view's column is refused", 'src/derived.cho', '        if (ty < 1 || ty > 8) && !row.is_catalogue(ty) {', '        if ty < 1 || ty > 8 {'),
+    ("cat: a temporary table of a view's column is refused", 'src/temp.cho', ' || (ty < 1 || ty > 8) && !row.is_catalogue(ty) {', ' || ty < 1 || ty > 8 {'),
+    ("cat: catalog-type is engine-unsupported", 'src/codes.cho', '        return "catalog-type";', '        return "engine-unsupported";'),
+    # 8: the work of a join's nested loop
+    ("cat: a join's work is not bounded", 'src/execs.cho', '                if spent > max_work() {', '                if false {'),
+    ("cat: a join's work is not kept", 'src/execs.cho', '                contents(w.pos)[exec.p_tab() + 1] = spent;', '                contents(w.pos)[exec.p_tab() + 2] = spent;'),
+    # (not a mutant: without `join_load`'s 0 the count is found at 0 at each statement's start all the same, by a path not found; measured with
+    # `tests/engine_catalog.py`'s 24 joins of about a tenth of the work each, docs/m3-engine.md 6dt as built)
+    ("cat: the WHERE's sets of rows cost nothing", 'src/execs.cho', 'contents(w.pos)[exec.p_tab() + 1] + len(e) / 2;', 'contents(w.pos)[exec.p_tab() + 1];'),
+    # 7: a pattern of branches (src/regex.cho)
+    ('regex: a pattern of branches is its first', 'src/regex.cho', '                if found == 0 {\n                    let m = matches(p[a..z], prog, s);', '                if a == 0 {\n                    let m = matches(p[a..z], prog, s);'),
+    ("regex: `|` in a bracket expression cuts the pattern", 'src/regex.cho', "        } else if c == '[' {\n            var k = i + 1;\n            if k < n && int_of(p[k]) == '^' {\n                k = k + 1;\n            }\n            if k < n && int_of(p[k]) == ']' {\n                k = k + 1;\n            }\n            var open = true;\n            while open && k < n {\n                if int_of(p[k]) == '[' && k + 1 < n && int_of(p[k + 1]) == ':' {\n                    k = k + 2;\n                    while k + 1 < n && !(int_of(p[k]) == ':' && int_of(p[k + 1]) == ']') {\n                        k = k + 1;\n                    }\n                    k = k + 2;\n                } else if int_of(p[k]) == '\\\\' {\n                    k = k + 2;\n                } else if int_of(p[k]) == ']' {\n                    open = false;\n                } else {\n                    k = k + 1;\n                }\n            }\n            i = k + 1;", "        } else if c == '#' {\n            i = i + 1;"),
+    ("regex: `|` after a backslash cuts the pattern", 'src/regex.cho', "        if c == '\\\\' {\n            i = i + 2;\n        } else if c == '[' {\n            var k = i + 1;", "        if c == '#' {\n            i = i + 2;\n        } else if c == '[' {\n            var k = i + 1;"),
+    ('regex: an empty branch is read', 'src/regex.cho', '            if z == a && (z < len(p) || a > 0) || compile(p[a..z], prog) < 0 {\n                found = unsupported();', '            if compile(p[a..z], prog) < 0 {\n                found = unsupported();'),
+    ("regex: a branch's case is not ignored", 'src/regex.cho', '                if fold_case {\n                    fold(prog);', '                if false {\n                    fold(prog);'),
+    ('regex: a branch outside the subset is quiet', 'src/regex.cho', '            if z == a && (z < len(p) || a > 0) || compile(p[a..z], prog) < 0 {\n                rc = unsupported();', '            if false {\n                rc = unsupported();'),
 ]
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
@@ -4089,6 +4170,8 @@ WIRE = [
     # a table joined with itself under one name, as a statement over tables read as of a commit is run (docs/m3-engine.md 6dl 1: refused, tests/engine_wire.py `functions`)
     ('join: a table joined to itself is taken', 'src/exec.cho', '    if tid == w.tid && !again {\n        return unsupported();\n    }', '    if false {\n        return unsupported();\n    }'),
     # an interval's size, as the server describes it (docs/m3-engine.md 6di)
+    # a name's size, as the server describes it (docs/m3-engine.md 6dt 3), judged by tests/engine_corr.py
+    ('catw: a name is described as of no fixed size', 'src/wire.cho', '    if oid == 19 {\n        // `name`, sixty-four bytes', '    if false {\n        // `name`, sixty-four bytes'),
     ('interval: an interval is described as of no fixed size', 'src/wire.cho', '    if oid == 1186 {\n        // an interval, sixteen', '    if false {\n        // an interval, sixteen'),
     # advisory locks by key, and their waits (docs/m3-engine.md 6cw): held to tests/engine_sidebyside.py
     ('side: a key another holds is not waited for', 'src/serve.cho', '                } else if h != 0 && h != slot + 1 {\n                    if deadlock(gs, slot, h) {', '                } else if false {\n                    if deadlock(gs, slot, h) {'),
@@ -5059,7 +5142,7 @@ def run_export(cancho):
     """Each mutant is an export tool of its own, held against what the test assembles from the test program's output (build/enginecheck, not mutated here)."""
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in EXPORT if not only or only in m[0]]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "codes.cho", "otype.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "facts.cho", "token.cho", "ir.cho")
     survivors = []
     for label, rel, old, new in table:
@@ -5119,7 +5202,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "front.cho", "temp.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -5139,7 +5222,7 @@ def run_wire(cancho):
             if b.returncode != 0:
                 return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
             try:
-                test = "tests/engine_attest.py" if label.startswith("attest") else "tests/engine_challenge.py" if label.startswith("challenge") else "tests/engine_merge.py" if label.startswith("merge") else "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_corr.py" if label.startswith(("bind", "sibw")) else "tests/engine_wire.py"
+                test = "tests/engine_attest.py" if label.startswith("attest") else "tests/engine_challenge.py" if label.startswith("challenge") else "tests/engine_merge.py" if label.startswith("merge") else "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_corr.py" if label.startswith(("bind", "sibw", "catw")) else "tests/engine_wire.py"
                 r = subprocess.run([sys.executable, str(ROOT / test), str(exe), str(ROOT / "build/enginecheck"), "300", "1"], capture_output=True, text=True, timeout=600, env=dict(os.environ, E2E_DB=db))
                 rc, out = r.returncode, r.stdout + r.stderr
             except subprocess.TimeoutExpired:
@@ -5184,7 +5267,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "front.cho", "temp.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -5282,6 +5365,13 @@ def run_engine(cancho):
             if label.startswith("sib: "):
                 # what the private sibling's checks found (docs/m3-engine.md 6dr) is judged by its part of the differential, which runs alone
                 r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="sibling"))
+                if r.returncode != 0:
+                    first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                    return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("cat: "):
+                # the catalogue (docs/m3-engine.md 6dt) is judged by its part of the differential, which runs alone
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=1500, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="catalog"))
                 if r.returncode != 0:
                     first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
                     return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False

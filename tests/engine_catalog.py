@@ -48,6 +48,8 @@ MAIN = [
     ("select table_name from information_schema.tables where table_schema = 'public' and (table_name = 'gadget' or table_name = 'widgetry') order by 1", "order"),
     ("select count(*) from information_schema.columns where table_name like 'widget%'", "set"),
     ("select count(*) from information_schema.columns where column_name ilike '%WIDGET%' or column_name ilike 'K_'", "set"),
+    ("select table_name from information_schema.tables where table_name between 'gadget' and 'widgetz' and table_schema = 'public' order by 1", "order"),
+    ("select count(*) from information_schema.columns where column_name ~ 'size|weight|^k[12]$' and table_schema = 'public'", "set"),
     ("select table_name from information_schema.tables where table_name not like 'pg%' and table_schema = 'public' order by 1", "order"),
     ("select COUNT(*) from INFORMATION_SCHEMA.COLUMNS where TABLE_NAME = 'gadget'", "set"),
     ("select count(*) from \"information_schema\".\"columns\" where \"table_name\" = 'gadget'", "set"),
@@ -66,6 +68,10 @@ MAIN = [
     ("select count(*) from (select column_name from information_schema.columns where table_name = 'gadget') d", "set"),
     ("select d.column_name from (select column_name from information_schema.columns where table_name = 'gadget') d order by 1", "order"),
     ("select id from gadget where 'size' in (select column_name::text from information_schema.columns where table_name = 'gadget') order by id", "order"),
+    # (an `in`'s list of a view's column, its values compared as texts: answered, 6dt 3 as built)
+    ("select count(*) from gadget where name in (select table_name from information_schema.tables where table_schema = 'public')", "set"),
+    ("insert into widgetry values (1, 'gadget', true)", "write"),
+    ("select id from widgetry where v in (select table_name from information_schema.tables where table_schema = 'public') order by id", "order"),
     ("select id from gadget g where exists (select 1 from information_schema.columns c where c.table_name = 'gadget' and c.column_name = 'size') order by id", "order"),
     ("select (select count(*) from information_schema.columns where table_name = 'gadget'), (select count(*) from information_schema.tables where table_schema = 'public')", "set"),
     ("with c as (select column_name, ordinal_position from information_schema.columns where table_name = 'widget_part') select column_name from c order by ordinal_position", "order"),
@@ -99,8 +105,16 @@ MAIN = [
     ("select count(*) from information_schema.columns where column_name = 'oid'", "set", ("catalog-system", None)),
     ("select count(*) from information_schema.columns where column_name like '%widget%' or table_schema = 'pg_catalog'", "set", ("catalog-system", None)),
     ("select count(*) from information_schema.tables where table_name = 'tables'", "set", ("catalog-system", None)),
+    # (an OR beside the ANDs: the WHERE is one condition, which PostgreSQL's rows pass)
+    ("select count(*) from information_schema.tables where table_schema = 'pg_catalog' or table_name = 'gadget' and table_schema = 'public'", "set", ("catalog-system", None)),
     ("select count(*) from gadget g left join information_schema.columns c on c.column_name = g.name where c.table_schema = 'public'", "set", ("catalog-system", None)),
     ("select count(*) from information_schema.columns c join information_schema.tables t on t.table_name = c.table_name where c.table_schema = 'public'", "set", ("catalog-system", None)),
+    # (a column of PostgreSQL's that is not the first of its relation; the second view of a statement probed as its own kind, not the first's)
+    ("select table_name from information_schema.columns where column_name = 'relname'", "set", ("catalog-system", None)),
+    ("select t.table_name, c.column_name from information_schema.tables t join information_schema.columns c on c.table_name = t.table_name "
+     "where t.table_schema = 'public' and c.column_name = 'qty' order by 1", "order"),
+    # (`tables` has no `column_name`: PostgreSQL's 42703, the engine's refusal of any column a table has not)
+    ("select count(*) from information_schema.tables where table_schema = 'public' and column_name = 'x'", "set", ("unknown-column", "42703")),
     # a column not built, or all of them
     ("select * from information_schema.tables where table_schema = 'public'", "set", ("catalog-column", None)),
     ("select t.* from information_schema.tables t where table_schema = 'public'", "set", ("catalog-column", None)),
@@ -114,8 +128,7 @@ MAIN = [
     ("select greatest(data_type, 'a') from information_schema.columns where table_name = 'gadget'", "set", ("catalog-type", None)),
     # (written as constants, which have no such type: 6ci, 6dj)
     ("select (select table_name from information_schema.tables where table_name = 'gadget')", "set", ("subquery", None)),
-    ("select count(*) from gadget where name in (select table_name from information_schema.tables where table_schema = 'public')", "set", ("subquery", None)),
-    ("select table_name from information_schema.tables where table_schema = 'public' union select 'b'", "set", ("engine-unsupported", None)),
+    ("select table_name from information_schema.tables where table_schema = 'public' union select 'b'", "set", ("cannot-lower", None)),
     # the rest of the catalogue, and writes to it
     ("select count(*) from pg_class", "set", ("catalog-relation", None)),
     ("select count(*) from pg_catalog.pg_class", "set", ("catalog-relation", None)),
@@ -148,6 +161,26 @@ MARKS = [
     ("select is_identity from information_schema.columns where table_name = 'ident'", "set", ("catalog-column", None)),
     ("select identity_generation from information_schema.columns where table_schema = 'public'", "set", ("catalog-column", None)),
     ("select generation_expression from information_schema.columns where table_schema = 'public'", "set", ("catalog-column", None)),
+    # (a view of a statement that holds such a column refuses it, whatever view comes after it)
+    ("select c.column_name, c.column_default from information_schema.columns c join information_schema.tables t on t.table_name = c.table_name "
+     "where c.table_schema = 'public' and t.table_schema = 'public'", "set", ("catalog-column", None)),
+]
+
+# defaults whose text the engine knows, alone in the branch; then one whose text it does not (a `bigint`'s default in `integer`'s range; a text a bare
+# number could have given), each alone in a branch of its own
+KNOWN = [
+    ("create table known (id integer primary key, huge bigint default 3000000000, low bigint default -3000000000, neg integer default -1, zero integer default 0, "
+     "t text default 'x''y', e text default '', f boolean default false, ts timestamp default '2021-03-04 05:06:07.5', n text default null)", "ddl"),
+    ("select column_name, column_default from information_schema.columns where table_name = 'known' order by ordinal_position", "order"),
+]
+BIGD = [
+    ("create table bigd (id integer primary key, b bigint default 7)", "ddl"),
+    ("select column_default from information_schema.columns where table_name = 'bigd'", "set", ("catalog-column", None)),
+    ("select count(*) from information_schema.columns where table_name = 'bigd'", "set"),
+]
+WORDED = [
+    ("create table worded (id integer primary key, word text default '12')", "ddl"),
+    ("select column_default from information_schema.columns where table_name = 'worded'", "set", ("catalog-column", None)),
 ]
 
 # a branch with no table
@@ -157,7 +190,7 @@ EMPTY = [
     ("select table_name from information_schema.tables where table_name = 'gadget'", "set"),
 ]
 
-SCENES = [("main", MAIN), ("marks", MARKS), ("empty", EMPTY)]
+SCENES = [("main", MAIN), ("marks", MARKS), ("known", KNOWN), ("bigd", BIGD), ("worded", WORDED), ("empty", EMPTY)]
 
 
 def as_stmt(ec, s):
@@ -274,15 +307,41 @@ def cat_long():
     out.append("select count(*) from information_schema.columns where table_schema = 'public'")
     out.append("select count(*) from information_schema.columns c join information_schema.tables t on t.table_name = c.table_name where c.table_schema = 'public' and t.table_schema = 'public'")
     out.append("select count(*) from information_schema.columns where column_name " + " and column_name ".join("<> 'x%d'" % i for i in range(200)))
+    # the nested loop's work (docs/m3-engine.md 6dt 8): two views joined by a WHERE that no key reads (964 x 301 sets of rows), 24 times, each within
+    # the work, which each statement begins anew; four views of 301 rows by a comma (301^4 sets of rows) and by ONs the last of which no row passes,
+    # each past it; three series of 126 numbers whose WHERE has 26 conditions, past it by the WHERE's cost alone
+    out += [PAIRED] * 24
+    out += [ONJOINED, WHERED, JOINED]
     return out
+
+
+PAIRED = ("select count(*) from information_schema.columns c, information_schema.tables t where c.table_schema = 'public' and t.table_schema = 'public' "
+          "and t.table_name <> c.table_name")
+ONJOINED = ("select count(*) from information_schema.tables t0 join information_schema.tables t1 on true join information_schema.tables t2 on true "
+            "join information_schema.tables t3 on t3.table_name <> t3.table_name where t0.table_schema = 'public' and t1.table_schema = 'public' "
+            "and t2.table_schema = 'public' and t3.table_schema = 'public'")
+WHERED = ("select count(*) from generate_series(1, 126) a(x), generate_series(1, 126) b(y), generate_series(1, 126) c(z) where a.x <> b.y and b.y <> c.z and "
+          + " and ".join("c.z <> %d" % (1000 + i) for i in range(24)))
+JOINED = ("select count(*) from " + ", ".join("information_schema.tables t%d" % i for i in range(4)) + " where "
+          + " and ".join("t%d.table_schema = 'public' and t%d.table_name = 'wide'" % (i, i) for i in range(4)))
 
 
 def cat_long_check(ec):
     """cat_long() through the test program: each answered or refused with a tag that is not `engine-malformed`, none ending the run."""
     import tempfile
     stmts = cat_long()
-    with tempfile.TemporaryDirectory() as d:
-        eng = ec.run_engine(os.path.join(d, "clong.db"), LONG_SETUP + stmts + ["select 1"])
+    import signal
+
+    def late(*_):
+        raise SystemExit("engine_check: 6dt: the long and deep forms are not done in 120 seconds (a nested loop past its work, 6dt 8?)")
+    old = signal.signal(signal.SIGALRM, late)
+    signal.alarm(120)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            eng = ec.run_engine(os.path.join(d, "clong.db"), LONG_SETUP + stmts + ["select 1"])
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
     if not eng[0] or not eng[0][0].startswith("ok "):
         raise SystemExit("engine_check: 6dt: %s" % eng[0][:1])
     got = [str(a[0]) if a else "" for a in eng[len(LONG_SETUP):]]
@@ -295,6 +354,14 @@ def cat_long_check(ec):
     m = rows["select count(*) from information_schema.columns where table_schema = 'public'"]
     if w != ["R " + "64".encode().hex() + " " + "64".encode().hex()] or m != ["R " + "964".encode().hex()]:
         raise SystemExit("engine_check: 6dt: the wide table's columns %s, all the columns %s" % (w, m))
+    if [r for r in rows.get(PAIRED, [])] != ["R " + "289200".encode().hex()]:
+        raise SystemExit("engine_check: 6dt: two views joined by a WHERE: %s" % rows.get(PAIRED))
+    if [g for s, g in zip(stmts, got) if s == PAIRED] != ["ok SELECT 1"] * 24:
+        raise SystemExit("engine_check: 6dt: two views joined by a WHERE, 24 times: %s" % [g for s, g in zip(stmts, got) if s == PAIRED])
+    # (the last three; the four views' form is also among the first, answered over one table)
+    past = got[len(stmts) - 3:len(stmts)]
+    if stmts[-3:] != [ONJOINED, WHERED, JOINED] or past != ["refused engine-too-big"] * 3:
+        raise SystemExit("engine_check: 6dt: joins past the nested loop's work: %s" % past)
     tags = {}
     for g in got[:-1]:
         k = g.split(" ")[0] if not g.startswith("refused") else g
