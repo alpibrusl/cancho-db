@@ -15,6 +15,7 @@ import cdb.aggd;
 import cdb.oagg;
 import cdb.json;
 import cdb.probe;
+import cdb.keyjoin;
 import cdb.regex;
 import cdb.otype;
 
@@ -570,11 +571,10 @@ fn join_load[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
     return 0;
 }
 
-// The work a join's nested loop may do before the statement is refused `engine-too-big` (docs/m3-engine.md 6dt 8): for each row it binds of a table after
-// the first, 2 and a quarter of the row's bytes, and for each set of rows its WHERE is computed over, half the statement's bytes; the limit a few seconds of the loop, measured
-// (docs/m3-engine.md 6dt as built).
+// The work a join's nested loop may do before the statement is refused `engine-too-big` (docs/m3-engine.md 6dt 8), kept beside the search by a key that
+// counts against it too (src/keyjoin.cho, 6dx).
 fn max_work() -> [] int {
-    return 268435456;
+    return keyjoin.max_work();
 }
 
 fn commit_key[&q](w: &!q exec.Work, tid: int) -> [] int {

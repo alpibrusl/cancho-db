@@ -14,6 +14,7 @@ import cdb.pager;
 import cdb.btree;
 import cdb.index;
 import cdb.exec;
+import cdb.keyjoin;
 
 // The constant at `vat` of `e` as an entry of the index `id` has a value of a column of type `ct`, after the index's number, into `via` from `off`: its
 // length, or -1 if it is none an entry can have (a null, a type that is not the column's). A text is cut as an entry's is.
@@ -498,9 +499,12 @@ pub fn bounds[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int]) -> []
 
 // `exec.where_static`, and then the part of the table the key lets a scan leave out (`bounds`): what the statements call before their rows.
 pub fn where_static[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], wpos: int) -> [] int {
+    let calm = contents(w.pos)[exec.p_tab() + 2] == 0 - 1;
     let r = exec.where_static(w, e, kinds, wpos);
     if r == 0 && w.ntab > 1 {
         lead_list(w, e);
+        // the tables after the first searched by their keys (docs/m3-engine.md 6dx)
+        keyjoin.plan(w, e, calm);
     }
     if r != 0 || wpos == 0 {
         return r;
@@ -513,6 +517,7 @@ pub fn where_static[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int],
 // Before the rows of a join (`execs.join_load`): whether its WHERE is `calm` (6k: no row can raise an error), so that its first table's own conditions may be
 // computed first. -1 kept in that table's free slot of `pos` (`p_tab()` + 2) until `where_static` lists them; 0 none. 0.
 pub fn lead_calm[&q](w: &!q exec.Work, calm: bool) -> [] int {
+    keyjoin.reset(w);
     contents(w.pos)[exec.p_tab() + 2] = 0;
     if calm {
         contents(w.pos)[exec.p_tab() + 2] = 0 - 1;
