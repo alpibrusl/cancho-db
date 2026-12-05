@@ -5166,6 +5166,240 @@ def run_sidecar(cancho):
     return 1 if survivors else 0
 
 
+# The keys tool (proxy/keys.cho, docs/m3-engine.md 6dv): each mutant is a tool of its own, held to tests/engine_keys.py (KEYS names it).
+KEYS = [
+    ('keys: the private key is made with the mode of any file', 'proxy/keys.cho',
+     'let made = make_file(fs, private, 384, text);',
+     'let made = make_file(fs, private, 420, text);'),
+    ('keys: the public key file holds the seed', 'proxy/keys.cho',
+     '                hex_into(pk, text, 0);',
+     '                hex_into(seed, text, 0);'),
+    ('keys: a root is made over files that are there', 'proxy/keys.cho',
+     'if mode_of(fs, private) != 0 - 3 || mode_of(fs, public) != 0 - 3 {',
+     'if false {'),
+    ('keys: a root is made from no randomness', 'proxy/keys.cho',
+     '        if !random(fs, seed) {\n            status = refuse(io, "keys-no-random", "/dev/urandom gave no 32 bytes");\n        } else {\n            ed25519.public_key_from_seed(seed, pk);\n            hex_into(seed, text, 0);',
+     '        if false {\n            status = refuse(io, "keys-no-random", "/dev/urandom gave no 32 bytes");\n        } else {\n            ed25519.public_key_from_seed(seed, pk);\n            hex_into(seed, text, 0);'),
+    ("keys: a token's last key is made from no randomness", 'proxy/keys.cho',
+     '        if !random(fs, seed) {\n            status = refuse(io, "keys-no-random", "/dev/urandom gave no 32 bytes");\n        } else {\n            ed25519.public_key_from_seed(seed, pk);\n            var w = 4;',
+     '        if false {\n            status = refuse(io, "keys-no-random", "/dev/urandom gave no 32 bytes");\n        } else {\n            ed25519.public_key_from_seed(seed, pk);\n            var w = 4;'),
+    ('keys: the mode of a key is not read', 'proxy/keys.cho',
+     '    if bits % 64 != 0 {',
+     '    if false {'),
+    ('keys: a key the group may read is taken', 'proxy/keys.cho',
+     '    if bits % 64 != 0 {',
+     '    if bits % 32 != 0 {'),
+    ('keys: an errno is not kept for the mode', 'proxy/keys.cho',
+     '                        bits = 0 - 1 - e;',
+     '                        bits = 0 - 1;'),
+    ('keys: a key file of 65 bytes need not end in a newline', 'proxy/keys.cho',
+     '    if n == 65 && int_of(text[64]) == 10 {',
+     '    if n == 65 {'),
+    ('keys: a key need not be hexadecimal', 'proxy/keys.cho',
+     '        if hi < 0 || lo < 0 {\n            return false;',
+     '        if false {\n            return false;'),
+    ('keys: a key is written in upper case', 'proxy/keys.cho',
+     "    return 'a' + v - 10;",
+     "    return 'A' + v - 10;"),
+    ('keys: the block is signed without its domain', 'proxy/keys.cho',
+     'var m = copy("cancho-db/token-block/v1", msg, 0);',
+     'var m = copy("cancho-db/token-block/v2", msg, 0);'),
+    ('keys: the block is signed without the zero byte', 'proxy/keys.cho',
+     '        m = copy(out[at..w], msg, m + 1);',
+     '        m = copy(out[at..w], msg, m);'),
+    ('keys: the password carries the signer, not the last key', 'proxy/keys.cho',
+     '            w = copy(seed, tk, w);',
+     '            w = copy(signer, tk, w);'),
+    ('keys: no expiry is written as another time', 'proxy/keys.cho',
+     '            out[w + i] = byte_of(255);',
+     '            out[w + i] = byte_of(254);'),
+    ('keys: an expiry is four bytes', 'proxy/keys.cho',
+     '        w = build.put_be(out, w, expiry, 8);',
+     '        w = build.put_be(out, w, expiry, 4);'),
+    ('keys: the principal is not written', 'proxy/keys.cho',
+     '    var w = copy(principal, out, at);',
+     '    var w = at + 32;'),
+    ("keys: a target's length is one short", 'proxy/keys.cho',
+     '        w = build.put_be(out, w + 1, g[3 * i + 2] - g[3 * i + 1], 2);',
+     '        w = build.put_be(out, w + 1, g[3 * i + 2] - g[3 * i + 1] - 1, 2);'),
+    ('keys: grants are not sorted by kind', 'proxy/keys.cho',
+     'while at > 0 && (g[3 * (at - 1)] > kind || g[3 * (at - 1)] == kind',
+     'while at > 0 && (false || g[3 * (at - 1)] == kind'),
+    ('keys: targets are sorted backwards', 'proxy/keys.cho',
+     'text[colon + 1..end]) > 0) {',
+     'text[colon + 1..end]) < 0) {'),
+    ('keys: a prefix sorts last', 'proxy/keys.cho',
+     '    if len(x) < len(y) {\n        return 0 - 1;',
+     '    if len(x) < len(y) {\n        return 1;'),
+    ('keys: a grant given twice is taken', 'proxy/keys.cho',
+     '        if at > 0 && g[3 * (at - 1)] == kind && order(',
+     '        if false && g[3 * (at - 1)] == kind && order('),
+    ('keys: more than 32 grants', 'proxy/keys.cho',
+     '        if colon == end || n == max_grants() {',
+     '        if colon == end {'),
+    ('keys: a target of 128 bytes', 'proxy/keys.cho',
+     'if kind < 0 || tl < 1 || tl > 127 {',
+     'if kind < 0 || tl < 1 || tl > 128 {'),
+    ('keys: an empty target', 'proxy/keys.cho',
+     'if kind < 0 || tl < 1 || tl > 127 {',
+     'if kind < 0 || tl < 0 || tl > 127 {'),
+    ('keys: ddl is call', 'proxy/keys.cho',
+     '    if same(word, "ddl") || same(word, "d") {\n        return 2;',
+     '    if same(word, "ddl") || same(word, "d") {\n        return 3;'),
+    ('keys: base64 of one byte left over', 'proxy/keys.cho',
+     '        out[w + 1] = byte_of(b64_char(v % 4 * 16));',
+     '        out[w + 1] = byte_of(b64_char(v % 4 * 8));'),
+    ('keys: base64 of two bytes left over', 'proxy/keys.cho',
+     '        out[w + 2] = byte_of(b64_char(v % 16 * 4));',
+     '        out[w + 2] = byte_of(b64_char(v % 16 * 2));'),
+    ('keys: base64 of a whole group', 'proxy/keys.cho',
+     '        out[w + 1] = byte_of(b64_char(v / 4096 % 64));',
+     '        out[w + 1] = byte_of(b64_char(v / 4096 % 32));'),
+    ('keys: base64 with the standard alphabet', 'proxy/keys.cho',
+     "    if v == 62 {\n        return '-';",
+     "    if v == 62 {\n        return '+';"),
+    ('keys: an expiry may be past', 'proxy/keys.cho',
+     '    if when <= now {',
+     '    if when < 0 {'),
+    ('keys: an expiry in seconds is taken as ms', 'proxy/keys.cho',
+     '        when = now + 1000 * s;',
+     '        when = now + s;'),
+    ('keys: no bound on seconds', 'proxy/keys.cho',
+     '        if s < 0 || s > 3153600000 {',
+     '        if s < 0 {'),
+    ('keys: no expiry is a refusal', 'proxy/keys.cho',
+     '    if at[5] >= 0 {\n        return 0 - 1;',
+     '    if at[5] >= 0 {\n        return 0 - 4;'),
+    ('keys: two expiries are taken', 'proxy/keys.cho',
+     '    if said != 1 {',
+     '    if said < 1 {'),
+    ('keys: the database is any', 'proxy/keys.cho',
+     '            var branch = "main";',
+     '            var branch = "*";'),
+    ('keys: --database is not read', 'proxy/keys.cho',
+     '                branch = arg(args, at[6]);',
+     '                branch = branch;'),
+    ('keys: a database of 64 bytes', 'proxy/keys.cho',
+     'len(branch) < 1 || len(branch) > 63 {',
+     'len(branch) < 1 || len(branch) > 64 {'),
+    ('keys: a principal that is none is taken', 'proxy/keys.cho',
+     '} else if at[7] >= 0 && !unhex32(arg(args, at[7]), principal) {',
+     '} else if false {'),
+    ('keys: --from takes a seed that is not the last key', 'proxy/keys.cho',
+     '                        good = same(pk, raw[lk..lk + 32]);',
+     '                        good = true;'),
+    ('keys: --from makes one block', 'proxy/keys.cho',
+     '                nb = token.blocks(parent) + 1;',
+     '                nb = 1;'),
+    ('keys: --from keeps no block of its token', 'proxy/keys.cho',
+     '                        parent = rn - 32;',
+     '                        parent = 0;'),
+    ('keys: the id printed is of one block fewer', 'proxy/keys.cho',
+     '            token.prefix_id(tk[0..w - 32], nb, ident);',
+     '            token.prefix_id(tk[0..w - 32], nb - 1, ident);'),
+    ('keys: --out is made with the mode of any file', 'proxy/keys.cho',
+     'let made = make_file(fs, arg(args, at[8]), 384, text[0..n]);',
+     'let made = make_file(fs, arg(args, at[8]), 420, text[0..n]);'),
+    ('keys: --out over a file is said to fail otherwise', 'proxy/keys.cho',
+     '                if made == 17 {',
+     '                if made == 0 - 17 {'),
+    ('keys: the password goes to standard error', 'proxy/keys.cho',
+     '                io.write_all(io, text[0..n]);',
+     '                io.error_all(io, text[0..n]);'),
+    ('keys: an option given twice is taken', 'proxy/keys.cho',
+     "        if s < 0 || int_of(allowed[s]) != '1' || at[s] >= 0 {",
+     "        if s < 0 || int_of(allowed[s]) != '1' {"),
+    ('keys: an option of another command is taken', 'proxy/keys.cho',
+     "        if s < 0 || int_of(allowed[s]) != '1' || at[s] >= 0 {",
+     '        if s < 0 || at[s] >= 0 {'),
+    ('keys: mint takes --list', 'proxy/keys.cho',
+     'if !options(args, "1111111110000", at) {',
+     'if !options(args, "1111111111000", at) {'),
+    ('keys: mint takes --key and --from at once', 'proxy/keys.cho',
+     '        } else if at[0] >= 0 == at[1] >= 0 {',
+     '        } else if at[0] < 0 && at[1] < 0 {'),
+    ('keys: revoke takes --id and --password-file at once', 'proxy/keys.cho',
+     '|| at[10] >= 0 == at[11] >= 0 {',
+     '|| at[10] < 0 && at[11] < 0 {'),
+    ('keys: a refusal does not say its tag', 'proxy/keys.cho',
+     '    io.error_all(io, tag);',
+     '    io.error_all(io, "refused");'),
+    ('keys: a command line not taken is status 1', 'proxy/keys.cho',
+     '    io.error_all(io, usage_text());\n    return 2;',
+     '    io.error_all(io, usage_text());\n    return 1;'),
+    ('keys: the revocation is signed without the zero byte', 'proxy/keys.cho',
+     '            copy(entry[8..48], msg, m + 1);',
+     '            copy(entry[8..48], msg, m);'),
+    ('keys: a revocation is from the epoch', 'proxy/keys.cho',
+     '            build.put_be(entry, 40, since, 8);',
+     '            build.put_be(entry, 40, 0, 8);'),
+    ('keys: --since is not read', 'proxy/keys.cho',
+     '                since = number_of(arg(args, at[12]));',
+     '                since = since;'),
+    ('keys: a list of another root is added to', 'proxy/keys.cho',
+     '        } else if count < 0 && count != revoke.too_many() {',
+     '        } else if false {'),
+    ('keys: a 257th entry is added', 'proxy/keys.cho',
+     '        } else if count < 0 || count >= revoke.max() {',
+     '        } else if count < 0 || count > revoke.max() {'),
+    ('keys: an empty list gets no magic', 'proxy/keys.cho',
+     '            if n <= 0 {\n                from = 0;',
+     '            if n < 0 {\n                from = 0;'),
+    ('keys: the list is checked under no root', 'proxy/keys.cho',
+     '                    ed25519.public_key_from_seed(seed, root);',
+     '                    root[0] = seed[0];'),
+    ('keys: the id of a password file is of one block fewer', 'proxy/keys.cho',
+     'token.prefix_id(raw[0..rn - 32], token.blocks(raw[0..rn - 32]), entry[8..40]);',
+     'token.prefix_id(raw[0..rn - 32], token.blocks(raw[0..rn - 32]) - 1, entry[8..40]);'),
+    ('keys: an id that is none is taken', 'proxy/keys.cho',
+     '} else if at[10] >= 0 && !unhex32(arg(args, at[10]), entry[8..40]) {',
+     '} else if false {'),
+    ('keys: the directory of a bare name is the root', 'proxy/keys.cho',
+     '    if at == 0 {\n        return ".";',
+     '    if at == 0 {\n        return "/";'),
+]
+
+
+def run_keys(cancho):
+    """Each mutant is a keys tool of its own, held to tests/engine_keys.py; four at once, each test in its own directory."""
+    import concurrent.futures
+    only = os.environ.get("MUTANT_ONLY")
+    table = [m for m in KEYS if not only or only in m[0]]
+
+    def one(mutant):
+        label, rel, old, new = mutant
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            text = (ROOT / rel).read_text()
+            if text.count(old) != 1:
+                return label, "STALE  %-48s original text occurs %d times" % (label, text.count(old)), True
+            (work / "keys.cho").write_text(text.replace(old, new))
+            exe = work / "keys"
+            b = subprocess.run([cancho, "build", "--std", str(work / "keys.cho")] + [str(ROOT / "src" / x) for x in ("commit.cho", "build.cho", "token.cho", "login.cho", "revoke.cho")] + ["-o", str(exe)],
+                               capture_output=True, text=True)
+            if b.returncode != 0:
+                return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
+            try:
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_keys.py"), str(ROOT / "build/engine"), str(ROOT / "build/enginecheck")], capture_output=True, text=True,
+                                   timeout=900, env=dict(os.environ, KEYS=str(exe)))
+                rc, out = r.returncode, r.stdout + r.stderr
+            except subprocess.TimeoutExpired:
+                rc, out = 1, "FAIL timed out"
+            if rc != 0:
+                first = [l for l in out.splitlines() if l.startswith("FAIL")] or [l for l in out.splitlines() if l.strip()][-1:]
+                return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+            return label, "SURVIVED %-46s the test accepts what it made" % label, True
+
+    survivors = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(4, os.cpu_count() or 1))) as pool:
+        for label, line, alive in pool.map(one, table):
+            print(line, flush=True)
+            if alive:
+                survivors.append(label)
+    print("%d mutants, %d not killed" % (len(table), len(survivors)))
+    return 1 if survivors else 0
+
+
 def run_export(cancho):
     """Each mutant is an export tool of its own, held against what the test assembles from the test program's output (build/enginecheck, not mutated here)."""
     only = os.environ.get("MUTANT_ONLY")
@@ -5488,6 +5722,8 @@ def run(kind, cancho):
         return run_export(cancho)
     if kind == "sidecar":
         return run_sidecar(cancho)
+    if kind == "keys":
+        return run_keys(cancho)
     if kind == "guard":
         return run_guard(cancho)
     if kind == "build":

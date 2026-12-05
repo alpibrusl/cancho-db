@@ -164,10 +164,29 @@ Not built: recording of the values a client binds (L3b), and snapshots.
 the script; the server needs the compiler's TLS package). Then:
 
 ```console
+$ build/keys root root.key root.pub                   # a root from /dev/urandom: root.key (mode 0600, never printed), root.pub (the server's form)
+$ build/keys root signing.key signing.pub             # the same form serves as the log's signing seed
 $ build/engine pages 5450 signing.key root.pub        # page file, port, the log's signing seed, the root that signs tokens (hex files)
 listening
-$ PGPASSWORD=$(python3 tools/mint.py password --effects 'r:*,w:*,d:*,c:*,n:*') psql -h 127.0.0.1 -p 5450 -U agent -d main
+$ PGPASSWORD=$(build/keys mint --key root.key --grants 'read:*,write:*,ddl:*' --expires-in 86400) psql -h 127.0.0.1 -p 5450 -U agent -d main
+keys: token 3f0c...                                   # the token's id, on standard error: what `revoke --id` takes
 ```
+
+`build/keys` ([`proxy/keys.cho`](proxy/keys.cho), [`docs/m3-engine.md`](docs/m3-engine.md) 6dv) makes everything a login needs:
+
+```console
+$ build/keys mint --key root.key --grants read:orders,write:orders --database main --expires-in 3600 --out agent.pw   # a file made with mode 0600
+$ build/keys mint --key root.key --grants 'read:*' --no-expiry --principal <64 hex digits: the agent's public key>     # an expiry, or --no-expiry, must be said
+$ build/keys mint --from issuer.pw --grants 'read:*' --expires-in 600     # a block added under an issuing token's key: the root's file can stay offline
+$ printf CHODBRV1 > revoked; build/engine pages 5450 signing.key root.pub 30000 10000 revoked
+$ build/keys revoke --key root.key --list revoked --id 3f0c...           # or --password-file agent.pw; from now, or --since MS
+```
+
+A grant is `KIND:TARGET`, KIND one of `read`, `write`, `ddl` (a table made, altered or dropped), `call` and `nondet` (or `r w d c n`), the
+target a table, `table.column`, or a pattern ending in `*`. A private key whose mode lets the group or others in is refused (`keys-key-mode`); a
+key, a password or a list is never written over; every refusal has a `keys-...` tag. The root itself cannot be rotated while the server runs: it
+takes one root, read when it starts (6dv). A password for `read:*,write:*` on `main` is 254 characters; more grants pass the 255 that
+`cancho-hooks` takes (6at, 6dv).
 
 Trailing options: `tls=DIRECTORY` (a `chain.pem` and `key.pem`), `places=N` (connections at once), `logins=challenge`
 (only a login by challenge: no password that carries the key). Without a root file there is no login; without a signing
@@ -176,7 +195,7 @@ key nothing is recorded. The rest are in [`proxy/engine.cho`](proxy/engine.cho).
 A driver that should keep its key goes through the sidecar, on the agent's machine:
 
 ```console
-$ python3 tools/mint.py password --effects 'r:*,w:*' --branch main > agent.pw
+$ build/keys mint --key root.key --grants 'read:*,write:*' --expires-in 86400 --out agent.pw
 $ build/sidecar 6432 127.0.0.1 5450 agent.pw        # listens on 127.0.0.1:6432, logs in by challenge, attests every commit
 sidecar: listening
 $ psql -h 127.0.0.1 -p 6432 -U agent -d main
@@ -196,7 +215,7 @@ ok commits=5 branches=1 level=2+ir attested=5
 With `--require-attest` a commit that its agent did not attest is refused (`commit-unattested`). Only `tools/verify.py`
 reads the attestations yet; the cancho and Go verifiers follow.
 
-`tools/mint.py` makes tokens for the test keys only: their keys are derived from fixed strings.
+`tools/mint.py` makes tokens for the test keys only: their keys are derived from fixed strings. `build/keys` is the one for anything else.
 
 ## Verify a log
 

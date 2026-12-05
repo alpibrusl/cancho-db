@@ -62,6 +62,17 @@ for never in "signals" "other programs" "foreign code"; do
 done
 echo "sidecar authority ok: $got (network unbounded)"
 
+# the keys tool (docs/m3-engine.md 6dv): the files it is named, read and made beneath their directories, /dev/urandom, the clock and the console; no network,
+# no signal, no program, no foreign code, and no heap.
+out=$("$CANCHO" authority proxy/keys.cho src/commit.cho src/build.cho src/token.cho src/login.cho src/revoke.cho --std)
+got=$(performs_of "$out")
+want='args clock dir_read dir_write err_write file_read file_write fs_read("") io_write '
+[ "$got" = "$want" ] || { echo "keys tool authority changed: performs [$got], expected [$want]" >&2; exit 1; }
+for never in "the network" "signals" "other programs" "foreign code"; do
+    never_in "$out" "$never" || { echo "keys tool: no longer says it never touches $never" >&2; exit 1; }
+done
+echo "keys tool authority ok: $got"
+
 # the engine's server (docs/m3-engine.md 6al, 6bq): it listens and never dials, reads and writes the files it is named, and has the clock; with the TLS package in it
 # (TLS_PKG: its files, from scripts/check.sh) it still runs no foreign code and no other program. Skipped when the package's files are not named.
 if [ -n "${TLS_PKG:-}" ]; then
