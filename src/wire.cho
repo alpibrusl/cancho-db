@@ -191,6 +191,10 @@ fn type_size(oid: int) -> [] int {
     if oid == 16 {
         return 1;
     }
+    if oid == 19 {
+        // `name`, sixty-four bytes (docs/m3-engine.md 6dt 3)
+        return 64;
+    }
     if oid == 2278 {
         return 4;
     }

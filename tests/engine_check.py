@@ -33,6 +33,7 @@ import engine_shapes  # noqa: E402  (the last shapes, docs/m3-engine.md 6dp)
 import engine_hard  # noqa: E402  (hardening, docs/m3-engine.md 6dq)
 import engine_sibling  # noqa: E402  (what the private sibling's checks found, docs/m3-engine.md 6dr)
 import engine_nested  # noqa: E402  (what they found after 6dr, docs/m3-engine.md 6ds)
+import engine_catalog  # noqa: E402  (a read-only catalogue, docs/m3-engine.md 6dt)
 
 EXE = sys.argv[1]
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 1500
@@ -5457,6 +5458,15 @@ def main():
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (nfails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
+    if os.environ.get("ENGINE_CHECK_ONLY") == "catalog":
+        # (6dt's part alone, which its mutants are judged by: tests/mutants.py)
+        afails, notes = engine_catalog.catalog(pg, sys.modules[__name__])
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if afails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (afails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
     if os.environ.get("ENGINE_CHECK_ONLY") == "interval":
         # (the intervals' part alone, which their mutants are judged by: tests/mutants.py)
         ifails, notes = intervals(pg)
@@ -5551,6 +5561,9 @@ def main():
     nfails, nnotes = engine_nested.nested(pg, sys.modules[__name__])
     fails += nfails
     inotes += nnotes
+    afails, anotes = engine_catalog.catalog(pg, sys.modules[__name__])
+    fails += afails
+    inotes += anotes
     with tempfile.TemporaryDirectory() as d:
         ueng = run_engine(os.path.join(d, "uniq.db"), lines(u[0] for u in UNIQFIXED))
     ucounts, ufails, _, _ = compare(pg, [(sql, how, "fubr" if " fubr" in sql else "fub" if " fub" in sql else "fuh" if " fuh" in sql else "fui" if " fui" in sql else "fua") for sql, how in UNIQFIXED], ueng, True)

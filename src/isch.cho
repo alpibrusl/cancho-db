@@ -1,0 +1,1314 @@
+edition 9;
+module cdb.isch;
+
+import cdb.commit;
+import cdb.lex;
+import cdb.parse;
+import cdb.lower;
+import cdb.build;
+import cdb.exec;
+import cdb.vtab;
+import cdb.subq;
+import cdb.codes;
+import cdb.row;
+import cdb.tables;
+import cdb.btree;
+import cdb.pager;
+import cdb.time;
+import cdb.pgnames;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// A read-only catalogue (docs/m3-engine.md 6dt): `information_schema.tables` and `information_schema.columns`, where a table is read, computed into a table
+// of the room before the statement and written as it (`"#dN" alias`), as 6dr's `generate_series` is. Their rows are the branch's tables and columns, as
+// PostgreSQL 16 lists them; PostgreSQL's own rows are not built, so a statement is answered only where none of them can reach its answer: the conditions of
+// the frame that reads a view, over PostgreSQL's own rows (src/pgnames.cho), must hold for none (`probe`). Everything else of the catalogue is refused, and so
+// is a write to it.
+
+fn kw[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, word: &static [byte]) -> [] bool {
+    return i >= 0 && parse.kw(sql, toks, i, n, word);
+}
+
+fn is[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, c: int) -> [] bool {
+    return subq.tok_is(sql, toks, i, n, c);
+}
+
+fn named[&t](toks: &t [int], i: int, n: int) -> [] bool {
+    return i >= 0 && i < n && (toks[4 * i] == lex.t_ident() || toks[4 * i] == lex.t_quoted());
+}
+
+fn tb[&t](toks: &t [int], i: int) -> [] int {
+    if toks[4 * i] == lex.t_quoted() || toks[4 * i] == lex.t_string() {
+        return toks[4 * i + 1] - 1;
+    }
+    return toks[4 * i + 1];
+}
+
+fn te[&t](toks: &t [int], i: int) -> [] int {
+    if toks[4 * i] == lex.t_quoted() || toks[4 * i] == lex.t_string() {
+        return toks[4 * i + 1] + toks[4 * i + 2] + 1;
+    }
+    return toks[4 * i + 1] + toks[4 * i + 2];
+}
+
+fn put[&o, &s](out: &!o [byte], at: int, src: &s [byte]) -> [] int {
+    if at < 0 || at + len(src) > len(out) {
+        return 0 - 1;
+    }
+    return exec.copy(src, 0, len(src), out, at);
+}
+
+fn put_s[&o](out: &!o [byte], at: int, src: &static [byte]) -> [] int {
+    if at < 0 || at + len(src) > len(out) {
+        return 0 - 1;
+    }
+    var i = 0;
+    while i < len(src) {
+        out[at + i] = src[i];
+        i = i + 1;
+    }
+    return at + len(src);
+}
+
+fn same[&a](a: &a [byte], w: &static [byte]) -> [] bool {
+    if len(a) != len(w) {
+        return false;
+    }
+    var i = 0;
+    while i < len(a) {
+        if a[i] != w[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn same2[&a, &b](a: &a [byte], b: &b [byte]) -> [] bool {
+    if len(a) != len(b) {
+        return false;
+    }
+    var i = 0;
+    while i < len(a) {
+        if a[i] != b[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// Whether token `i` is a name (quoted or not) whose text, as PostgreSQL folds it, is `word`.
+fn name_is[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, word: &static [byte]) -> [] bool {
+    if !named(toks, i, n) || toks[4 * i + 2] > 63 {
+        return false;
+    }
+    var r = false;
+    region g {
+        let nm = alloc_slice[g](64, byte_of(0));
+        let l = lower.name_text(sql, toks, i, nm, 0);
+        r = l > 0 && same(nm[0..l], word);
+    }
+    return r;
+}
+
+// Whether names `i` and `j` are one name.
+fn names_same[&s, &t](sql: &s [byte], toks: &t [int], i: int, j: int, n: int) -> [] bool {
+    if !named(toks, i, n) || !named(toks, j, n) || toks[4 * i + 2] > 63 || toks[4 * j + 2] > 63 {
+        return false;
+    }
+    var r = false;
+    region g {
+        let a = alloc_slice[g](64, byte_of(0));
+        let b = alloc_slice[g](64, byte_of(0));
+        let la = lower.name_text(sql, toks, i, a, 0);
+        let lb = lower.name_text(sql, toks, j, b, 0);
+        r = la > 0 && same2(a[0..la], b[0..lb]);
+    }
+    return r;
+}
+
+// Whether token `i` names a relation of `pg_catalog`'s (src/pgnames.cho).
+fn in_pg_catalog[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+    if !named(toks, i, n) || toks[4 * i + 2] > 63 {
+        return false;
+    }
+    var r = false;
+    region g {
+        let nm = alloc_slice[g](64, byte_of(0));
+        let l = lower.name_text(sql, toks, i, nm, 0);
+        if l > 3 && int_of(nm[0]) == 'p' && int_of(nm[1]) == 'g' && int_of(nm[2]) == '_' {
+            r = listed(nm[0..l]);
+        }
+    }
+    return r;
+}
+
+// Whether `pg_catalog` has a relation named `nm`, as src/pgnames.cho lists it.
+fn listed[&m](nm: &m [byte]) -> [] bool {
+    let t = pgnames.text();
+    var a = 0;
+    while a < len(t) {
+        var z = a;
+        while z < len(t) && int_of(t[z]) != ';' {
+            z = z + 1;
+        }
+        // `pg_catalog NAME ...`
+        if z - a > 11 && same(t[a..a + 11], "pg_catalog ") {
+            let s = a + 11;
+            var e = s;
+            while e < z && int_of(t[e]) != ' ' {
+                e = e + 1;
+            }
+            if same2(t[s..e], nm) {
+                return true;
+            }
+        }
+        a = z + 1;
+    }
+    return false;
+}
+
+// Whether token `i` stands where a table is read: after FROM or JOIN, or after a comma of a FROM's list.
+fn place[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+    if kw(sql, toks, i - 1, n, "from") || kw(sql, toks, i - 1, n, "join") {
+        return true;
+    }
+    if !is(sql, toks, i - 1, n, ',') {
+        return false;
+    }
+    var d = 0;
+    var j = i - 2;
+    while j >= 0 {
+        if is(sql, toks, j, n, ')') {
+            d = d + 1;
+        } else if is(sql, toks, j, n, '(') {
+            if d == 0 {
+                return false;
+            }
+            d = d - 1;
+        } else if d == 0 && toks[4 * j] == lex.t_ident() {
+            if kw(sql, toks, j, n, "from") {
+                return true;
+            }
+            if clause_word(sql, toks, j, n) || kw(sql, toks, j, n, "select") || kw(sql, toks, j, n, "on") || kw(sql, toks, j, n, "set") || kw(sql, toks, j, n, "values") || kw(sql, toks, j, n, "by") || kw(sql, toks, j, n, "into") {
+                return false;
+            }
+        }
+        j = j - 1;
+    }
+    return false;
+}
+
+// A word that ends a FROM (and so a WHERE, but for `where` itself).
+fn clause_word[&s, &t](sql: &s [byte], toks: &t [int], j: int, n: int) -> [] bool {
+    return kw(sql, toks, j, n, "where") || kw(sql, toks, j, n, "group") || kw(sql, toks, j, n, "order") || kw(sql, toks, j, n, "having") || kw(sql, toks, j, n, "limit") || kw(sql, toks, j, n, "offset") || kw(sql, toks, j, n, "union") || kw(sql, toks, j, n, "intersect") || kw(sql, toks, j, n, "except") || kw(sql, toks, j, n, "window") || kw(sql, toks, j, n, "fetch") || kw(sql, toks, j, n, "for") || kw(sql, toks, j, n, "returning");
+}
+
+// Whether an alias follows the relation at token `i`.
+fn aliased[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+    let j = i + 1;
+    if j >= n {
+        return false;
+    }
+    if toks[4 * j] == lex.t_quoted() || kw(sql, toks, j, n, "as") {
+        return true;
+    }
+    if toks[4 * j] != lex.t_ident() {
+        return false;
+    }
+    return !(clause_word(sql, toks, j, n) || kw(sql, toks, j, n, "join") || kw(sql, toks, j, n, "inner") || kw(sql, toks, j, n, "left") || kw(sql, toks, j, n, "right") || kw(sql, toks, j, n, "full") || kw(sql, toks, j, n, "cross") || kw(sql, toks, j, n, "natural") || kw(sql, toks, j, n, "on") || kw(sql, toks, j, n, "using") || kw(sql, toks, j, n, "set") || kw(sql, toks, j, n, "tablesample"));
+}
+
+// ---- writes
+
+// Whether the statement writes to a relation of the catalogue (`information_schema.X`, `pg_catalog.X`, a bare name of `pg_catalog`'s): INSERT, UPDATE, DELETE,
+// TRUNCATE, DROP TABLE, ALTER TABLE (PostgreSQL's 55000 or 42809; docs/m3-engine.md 6dt 5).
+pub fn writes[&s, &t](sql: &s [byte], toks: &t [int], n: int) -> [] bool {
+    var j = 0 - 1;
+    if kw(sql, toks, 0, n, "insert") && kw(sql, toks, 1, n, "into") || kw(sql, toks, 0, n, "delete") && kw(sql, toks, 1, n, "from") {
+        j = 2;
+    } else if kw(sql, toks, 0, n, "update") || kw(sql, toks, 0, n, "truncate") {
+        j = 1;
+        if kw(sql, toks, j, n, "table") {
+            j = 2;
+        }
+    } else if (kw(sql, toks, 0, n, "alter") || kw(sql, toks, 0, n, "drop")) && kw(sql, toks, 1, n, "table") {
+        j = 2;
+        if kw(sql, toks, j, n, "if") {
+            j = j + 2;
+        }
+    }
+    if j < 0 {
+        return false;
+    }
+    if kw(sql, toks, j, n, "only") {
+        j = j + 1;
+    }
+    var going = true;
+    while going && named(toks, j, n) {
+        if is(sql, toks, j + 1, n, '.') {
+            if name_is(sql, toks, j, n, "information_schema") || name_is(sql, toks, j, n, "pg_catalog") {
+                return true;
+            }
+            j = j + 2;
+        } else if in_pg_catalog(sql, toks, j, n) {
+            return true;
+        }
+        if is(sql, toks, j + 1, n, ',') && named(toks, j + 2, n) {
+            j = j + 2;
+        } else {
+            going = false;
+        }
+    }
+    return false;
+}
+
+// ---- the views
+
+// The view at `information_schema . NAME` (token `i` the schema's): 1 `tables`, 2 `columns`, 0 another.
+fn view_kind[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] int {
+    if name_is(sql, toks, i + 2, n, "tables") {
+        return 1;
+    }
+    if name_is(sql, toks, i + 2, n, "columns") {
+        return 2;
+    }
+    return 0;
+}
+
+// The columns of the views that are built: a name, and `n` (`name`), `v` (`character varying`) or `i` (`integer`). Every column but those of the database's
+// name (`..._catalog`), which the engine does not have.
+fn spec(kind: int) -> [] &static [byte] {
+    if kind == 1 {
+        return "table_schema:n table_name:n table_type:v self_referencing_column_name:n reference_generation:v user_defined_type_schema:n user_defined_type_name:n is_insertable_into:v is_typed:v commit_action:v";
+    }
+    if kind == 2 {
+        return "table_schema:n table_name:n column_name:n ordinal_position:i column_default:v is_nullable:v data_type:v character_maximum_length:i character_octet_length:i numeric_precision:i numeric_precision_radix:i numeric_scale:i datetime_precision:i interval_type:v interval_precision:i character_set_schema:n character_set_name:n collation_schema:n collation_name:n domain_schema:n domain_name:n udt_schema:n udt_name:n scope_schema:n scope_name:n maximum_cardinality:i dtd_identifier:n is_self_referencing:v is_identity:v identity_generation:v identity_start:v identity_increment:v identity_maximum:v identity_minimum:v identity_cycle:v is_generated:v generation_expression:v is_updatable:v";
+    }
+    // the probe's table of PostgreSQL's own rows: of each view, the columns a usable condition names
+    if kind == 3 {
+        return "table_schema:n table_name:n";
+    }
+    return "table_schema:n table_name:n column_name:n";
+}
+
+// The definition (src/row.cho) of `spec`'s columns into `out`: its length, or -1.
+fn def_of[&o](sp: &static [byte], out: &!o [byte]) -> [] int {
+    var at = 2;
+    var nc = 0;
+    var a = 0;
+    while a < len(sp) {
+        var z = a;
+        while z < len(sp) && int_of(sp[z]) != ':' {
+            z = z + 1;
+        }
+        if z + 1 >= len(sp) || at + 4 + (z - a) > len(out) {
+            return 0 - 1;
+        }
+        let c = int_of(sp[z + 1]);
+        var ty = row.t_int4();
+        if c == 'n' {
+            ty = row.t_name();
+        } else if c == 'v' {
+            ty = row.t_varchar();
+        }
+        out[at] = byte_of(ty);
+        out[at + 1] = byte_of(0);
+        build.put_be(out, at + 2, z - a, 2);
+        var i = a;
+        while i < z {
+            out[at + 4 + i - a] = sp[i];
+            i = i + 1;
+        }
+        at = at + 4 + (z - a);
+        nc = nc + 1;
+        a = z + 3;
+    }
+    build.put_be(out, 0, nc, 2);
+    return at;
+}
+
+// The columns not built: a statement that names one is refused.
+fn unbuilt[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+    return name_is(sql, toks, i, n, "table_catalog") || name_is(sql, toks, i, n, "user_defined_type_catalog") || name_is(sql, toks, i, n, "udt_catalog") || name_is(sql, toks, i, n, "character_set_catalog") || name_is(sql, toks, i, n, "collation_catalog") || name_is(sql, toks, i, n, "domain_catalog") || name_is(sql, toks, i, n, "scope_catalog");
+}
+
+// The columns of `columns` the engine does not know for some rows (`build_columns`' flags): 1 `column_default`, 2 the identity's, 4 `generation_expression`.
+fn unknown[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, flags: int) -> [] bool {
+    if flags % 2 == 1 && name_is(sql, toks, i, n, "column_default") {
+        return true;
+    }
+    if flags / 2 % 2 == 1 && (name_is(sql, toks, i, n, "is_identity") || name_is(sql, toks, i, n, "identity_generation") || name_is(sql, toks, i, n, "identity_start") || name_is(sql, toks, i, n, "identity_increment") || name_is(sql, toks, i, n, "identity_maximum") || name_is(sql, toks, i, n, "identity_minimum")) {
+        return true;
+    }
+    return flags / 4 % 2 == 1 && name_is(sql, toks, i, n, "generation_expression");
+}
+
+// The text of the statement, `b.fa[0..l]`, with each view written as its table of the room, into `b.fb`: its length; -1 if the statement reads nothing of
+// the catalogue; a refusal (below 0).
+pub fn rewrite[&z, &q, &b](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, l: int, root: int) -> [file_read] int {
+    let n = lex.tokenize(contents(b.fa)[0..l], contents(b.fk));
+    if n < 1 {
+        return 0 - 1;
+    }
+    var rc = 0 - 1;
+    region r {
+        let vs = alloc_slice[r](3 * vtab.max_tables(), 0);
+        let held = contents(w.tmi)[0] != 0 && vtab.kept(contents(w.vti)) > 0;
+        let nv = scan(contents(b.fa)[0..l], contents(b.fk), n, vs, held);
+        if nv < 0 {
+            rc = nv;
+        } else if nv > 0 {
+            var flags = 0;
+            var v = 0;
+            rc = 0;
+            while v < nv && rc == 0 {
+                let kind = vs[3 * v + 1];
+                region g {
+                    let text = alloc_slice[g](4096, byte_of(0));
+                    // the frame's conditions as a probe, computed over PostgreSQL's own rows (6dt 2); then the view's rows
+                    let pl = plan(contents(b.fa)[0..l], contents(b.fk), n, vs[3 * v], kind, text);
+                    if pl < 0 {
+                        rc = pl;
+                    } else {
+                        rc = run_probe(pg, w, b, text[0..pl], kind, root);
+                    }
+                }
+                if rc == 0 {
+                    var k = 0;
+                    var f = 0;
+                    if kind == 1 {
+                        let (k1, f1) = build_tables(pg, w, root);
+                        k = k1;
+                        f = f1;
+                    } else {
+                        let (k2, f2) = build_columns(pg, w, root);
+                        k = k2;
+                        f = f2;
+                    }
+                    if k < 0 {
+                        rc = k;
+                    } else {
+                        vs[3 * v + 2] = k;
+                        flags = either(flags, f);
+                    }
+                }
+                v = v + 1;
+            }
+            if rc == 0 {
+                rc = finish(contents(b.fa)[0..l], contents(b.fk), n, vs, nv, flags, contents(b.fb));
+            }
+        }
+    }
+    return rc;
+}
+
+// Where each view stands, into `vs` (the token of `information_schema`, which it is): how many there are, or a refusal. `held`: the connection holds a
+// temporary table.
+fn scan[&s, &t, &v](sql: &s [byte], toks: &t [int], n: int, vs: &!v [int], held: bool) -> [] int {
+    var nv = 0;
+    var i = 0;
+    while i < n {
+        if name_is(sql, toks, i, n, "information_schema") && is(sql, toks, i + 1, n, '.') && named(toks, i + 2, n) {
+            let k = view_kind(sql, toks, i, n);
+            if k == 0 || !place(sql, toks, i, n) || is(sql, toks, i + 3, n, '.') || is(sql, toks, i + 3, n, '(') {
+                return codes.cat_relation();
+            }
+            if nv >= vtab.max_tables() {
+                return exec.too_big();
+            }
+            vs[3 * nv] = i;
+            vs[3 * nv + 1] = k;
+            nv = nv + 1;
+            i = i + 3;
+        } else if name_is(sql, toks, i, n, "pg_catalog") && is(sql, toks, i + 1, n, '.') && named(toks, i + 2, n) && !is(sql, toks, i + 3, n, '(') && !(i > 0 && toks[4 * (i - 1)] == lex.t_cast()) {
+            return codes.cat_relation();
+        } else if !is(sql, toks, i - 1, n, '.') && !is(sql, toks, i + 1, n, '.') && !is(sql, toks, i + 1, n, '(') && place(sql, toks, i, n) && in_pg_catalog(sql, toks, i, n) {
+            return codes.cat_relation();
+        } else {
+            i = i + 1;
+        }
+    }
+    if nv == 0 {
+        return 0;
+    }
+    if held {
+        // the connection's temporary tables, which PostgreSQL lists under a schema of its backend's (6dt 4)
+        return codes.cat_temporary();
+    }
+    i = 0;
+    while i < n {
+        if unbuilt(sql, toks, i, n) {
+            return codes.cat_column();
+        }
+        i = i + 1;
+    }
+    return nv;
+}
+
+// The columns the views do not know for a row they hold (`flags`) refused; then the text, each `information_schema.X` written `"#dN"` and the view's name
+// after it where no alias follows, into `out`: its length, or a refusal.
+fn finish[&s, &t, &v, &o](sql: &s [byte], toks: &t [int], n: int, vs: &v [int], nv: int, flags: int, out: &!o [byte]) -> [] int {
+    var i = 0;
+    if flags != 0 {
+        while i < n {
+            if unknown(sql, toks, i, n, flags) {
+                return codes.cat_column();
+            }
+            i = i + 1;
+        }
+    }
+    var o = 0;
+    var last = 0;
+    var v = 0;
+    while v < nv {
+        let a = vs[3 * v];
+        o = put(out, o, sql[last..tb(toks, a)]);
+        o = put_s(out, o, "\"#d");
+        o = digits(out, o, vs[3 * v + 2] + 1);
+        o = put_s(out, o, "\"");
+        if !aliased(sql, toks, a + 2, n) {
+            if vs[3 * v + 1] == 1 {
+                o = put_s(out, o, " tables");
+            } else {
+                o = put_s(out, o, " columns");
+            }
+        }
+        last = te(toks, a + 2);
+        v = v + 1;
+    }
+    o = put(out, o, sql[last..len(sql)]);
+    if o < 0 || o > 16384 - 256 {
+        return exec.too_big();
+    }
+    return o;
+}
+
+fn digits[&o](out: &!o [byte], at: int, v: int) -> [] int {
+    if at < 0 || at + 2 > len(out) {
+        return 0 - 1;
+    }
+    var a = at;
+    if v >= 10 {
+        out[a] = byte_of('0' + v / 10 % 10);
+        a = a + 1;
+    }
+    out[a] = byte_of('0' + v % 10);
+    return a + 1;
+}
+
+// The frame of the view at token `i`: the SELECT whose FROM holds it. (where its SELECT is, its FROM, where it ends), the FROM -1 if no SELECT holds it.
+fn frame[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] (int, int, int) {
+    var d = 0;
+    var j = i - 1;
+    var fr = 0 - 1;
+    var s0 = 0 - 1;
+    while j >= 0 && s0 < 0 {
+        if is(sql, toks, j, n, ')') {
+            d = d + 1;
+        } else if is(sql, toks, j, n, '(') {
+            if d == 0 {
+                return (0 - 1, 0 - 1, 0);
+            }
+            d = d - 1;
+        } else if d == 0 && kw(sql, toks, j, n, "from") && fr < 0 {
+            fr = j;
+        } else if d == 0 && kw(sql, toks, j, n, "select") {
+            if fr < 0 {
+                return (0 - 1, 0 - 1, 0);
+            }
+            s0 = j;
+        }
+        j = j - 1;
+    }
+    if s0 < 0 {
+        return (0 - 1, 0 - 1, 0);
+    }
+    d = 0;
+    j = i;
+    var f1 = n;
+    while j < n && f1 == n {
+        if is(sql, toks, j, n, '(') {
+            d = d + 1;
+        } else if is(sql, toks, j, n, ')') {
+            if d == 0 {
+                f1 = j;
+            }
+            d = d - 1;
+        } else if d == 0 && (kw(sql, toks, j, n, "union") || kw(sql, toks, j, n, "intersect") || kw(sql, toks, j, n, "except") || toks[4 * j] == lex.t_semicolon()) {
+            f1 = j;
+        }
+        j = j + 1;
+    }
+    return (s0, fr, f1);
+}
+
+// The first token from `a` to `z` at the depth of `a` that `which` names (1 `where`; 2 a word that ends a FROM; 3 one that ends a WHERE), or `z`.
+fn first_at[&s, &t](sql: &s [byte], toks: &t [int], a: int, z: int, n: int, which: int) -> [] int {
+    var d = 0;
+    var j = a;
+    while j < z {
+        if is(sql, toks, j, n, '(') {
+            d = d + 1;
+        } else if is(sql, toks, j, n, ')') {
+            d = d - 1;
+        } else if d == 0 {
+            if which == 1 && kw(sql, toks, j, n, "where") {
+                return j;
+            }
+            if which == 2 && clause_word(sql, toks, j, n) {
+                return j;
+            }
+            if which == 3 && clause_word(sql, toks, j, n) && !kw(sql, toks, j, n, "where") {
+                return j;
+            }
+        }
+        j = j + 1;
+    }
+    return z;
+}
+
+// The view at token `i`: its frame read, and the probe of its conditions written into `text`: the probe's length, or a refusal.
+fn plan[&s, &t, &x](sql: &s [byte], toks: &t [int], n: int, i: int, kind: int, text: &!x [byte]) -> [] int {
+    let rel = i + 2;
+    var an = 0 - 1;
+    if kw(sql, toks, rel + 1, n, "as") && named(toks, rel + 2, n) {
+        an = rel + 2;
+    } else if aliased(sql, toks, rel, n) {
+        an = rel + 1;
+    }
+    let (s0, fr, f1) = frame(sql, toks, i, n);
+    if fr < 0 {
+        return codes.cat_system();
+    }
+    let fe = first_at(sql, toks, fr + 1, f1, n, 2);
+    // an outer join, and whether the frame reads the view alone
+    var single = true;
+    var d = 0;
+    var j = fr + 1;
+    while j < fe {
+        if is(sql, toks, j, n, '(') {
+            d = d + 1;
+        } else if is(sql, toks, j, n, ')') {
+            d = d - 1;
+        } else if d == 0 {
+            if (kw(sql, toks, j, n, "left") || kw(sql, toks, j, n, "right") || kw(sql, toks, j, n, "full")) && !is(sql, toks, j + 1, n, '(') {
+                return codes.cat_system();
+            }
+            if kw(sql, toks, j, n, "join") || is(sql, toks, j, n, ',') {
+                single = false;
+            }
+        }
+        j = j + 1;
+    }
+    // `*` among the frame's items
+    d = 0;
+    j = s0 + 1;
+    while j < fr {
+        if is(sql, toks, j, n, '(') {
+            d = d + 1;
+        } else if is(sql, toks, j, n, ')') {
+            d = d - 1;
+        } else if d == 0 && toks[4 * j] == lex.t_operator() && toks[4 * j + 2] == 1 && int_of(sql[toks[4 * j + 1]]) == '*' && (j == s0 + 1 || is(sql, toks, j - 1, n, ',') || is(sql, toks, j - 1, n, '.') || kw(sql, toks, j - 1, n, "distinct") || kw(sql, toks, j - 1, n, "all")) {
+            return codes.cat_column();
+        }
+        j = j + 1;
+    }
+    let wh = first_at(sql, toks, fr + 1, f1, n, 1);
+    if wh >= fe && wh < f1 && fe < wh {
+        // (a WHERE after a word that ends the FROM is another frame's)
+        return codes.cat_system();
+    }
+    if wh >= f1 {
+        return codes.cat_system();
+    }
+    let we = first_at(sql, toks, wh + 1, f1, n, 3);
+    return probe(sql, toks, n, kind, rel, an, single, wh + 1, we, text);
+}
+
+// ---- the probe
+
+// The probe of the conditions of the WHERE from `a` to `z` that name only the view's `table_schema`, `table_name` (and `column_name`), over PostgreSQL's own
+// rows of the view (a table of the room, whose name `run_probe` writes before it), into `text`: its length, or `codes.cat_system()` if no condition
+// is usable.
+fn probe[&s, &t, &x](sql: &s [byte], toks: &t [int], n: int, kind: int, rel: int, an: int, single: bool, a: int, z: int, text: &!x [byte]) -> [] int {
+    var rc = 0;
+    region g {
+        // (after `select count(*) from "#dN"`, which `run_probe` writes)
+        var p = put_s(text, 0, " ");
+        if an >= 0 {
+            p = put(text, p, sql[tb(toks, an)..te(toks, an)]);
+        } else if kind == 1 {
+            p = put_s(text, p, "tables");
+        } else {
+            p = put_s(text, p, "columns");
+        }
+        p = put_s(text, p, " where ");
+        let head = p;
+        // the conjuncts: the WHERE cut at its ANDs (not one of a BETWEEN), unless an OR stands beside them
+        var has_or = false;
+        var d = 0;
+        var j = a;
+        while j < z {
+            if is(sql, toks, j, n, '(') {
+                d = d + 1;
+            } else if is(sql, toks, j, n, ')') {
+                d = d - 1;
+            } else if d == 0 && kw(sql, toks, j, n, "or") {
+                has_or = true;
+            }
+            j = j + 1;
+        }
+        var c0 = a;
+        var between = false;
+        var used = 0;
+        d = 0;
+        j = a;
+        while j <= z && p >= 0 {
+            var cut = j == z;
+            if j < z {
+                if is(sql, toks, j, n, '(') {
+                    d = d + 1;
+                } else if is(sql, toks, j, n, ')') {
+                    d = d - 1;
+                } else if d == 0 && kw(sql, toks, j, n, "between") {
+                    between = true;
+                } else if d == 0 && kw(sql, toks, j, n, "and") {
+                    if between {
+                        between = false;
+                    } else if !has_or {
+                        cut = true;
+                    }
+                }
+            }
+            if cut {
+                if c0 < j && usable(sql, toks, n, kind, rel, an, single, c0, j) {
+                    let start = p;
+                    if used > 0 {
+                        p = put_s(text, p, " and ");
+                    }
+                    p = put_s(text, p, "(");
+                    p = put(text, p, sql[tb(toks, c0)..te(toks, j - 1)]);
+                    p = put_s(text, p, ")");
+                    if p < 0 || p > 3900 {
+                        // (a condition left out is a probe of more rows: never an answer it should not give)
+                        p = start;
+                    } else {
+                        used = used + 1;
+                    }
+                }
+                c0 = j + 1;
+            }
+            j = j + 1;
+        }
+        if used == 0 || p <= head {
+            rc = codes.cat_system();
+        } else {
+            rc = p;
+        }
+    }
+    return rc;
+}
+
+// Whether the condition from `a` to `z` names only the view's columns a probe has: no subquery, every name a column of them (by the view's alias, or bare
+// where the frame reads the view alone), a function's, a type's after `::`, or a word of an expression.
+fn usable[&s, &t](sql: &s [byte], toks: &t [int], n: int, kind: int, rel: int, an: int, single: bool, a: int, z: int) -> [] bool {
+    var j = a;
+    while j < z {
+        if kw(sql, toks, j, n, "select") {
+            return false;
+        }
+        if named(toks, j, n) {
+            if is(sql, toks, j + 1, n, '.') {
+                // a qualifier: the view's alias (or its name), then one of its columns
+                var mine = false;
+                if an >= 0 {
+                    mine = names_same(sql, toks, j, an, n);
+                } else {
+                    mine = names_same(sql, toks, j, rel, n);
+                }
+                if !mine || !probed(sql, toks, j + 2, n, kind) {
+                    return false;
+                }
+                j = j + 3;
+            } else if j > 0 && toks[4 * (j - 1)] == lex.t_cast() {
+                j = j + 1;
+            } else if toks[4 * j] == lex.t_ident() && is(sql, toks, j + 1, n, '(') {
+                j = j + 1;
+            } else if toks[4 * j] == lex.t_ident() && word(sql, toks, j, n) {
+                j = j + 1;
+            } else {
+                if !single || !probed(sql, toks, j, n, kind) {
+                    return false;
+                }
+                j = j + 1;
+            }
+        } else {
+            j = j + 1;
+        }
+    }
+    return true;
+}
+
+// A column the probe's table has.
+fn probed[&s, &t](sql: &s [byte], toks: &t [int], j: int, n: int, kind: int) -> [] bool {
+    return name_is(sql, toks, j, n, "table_schema") || name_is(sql, toks, j, n, "table_name") || kind == 2 && name_is(sql, toks, j, n, "column_name");
+}
+
+// A word of an expression, which names no column.
+fn word[&s, &t](sql: &s [byte], toks: &t [int], j: int, n: int) -> [] bool {
+    return kw(sql, toks, j, n, "and") || kw(sql, toks, j, n, "or") || kw(sql, toks, j, n, "not") || kw(sql, toks, j, n, "like") || kw(sql, toks, j, n, "ilike") || kw(sql, toks, j, n, "in") || kw(sql, toks, j, n, "is") || kw(sql, toks, j, n, "null") || kw(sql, toks, j, n, "true") || kw(sql, toks, j, n, "false") || kw(sql, toks, j, n, "between") || kw(sql, toks, j, n, "similar") || kw(sql, toks, j, n, "to") || kw(sql, toks, j, n, "escape") || kw(sql, toks, j, n, "any") || kw(sql, toks, j, n, "all") || kw(sql, toks, j, n, "array") || kw(sql, toks, j, n, "distinct") || kw(sql, toks, j, n, "from") || kw(sql, toks, j, n, "case") || kw(sql, toks, j, n, "when") || kw(sql, toks, j, n, "then") || kw(sql, toks, j, n, "else") || kw(sql, toks, j, n, "end") || kw(sql, toks, j, n, "symmetric");
+}
+
+// PostgreSQL's own rows of the view into a table of the room, the probe `text` computed over it, the table dropped: 0, or `codes.cat_system()`.
+fn run_probe[&z, &q, &b, &x](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, text: &x [byte], kind: int, root: int) -> [file_read] int {
+    var ok = true;
+    region g {
+        let def = alloc_slice[g](128, byte_of(0));
+        let dl = def_of(spec(kind + 2), def);
+        let k = vtab.begin(contents(w.vti), contents(w.vt), def[0..dl]);
+        if k < 0 {
+            ok = false;
+        }
+        let one = alloc_slice[g](256, byte_of(0));
+        let t = pgnames.text();
+        var a = 0;
+        while ok && a < len(t) {
+            var z = a;
+            while z < len(t) && int_of(t[z]) != ';' {
+                z = z + 1;
+            }
+            // `schema table column ...`
+            var s1 = a;
+            while s1 < z && int_of(t[s1]) != ' ' {
+                s1 = s1 + 1;
+            }
+            var t1 = s1 + 1;
+            while t1 < z && int_of(t[t1]) != ' ' {
+                t1 = t1 + 1;
+            }
+            var o = text_v(one, 0, t[a..s1]);
+            o = text_v(one, o, t[s1 + 1..t1]);
+            if kind == 1 {
+                ok = o > 0 && vtab.add(contents(w.vti), contents(w.vt), one[0..o]);
+            } else {
+                var c = t1 + 1;
+                while ok && c < z {
+                    var e = c;
+                    while e < z && int_of(t[e]) != ' ' {
+                        e = e + 1;
+                    }
+                    let oc = text_v(one, o, t[c..e]);
+                    ok = oc > 0 && vtab.add(contents(w.vti), contents(w.vt), one[0..oc]);
+                    c = e + 1;
+                }
+            }
+            a = z + 1;
+        }
+    }
+    var rc = codes.cat_system();
+    var r = 0 - 1;
+    if ok {
+        region h {
+            let q = alloc_slice[h](4096, byte_of(0));
+            var p = put_s(q, 0, "select count(*) from \"#d");
+            p = digits(q, p, vtab.count(contents(w.vti)));
+            p = put_s(q, p, "\"");
+            p = put(q, p, text);
+            if p > 0 {
+                r = subq.scalar(pg, w, b, q[0..p], root);
+            }
+        }
+    }
+    if ok {
+        if r == 0 && exec.count_of(w) == 1 && exec.columns_of(w) == 1 {
+            let at = exec.row_at(w, 0);
+            if exec.row_byte(w, at) == 1 && row.int_at(exec.rows_of(w), at + 1) == 0 {
+                rc = 0;
+            }
+        }
+    }
+    // (the probe's table goes: the tables kept before it stay)
+    vtab.clear(contents(w.vti));
+    return rc;
+}
+
+// ---- the rows
+
+fn text_v[&o, &s](out: &!o [byte], at: int, s: &s [byte]) -> [] int {
+    if at < 0 || at + 3 + len(s) > len(out) {
+        return 0 - 1;
+    }
+    out[at] = byte_of(3);
+    build.put_be(out, at + 1, len(s), 2);
+    return exec.copy(s, 0, len(s), out, at + 3);
+}
+
+fn text_s[&o](out: &!o [byte], at: int, s: &static [byte]) -> [] int {
+    if at < 0 || at + 3 + len(s) > len(out) {
+        return 0 - 1;
+    }
+    out[at] = byte_of(3);
+    build.put_be(out, at + 1, len(s), 2);
+    return put_s(out, at + 3, s);
+}
+
+fn null_v[&o](out: &!o [byte], at: int) -> [] int {
+    if at < 0 || at + 1 > len(out) {
+        return 0 - 1;
+    }
+    out[at] = byte_of(0);
+    return at + 1;
+}
+
+fn int_v[&o](out: &!o [byte], at: int, v: int) -> [] int {
+    if at < 0 || at + 9 > len(out) {
+        return 0 - 1;
+    }
+    out[at] = byte_of(1);
+    exec.put_i64(out, at + 1, v);
+    return at + 9;
+}
+
+fn nulls[&o](out: &!o [byte], at: int, k: int) -> [] int {
+    var o = at;
+    var i = 0;
+    while i < k {
+        o = null_v(out, o);
+        i = i + 1;
+    }
+    return o;
+}
+
+// Begin the view's table of the room: its number, or a refusal.
+fn begin_view[&q](w: &!q exec.Work, kind: int) -> [] int {
+    var k = 0 - 1;
+    region g {
+        let def = alloc_slice[g](800, byte_of(0));
+        let dl = def_of(spec(kind), def);
+        if dl > 0 {
+            k = vtab.begin(contents(w.vti), contents(w.vt), def[0..dl]);
+        }
+    }
+    if k < 0 {
+        return exec.too_big();
+    }
+    return k;
+}
+
+// The next table of the tree after the key in `w.key` (`kl` bytes): (the length of its key in `w.key2`, of its entry in `w.ent`), (0, 0) past the last, or
+// (an error, 0). The key read is copied to `w.key` for the next.
+fn next_table[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, kl: int) -> [file_read] (int, int) {
+    var k = kl;
+    var going = root != 0;
+    while going {
+        let r = btree.next_after(pg, contents(w.sc), root, contents(w.key)[0..k], false, contents(w.key2), contents(w.ent));
+        if r == btree.not_found() {
+            return (0, 0);
+        }
+        if r < 0 {
+            return (exec.tree_err(r), 0);
+        }
+        let nk = r / 1024;
+        let nv = r % 1024;
+        if nk < 5 || nk > 255 || commit.be(contents(w.key2), 0, 4) != 0 {
+            return (0, 0);
+        }
+        exec.copy(contents(w.key2), 0, nk, contents(w.key), 0);
+        k = nk;
+        let t = int_of(contents(w.key2)[4]);
+        // a counter, a sequence, the head of the log, a check, a reference, an index, a generated column's expression: no table
+        if !(t == 1 || t == 2 || t == 3 || t == 4 || t == 9 || t == 10 || t == 11 || t == 12) {
+            if !tables.entry_ok(contents(w.ent)[0..nv]) {
+                return (exec.damaged(), 0);
+            }
+            return (nk, nv);
+        }
+    }
+    return (0, 0);
+}
+
+// `information_schema.tables`: a row for each table of the tree. (its number in the room, 0), or (a refusal, 0).
+fn build_tables[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_read] (int, int) {
+    let k = begin_view(w, 1);
+    if k < 0 {
+        return (k, 0);
+    }
+    build.put_be(contents(w.key), 0, 0, 4);
+    var kl = 4;
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](512, byte_of(0));
+        var going = true;
+        while going {
+            let (nk, nv) = next_table(pg, w, root, kl);
+            if nk < 0 {
+                rc = nk;
+                going = false;
+            } else if nk == 0 {
+                going = false;
+            } else {
+                kl = nk;
+                var o = text_s(one, 0, "public");
+                o = text_v(one, o, contents(w.key2)[4..nk]);
+                o = text_s(one, o, "BASE TABLE");
+                o = nulls(one, o, 4);
+                o = text_s(one, o, "YES");
+                o = text_s(one, o, "NO");
+                o = null_v(one, o);
+                if o < 0 || !vtab.add(contents(w.vti), contents(w.vt), one[0..o]) {
+                    rc = exec.too_big();
+                    going = false;
+                }
+                if nv < 0 {
+                    going = false;
+                }
+            }
+        }
+    }
+    if rc < 0 {
+        return (rc, 0);
+    }
+    vtab.keep(contents(w.vti));
+    return (k, 0);
+}
+
+// `information_schema.columns`: a row for each column of each table of the tree. (its number in the room, flags), or (a refusal, 0); the flags say which
+// columns the engine does not know for a row: 1 `column_default`, 2 the identity's, 4 `generation_expression`.
+fn build_columns[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_read] (int, int) {
+    let k = begin_view(w, 2);
+    if k < 0 {
+        return (k, 0);
+    }
+    build.put_be(contents(w.key), 0, 0, 4);
+    var kl = 4;
+    var rc = 0;
+    var flags = 0;
+    region g {
+        let one = alloc_slice[g](2048, byte_of(0));
+        let ent = alloc_slice[g](1024, byte_of(0));
+        let nm = alloc_slice[g](64, byte_of(0));
+        var going = true;
+        while going {
+            let (nk, nv) = next_table(pg, w, root, kl);
+            if nk < 0 {
+                rc = nk;
+                going = false;
+            } else if nk == 0 {
+                going = false;
+            } else {
+                kl = nk;
+                let ln = exec.copy(contents(w.key2), 4, nk - 4, nm, 0);
+                exec.copy(contents(w.ent), 0, nv, ent, 0);
+                let e = ent[0..nv];
+                let def = e[6..6 + tables.def_len(e)];
+                let nc = row.columns(def);
+                let idc = tables.identity_col(e);
+                var c = 0;
+                while c < nc && going {
+                    let (o, f) = column_row(one, nm[0..ln], e, def, c, idc == c);
+                    flags = either(flags, f);
+                    if o < 0 || !vtab.add(contents(w.vti), contents(w.vt), one[0..o]) {
+                        rc = exec.too_big();
+                        going = false;
+                    }
+                    c = c + 1;
+                }
+            }
+        }
+    }
+    if rc < 0 {
+        return (rc, 0);
+    }
+    vtab.keep(contents(w.vti));
+    return (k, flags);
+}
+
+// The row of column `c` of the table `name` (its entry `e`, definition `def`) into `out`: (its length, the flags of what is not known of it).
+fn column_row[&o, &m, &e, &d](out: &!o [byte], name: &m [byte], e: &e [byte], def: &d [byte], c: int, ident: bool) -> [] (int, int) {
+    let ty = row.col_type(def, c);
+    let gen = tables.generated(e, c);
+    var flags = 0;
+    var o = text_s(out, 0, "public");
+    o = text_v(out, o, name);
+    o = text_v(out, o, row.col_name(def, c));
+    o = int_v(out, o, c + 1);
+    // column_default
+    if ident {
+        flags = 3;
+        o = null_v(out, o);
+    } else if gen {
+        flags = 4;
+        o = null_v(out, o);
+    } else if tables.default_now(e, c) {
+        o = text_s(out, o, "now()");
+    } else {
+        let (o2, known) = default_text(out, o, e, ty, tables.default_at(e, c));
+        o = o2;
+        if !known {
+            flags = 1;
+        }
+    }
+    // is_nullable
+    if tables.not_null(e, c) || row.col_pk(def, c) > 0 || ident {
+        o = text_s(out, o, "NO");
+    } else {
+        o = text_s(out, o, "YES");
+    }
+    o = text_s(out, o, data_type(ty));
+    // character_maximum_length, character_octet_length
+    o = null_v(out, o);
+    if ty == row.t_text() {
+        o = int_v(out, o, 1073741824);
+    } else {
+        o = null_v(out, o);
+    }
+    // numeric_precision, _radix, _scale
+    if ty == row.t_int() || ty == row.t_int4() || ty == row.t_int2() {
+        var bits = 64;
+        if ty == row.t_int4() {
+            bits = 32;
+        } else if ty == row.t_int2() {
+            bits = 16;
+        }
+        o = int_v(out, o, bits);
+        o = int_v(out, o, 2);
+        o = int_v(out, o, 0);
+    } else {
+        o = nulls(out, o, 3);
+    }
+    // datetime_precision
+    if row.is_time(ty) {
+        o = int_v(out, o, 6);
+    } else {
+        o = null_v(out, o);
+    }
+    // interval_type, interval_precision, the character set's, the collation's and the domain's schema and name
+    o = nulls(out, o, 8);
+    o = text_s(out, o, "pg_catalog");
+    o = text_s(out, o, udt_name(ty));
+    // scope_schema, scope_name, maximum_cardinality
+    o = nulls(out, o, 3);
+    // dtd_identifier
+    o = num_v(out, o, c + 1);
+    o = text_s(out, o, "NO");
+    // is_identity and the identity's: not known for an identity (a `serial` gives the same mark)
+    if ident {
+        o = nulls(out, o, 6);
+    } else {
+        o = text_s(out, o, "NO");
+        o = nulls(out, o, 5);
+    }
+    o = text_s(out, o, "NO");
+    if gen {
+        o = text_s(out, o, "ALWAYS");
+    } else {
+        o = text_s(out, o, "NEVER");
+    }
+    o = null_v(out, o);
+    o = text_s(out, o, "YES");
+    return (o, flags);
+}
+
+// The text of `v` (0 or more) as a stored text.
+fn num_v[&o](out: &!o [byte], at: int, v: int) -> [] int {
+    var l = 0;
+    region g {
+        let t = alloc_slice[g](24, byte_of(0));
+        l = put_int(t, 0, v);
+        if l > 0 {
+            l = text_v(out, at, t[0..l]);
+        }
+    }
+    return l;
+}
+
+// The flags of `a` or `b` (1, 2, 4).
+fn either(a: int, b: int) -> [] int {
+    var f = 0;
+    var bit = 1;
+    while bit <= 4 {
+        if a / bit % 2 == 1 || b / bit % 2 == 1 {
+            f = f + bit;
+        }
+        bit = bit * 2;
+    }
+    return f;
+}
+
+fn data_type(ty: int) -> [] &static [byte] {
+    if ty == row.t_int() {
+        return "bigint";
+    }
+    if ty == row.t_int4() {
+        return "integer";
+    }
+    if ty == row.t_int2() {
+        return "smallint";
+    }
+    if ty == row.t_bool() {
+        return "boolean";
+    }
+    if ty == row.t_bytea() {
+        return "bytea";
+    }
+    if ty == row.t_ts() {
+        return "timestamp without time zone";
+    }
+    if ty == row.t_tstz() {
+        return "timestamp with time zone";
+    }
+    return "text";
+}
+
+fn udt_name(ty: int) -> [] &static [byte] {
+    if ty == row.t_int() {
+        return "int8";
+    }
+    if ty == row.t_int4() {
+        return "int4";
+    }
+    if ty == row.t_int2() {
+        return "int2";
+    }
+    if ty == row.t_bool() {
+        return "bool";
+    }
+    if ty == row.t_bytea() {
+        return "bytea";
+    }
+    if ty == row.t_ts() {
+        return "timestamp";
+    }
+    if ty == row.t_tstz() {
+        return "timestamptz";
+    }
+    return "text";
+}
+
+// `column_default` of a column of type `ty` whose default is the stored value at `da` of `e` (-1: none) into `out` at `at`: (where it ends, whether it is
+// known). PostgreSQL writes the default as it was written (6dt, measured), the engine keeps its value: where two writings give one value and two texts, the
+// text is not known (a null in the row, the column refused).
+fn default_text[&o, &e](out: &!o [byte], at: int, e: &e [byte], ty: int, da: int) -> [] (int, bool) {
+    if da < 0 {
+        return (null_v(out, at), true);
+    }
+    let tag = int_of(e[da]);
+    if tag == 0 {
+        return (null_v(out, at), true);
+    }
+    var known = false;
+    var o = 0 - 1;
+    region g {
+        let t = alloc_slice[g](1024, byte_of(0));
+        var l = 0 - 1;
+        if tag == 2 {
+            if int_of(e[da + 1]) == 1 {
+                l = put_s(t, 0, "true");
+            } else {
+                l = put_s(t, 0, "false");
+            }
+        } else if tag == 1 && row.is_time(ty) {
+            l = put_s(t, 0, "'");
+            l = time.format(row.int_at(e, da + 1), ty == row.t_tstz(), false, t, l);
+            if ty == row.t_tstz() {
+                l = put_s(t, l, "'::timestamp with time zone");
+            } else {
+                l = put_s(t, l, "'::timestamp without time zone");
+            }
+        } else if tag == 1 {
+            let v = row.int_at(e, da + 1);
+            let small = v >= 0 - 2147483648 && v <= 2147483647;
+            if ty == row.t_int4() && v >= 0 {
+                l = put_int(t, 0, v);
+            } else if ty == row.t_int4() {
+                l = put_s(t, 0, "'");
+                l = put_int(t, l, v);
+                l = put_s(t, l, "'::integer");
+            } else if ty == row.t_int() && !small {
+                l = put_s(t, 0, "'");
+                l = put_int(t, l, v);
+                l = put_s(t, l, "'::bigint");
+            }
+        } else if tag == 3 && ty == row.t_text() {
+            let n = commit.be(e, da + 1, 2);
+            let s = e[da + 3..da + 3 + n];
+            if !bare_like(s) {
+                l = put_s(t, 0, "'");
+                var i = 0;
+                while i < n && l >= 0 && l + 2 < len(t) {
+                    t[l] = s[i];
+                    l = l + 1;
+                    if int_of(s[i]) == '\'' {
+                        t[l] = s[i];
+                        l = l + 1;
+                    }
+                    i = i + 1;
+                }
+                if i < n {
+                    l = 0 - 1;
+                }
+                l = put_s(t, l, "'::text");
+            }
+        }
+        if l > 0 {
+            known = true;
+            o = text_v(out, at, t[0..l]);
+        } else {
+            o = null_v(out, at);
+        }
+    }
+    return (o, known);
+}
+
+// Whether a text is one a default written bare (a number, `true`, `false`) could have given: PostgreSQL then writes it bare, else quoted with `::text`.
+fn bare_like[&s](s: &s [byte]) -> [] bool {
+    if same(s, "true") || same(s, "false") {
+        return true;
+    }
+    if len(s) == 0 {
+        return false;
+    }
+    var digit = false;
+    var i = 0;
+    while i < len(s) {
+        let c = int_of(s[i]);
+        if c >= '0' && c <= '9' {
+            digit = true;
+        } else if c != '-' && c != '+' && c != '.' && c != 'e' && c != 'E' {
+            return false;
+        }
+        i = i + 1;
+    }
+    return digit;
+}
+
+fn put_int[&o](out: &!o [byte], at: int, v: int) -> [] int {
+    if at < 0 || at + 21 > len(out) {
+        return 0 - 1;
+    }
+    var o = at;
+    if v < 0 {
+        out[o] = byte_of('-');
+        o = o + 1;
+    }
+    // the digits, counted on the negative side (which holds every value)
+    var x = v;
+    if v > 0 {
+        x = 0 - v;
+    }
+    var nd = 0;
+    var y = x;
+    while nd == 0 || y != 0 {
+        nd = nd + 1;
+        y = y / 10;
+    }
+    var k = nd - 1;
+    while k >= 0 {
+        out[o + k] = byte_of('0' - x % 10);
+        x = x / 10;
+        k = k - 1;
+    }
+    return o + nd;
+}

@@ -748,7 +748,7 @@ pub fn noted[&k](kinds: &k [int], pos: int) -> [] int {
 
 // The bound tables: for table j, `cx[6 * j ..]` is where its name is in `ctx` and how long, where its definition is and how long, where its row is and how long (a length of -1: no row, every column null,
 // the unmatched side of a left join).
-fn find_col[&x, &c, &i](e: &x [byte], tat: int, tn: int, cat: int, cn: int, ctx: &c [byte], cx: &i [int], ntab: int) -> [] (int, int) {
+pub fn find_col[&x, &c, &i](e: &x [byte], tat: int, tn: int, cat: int, cn: int, ctx: &c [byte], cx: &i [int], ntab: int) -> [] (int, int) {
     var j = 0;
     while j < ntab {
         let na = cx[6 * j];
@@ -1010,17 +1010,8 @@ fn text_fn[&w, &a, &n](which: int, ops: int, top: int, out: int, all_const: int,
     }
     let pa = ws[top - 6 + 2];
     let pn = ws[top - 6 + 3];
-    var found = 0;
-    region g {
-        let prog = alloc_slice[g](regex.room(), 0);
-        found = regex.compile(ar[pa..pa + pn], prog);
-        if found >= 0 && which >= 24 {
-            regex.fold(prog);
-        }
-        if found >= 0 {
-            found = regex.matches(ar[pa..pa + pn], prog, ar[sa..sa + sn]);
-        }
-    }
+    // (a pattern of branches, 6dt 7: any of them)
+    var found = regex.search(ar[pa..pa + pn], ar[sa..sa + sn], which >= 24);
     if found < 0 {
         // a pattern outside the subset: refused, whatever the rows
         return unsupported();
@@ -1041,7 +1032,11 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
             return malformed();
         }
         let def = ctx[cx[6 * tj + 2]..cx[6 * tj + 2] + cx[6 * tj + 3]];
-        let ty = row.col_type(def, cj);
+        var ty = row.col_type(def, cj);
+        if row.is_catalogue(ty) {
+            // (a column of the catalogue's is a text to every operator: docs/m3-engine.md 6dt 3)
+            ty = 3;
+        }
         if cx[6 * tj + 5] < 0 {
             set(ws, out, ty, 1, 0, 0, 0);
         } else {

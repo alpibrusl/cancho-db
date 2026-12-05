@@ -58,8 +58,9 @@ transaction):
     versions of its row share, and every expression reads it whole;
   - advisory locks by key, `pg_advisory_xact_lock` for a transaction and `pg_advisory_lock` and `pg_advisory_unlock` for a
     connection, with their waits and deadlocks;
-  - `~`, `!~`, `~*` and `!~*` (a subset of PostgreSQL's regular expressions: no group, no alternation), `like` and `ilike`, `substr` and `repeat`,
-    in a join's conditions too where the pattern is written in the statement;
+  - `~`, `!~`, `~*` and `!~*` (a subset of PostgreSQL's regular expressions: no group, an alternation only at the top), `like` and `ilike`,
+    `substr` and `repeat`, in a join's conditions too where the pattern is written in the statement;
+  - `information_schema.tables` and `information_schema.columns`, read-only, for the branch's tables, wherever a table is read (6dt);
   - `check` constraints of any expression it computes, including `~`, `!~` and `length`;
   - references to another table's key, with `on delete cascade` and `set null`.
 - **History**: `AS OF` a commit, and an erase that removes a row and every past version of it from the file,
@@ -113,6 +114,14 @@ private):
   tables (where a `select` is not answered as a join against the room), or in a write over an inner table of more than 64 rows
   (`engine-too-big`); an `exists` of an aggregate (`exists (select count(*) ...)`, refused `subquery`); `is [not] distinct from`; in a join's
   conditions, a pattern that is a column or a parameter, a cast from a text, `chr` or `decode` (6ds);
+- the rest of the catalogue: `pg_catalog`'s relations (`pg_class`, `pg_tables`), every other view of `information_schema`, the views'
+  `..._catalog` columns, PostgreSQL's own rows in them (a statement they could reach is refused `catalog-system`), a temporary table's rows
+  (a view read while one is held is refused `catalog-temporary`), `column_default` where it depends on how a default was written, an identity's
+  columns, `generation_expression`, `coalesce` or a CASE of a view's column (6dt); a Describe gives `text` for an uncast parameter compared
+  with a view's column where PostgreSQL gives `name`;
+- a join whose nested loop passes a bound of work (refused after 2 to 9 seconds, measured: three derived tables of 303 rows or four views
+  of 301 joined by a comma, two tables of 7,400 rows joined by an `on`) is refused `engine-too-big` where PostgreSQL's hash join answers:
+  no join method but the nested loop (6dt 8);
 - a merge that carries a schema change, or merges counters;
 - a record of what was read (reads make no commit);
 - an `interval` column, an interval sorted, grouped or made distinct, a zone other than UTC (named zones would come from

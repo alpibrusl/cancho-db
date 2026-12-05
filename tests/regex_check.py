@@ -23,15 +23,24 @@ TEXTS = ["", "bell\x07", "del\x7f", "nel\u0085", "nbsp\u00a0", "unit\x1f", "say 
          "{1,2}", "back\\slash", "-", "_", "a-", "-a", "aaa", "aaaa", "aaaaa", "ab" * 6, "zz top", "Mixed Case 9", "user@example.com", "1 2 3 use", "2 14 77 7 2 x", "é", "q?", "(paren)", "pipe|d", "comma,sep", "UPPER_lower-1.2"]
 FIXED = ["f" * 64, "[[:cntrl:]]", "^[^[:cntrl:]]*$", "[[:blank:]]", "[\"\\\\[:cntrl:]]", "^[^\"\\\\[:cntrl:]]+$", "^[a-z0-9_-]{1,40}$", "^[0-9a-f]{64}$", "^[a-z]+", "[[:space:]]", "\\[y", "b", "a.c", "^.{5}$", "^$", "", "^", "$", "a*", "^a*$", "^a+$", "a{2}", "^a{2,3}$", "a{4,}", "[^a-z]", "^[^a-z]*$", "[]a]", "[^]a]", "[a-]",
          "[-a]", "[[:alpha:]][[:digit:]]", "^[[:upper:]]+$", "[[:punct:]]", "^[[:alnum:]_]+$", "[[:xdigit:]]{10}", "[[:lower:]] [[:lower:]]", "ñ", "[ñú]", "^[a-zñ]+$", "日", "\\.", "\\+", "\\*", "\\$", "\\^", "\\\\", "\\{1",
-         "x?y", "^[0-9]+ [0-9]+ use$", "^1 [0-9]+ 7 2 ", "a\\-", "[a\\-z]", "[\\]]", "^.?$", ".{3}", "^[A-Z][a-z]+ [A-Z]"]
+         "x?y", "^[0-9]+ [0-9]+ use$", "^1 [0-9]+ 7 2 ", "a\\-", "[a\\-z]", "[\\]]", "^.?$", ".{3}", "^[A-Z][a-z]+ [A-Z]",
+         # a pattern of branches (docs/m3-engine.md 6dt 7): any of them, each with its own anchors; `|` in a bracket expression and after `\` is a character
+         "a|b", "size|weight|count", "^abc$|^ABC$", "^a+$|b$", "x|[|]", "[a|b]", "pipe\\|d", "日|ñ", "^$|^-$", "[[:digit:]]{3}|[[:upper:]]"]
 # outside the subset, or no pattern at all: (the pattern, PostgreSQL's SQLSTATE or None if it answers)
-REFUSED = [("f" * 65, None), ("[[:print:]]", None), ("[[:graph:]]", None), ("(a|b)", None), ("a|b", None), ("(abc)", None), ("\\d+", None), ("\\w", None), ("\\s", None), ("\\mfoo", None), ("a+?", None), ("a**", "2201B"), ("a{2}{3}", "2201B"), ("^a^", None), ("a$b", None), ("x^", None),
+REFUSED = [("f" * 65, None), ("[[:print:]]", None), ("[[:graph:]]", None), ("(a|b)", None), ("a|", None), ("|a", None), ("a||b", None), ("a|(b)", None), ("(abc)", None), ("\\d+", None), ("\\w", None), ("\\s", None), ("\\mfoo", None), ("a+?", None), ("a**", "2201B"), ("a{2}{3}", "2201B"), ("^a^", None), ("a$b", None), ("x^", None),
            ("*a", "2201B"), ("+", "2201B"), ("[a", "2201B"), ("[z-a]", "2201B"), ("a{3,2}", "2201B"), ("a{256}", "2201B"), ("[[:nope:]]", "2201B"), ("[[.a.]]", None), ("[[=a=]]", None), ("a{", None), ("a}", None), ("\\", "2201B"),
            ("[\\d]", None), ("a{1", "2201B"), ("(?i)a", None)]
 
 
 def pattern(rng):
-    """A random pattern of the subset."""
+    """A random pattern of the subset: a quarter of them two or three branches (6dt 7)."""
+    if rng.random() < 0.25:
+        return "|".join(branch(rng) for _ in range(rng.randrange(2, 4)))
+    return branch(rng)
+
+
+def branch(rng):
+    """A random pattern of the subset, of no branches."""
     out = "^" if rng.random() < 0.5 else ""
     for _ in range(rng.randrange(1, 5)):
         r = rng.random()
@@ -92,8 +101,10 @@ def main():
     asks.append("select k, 'abc' ~ s, 'abc' !~ s, s ~ s from rx where s is null")
     refs = ["select k from rx where s ~ %s order by k" % lit(p) for p, _ in REFUSED]
     # the pattern from a column: each row's own. Some of the texts are patterns outside the subset (a group, an alternation), so the statement is refused; over
-    # texts that are all in it, it is answered
+    # texts that are all in it, it is answered (an alternation at the top is in the subset since 6dt 7)
     refs.append("select k from rx where 'abc' ~ s order by k")
+    # in a join, a pattern with a branch outside the subset is no quiet condition: refused before a row is read, even where the WHERE meets none (6ds 2, 6dt 7)
+    refs.append("select a.k from rx a join rk b on b.k = a.k and b.k < 0 where a.s ~ 'a|(b)' order by a.k")
     asks.append("select k from rp where 'abc-12' ~ s order by k")
     with tempfile.TemporaryDirectory() as d:
         eng = ec.run_engine(os.path.join(d, "rx.db"), setup + asks + refs)
@@ -110,7 +121,7 @@ def main():
             bad.append((sql, "PostgreSQL: %s %s" % (err, rows[:6]), "the engine: %s" % mine[:6]))
         elif " ~ " in sql:
             chosen += len(mine)
-    for (p, want), sql, ans in zip(REFUSED + [("(a column's)", "2201B")], refs, eng[len(setup) + len(asks):]):
+    for (p, want), sql, ans in zip(REFUSED + [("(a column's)", "2201B"), ("(in a join, of no row)", None)], refs, eng[len(setup) + len(asks):]):
         err = pg.query(sql)[0]
         if ans[0] != "refused engine-unsupported":
             bad.append((sql, "the engine says %s, and this is one it does not read" % ans[0], ""))

@@ -439,8 +439,8 @@ fn part[&z, &q, &b, &x, &s, &t](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b su
     var c = 0;
     while c < ni0 {
         let ty = exec.type_of(w, c);
-        if ty < 1 || ty > 8 {
-            // an interval, `void`: no table has a column of it
+        if (ty < 1 || ty > 8) && !row.is_catalogue(ty) {
+            // an interval, `void`: no table has a column of it (the catalogue's two types a derived table keeps, 6dt 3)
             return exec.unsupported();
         }
         c = c + 1;

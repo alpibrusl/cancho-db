@@ -6,6 +6,7 @@ import cdb.commit;
 import cdb.vtab;
 import cdb.exec;
 import cdb.answer;
+import cdb.row;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -332,7 +333,7 @@ pub fn made[&q, &n](w: &!q exec.Work, names: &n [byte], ni: int) -> [] int {
                 }
             }
             let ty = exec.type_of(w, c);
-            if l < 1 || l > 63 || at + 4 + l > 800 || ty < 1 || ty > 8 {
+            if l < 1 || l > 63 || at + 4 + l > 800 || (ty < 1 || ty > 8) && !row.is_catalogue(ty) {
                 rc = exec.unsupported();
             } else {
                 // a name twice: PostgreSQL's 42701

@@ -1,0 +1,109 @@
+edition 9;
+module cdb.otype;
+
+import cdb.commit;
+import cdb.row;
+import cdb.eval;
+import cdb.exec;
+import cdb.codes;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// The type of an answer's item where a column of the catalogue's is in it (docs/m3-engine.md 6dt 3). The evaluator reads such a column as a text; an item
+// that is the column itself is answered with the column's type (`name`, `character varying`); an item whose PostgreSQL type follows such a column's
+// (`coalesce`, `nullif`, `greatest`, `least`, a CASE) is refused `catalog-type`; any other item keeps the type the evaluator gave it.
+
+// The type of the item at `at` of `e`, the evaluator having given it `ty`: a type, or `codes.cat_type()`.
+pub fn item[&q, &x](w: &!q exec.Work, e: &x [byte], at: int, ty: int) -> [] int {
+    if at < 0 || at >= len(e) {
+        return ty;
+    }
+    let tag = int_of(e[at]);
+    if tag == 0 {
+        let c = col_type(w, e, at);
+        if row.is_catalogue(c) {
+            return c;
+        }
+        return ty;
+    }
+    if tag == 9 || tag == 4 && follows(e, at) {
+        if any_catalogue(w, e, at) {
+            return codes.cat_type();
+        }
+    }
+    return ty;
+}
+
+// Whether the call at `at` is one whose type is its arguments'.
+fn follows[&x](e: &x [byte], at: int) -> [] bool {
+    let n = commit.be(e, at + 1, 2);
+    if at + 3 + n > len(e) {
+        return false;
+    }
+    let f = e[at + 3..at + 3 + n];
+    return word(f, "coalesce") || word(f, "nullif") || word(f, "greatest") || word(f, "least");
+}
+
+fn word[&f](f: &f [byte], w: &static [byte]) -> [] bool {
+    if len(f) != len(w) {
+        return false;
+    }
+    var i = 0;
+    while i < len(f) {
+        var c = int_of(f[i]);
+        if c >= 'A' && c <= 'Z' {
+            c = c + 32;
+        }
+        if c != int_of(w[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The type of the column the node at `at` (tag 0) names, as its table's definition says; 0 if it is not found.
+fn col_type[&q, &x](w: &!q exec.Work, e: &x [byte], at: int) -> [] int {
+    if at + 3 > len(e) {
+        return 0;
+    }
+    let tn = commit.be(e, at + 1, 2);
+    if at + 5 + tn > len(e) {
+        return 0;
+    }
+    let cn = commit.be(e, at + 3 + tn, 2);
+    if at + 5 + tn + cn > len(e) {
+        return 0;
+    }
+    let ctx = contents(w.ctx);
+    let cx = contents(w.cx);
+    let (tj, cj) = eval.find_col(e, at + 3, tn, at + 5 + tn, cn, ctx, cx, w.ntab);
+    if tj < 0 {
+        return 0;
+    }
+    let def = ctx[cx[6 * tj + 2]..cx[6 * tj + 2] + cx[6 * tj + 3]];
+    if row.columns(def) <= cj {
+        return 0;
+    }
+    return row.col_type(def, cj);
+}
+
+// Whether a column of the catalogue's is among the nodes of the expression at `at`.
+fn any_catalogue[&q, &x](w: &!q exec.Work, e: &x [byte], at: int) -> [] bool {
+    var owed = 1;
+    var p = at;
+    var steps = 0;
+    while owed > 0 && steps < eval.max_nodes() {
+        let (size, ops) = eval.node_of(e, p);
+        if size < 0 {
+            return false;
+        }
+        if int_of(e[p]) == 0 && row.is_catalogue(col_type(w, e, p)) {
+            return true;
+        }
+        p = p + size;
+        owed = owed - 1 + ops;
+        steps = steps + 1;
+    }
+    return false;
+}
