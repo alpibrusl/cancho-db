@@ -9019,6 +9019,9 @@ matched and unmatched rows, a null under coalesce, at every size of 6dw's list, 
 and `tests/engine_corr.py`); a CASE in a join's WHERE, quiet and not; a WHERE that can raise beside a LEFT JOIN still refused `engine-unsupported`; the cost
 measured as `left` in `scripts/measure_insub.py`; mutants labelled `insub:`.
 
+**Measured with the sibling** (by the coordinator, on 89fe80f; counts only, 6bx): of the five checks of one of the sibling's feature scripts that failed on
+5551029, four pass and one fails, the one this slice did not aim at (162 pass, 1 fails; it was 158 and 5). Its engine check is unchanged at 1599 of 1599.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
