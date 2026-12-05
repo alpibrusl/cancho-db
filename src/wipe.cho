@@ -1,0 +1,209 @@
+edition 9;
+module cdb.wipe;
+
+import cdb.commit;
+import cdb.build;
+import cdb.btree;
+import cdb.pager;
+import cdb.tables;
+import cdb.index;
+import cdb.exec;
+import cdb.codes;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// A server whose DELETEs and UPDATEs erase (docs/m3-engine.md 6du, `deletes=erase`): each row a statement writes over or removes is noted as it is written
+// (`exec.row_put`, `exec.row_del`, `index.note`), and when the statement ends its past goes, as `cancho_erase` takes a row's (6bf): every history entry of its key,
+// the transaction's own too, each with its by-key entry (6bi), the keys taken out of the internal pages (6bc), the entries of the table's indexes of every version
+// of it (6bo), and the parts of its large values (6dh, by `largex.settle`, which runs after). The server commits the transaction twice and purges the file.
+//
+//     lin[2]   0: the statement does not erase; 1: it does; 2: it does, and a statement since `set` noted a row
+//     lin[3]   how many bytes of `wipe` the notes of the statement fill
+
+// Whether the statements about to run erase what they write over or remove: the notes begin empty, and nothing is noted yet.
+pub fn set[&q](w: &!q exec.Work, on: bool) -> [] int {
+    contents(w.lin)[2] = 0;
+    if on {
+        contents(w.lin)[2] = 1;
+    }
+    contents(w.lin)[3] = 0;
+    return 0;
+}
+
+// Whether a statement since `set` noted a row: its commit is to be made as an erase's.
+pub fn noted[&q](w: &q exec.Work) -> [] bool {
+    return contents(w.lin)[2] == 2;
+}
+
+// After a statement that erases: on the tree `root` it left (`before`: the tree it began on, where the tables of the rows are found), the past of each row it
+// noted is erased. The tree, or a refusal. The notes are forgotten either way.
+pub fn past[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, before: int, root: int) -> [file_read, file_write] int {
+    let end = contents(w.lin)[3];
+    if contents(w.lin)[2] == 0 || end == 0 {
+        return root;
+    }
+    contents(w.lin)[3] = 0;
+    contents(w.lin)[2] = 2;
+    // the past of a row is found by its key only where the tree says all of it can be (6bi)
+    var out = root;
+    region g {
+        let k = alloc_slice[g](256, byte_of(0));
+        let ik = tables.indexed_key(k);
+        let ig = btree.get(p, contents(w.sc), root, k[0..ik], contents(w.cur));
+        if ig == btree.not_found() {
+            out = codes.erase_unindexed();
+        } else if ig < 0 {
+            out = exec.tree_err(ig);
+        }
+        let name = alloc_slice[g](260, byte_of(0));
+        let ents = alloc_slice[g](index.max_per_table() * (2 + btree.max_key()), byte_of(0));
+        var at = 0;
+        while at < end && out >= 0 {
+            // the note, out of the room: the table's name (as an IR names it, for `bind_table`), the key, the entries of the indexes
+            let nl = int_of(contents(w.wipe)[at]);
+            build.put_be(name, 0, nl, 2);
+            exec.copy(contents(w.wipe), at + 1, nl, name, 2);
+            at = at + 1 + nl;
+            let kn = int_of(contents(w.wipe)[at]);
+            exec.copy(contents(w.wipe), at + 1, kn, k, 0);
+            at = at + 1 + kn;
+            let m = int_of(contents(w.wipe)[at]);
+            at = at + 1;
+            var el = 0;
+            var i = 0;
+            while i < m {
+                let l = commit.be(contents(w.wipe), at, 2);
+                exec.copy(contents(w.wipe), at, 2 + l, ents, el);
+                at = at + 2 + l;
+                el = el + 2 + l;
+                i = i + 1;
+            }
+            out = one(p, w, before, out, name[0..2 + nl], k[0..kn], ents[0..el]);
+        }
+    }
+    return out;
+}
+
+// The past of the row of the key `k` of the table `name`, and the index entries `ents` (each after its `u16` length), on the tree `root`: the tree, or a refusal.
+fn one[&q, &z, &n, &k, &e](p: &!z pager.Pager, w: &!q exec.Work, before: int, root: int, name: &n [byte], k: &k [byte], ents: &e [byte]) -> [file_read, file_write] int {
+    let b = exec.bind_table(p, w, before, name, 0);
+    if b != 0 {
+        if b > 0 {
+            return exec.damaged();
+        }
+        return b;
+    }
+    let kn = len(k);
+    var nroot = root;
+    // the entries the indexes had of the row as the statement found it (a version the history may not have: one the transaction itself wrote)
+    var at = 0;
+    while at < len(ents) {
+        let l = commit.be(ents, at, 2);
+        let s = btree.scrub(p, contents(w.sc), nroot, ents[at + 2..at + 2 + l]);
+        if s < 0 {
+            return exec.tree_err(s);
+        }
+        nroot = s;
+        at = at + 2 + l;
+    }
+    var out = nroot;
+    region g {
+        let pre = alloc_slice[g](300, byte_of(0));
+        let cur = alloc_slice[g](300, byte_of(0));
+        let nk2 = alloc_slice[g](300, byte_of(0));
+        let hk = alloc_slice[g](300, byte_of(0));
+        let hv = alloc_slice[g](1024, byte_of(0));
+        let ix = alloc_slice[g](btree.max_key() + 2, byte_of(0));
+        // every history entry of the key, found by the by-key entries that begin as the key does and are a transaction's number longer
+        let pl = tables.past_prefix(k, kn, pre);
+        exec.copy(pre, 0, pl, cur, 0);
+        var cl = pl;
+        var more = true;
+        while more && out >= 0 {
+            let r = btree.next_after(p, contents(w.sc), out, cur[0..cl], false, nk2, contents(w.cur));
+            if r == btree.not_found() {
+                more = false;
+            } else if r < 0 {
+                out = exec.tree_err(r);
+            } else {
+                let nk = r / 1024;
+                if nk < pl || !exec.same(nk2, 0, pl, pre, 0, pl) {
+                    more = false;
+                } else {
+                    if nk == pl + 8 {
+                        // the history entry it names: the history's space, the number, the key
+                        build.put_be(hk, 0, 4294967295, 4);
+                        exec.copy(nk2, pl, 8, hk, 4);
+                        let hl = exec.copy(k, 0, kn, hk, 12);
+                        out = entry_out(p, w, out, k, hk[0..hl], hv, ix);
+                        if out >= 0 {
+                            out = gone(p, w, out, nk2[0..nk]);
+                        }
+                    }
+                    exec.copy(nk2, 0, nk, cur, 0);
+                    cl = nk;
+                }
+            }
+        }
+        // and the key itself, where the row is gone
+        if out >= 0 {
+            let rg = btree.get(p, contents(w.sc), out, k, hv);
+            if rg == btree.not_found() {
+                let s = btree.scrub(p, contents(w.sc), out, k);
+                if s < 0 {
+                    out = exec.tree_err(s);
+                } else {
+                    out = s;
+                }
+            } else if rg < 0 {
+                out = exec.tree_err(rg);
+            }
+        }
+    }
+    return out;
+}
+
+// A history entry `hk` of the row's key `k`, removed: the entries its version had in the table's indexes taken out of the internal pages, its large values noted
+// for `largex.settle`, the entry deleted and its key scrubbed. The tree, or a refusal.
+fn entry_out[&q, &z, &k, &h, &v, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, k: &k [byte], hk: &h [byte], hv: &!v [byte], ix: &!x [byte]) -> [file_read, file_write] int {
+    var nroot = root;
+    let hg = btree.get(p, contents(w.sc), nroot, hk, hv);
+    if hg < 0 && hg != btree.not_found() {
+        return exec.tree_err(hg);
+    }
+    if hg > 33 && int_of(hv[0]) == 1 {
+        var i = 0;
+        while i < w.nix {
+            let l = index.entry(contents(w.ix), i * index.rec(), contents(w.ctx)[64..64 + w.dlen], hv[33..hg], k[4..len(k)], ix);
+            if l > 0 {
+                let s = btree.scrub(p, contents(w.sc), nroot, ix[0..l]);
+                if s < 0 {
+                    return exec.tree_err(s);
+                }
+                nroot = s;
+            }
+            i = i + 1;
+        }
+        let lr = exec.lose_row(w, k, len(k), hv[0..hg], 33);
+        if lr < 0 {
+            return lr;
+        }
+    }
+    return gone(p, w, nroot, hk);
+}
+
+// The key `key` deleted, if it is there, and scrubbed from the internal pages: the tree, or a refusal.
+fn gone[&q, &z, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, key: &k [byte]) -> [file_read, file_write] int {
+    var nroot = root;
+    let d = btree.del(p, contents(w.sc), nroot, key);
+    if d >= 0 {
+        nroot = d;
+    } else if d != btree.not_found() {
+        return exec.tree_err(d);
+    }
+    let s = btree.scrub(p, contents(w.sc), nroot, key);
+    if s < 0 {
+        return exec.tree_err(s);
+    }
+    return s;
+}

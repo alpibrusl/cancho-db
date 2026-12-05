@@ -38,6 +38,7 @@ import cdb.insel;
 import cdb.front;
 import cdb.temp;
 import cdb.cmsg;
+import cdb.wipe;
 
 // What the engine does with a statement's text before it parses it (docs/m3-engine.md 6ac, 6ad, 6ae) is src/pass.cho since 6dj: a subquery that stands where a value does is
 // run first and a parameter takes its place; so does the value a `nextval` will draw. Here, running the text it wrote (its mutants are in tests/mutants.py, group `engine`).
@@ -1867,6 +1868,15 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
         }
         hw[3] = 1;
         hw[4] = outnames.output_names(sql, contents(m.tb), contents(m.nb), contents(m.kb), top2, contents(m.schema)[0..sl], contents(m.sc), contents(m.ir));
+    }
+    // a server whose DELETEs and UPDATEs erase (6du): the past of what the statement wrote over or removed goes, on the tree it left
+    if mode == 0 {
+        let wr = wipe.past(pg, w, root, exec.root_of(w));
+        if wr < 0 {
+            done(hw, o_refused(), wr);
+            return root;
+        }
+        w.root = wr;
     }
     // the parts of the large values no version names any more (docs/m3-engine.md 6dh)
     let st = largex.settle(pg, w, exec.root_of(w));
