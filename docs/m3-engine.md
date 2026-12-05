@@ -8994,7 +8994,9 @@ an `in` of an `integer` part and a `bigint` part). Four older mutants whose anch
 `in_union` repeats were made unique.
 
 For 4, two more: `insub: a CASE is not quiet` and `insub: a CASE is quiet whatever its parts`, both killed; the 11 older mutants of `quiet`
-(labelled `quiet:`, `join:`, `shape:`, `hard:`, `nest:`) run again, all killed.
+(labelled `quiet:`, `join:`, `shape:`, `hard:`, `nest:`) run again, all killed. *(Corrected in place, found by CI: three of them, `quiet: coalesce is not
+quiet`, `quiet: a cast to text is not quiet` and `shape: no call is quiet`, were stale, their text gone where `quiet`'s line took `|| tag == 9`, so they had
+not run; re-anchored on the new line with the same change and run, all three killed. A whole-table check of every mutant's text found no other.)*
 
 **Open.** A LEFT JOIN's (or any join's) table searched by its key, not read whole for each row (4: quadratic, refused past 2^28 of work); a write's `in` past 63 values; a correlated part, or a part with GROUP BY, HAVING, an aggregate, ORDER BY or LIMIT, past 48 values; a column
 cast on the left side (its ON is not quiet); a condition of a later table computed before the tables after it; the NOT EXISTS of the shape past 6do's
