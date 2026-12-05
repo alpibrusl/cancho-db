@@ -21,6 +21,9 @@
     connection that ends holding one, and another that makes one of its name; `cancho_erase` refused while one is held; the four constraint codes' messages
     (the `M` field) beside PostgreSQL's, single-row and multi-row; 6dr's long and deep forms (`engine_sibling.sib_long`), each answered or refused with a
     SQLSTATE and the server going on.
+  * 6ds: the sibling-shaped transaction (temporary tables made by a SELECT, a DELETE whose WHERE is an OR of EXISTS whose correlation is no equality of
+    columns) by the simple protocol, in one Query of several statements and by the extended protocol, beside PostgreSQL's answers; 6ds's long and deep forms
+    (`engine_nested.nest_long`), each answered or refused with a SQLSTATE and the server going on.
   * The server's log, whose commits are the tables' rows, verified (the reads through the room are no commits, and leave the log as it was).
 """
 import os
@@ -33,6 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_wire as ew  # noqa: E402  (the server, the client, the checks)
 import engine_hard  # noqa: E402  (6dq's statements)
 import engine_sibling  # noqa: E402  (6dr's statements)
+import engine_nested  # noqa: E402  (6ds's statements)
 import struct  # noqa: E402
 
 check, Server, Client, mint, ec = ew.check, ew.Server, ew.Client, ew.mint, ew.ec
@@ -186,6 +190,7 @@ SIBSET = [x[0] for x in engine_sibling.SETUP if x[0].startswith(("create table o
 # the PostgreSQL databases, one per run (the mutants run four at once)
 SIBDB = "cdb_sib" + os.environ.get("E2E_DB", "")
 CORRDB = "cdb_corr" + os.environ.get("E2E_DB", "")
+NESTDB = "cdb_nest" + os.environ.get("E2E_DB", "")
 SIBTX = ["begin", engine_sibling.GONE, "select * from gone order by id", "select count(*) from itm where own_id in (select id from gone)",
          "delete from itm where own_id in (select id from gone)", "delete from tg t where exists (select 1 from gone g where g.id = t.own_id)", "commit",
          "select * from gone", "select id from itm order by id", "select id from tg order by id"]
@@ -276,6 +281,67 @@ def sibling(d):
     check("%d long and deep forms of 6dr, by the simple and the extended protocol: each answered or refused with a SQLSTATE, none engine-malformed, the connection "
           "kept, and the server answering a new connection after them" % len(longs),
           all((a[0] is not None) != (a[5] is not None) and "engine-malformed" not in (a[1] or "") for a in lsimple + lext) and kept != "closed" and after[0] is None,
+          ([(a[0], a[1]) for a in lsimple + lext if (a[0] is not None) == (a[5] is not None) or "engine-malformed" in (a[1] or "")][:4], kept, after[:2]))
+
+
+def nested(d):
+    """6ds through the server: the sibling-shaped transaction (temporary tables made by a SELECT, a DELETE whose WHERE is an OR of correlated EXISTS
+    whose correlation is no equality of columns, committed) by the simple protocol, in one Query of several statements and by the extended protocol, beside
+    PostgreSQL's answers; then 6ds's long and deep forms by both protocols, each answered or refused with a SQLSTATE and the server going on."""
+    ec.admin("drop database if exists " + NESTDB)
+    ec.admin("create database " + NESTDB + " encoding 'UTF8' lc_collate 'C' lc_ctype 'C' template template0")
+    pc = Client(ec.PORT, database=NESTDB, user="postgres")
+    pc.strict = False
+    srv = Server(os.path.join(d, "nest.db"), login=True)
+    tok = mint("password", "--effects", ew.ALL)
+    c = Client(srv.port, password=tok, database="main")
+
+    def both(f):
+        return f(c), f(pc)
+
+    def key(a):
+        return (a[0], a[4], a[5])
+    for s, _ in engine_nested.SETUP:
+        both(lambda x: x.query(s))
+    tx = [x[0] for x in engine_nested.TX]
+    again = ["delete from node", engine_nested.SETUP[1][0]]
+    pairs = [both(lambda x: x.query(s)) for s in tx + ["select id, path from node order by id", "select * from tk"]]
+    for s in again:
+        both(lambda x: x.query(s))
+    pairs += [both(lambda x: x.extended(s, [])) for s in tx + ["select id, path from node order by id"]]
+    for s in again:
+        both(lambda x: x.query(s))
+    pairs.append(both(lambda x: x.query("; ".join(tx))))
+    pairs.append(both(lambda x: x.query("select id, path from node order by id")))
+    check("6ds: the sibling-shaped transaction (two temporary tables made by a SELECT, a count and a DELETE whose WHERE is an OR of EXISTS whose correlation is no "
+          "equality of columns, committed and gone) by the simple protocol, the extended one and in one Query of several statements: each answer PostgreSQL's "
+          "(42P01 the engine's `unknown-table` refusal)",
+          all(key(e) == key(p) or (p[0] == "42P01" and e[0] is not None and "unknown-table" in (e[1] or "")) for e, p in pairs),
+          [(i, e[:2], p[:2], e[4][:3], p[4][:3], e[5], p[5]) for i, (e, p) in enumerate(pairs) if not (key(e) == key(p) or (p[0] == "42P01" and "unknown-table" in (e[1] or "")))][:4])
+    both(lambda x: x.query("rollback"))
+    pc.close()
+
+    def tried(f):
+        try:
+            return f()
+        except OSError as x:
+            return (None, type(x).__name__, None, None, [], None, None)
+    made = [tried(lambda: c.query(s)) for s in engine_nested.LONG_SETUP]
+    longs = engine_nested.nest_long()
+    lsimple = [tried(lambda: c.query(s)) for s in longs]
+    lext = [tried(lambda: c.extended(s, [])) for s in longs]
+    kept = c.status
+    alive = tried(lambda: Client(srv.port, password=tok, database="main"))
+    after = tried(lambda: alive.query("select count(*) from nl")) if isinstance(alive, Client) else alive
+    if isinstance(alive, Client):
+        tried(lambda: alive.close())
+    tried(lambda: c.close())
+    tried(lambda: srv.stop())
+    ec.admin("drop database if exists " + NESTDB)
+    check("%d long and deep forms of 6ds, by the simple and the extended protocol: each answered or refused with a SQLSTATE, none engine-malformed, the connection "
+          "kept, and the server answering a new connection after them" % len(longs),
+          all(m[0] is None for m in made) and all((a[0] is not None) != (a[5] is not None) and "engine-malformed" not in (a[1] or "") for a in lsimple + lext)
+          and kept != "closed" and after[0] is None and after[4] == [[b"200"]],
           ([(a[0], a[1]) for a in lsimple + lext if (a[0] is not None) == (a[5] is not None) or "engine-malformed" in (a[1] or "")][:4], kept, after[:2]))
 
 
@@ -370,6 +436,7 @@ def main():
               ([(a[0], a[5]) for a in simple + ext if (a[0] is not None) == (a[5] is not None)][:4], kept, after[:1], after[4]))
         hardening(pg, d)
         sibling(d)
+        nested(d)
     ec.admin("drop database if exists " + CORRDB)
     if ew.FAILED:
         print("FAIL engine corr: %d failed" % len(ew.FAILED))
