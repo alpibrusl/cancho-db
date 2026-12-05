@@ -151,6 +151,8 @@ for seed in 1 2 3; do quiet 2 python3 tests/engine_log.py build/enginecheck 2000
 echo "== the engine's server (docs/m3-engine.md 6al): PostgreSQL's protocol over a socket, held against the test program; kill, dropped connections, garbage, psql"
 "$CANCHO" build --std proxy/engine.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/outnames.cho src/apart.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/interval.cho src/tochar.cho src/jsonb.cho src/json.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/large.cho src/vtab.cho src/exec.cho src/probe.cho src/largex.cho src/via.cho src/cmsg.cho src/uniq.cho src/execs.cho src/aggd.cho src/oagg.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/ptype.cho src/subq.cho src/spell.cho src/codes.cho src/draw.cho src/pass.cho src/derived.cho src/corr.cho src/nofrom.cho src/insel.cho src/cte.cho src/pgnames.cho src/otype.cho src/isch.cho src/front.cho src/temp.cho src/wipe.cho src/drive.cho src/facts.cho src/session.cho src/wire.cho src/cut.cho src/messages.cho src/branches.cho src/challenge.cho src/attest.cho src/layout.cho src/serve.cho src/login.cho src/token.cho src/revoke.cho src/ir.cho src/merge.cho src/tlsio.cho src/tlsid.cho $TLS_PKG -o build/engine
 "$CANCHO" build --std proxy/sidecar.cho src/commit.cho src/build.cho src/token.cho src/login.cho src/cut.cho -o build/sidecar
+# the keys tool (docs/m3-engine.md 6dv): roots, tokens and revocations from the system's randomness
+"$CANCHO" build --std proxy/keys.cho src/commit.cho src/build.cho src/token.cho src/login.cho src/revoke.cho -o build/keys
 for seed in 1 2 3; do quiet 2 python3 tests/engine_wire.py build/engine build/enginecheck 1500 $seed "python3 tools/l3a.py" build/l3averify "python3 tests/third/l3a_third.py"; done
 echo "== correlated subqueries through the engine's server (docs/m3-engine.md 6do): joins against the room by the extended protocol, against PostgreSQL; the bound and a token refused; the log verified"
 quiet 2 python3 tests/engine_corr.py build/engine build/enginecheck
@@ -162,6 +164,8 @@ echo "== branches on the engine's server (docs/m3-engine.md 6dc): a fork, a bran
 quiet 2 python3 tests/engine_branches.py build/engine build/enginecheck
 echo "== a login by challenge on the engine's server (docs/m3-engine.md 6de): the key never crosses the wire, eleven refusals, the log verified"
 quiet 2 python3 tests/engine_challenge.py build/engine build/enginecheck
+echo "== real root keys and login tokens (docs/m3-engine.md 6dv): build/keys makes a root, mints and revokes; psql, the drivers, TLS and the sidecar log in; the refusals; no private key anywhere else; L2 for the three verifiers"
+quiet 13 python3 tests/engine_keys.py build/engine build/enginecheck
 echo "== commits the agent attests (docs/m3-engine.md 6de): through the sidecar, the store altered, a commit in the agent's name, records changed in flight"
 quiet 2 python3 tests/engine_attest.py build/engine build/enginecheck
 echo "== a merge on the engine's server (docs/m3-engine.md 6dd): against a reference of the three-way rule on random histories, the fixed cases, the log of merges for the three verifiers"
@@ -259,6 +263,7 @@ echo "== mutants, the engine's server, the third third"; MUTANT_SLICE=2/3 mutant
 # (the export tool's mutants, about 30 minutes, are a shard of their own)
 echo "== mutants, the export tool";  mutants k export "$CANCHO"
 echo "== mutants, the sidecar";  mutants k sidecar "$CANCHO"
+echo "== mutants, the keys tool";  mutants k keys "$CANCHO"
 echo "== mutants, capture SQL and cdb.fork";  mutants e sql "$CANCHO"
 echo "== mutants, L3a verifier";  mutants e l3a "$CANCHO"
 echo "== mutants, L3a verifier in cancho";  mutants e l3a-cho "$CANCHO"
