@@ -24,6 +24,10 @@
   * 6ds: the sibling-shaped transaction (temporary tables made by a SELECT, a DELETE whose WHERE is an OR of EXISTS whose correlation is no equality of
     columns) by the simple protocol, in one Query of several statements and by the extended protocol, beside PostgreSQL's answers; 6ds's long and deep forms
     (`engine_nested.nest_long`), each answered or refused with a SQLSTATE and the server going on.
+  * 6dt: `information_schema.tables` and `information_schema.columns` as a client's tests read them, by the simple protocol and by the extended one with
+    and without parameters, beside PostgreSQL's answers: the rows, the names and the types of the RowDescription (19 for `name`, 1043 for `character
+    varying`, 23, 20), a parameter compared with `table_name` described as `name`; what is refused, refused with its tag; 6dt's long and deep forms
+    (`engine_catalog.cat_long`), each answered or refused with a SQLSTATE and the server going on.
   * The server's log, whose commits are the tables' rows, verified (the reads through the room are no commits, and leave the log as it was).
 """
 import os
@@ -37,6 +41,7 @@ import engine_wire as ew  # noqa: E402  (the server, the client, the checks)
 import engine_hard  # noqa: E402  (6dq's statements)
 import engine_sibling  # noqa: E402  (6dr's statements)
 import engine_nested  # noqa: E402  (6ds's statements)
+import engine_catalog  # noqa: E402  (6dt's statements)
 import struct  # noqa: E402
 
 check, Server, Client, mint, ec = ew.check, ew.Server, ew.Client, ew.mint, ew.ec
@@ -191,6 +196,7 @@ SIBSET = [x[0] for x in engine_sibling.SETUP if x[0].startswith(("create table o
 SIBDB = "cdb_sib" + os.environ.get("E2E_DB", "")
 CORRDB = "cdb_corr" + os.environ.get("E2E_DB", "")
 NESTDB = "cdb_nest" + os.environ.get("E2E_DB", "")
+CATDB = "cdb_cat" + os.environ.get("E2E_DB", "")
 SIBTX = ["begin", engine_sibling.GONE, "select * from gone order by id", "select count(*) from itm where own_id in (select id from gone)",
          "delete from itm where own_id in (select id from gone)", "delete from tg t where exists (select 1 from gone g where g.id = t.own_id)", "commit",
          "select * from gone", "select id from itm order by id", "select id from tg order by id"]
@@ -345,6 +351,83 @@ def nested(d):
           ([(a[0], a[1]) for a in lsimple + lext if (a[0] is not None) == (a[5] is not None) or "engine-malformed" in (a[1] or "")][:4], kept, after[:2]))
 
 
+CATSET = ["create table gadget (id bigint primary key, name text not null, size integer default 5, flag boolean default true, at timestamptz, note text default 'it''s')",
+          "create table widget_part (k1 integer, k2 text, qty integer not null default 0, primary key (k1, k2))",
+          "insert into gadget (id, name) values (1, 'one'), (2, 'two')"]
+CATASK = [("select count(*) from information_schema.tables where table_schema = 'public' and table_name like '%widget%'", []),
+          ("select count(*) from information_schema.columns where column_name like '%widget%'", []),
+          ("select count(*) from information_schema.columns where table_name = 'gadget' and column_name ~ 'size|weight|count'", []),
+          ("select column_name, data_type, is_nullable, ordinal_position, column_default, character_octet_length from information_schema.columns "
+           "where table_name = 'gadget' order by ordinal_position", []),
+          ("select table_name, table_schema, table_type from information_schema.tables where table_schema = 'public' order by 1", []),
+          ("select exists (select 1 from information_schema.tables where table_name = 'gadget')", []),
+          ("select d.c from (select column_name as c from information_schema.columns where table_name = 'widget_part') d order by 1", []),
+          ("select column_name, udt_name from information_schema.columns where table_name = $1 order by ordinal_position", ["gadget"]),
+          ("select count(*) from information_schema.tables where table_schema = $1 and table_name = $2", ["public", "widget_part"]),
+          ("select count(*) from information_schema.tables", []),
+          ("select coalesce(table_name, 'x') from information_schema.tables where table_schema = 'public'", []),
+          ("select count(*) from pg_class", [])]
+
+
+def catalog(d):
+    """6dt through the server: the views by the simple and the extended protocol, their types, a parameter's described type, the refusals, the long forms."""
+    ec.admin("drop database if exists " + CATDB)
+    ec.admin("create database " + CATDB + " encoding 'UTF8' lc_collate 'C' lc_ctype 'C' template template0")
+    pc = Client(ec.PORT, database=CATDB, user="postgres")
+    pc.strict = False
+    srv = Server(os.path.join(d, "cat.db"), login=True)
+    tok = mint("password", "--effects", ew.ALL)
+    c = Client(srv.port, password=tok, database="main")
+
+    def both(f):
+        return f(c), f(pc)
+
+    def key(a):
+        return (a[0], a[2], a[3], a[4], a[5])
+    for s in CATSET:
+        both(lambda x: x.query(s))
+    simple = [both(lambda x: x.query(s)) for s, params in CATASK if not params]
+    ext = [both(lambda x: x.extended(s, params)) for s, params in CATASK]
+    answered = [(e, p) for e, p in simple + ext if p[2] is not None and "refused" not in (e[1] or "")]
+    refused = [(e, p) for e, p in simple + ext if "refused" in (e[1] or "")]
+    check("6dt: %d statements of the views by the simple and the extended protocol (with parameters too): the rows, the names and the types PostgreSQL 16 sends "
+          "(19, 1043, 23, 20)" % len(answered),
+          len(answered) == 16 and all(key(e) == key(p) for e, p in answered) and any(19 in (e[3] or []) and 1043 in (e[3] or []) for e, _ in answered),
+          [(e[:4], p[:4], e[4][:3], p[4][:3]) for e, p in answered if key(e) != key(p)][:3] or len(answered))
+    check("6dt: what is refused through the server is refused with its tag (catalog-system, catalog-type, catalog-relation), where PostgreSQL answers",
+          sorted(e[1] for e, _ in refused) == sorted(["cancho-db: refused catalog-system"] * 2 + ["cancho-db: refused catalog-type"] * 2 + ["cancho-db: refused catalog-relation"] * 2)
+          and all(p[0] is None for _, p in refused), [(e[:2], p[:2]) for e, p in refused])
+    # the type of a parameter compared with `table_name`, as Describe says it: PostgreSQL's `name`
+    desc = "select column_name from information_schema.columns where table_name = $1"
+    pd = both(lambda x: (x.raw(_p(b"", desc) + ew.message(b"D", b"S\0") + _S), getattr(x, "last_params", None)))
+    check("6dt: Describe of a statement comparing a parameter with `table_name`: the parameter's type and the columns' as PostgreSQL's (19)",
+          pd[0][0][0] is None and pd[0][1] == pd[1][1] == [19] and pd[0][0][3] == pd[1][0][3] == [19], (pd[0][0][:4], pd[0][1], pd[1][0][:4], pd[1][1]))
+    pc.close()
+
+    def tried(f):
+        try:
+            return f()
+        except OSError as x:
+            return (None, type(x).__name__, None, None, [], None, None)
+    made = [tried(lambda: c.query(s)) for s in engine_catalog.LONG_SETUP]
+    longs = engine_catalog.cat_long()
+    lsimple = [tried(lambda: c.query(s)) for s in longs]
+    lext = [tried(lambda: c.extended(s, [])) for s in longs if not s.startswith("create")]
+    kept = c.status
+    alive = tried(lambda: Client(srv.port, password=tok, database="main"))
+    after = tried(lambda: alive.query("select count(*) from information_schema.tables where table_schema = 'public'")) if isinstance(alive, Client) else alive
+    if isinstance(alive, Client):
+        tried(lambda: alive.close())
+    tried(lambda: c.close())
+    tried(lambda: srv.stop())
+    ec.admin("drop database if exists " + CATDB)
+    check("%d long and deep forms of 6dt, by the simple and the extended protocol: each answered or refused with a SQLSTATE, none engine-malformed, the connection "
+          "kept, and the server answering a new connection after them" % len(longs),
+          all(m[0] is None for m in made) and all((a[0] is not None) != (a[5] is not None) and "engine-malformed" not in (a[1] or "") for a in lsimple + lext)
+          and kept != "closed" and after[0] is None and after[4] == [[b"303"]],
+          ([(a[0], a[1]) for a in lsimple + lext if (a[0] is not None) == (a[5] is not None) or "engine-malformed" in (a[1] or "")][:4], kept, after[:2], after[4]))
+
+
 def main():
     ec.admin("drop database if exists " + CORRDB)
     ec.admin("create database " + CORRDB + " encoding 'UTF8' lc_collate 'C' lc_ctype 'C' template template0")
@@ -437,6 +520,7 @@ def main():
         hardening(pg, d)
         sibling(d)
         nested(d)
+        catalog(d)
     ec.admin("drop database if exists " + CORRDB)
     if ew.FAILED:
         print("FAIL engine corr: %d failed" % len(ew.FAILED))
