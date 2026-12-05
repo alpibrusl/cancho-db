@@ -5416,6 +5416,10 @@ the same 4 checks on PostgreSQL 16 (its own expectation, not the engine); 4 fail
 transaction is rolled back); 3 fail only on statements of the checks themselves: a catalogue the engine does not have (2), a regular expression
 in the WHERE of a join (refused `engine-unsupported`, 1) and a function the engine does not have (1). The export the sibling makes is answered
 whole.)*
+*(With 6ds built, measured again: of those seven, the 4 that failed on the transaction that makes temporary tables pass all their checks but those
+that make the transaction fail on purpose with a trigger (3 pass whole; 1 fails 4 checks, the engine having no triggers), and that transaction
+commits; the regular expression in a join and the function are answered (1 more script passes whole); what is left fails only on the catalogue
+(2 scripts, 3 checks).)*
 (b) **Its own end-to-end check, with its database on the engine's server** (new, and the measure that counts): **1,592 of 1,599** checks
 pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`. *(Measured again with 6dh built, the engine at
 the commit that builds it: **1,599 of 1,599**.)*
