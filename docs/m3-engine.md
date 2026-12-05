@@ -8980,6 +8980,24 @@ an `in` of an `integer` part and a `bigint` part). Four older mutants whose anch
 cast on the left side (its ON is not quiet); a condition of a later table computed before the tables after it; the NOT EXISTS of the shape past 6do's
 1,000,000 visits (a room unkeyed by its OR); a join method but the nested loop.
 
+**4. A frame with a LEFT JOIN (design, written after the rest of 6dw was built and before this code; a gap the coordinator measured).** *Measured at
+1c6d8ae* (`build/enginecheck`; `pal` and `crew` of N rows, `look (id bigint primary key, tone bigint)` empty): the shape with `pal p left join look v on
+v.id = p.id`, `coalesce(v.tone, -1)` among its items and the NOT EXISTS inside the OR, is answered at N = 40 and refused `engine-unsupported` at 60 and
+300; without the LEFT JOIN it is answered at both. So is an `in` of one SELECT (`p.id in (select id from crew)`, 6do's room) beside the same LEFT JOIN:
+refused at 60. It is not the UNION. *Read* (`src/execs.cho` `join_load`, `quiet`): past 48 values the subquery's place in the WHERE is 6do's `(case when
+"#dA"."#m" is not null then true when "#dB"."#m" is not null then null::boolean else false end)`, and `quiet` takes no CASE (node 9), so the WHERE is not
+quiet; a WHERE that is not quiet is let through only where every table after the first is a room (`probe.only_marked`, 6do 5), and `look` is not one.
+At 48 values or fewer the pass writes constants and no CASE, so the WHERE is quiet and the join is taken.
+
+*Choice:* a CASE raises nothing of its own: it chooses among its conditions and results, and `quiet` walks every node of the expression, those included, so a
+CASE whose parts are quiet is quiet; one with a part that can raise is not, as before. (A CASE's type is PostgreSQL's to fix before any row: `42804` comes
+when it plans.) With it, the WHERE of a frame joined to the rooms is quiet wherever its own conditions are, the LEFT JOIN is taken as any join (6k), and a
+CASE in any join's WHERE or ON is taken too. Nothing else changes: the rows are bound by the nested loop as before, so a LEFT JOIN of a table of M rows
+costs N x M of 6dt's 2^28 of a join's work, past which `engine-too-big` (a join's table searched by its key is open). *Gate:* the shape beside a LEFT JOIN,
+matched and unmatched rows, a null under coalesce, at every size of 6dw's list, by the extended protocol with the literals as parameters (the differential
+and `tests/engine_corr.py`); a CASE in a join's WHERE, quiet and not; a WHERE that can raise beside a LEFT JOIN still refused `engine-unsupported`; the cost
+measured as `left` in `scripts/measure_insub.py`; mutants labelled `insub:`.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
