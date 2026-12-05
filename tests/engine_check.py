@@ -31,6 +31,7 @@ import state as refstate  # noqa: E402  (the reference for docs/spec/state.md: f
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_shapes  # noqa: E402  (the last shapes, docs/m3-engine.md 6dp)
 import engine_hard  # noqa: E402  (hardening, docs/m3-engine.md 6dq)
+import engine_sibling  # noqa: E402  (what the private sibling's checks found, docs/m3-engine.md 6dr)
 
 EXE = sys.argv[1]
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 1500
@@ -88,11 +89,15 @@ class Pg:
             bind += struct.pack(">H", 0)
             self.s.sendall(m(b"P", b"\0" + sql.encode() + b"\0" + struct.pack(">H", 0)) + m(b"B", bind) + m(b"D", b"P\0") + m(b"E", b"\0" + struct.pack(">I", 0)) + m(b"S", b""))
         err, oids, rows, tag = None, [], [], ""
+        self.errmsg = None
         for t, body in self.until_ready():
             if t == b"E":
                 for f in body.split(b"\0"):
                     if f[:1] == b"C":
                         err = f[1:].decode()
+                    elif f[:1] == b"M":
+                        # the primary message (6dr 3: the engine sends PostgreSQL's for a broken constraint)
+                        self.errmsg = f[1:]
             elif t == b"T":
                 n = struct.unpack(">H", body[:2])[0]
                 at = 2
@@ -897,6 +902,10 @@ def unhex(s):
     return b"" if s == "." else bytes.fromhex(s)
 
 
+# PostgreSQL's code for each statement `compare` was given, in order (None: answered; "skipped": not run), for a check that wants it (6dr)
+ERRS = []
+
+
 def compare(pg, stmts, eng, must):
     """Run `stmts` on PostgreSQL and hold the engine's answers `eng` against its: (counts, failures, answered by PostgreSQL and refused by the engine, answered by PostgreSQL)."""
     if len(eng) != len(stmts):
@@ -1028,6 +1037,7 @@ def compare(pg, stmts, eng, must):
                 err, _, _, _ = pg.query(sql)
                 if pg.status == "T":
                     pg.query("select 1 / 0")
+            ERRS.append(err)
             count("refused:" + tag)
             if err is None:
                 refused_answered += 1
@@ -1048,6 +1058,7 @@ def compare(pg, stmts, eng, must):
             tname = re.match(r"(?:(?:alter|drop) table (?:if exists )?|truncate (?:table )?)(\w+)", sql).group(1)
         before = snapshots(tname) if how in ("write", "with") and pre != "E" else None
         err, oids, rows, tag = pg.query(sql)
+        ERRS.append(err)
         if err is None:
             answered += 1
         if pg.status != state:
@@ -1055,6 +1066,12 @@ def compare(pg, stmts, eng, must):
             raise SystemExit("engine_check: the two are out of step; stopping")
         if head.startswith("error "):
             code = head.split()[1]
+            said = [unhex(x[2:]) for x in body if x.startswith("M ")]
+            if said and said[0] != pg.errmsg:
+                # the message, where the engine gives one (`!messages`, 6dr 3), is PostgreSQL's
+                fail(i, "the message is %r, PostgreSQL's: %r" % (said[0], pg.errmsg))
+            elif said:
+                count("agree-message")
             if err == code:
                 count("agree-error")
             else:
@@ -2617,7 +2634,7 @@ UNSUP = [
     ("insert into fts values (2, '2026-11-27 10:00:00.1234567', null)", None),          # more digits than are kept: PostgreSQL rounds
     ("select k from fts where at = '2026-13-01'", "22008"),              # a constant that is no date: an error when PostgreSQL plans
     # (`at - d`, `d - d` and `at + 1` were here, refused: 6di answers them, INTFIXED)
-    ("select at || 'x' from fts", None),
+    # (`at || 'x'` was here, refused: 6dr 4a answers a time beside a text, tests/engine_sibling.py)
     ("select case when k = 1 then at else d end from fts", None),         # the two types in one CASE: PostgreSQL makes them moments
     ("select coalesce(d, at) from fts", None),
     ("select cast(at as date) from fts", None),
@@ -4385,7 +4402,7 @@ JSONUNSUP = [
     (P("select json_build_object('a', $1)", "x"), "42P18"),
     ("select json_build_object('a', '\\x01'::bytea)", None),
     ("select json_build_object('a', interval '1 day')", None),
-    ("select json_build_object('a', 1) || 'x'", None),
+    # (`json_build_object('a', 1) || 'x'` was here: answered since 6dr 4, compared in tests/engine_sibling.py)
     ("select json_build_object('a', 1)::jsonb - 'a'", None),
     ("select 1::json", "42846"),
     ("select '1'::jsonb::int", None),
@@ -5420,6 +5437,15 @@ def main():
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (kfails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
+    if os.environ.get("ENGINE_CHECK_ONLY") == "sibling":
+        # (6dr's part alone, which its mutants are judged by: tests/mutants.py)
+        rfails, notes = engine_sibling.sibling(pg, sys.modules[__name__])
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if rfails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (rfails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
     if os.environ.get("ENGINE_CHECK_ONLY") == "interval":
         # (the intervals' part alone, which their mutants are judged by: tests/mutants.py)
         ifails, notes = intervals(pg)
@@ -5508,6 +5534,9 @@ def main():
     kfails, knotes = engine_hard.hard(pg, sys.modules[__name__])
     fails += kfails
     inotes += knotes
+    rfails, rnotes = engine_sibling.sibling(pg, sys.modules[__name__])
+    fails += rfails
+    inotes += rnotes
     with tempfile.TemporaryDirectory() as d:
         ueng = run_engine(os.path.join(d, "uniq.db"), lines(u[0] for u in UNIQFIXED))
     ucounts, ufails, _, _ = compare(pg, [(sql, how, "fubr" if " fubr" in sql else "fub" if " fub" in sql else "fuh" if " fuh" in sql else "fui" if " fui" in sql else "fua") for sql, how in UNIQFIXED], ueng, True)

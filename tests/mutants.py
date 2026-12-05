@@ -2024,14 +2024,14 @@ ENGINE = [
     ('ref: a table that is referenced is renamed', 'src/execd.cho', '    if r1 != 0 || r2 != 0 || r3 != 0 {', '    if r1 != 0 || r3 != 0 {'),
     ('ref: a table that references is renamed', 'src/execd.cho', '    if r1 != 0 || r2 != 0 || r3 != 0 {', '    if r2 != 0 || r3 != 0 {'),
     ('ref: a row of a table that is referenced is erased', 'src/execw.cho', '    if by != 0 {\n        if by < 0 {\n            return by;\n        }\n        return exec.unsupported();\n    }\n    let at = 3 + w.nlen;', '    let at = 3 + w.nlen;'),
-    ("ref: an insert's reference that found nothing is forgotten", 'src/execw.cho', '    if refs.failed(w) {\n        return exec.e_ref();\n    }\n    w.root = nroot;\n    return 0;\n}', '    w.root = nroot;\n    return 0;\n}'),
-    ("ref: an update's reference that found nothing is forgotten", 'src/execw.cho', '    if refs.failed(w) {\n        return exec.e_ref();\n    }\n    if moves {', '    if moves {'),
+    ("ref: an insert's reference that found nothing is forgotten", 'src/execw.cho', '    if refs.failed(w) {\n        refs.said_out(w);\n        return exec.e_ref();\n    }\n    w.root = nroot;\n    return 0;\n}', '    w.root = nroot;\n    return 0;\n}'),
+    ("ref: an update's reference that found nothing is forgotten", 'src/execw.cho', '    if refs.failed(w) {\n        refs.said_out(w);\n        return exec.e_ref();\n    }\n    if moves {', '    if moves {'),
     ('ref: a key that changes is not looked for', 'src/execw.cho', '    if moves {\n        let gn = refs.gone(p, w, nroot, false);', '    if false {\n        let gn = refs.gone(p, w, nroot, false);'),
     ('ref: a row deleted is not looked for', 'src/execw.cho', '    let gn = refs.gone(p, w, nroot, true);\n    if gn != 0 {\n        return gn;\n    }\n', ''),
     ("ref: an update's new row is not looked up", 'src/execw.cho', '                    let rs = refs.row_stored(p, w, root, contents(w.nrow)[0..ra]);\n                    if rs < 0 {\n                        return rs;\n                    }\n', ''),
     ("log: a reference's line says it is a check", 'src/tables.cho', 'at = lit(out, at, "ref ");', 'at = lit(out, at, "check ");'),
     # ---- a check that is an expression (docs/m3-engine.md 6bz), judged by tests/engine_check.py against PostgreSQL; the schema's lines by tests/engine_log.py
-    ('check: a check that is null fails', 'src/checks.cho', '        if contents(w.ws)[b + 1] == 0 && contents(w.ws)[b + 2] == 0 {\n            return exec.e_check();', '        if contents(w.ws)[b + 1] != 2 && contents(w.ws)[b + 2] == 0 {\n            return exec.e_check();'),
+    ('check: a check that is null fails', 'src/checks.cho', '        if contents(w.ws)[b + 1] == 0 && contents(w.ws)[b + 2] == 0 {\n            cmsg.check(w, i);\n            return exec.e_check();', '        if contents(w.ws)[b + 1] != 2 && contents(w.ws)[b + 2] == 0 {\n            cmsg.check(w, i);\n            return exec.e_check();'),
     ('check: a check that raises is 23514', 'src/checks.cho', '            return contents(w.ws)[b + 2] - 1;', '            return exec.e_check();'),
     ('check: a check that raises passes', 'src/checks.cho', '        if contents(w.ws)[b + 1] == 2 {\n            return contents(w.ws)[b + 2] - 1;\n        }\n', ''),
     ('check: only the first check is held', 'src/checks.cho', '            return exec.e_check();\n        }\n        i = i + 1;', '            return exec.e_check();\n        }\n        i = n;'),
@@ -2545,13 +2545,13 @@ ENGINE = [
      '                    } else if da < 0 {\n                        if ra + 1 > exec.max_stored_row() {',
      '                    } else if true {\n                        if ra + 1 > exec.max_stored_row() {'),
     ('insert: a key that is there is overwritten', 'src/execw.cho',
-     '        } else if g >= 0 {\n            return exec.e_unique();\n        }',
+     '        } else if g >= 0 {\n            cmsg.pkey(w);\n            return exec.e_unique();\n        }',
      '        } else if g >= 0 {\n        }'),
     ('insert: a null is a unique violation', 'src/execw.cho',
-     '        if null_in(w, contents(w.cur)[0..rl]) {\n            return exec.e_not_null();',
-     '        if null_in(w, contents(w.cur)[0..rl]) {\n            return exec.e_unique();'),
+     '        if null_in(w, contents(w.cur)[0..rl]) {\n            cmsg.not_null(w, contents(w.cur)[0..rl]);\n            return exec.e_not_null();',
+     '        if null_in(w, contents(w.cur)[0..rl]) {\n            cmsg.not_null(w, contents(w.cur)[0..rl]);\n            return exec.e_unique();'),
     ('insert: the key is checked before the null', 'src/execw.cho',
-     '        if null_in(w, contents(w.cur)[0..rl]) {\n            return exec.e_not_null();\n        }\n',
+     '        if null_in(w, contents(w.cur)[0..rl]) {\n            cmsg.not_null(w, contents(w.cur)[0..rl]);\n            return exec.e_not_null();\n        }\n',
      ''),
     ('insert: rows counted twice', 'src/execw.cho',
      '            w.count = w.count + 1;\n        }\n        r = r + 1;',
@@ -2563,10 +2563,10 @@ ENGINE = [
      '                        moved = !exec.same(contents(w.key), 0, okl, contents(w.key2), 0, kl);',
      '                        moved = false;'),
     ('update: two rows take one key', 'src/execw.cho',
-     '                            // two rows of this statement take one key\n                            exec.note(w, exec.e_unique());',
-     '                            // two rows of this statement take one key\n                            exec.note(w, 0);'),
+     '                            // two rows of this statement take one key\n                            cmsg.pkey(w);\n                            exec.note(w, exec.e_unique());',
+     '                            // two rows of this statement take one key\n                            cmsg.pkey(w);\n                            exec.note(w, 0);'),
     ('update: a null assigned is no error', 'src/execw.cho',
-     '                    } else if null_in(w, contents(w.nrow)[0..ra]) {\n                        exec.note(w, exec.e_not_null());\n                        bad = true;',
+     '                    } else if null_in(w, contents(w.nrow)[0..ra]) {\n                        cmsg.not_null(w, contents(w.nrow)[0..ra]);\n                        exec.note(w, exec.e_not_null());\n                        bad = true;',
      '                    } else if null_in(w, contents(w.nrow)[0..ra]) {\n                        bad = true;'),
     ('update: only matched rows that changed are counted', 'src/execw.cho',
      '            if pass == 1 {\n                w.count = w.count + 1;\n                var bad = false;',
@@ -2575,8 +2575,8 @@ ENGINE = [
      '                if g2 >= 0 {\n                    w.orderdep = true;',
      '                if g2 >= 0 {\n                    exec.note(w, exec.e_unique());'),
     ('update: a taken key that a row keeps is no error', 'src/execw.cho',
-     '                } else if g2 == btree.not_found() {\n                    exec.note(w, exec.e_unique());',
-     '                } else if g2 == btree.not_found() {\n                    exec.note(w, 0);'),
+     '                } else if g2 == btree.not_found() {\n                    cmsg.pkey(w);\n                    exec.note(w, exec.e_unique());',
+     '                } else if g2 == btree.not_found() {\n                    cmsg.pkey(w);\n                    exec.note(w, 0);'),
     ('update: the old keys are not left', 'src/execw.cho',
      '                    nw = exec.del_key(p, w, out, contents(w.tmp)[65536..65539 + nk], 3 + nk);\n                    if nw >= 0 && og > 32 {',
      '                    nw = out;\n                    if nw >= 0 && og > 32 {'),
@@ -3167,7 +3167,7 @@ ENGINE = [
      '        kept = keep_named(w, sql, contents(m.tb), contents(m.nb)[6 * top + 1], 4, 1) && keep_named(w, sql, contents(m.tb), contents(m.nb)[6 * top + 4], 4, 1);',
      '        kept = keep_named(w, sql, contents(m.tb), contents(m.nb)[6 * top + 1], 4, 1);'),
     ('stmts: a statement is not told at all', 'src/drive.cho', '        kept = keep_stmt(w, contents(m.ir)[0..hw[5]]);', '        kept = true;'),
-    ('stmts: the statement before is told again', 'src/drive.cho', '    exec.stmts_clear(w);\n    if !part {', '    if !part {'),
+    ('stmts: the statement before is told again', 'src/drive.cho', '    exec.stmts_clear(w);\n    cmsg.clear(w);\n    if !part {', '    cmsg.clear(w);\n    if !part {'),
     ('log: a commit has the number after its parent', 'src/facts.cho',
      'seq = commit.be(contents(w.cur), 0, 8) + 1;', 'seq = commit.be(contents(w.cur), 0, 8);'),
     ('log: a commit names its parent', 'src/facts.cho',
@@ -3351,7 +3351,7 @@ ENGINE = [
     ('unique: a value a row gave up earlier in the statement is free in any order', 'src/uniq.cho', '                    if h0 > 0 {\n                        w.orderdep = true;\n                    }', '                    if h0 > 99999 {\n                        w.orderdep = true;\n                    }'),
     ('unique: the holder of a value an update takes is not remembered', 'src/uniq.cho', '                    out = s;\n', '                    out = out + 0;\n'),
     ('unique: an update looks the new value up in the tree before the statement only', 'src/uniq.cho', 'let h = index.holder(p, contents(w.sc), nroot, w.tid, contents(w.ix), at, contents(w.ctx)[64..64 + dl], new, k[4..kn]', 'let h = index.holder(p, contents(w.sc), root, w.tid, contents(w.ix), at, contents(w.ctx)[64..64 + dl], new, k[4..kn]'),
-    ('unique: only the first index of a table is looked at by an insert', 'src/uniq.cho', '            if h > 0 {\n                return 1;\n            }\n        }\n        i = i + 1;', '            if h > 0 {\n                return 1;\n            }\n        }\n        i = i + 99;'),
+    ('unique: only the first index of a table is looked at by an insert', 'src/uniq.cho', '                found = cmsg.held_several();\n            }\n        }\n        i = i + 1;', '                found = cmsg.held_several();\n            }\n        }\n        i = i + 99;'),
     ('log: unique: a unique index and one that is not are one schema', 'src/tables.cho', 'if typed && i + 5 < nv && int_of(ent[i + 5]) / 2 % 2 == 1 {', 'if typed && i + 5 < nv && int_of(ent[i + 5]) / 2 % 2 == 9 {'),
     ('neg: a minus sign over anything is a negative number as written', 'src/eval.cho', '&& int_of(e[p + 1]) == 1 && int_of(e[p + 2]) == 1 && int_of(e[p + 3]) == 1 && row.int_at(e, p + 4) >= 0;', '&& int_of(e[p + 1]) == 1;'),
     ('neg: a negative number is not a constant an indexed column is compared with', 'src/eval.cho', '|| c == 2 && neg_const(e, at);', '|| c == 99 && neg_const(e, at);'),
@@ -3730,7 +3730,7 @@ ENGINE = [
     # two parts cannot leave the range, and the answer is their sum either way)
     ("functions: a group's distinct aggregates are not computed", 'src/execs.cho', '                r = aggd.finish(w, na, i, j, ng);', '                r = 0;'),
     # a text and an integer (5)
-    ('functions: a text and an integer are not joined', 'src/eval.cho', '            if (ws[x] == 3 || ws[x] == 0) && is_int(ws[y]) || is_int(ws[x]) && (ws[y] == 3 || ws[y] == 0) {', '            if false {'),
+    ('functions: a text and an integer are not joined', 'src/eval.cho', '            if (ws[x] == 3 || ws[x] == 0) && cat_text(ws[y]) || cat_text(ws[x]) && (ws[y] == 3 || ws[y] == 0) {', '            if false {'),
     # the IR kept for a self-join is lower's (judged by the log's verifiers)
     ('log: a self-join is kept as it is run', 'src/lower.cho', '    return lower_as(sql, toks, nodes, kids, root, schema, rs, out, sc, 0);', '    return lower_as(sql, toks, nodes, kids, root, schema, rs, out, sc, 2);'),
     # building JSON (docs/m3-engine.md 6dm): each judged by its part of the differential (JSONFIXED, JSONUNSUP, JSONPINNED), which runs alone
@@ -3883,7 +3883,7 @@ ENGINE = [
     ("corr: a SELECT's text forms are not bounded", 'src/subq.cho', '        return 48;', '        return 4800;'),
     ("corr: a SELECT with no FROM is refused for any parameter", 'src/subq.cho', '        if ptype.any_in(w, sql, contents(b.tb), n) {', '        if ptype.any(w) {'),
     ("corr: the text written again has its parameters tested whole", 'src/pass.cho', '    var o = pass(pg, w, b, sql, root, !own, force);', '    var o = pass(pg, w, b, sql, root, false, force);'),
-    ("corr: the text written again may not name the room", 'src/pass.cho', '    if own && derived.spells_derived(', '    if derived.spells_derived('),
+    ("corr: the text written again may not name the room", 'src/pass.cho', '    if own && derived.spells_derived(sql, contents(b.t2), n) {', '    if derived.spells_derived(sql, contents(b.t2), n) {'),
     ("corr: nothing is written again", 'src/drive.cho', '    if !corr.again(w, b, r) {', '    if true {'),
     ("corr: the pass's parameters are kept", 'src/drive.cho', '    corr.restore(w, p0, i0, e0);\n', ''),
     # the last shapes (docs/m3-engine.md 6dp): a UNION ordered or cut as a whole, two levels down, a key of `||`, several sort keys, a cast of a subquery
@@ -3986,6 +3986,53 @@ ENGINE = [
     ('hard: a field of split_part may be negative', 'src/execs.cho', '    if f != 13 && minus_int(e, p) {', '    if minus_int(e, p) {'),
     ('hard: a minus over anything is quiet', 'src/execs.cho', ' && int_of(e[at + 2]) == 1 && int_of(e[at + 3]) == 1;', ' && int_of(e[at + 3]) == 1 || at + 2 <= len(e) && int_of(e[at]) == 7 && int_of(e[at + 1]) == 1;'),
     ('hard: a negative count of left is not quiet', 'src/execs.cho', '    if f != 13 && minus_int(e, p) {\n        p = p + 2;\n    }', '    if false {\n        p = p + 2;\n    }'),
+    # what the private sibling's checks found (docs/m3-engine.md 6dr), judged by its part of the differential (ENGINE_CHECK_ONLY=sibling)
+    ('sib: on commit drop is not kept', 'src/front.cho', '            drop = true;\n            i = i + 3;', '            drop = false;\n            i = i + 3;'),
+    ('sib: a second temporary table of one name is made', 'src/front.cho', '        if temp.find(w, nm[0..l]) > 0 {\n            // PostgreSQL', '        if false {\n            // PostgreSQL'),
+    ('sib: a temporary table is written', 'src/front.cho', '    if mine && writes(w, sql, contents(b.fk), n) {', '    if false {'),
+    ('sib: an unlogged table is a permanent one', 'src/front.cho', '    if kw(sql, toks, i, n, "unlogged") {\n        return codes.temp_table();', '    if false {\n        return codes.temp_table();'),
+    ("sib: FILTER's condition is dropped", 'src/front.cho', '        at = put_s(out, at, ") then ");', '        at = put_s(out, at, " or true) then ");'),
+    ('sib: count(*) FILTER counts every row', 'src/front.cho', '        at = put_s(out, at, ") then 1 end");', '        at = put_s(out, at, " or true) then 1 end");'),
+    ('sib: DISTINCT is inside the CASE', 'src/front.cho', '        if kw(sql, toks, a, n, "distinct") || kw(sql, toks, a, n, "all") {\n            a = a + 1;', '        if false {\n            a = a + 1;'),
+    ("sib: a series' step is ignored", 'src/front.cho', '            exec.put_i64(one, 1, v0 + j * v2);', '            exec.put_i64(one, 1, v0 + j);'),
+    ('sib: a step of 0 is answered', 'src/front.cho', '    if v2 == 0 && !nulls {', '    if false {'),
+    ('sib: a backward series is empty', 'src/front.cho', '        } else if v2 < 0 && v0 >= v1 {', '        } else if false {'),
+    ('sib: a bigint series is an integer one', 'src/front.cho', '            def[2] = byte_of(1);\n        } else {\n            def[2] = byte_of(5);', '            def[2] = byte_of(5);\n        } else {\n            def[2] = byte_of(5);'),
+    ("sib: a series' alias is not its column", 'src/front.cho', '            var cn = an;', '            var cn = 0 - 1;'),
+    ('sib: a temporary table read without its name as alias', 'src/front.cho', '                if !aliased(sql, toks, i, n) {\n                    at = put_s(out, at, " ");', '                if false {\n                    at = put_s(out, at, " ");'),
+    ('sib: public.N is the temporary table', 'src/front.cho', '                at = put(out, at, sql[last..tb(toks, i - 2)]);\n                at = put(out, at, sql[tb(toks, i)..te(toks, i)]);', '                at = put(out, at, sql[last..tb(toks, i - 2)]);\n                at = put_s(out, at, "\\"#d1\\" ");\n                at = put(out, at, sql[tb(toks, i)..te(toks, i)]);'),
+    ('sib: the eighth temporary table is refused', 'src/temp.cho', 'pub fn max_own() -> [] int {\n    return 8;', 'pub fn max_own() -> [] int {\n    return 7;'),
+    ('sib: on commit drop is kept past its commit', 'src/temp.cho', '(f % 2 == f_drop() || back && f / 2 % 2 == 1)', '(back && f / 2 % 2 == 1)'),
+    ('sib: a rolled back temporary table is kept', 'src/temp.cho', '(f % 2 == f_drop() || back && f / 2 % 2 == 1)', '(f % 2 == f_drop())'),
+    ('sib: a temporary table stays new after its commit', 'src/temp.cho', '                ti[a + 1] = f % 2;', '                ti[a + 1] = f;'),
+    ('sib: two columns of one name are taken', 'src/temp.cho', '                        rc = 15;', '                        rc = 0;'),
+    ("sib: a table dropped keeps its rows' count", 'src/temp.cho', '    ti[2] = ti[2] - nb;\n    ti[3] = ti[3] - nr;', '    ti[2] = ti[2] - nb;\n    ti[3] = ti[3] - 0;'),
+    ('sib: the room forgets what it keeps', 'src/vtab.cho', '    vi[0] = vi[137];\n    vi[1] = vi[138];\n    vi[2] = vi[139];', '    vi[0] = 0;\n    vi[1] = rows_at();\n    vi[2] = 0;'),
+    ('sib: a boolean is not cast for ||', 'src/eval.cho', '    return is_int(ty) || ty == 2 || ty == 7 || ty == 8 || ty == 15 || ty == 16;', '    return is_int(ty) || ty == 7 || ty == 8 || ty == 15 || ty == 16;'),
+    ("sib: an aggregate's correlated argument takes no room", 'src/corr.cho', ' && !(place == 1 && in_aggregate(sql, toks, n, ps, i)) {', ' && !(place == 1 && false) {'),
+    ("sib: coalesce's constant is dropped", 'src/corr.cho', '                if ca >= 0 {\n                    put(et, st, ", ");', '                if false {\n                    put(et, st, ", ");'),
+    ('sib: a json_agg stays text', 'src/corr.cho', '                if js {\n                    put(et, st, "::json");', '                if false {\n                    put(et, st, "::json");'),
+    ('sib: a default name is not cut', 'src/cmsg.cho', '    while n1 + n2 > 63 - over {', '    while false {'),
+    ('sib: the shorter name is cut', 'src/cmsg.cho', '        if n1 > n2 {\n            n1 = n1 - 1;', '        if n1 < n2 {\n            n1 = n1 - 1;'),
+    ('sib: two messages are one', 'src/cmsg.cho', '    } else if st == 1 && !exec.same(', '    } else if false && !exec.same('),
+    ("sib: a key's name is the unique one's", 'src/cmsg.cho', 'table(w), "", "pkey")', 'table(w), "", "key")'),
+    ("sib: a reference's name is the parent's", 'src/cmsg.cho', '        let l = object_name(nm, 0, child, row.col_name(cdef, col), "fkey");', '        let l = object_name(nm, 0, table(w), row.col_name(cdef, col), "fkey");'),
+    ('sib: the first index is the one held', 'src/cmsg.cho', '                        if count == i {', '                        if count == 0 {'),
+    ('sib: the first column is the null one', 'src/cmsg.cho', '        if int_of(r[at]) == 0 && (row.col_pk(', '        if (row.col_pk('),
+    ('sib: the first check names the message', 'src/checks.cho', '            cmsg.check(w, i);', '            cmsg.check(w, 0);'),
+    ("sib: a range's message is a check's", 'src/checks.cho', '    // (a range\'s name is not among the checks\': no message)\n    cmsg.unknown(w);', '    // (a range\'s name is not among the checks\': no message)\n    cmsg.clear(w);'),
+    ('sib: an INSERT names no null column', 'src/execw.cho', '            cmsg.not_null(w, contents(w.cur)[0..rl]);', '            cmsg.unknown(w);'),
+    ('sib: an UPDATE names no null column', 'src/execw.cho', '                        cmsg.not_null(w, contents(w.nrow)[0..ra]);', '                        cmsg.unknown(w);'),
+    ("sib: an INSERT's unique index is not named", 'src/execw.cho', '                cmsg.unique_held(p, w, root);', '                cmsg.unknown(w);'),
+    ("sib: an UPDATE's unique index is not named", 'src/uniq.cho', '                        cmsg.unique(p, w, root, i);', '                        cmsg.unknown(w);'),
+    ("sib: an UPDATE's two indexes of one row name the first", 'src/uniq.cho', '                    if named {\n                        cmsg.unknown(w);', '                    if false {\n                        cmsg.unknown(w);'),
+    ("sib: an INSERT's two indexes of one row name the first", 'src/uniq.cho', '            if h > 0 && found < 0 {\n                found = i;\n            } else if h > 0 {\n                // two', '            if h > 0 && found < 0 {\n                found = i;\n            } else if false {\n                // two'),
+    ("sib: two references' columns name the first", 'src/refs.cho', '                } else if was != col {\n                    contents(w.cki)[k_out()] = 0 - 2;', '                } else if false {\n                    contents(w.cki)[k_out()] = 0 - 2;'),
+    ("sib: an insert ... select names the row it met", 'src/execw.cho', '        if nd > 1 {\n            // (its rows are stored', '        if false {\n            // (its rows are stored'),
+    ("sib: a row's reference is not named", 'src/refs.cho', '    return cmsg.fk_out(w, col);', '    return cmsg.unknown(w);'),
+    ("sib: a DELETE's reference is not named", 'src/refs.cho', '                            cmsg.fk_in(w, cname[0..r % 1024], ent[6..6 + dl], col);', '                            cmsg.unknown(w);'),
+    ('sib: two messages are not refused', 'src/drive.cho', '    if rc > 0 && cmsg.several(w) && cmsg.worded(rc) {', '    if false {'),
+    ("sib: a statement keeps the last one's message", 'src/drive.cho', '    exec.stmts_clear(w);\n    cmsg.clear(w);', '    exec.stmts_clear(w);'),
 ]
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
@@ -4003,7 +4050,7 @@ WIRE = [
     ('side: keys are given up after every statement', 'src/serve.cho', '                if session.state(st[8..16]) == session.idle() {\n                    // its transaction has ended, or it had none', '                if true {\n                    // its transaction has ended, or it had none'),
     ('side: a waiting message is read past', 'src/serve.cho', '                if st[26] != 0 {\n                    // its statement waits for a key', '                if false {\n                    // its statement waits for a key'),
     ("side: a waiting Execute's portal is lost", 'src/serve.cho', '        xi[3] = was;\n', ''),
-    ("side: a closed connection's keys are kept", 'src/serve.cho', '    // what it held is given up, the session\'s keys too (6cx), and it waits for nothing (6cw)\n    locks_free(gs, slot, true, true);', '    // what it held is given up, the session\'s keys too (6cx), and it waits for nothing (6cw)'),
+    ("side: a closed connection's keys are kept", 'src/serve.cho', '    // what it held is given up, the session\'s keys too (6cx), and it waits for nothing (6cw); its temporary tables go (6dr 1)\n    locks_free(gs, slot, true, true);', '    // what it held is given up, the session\'s keys too (6cx), and it waits for nothing (6cw); its temporary tables go (6dr 1)'),
     ('side: a holder that idles while another waits is left alone', 'src/serve.cho', "                                if hs[0] == 2 && session.state(hs[8..16]) != session.idle() && gs[layout.g_now()] - hs[5] > gs[layout.g_idle_ms()] {", "                                if false {"),
     # the session's advisory locks (docs/m3-engine.md 6cx): held to tests/engine_sidebyside.py
     ("side: a session's key is not taken", 'src/serve.cho', '                } else if key[3] == 2 && !lock_take(gs, key, slot, true) {', '                } else if key[3] == 2 && false {'),
@@ -4798,6 +4845,11 @@ WIRE = [
     ("bind: a Describe counts the text's parameters", 'src/serve.cho', '    let np = messages.required(xi, which, ar[sa..sa + sl]);', '    let np = wire.param_count(ar[sa..sa + sl]);'),
     ("bind: a parenthesis first answers no rows", 'src/wire.cho', "    while s < len(text) && (cut.blank(int_of(text[s])) || int_of(text[s]) == '(') {", '    while s < len(text) && cut.blank(int_of(text[s])) {'),
     ("bind: a parenthesis first does not only read", 'src/drive.cho', "    while f < n && subq.tok_is(sql, toks, f, n, '(') {", '    while false {'),
+    # temporary tables through the server (docs/m3-engine.md 6dr 1), judged by tests/engine_corr.py, which holds the server to PostgreSQL's answers
+    ("sibw: another connection's temporary tables are seen", 'src/temp.cho', '        if ti[a] == ti[0] && ti[0] != 0 {\n            place = place + 1;', '        if ti[0] != 0 {\n            place = place + 1;'),
+    ('sibw: an erase beside a temporary table runs', 'src/serve.cho', '                } else if el >= 0 && temp.any(w) {', '                } else if false {'),
+    ("sibw: a transaction's end keeps its temporary tables", 'src/serve.cho', '                    temp.ended(w, slot, sd == 3 || sd == 5 || lost);', '                    temp.ended(w, slot, false);'),
+    ("sibw: a constraint's message is not sent", 'src/serve.cho', '                        if len(cmsg.text(w, drive.code(m))) > 0 {', '                        if false {'),
 ]
 
 
@@ -4958,7 +5010,7 @@ def run_export(cancho):
     """Each mutant is an export tool of its own, held against what the test assembles from the test program's output (build/enginecheck, not mutated here)."""
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in EXPORT if not only or only in m[0]]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "facts.cho", "token.cho", "ir.cho")
     survivors = []
     for label, rel, old, new in table:
@@ -5017,8 +5069,8 @@ def run_wire(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "front.cho", "temp.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -5038,7 +5090,7 @@ def run_wire(cancho):
             if b.returncode != 0:
                 return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
             try:
-                test = "tests/engine_attest.py" if label.startswith("attest") else "tests/engine_challenge.py" if label.startswith("challenge") else "tests/engine_merge.py" if label.startswith("merge") else "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_corr.py" if label.startswith("bind") else "tests/engine_wire.py"
+                test = "tests/engine_attest.py" if label.startswith("attest") else "tests/engine_challenge.py" if label.startswith("challenge") else "tests/engine_merge.py" if label.startswith("merge") else "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_corr.py" if label.startswith(("bind", "sibw")) else "tests/engine_wire.py"
                 r = subprocess.run([sys.executable, str(ROOT / test), str(exe), str(ROOT / "build/enginecheck"), "300", "1"], capture_output=True, text=True, timeout=600, env=dict(os.environ, E2E_DB=db))
                 rc, out = r.returncode, r.stdout + r.stderr
             except subprocess.TimeoutExpired:
@@ -5083,7 +5135,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "front.cho", "temp.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -5177,6 +5229,13 @@ def run_engine(cancho):
                     if r.returncode != 0:
                         first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
                         return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("sib: "):
+                # what the private sibling's checks found (docs/m3-engine.md 6dr) is judged by its part of the differential, which runs alone
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="sibling"))
+                if r.returncode != 0:
+                    first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                    return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
                 return label, "SURVIVED %-46s every statement agrees" % label, True
             if label.startswith("hard: "):
                 # hardening (docs/m3-engine.md 6dq) is judged by its part of the differential, which runs alone

@@ -64,14 +64,22 @@ pub struct Sub {
     ce: Box[[byte]],
     // a statement that begins with a parenthesis, written as PostgreSQL's grammar reads it (docs/m3-engine.md 6dq 7)
     pp: Box[[byte]],
+    // the statement's text as src/front.cho writes it (docs/m3-engine.md 6dr: FILTER, `generate_series`, the temporary tables' names), a second text for its
+    // rounds, and their tokens
+    fa: Box[[byte]],
+    fb: Box[[byte]],
+    fk: Box[[int]],
 }
 
 pub fn new[&h](heap: &!h Heap) -> [heap] Sub {
-    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 16384, byte_of(0)), q2: box_slice(heap, 16384, byte_of(0)), rd: box_slice(heap, 32768, byte_of(0)), rf: box_slice(heap, 2, 0), nx: box_slice(heap, 16384, byte_of(0)), dq: box_slice(heap, 16384, byte_of(0)), dt: box_slice(heap, 4 * 16400, 0), dx: box_slice(heap, 8 + 256, 0), ct: box_slice(heap, 16384, byte_of(0)), cr: box_slice(heap, 16384, byte_of(0)), cx: box_slice(heap, 16384, byte_of(0)), ck: box_slice(heap, 4 * (16384 + 8), 0), co: box_slice(heap, 16384, byte_of(0)), ce: box_slice(heap, 16384, byte_of(0)), pp: box_slice(heap, 16384, byte_of(0)) };
+    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 16384, byte_of(0)), q2: box_slice(heap, 16384, byte_of(0)), rd: box_slice(heap, 32768, byte_of(0)), rf: box_slice(heap, 2, 0), nx: box_slice(heap, 16384, byte_of(0)), dq: box_slice(heap, 16384, byte_of(0)), dt: box_slice(heap, 4 * 16400, 0), dx: box_slice(heap, 8 + 256, 0), ct: box_slice(heap, 16384, byte_of(0)), cr: box_slice(heap, 16384, byte_of(0)), cx: box_slice(heap, 16384, byte_of(0)), ck: box_slice(heap, 4 * (16384 + 8), 0), co: box_slice(heap, 16384, byte_of(0)), ce: box_slice(heap, 16384, byte_of(0)), pp: box_slice(heap, 16384, byte_of(0)), fa: box_slice(heap, 16384, byte_of(0)), fb: box_slice(heap, 16384, byte_of(0)), fk: box_slice(heap, 4 * (16384 + 8), 0) };
 }
 
 pub fn free[&h](heap: &!h Heap, b: Sub) -> [heap] int {
-    let Sub { tb, t2, nb, kb, vb, ob, rb, st, gb, cb, sc, schema, ir, text, vtx, lst, q2, rd, rf, nx, dq, dt, dx, ct, cr, cx, ck, co, ce, pp } = b;
+    let Sub { tb, t2, nb, kb, vb, ob, rb, st, gb, cb, sc, schema, ir, text, vtx, lst, q2, rd, rf, nx, dq, dt, dx, ct, cr, cx, ck, co, ce, pp, fa, fb, fk } = b;
+    unbox_slice(heap, fa);
+    unbox_slice(heap, fb);
+    unbox_slice(heap, fk);
     unbox_slice(heap, pp);
     unbox_slice(heap, cx);
     unbox_slice(heap, ck);

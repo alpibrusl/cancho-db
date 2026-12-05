@@ -22,6 +22,7 @@ import cdb.large;
 import cdb.largex;
 import cdb.vtab;
 import cdb.answer;
+import cdb.cmsg;
 
 // The statements of the engine that write rows (docs/m3-engine.md 6g): INSERT, UPDATE, DELETE (the ones that define are in src/execc.cho). Each reads the tree it is given and answers as src/exec.cho says; on 0 the new root is
 // `exec.root_of`, the number of rows `exec.count_of`, and the changes are recorded. Nothing of the tree it was given is overwritten, so a statement that fails has changed nothing.
@@ -369,6 +370,10 @@ pub fn insert[&q, &z, &x, &k, &s, &t, &n, &d](p: &!z pager.Pager, w: &!q exec.Wo
     }
     if src >= 0 {
         nr = nd;
+        if nd > 1 {
+            // (its rows are stored in the engine's order, and the first that fails is the only one met: no message, 6dr 3)
+            cmsg.unknown(w);
+        }
     }
     if w.code != 0 {
         if exec.draw_id(w) != 0 || ic >= 0 && exec.params_inner_bound(w) {
@@ -523,6 +528,7 @@ fn store_rows[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, nr: int) 
             return rl;
         }
         if null_in(w, contents(w.cur)[0..rl]) {
+            cmsg.not_null(w, contents(w.cur)[0..rl]);
             return exec.e_not_null();
         }
         let cv = checks.verdict(p, w, contents(w.cur)[0..rl], range_out(w, contents(w.cur)[0..rl]));
@@ -557,6 +563,7 @@ fn store_rows[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, nr: int) 
             nroot = ur - 1000000;
             skipped = true;
         } else if g >= 0 {
+            cmsg.pkey(w);
             return exec.e_unique();
         }
         // and no row has its values in a unique index (6bo): the same error, or with ON CONFLICT DO NOTHING and no target the row is left out
@@ -567,6 +574,7 @@ fn store_rows[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, nr: int) 
                 return dup;
             }
             if dup == 1 && mode != upsert.m_skip_any() {
+                cmsg.unique_held(p, w, root);
                 return exec.e_unique();
             }
         }
@@ -594,6 +602,7 @@ fn store_rows[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, nr: int) 
         r = r + 1;
     }
     if refs.failed(w) {
+        refs.said_out(w);
         return exec.e_ref();
     }
     w.root = nroot;
@@ -623,6 +632,7 @@ fn met[&q, &z, &r](p: &!z pager.Pager, w: &!q exec.Work, root: int, r: &r [byte]
         return gl;
     }
     if null_in(w, contents(w.cur)[0..gl]) {
+        cmsg.not_null(w, contents(w.cur)[0..gl]);
         return exec.e_not_null();
     }
     let cv = checks.verdict(p, w, contents(w.cur)[0..gl], range_out(w, contents(w.cur)[0..gl]));
@@ -635,6 +645,7 @@ fn met[&q, &z, &r](p: &!z pager.Pager, w: &!q exec.Work, root: int, r: &r [byte]
             return dup;
         }
         if dup == 1 {
+            cmsg.unique_held(p, w, root);
             return exec.e_unique();
         }
     }
@@ -852,6 +863,7 @@ pub fn update[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
                     if bad {
                         // (an error of the generated value, noted)
                     } else if null_in(w, contents(w.nrow)[0..ra]) {
+                        cmsg.not_null(w, contents(w.nrow)[0..ra]);
                         exec.note(w, exec.e_not_null());
                         bad = true;
                     } else {
@@ -923,6 +935,7 @@ pub fn update[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
                         let g = btree.get(p, contents(w.sc), side, contents(w.tmp)[65536..65536 + sl], contents(w.lit));
                         if g >= 0 {
                             // two rows of this statement take one key
+                            cmsg.pkey(w);
                             exec.note(w, exec.e_unique());
                         } else if g != btree.not_found() {
                             return exec.tree_err(g);
@@ -983,6 +996,7 @@ pub fn update[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
     }
     // a reference that found no key, and a key that went while it was referenced: the statement's error if nothing else was (6ca)
     if refs.failed(w) {
+        refs.said_out(w);
         return exec.e_ref();
     }
     if moves {
@@ -1025,6 +1039,7 @@ fn settle[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int, nroot: int, s
                 if g2 >= 0 {
                     w.orderdep = true;
                 } else if g2 == btree.not_found() {
+                    cmsg.pkey(w);
                     exec.note(w, exec.e_unique());
                 } else {
                     return exec.tree_err(g2);

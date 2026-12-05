@@ -29,6 +29,8 @@ import cdb.revoke;
 import cdb.tlsio;
 import cdb.tlsid;
 import cdb.merge;
+import cdb.temp;
+import cdb.cmsg;
 import std.io;
 import tls;
 
@@ -788,6 +790,8 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
             // not run (1 in a transaction, 2 the token, 3 not a table and a key the engine erases by)
             var el = 0 - 1;
             var pre = 0;
+            // the connection's temporary tables (6dr 1), in the room for what it runs
+            temp.load(w, slot);
             if mode == 0 && bound && nv == 0 {
                 el = drive.erase_text(pg, w, sub, sql, on);
                 if el == drive.erase_malformed() {
@@ -799,6 +803,9 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                 } else if el >= 0 && branches.count(gs, layout.g_names()) > 1 {
                     // a fork shares its source's pages: what is erased on one branch is still in the file through the other (6dc)
                     pre = 11;
+                } else if el >= 0 && temp.any(w) {
+                    // a temporary table is the connection's, and an erase is the file's: the two are not reasoned about together (6dr 1)
+                    pre = 13;
                 } else if el >= 0 && gs[layout.g_sides()] > 0 {
                     // a transaction beside the others is open, and its tree is pages no committed tree names: nothing is purged under it (6bv)
                     pre = 6;
@@ -904,6 +911,9 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                 if session.state(st[8..16]) == session.idle() {
                     // its transaction has ended, or it had none: what it held is given up (6cw); the session's keys are kept (6cx)
                     locks_free(gs, slot, false, false);
+                    // its temporary tables that go at its end go, and those it made if it was rolled back (6dr 1)
+                    let sd = session.said(st[8..16]);
+                    temp.ended(w, slot, sd == 3 || sd == 5 || lost);
                 }
                 exec.seq_take(w, sq);
                 if side {
@@ -993,6 +1003,8 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                         p = wire.one_text(out, p, "cancho_merge", contents(mx)[0..wire.put_digits(contents(ma)[5], contents(mx), 0)], ext != 2);
                     } else if pre == 11 {
                         p = wire.error(out, p, false, "55000", "cancho-db: refused ", "erase-branches");
+                    } else if pre == 13 {
+                        p = wire.error(out, p, false, "55000", "cancho-db: refused ", "erase-beside-temporary");
                     } else if pre == 8 {
                         p = wire.error(out, p, false, "40P01", "cancho-db: refused ", "deadlock");
                     } else if pre == 9 {
@@ -1012,7 +1024,12 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                     } else if !bound {
                         p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", "too-many-values");
                     } else if said == 0 && o == drive.o_error() {
-                        p = wire.error(out, p, false, codes.sqlstate(drive.code(m)), "cancho-db: error ", codes.sqlstate(drive.code(m)));
+                        if len(cmsg.text(w, drive.code(m))) > 0 {
+                            // PostgreSQL's own message for a broken constraint (6dr 3)
+                            p = wire.error(out, p, false, codes.sqlstate(drive.code(m)), "", cmsg.text(w, drive.code(m)));
+                        } else {
+                            p = wire.error(out, p, false, codes.sqlstate(drive.code(m)), "cancho-db: error ", codes.sqlstate(drive.code(m)));
+                        }
                     } else if said == 0 && o == drive.o_denied() {
                         // the token does not allow it (6at): PostgreSQL's code for a privilege that is missing
                         p = wire.error(out, p, false, "42501", "cancho-db: refused ", drive.refusal(m));
@@ -1495,8 +1512,9 @@ fn finish[&h, &c, &g, &z, &q, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Tab
         // a transaction beside the others ends with its connection (6bv)
         gs[layout.g_sides()] = gs[layout.g_sides()] - 1;
     }
-    // what it held is given up, the session's keys too (6cx), and it waits for nothing (6cw)
+    // what it held is given up, the session's keys too (6cx), and it waits for nothing (6cw); its temporary tables go (6dr 1)
     locks_free(gs, slot, true, true);
+    temp.gone(w, slot);
     gs[layout.g_waits() + slot] = 0;
     if st[0] == 2 && session.state(st[8..16]) != session.idle() && gs[layout.g_stop()] == 0 && (st[23] == 0 || gs[layout.g_owner()] == 0) {
         // (one beside the others, ending while another connection has the database to itself, writes nothing: what it drew from counters is lost, 6bv)

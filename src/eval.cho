@@ -65,6 +65,11 @@ fn is_int(ty: int) -> [] bool {
     return ty == 1 || ty == 5 || ty == 6;
 }
 
+// The types whose cast to text `||` takes beside a text (6dr 4a): bytea and jsonb are not among them (beside an untyped literal they take their own operator)
+fn cat_text(ty: int) -> [] bool {
+    return is_int(ty) || ty == 2 || ty == 7 || ty == 8 || ty == 15 || ty == 16;
+}
+
 fn is_time(ty: int) -> [] bool {
     return ty == 7 || ty == 8;
 }
@@ -1272,13 +1277,14 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
                 }
             }
         } else if op == 16 {
-            // || on text: a text and a text or a literal; and a text and an integer, which is the integer's text (PostgreSQL's `anynonarray`, 6dl 5)
+            // || on text: a text and a text or a literal; and a text and an integer, a boolean, a time, an interval or a json, which is the other's cast to text
+            // (PostgreSQL's `anytextcat`, 6dl 5 and 6dr 4a)
             if ws[x] == 0 && ws[y] == 0 {
                 ws[x] = 3;
             }
-            if (ws[x] == 3 || ws[x] == 0) && is_int(ws[y]) || is_int(ws[x]) && (ws[y] == 3 || ws[y] == 0) {
+            if (ws[x] == 3 || ws[x] == 0) && cat_text(ws[y]) || cat_text(ws[x]) && (ws[y] == 3 || ws[y] == 0) {
                 var r = 0;
-                if is_int(ws[y]) {
+                if cat_text(ws[y]) {
                     r = convert(ws, y, 3, true, ar, info);
                 } else {
                     r = convert(ws, x, 3, true, ar, info);

@@ -90,7 +90,8 @@ private):
 - its 134 queries, one at a time: 113 run on that schema, and 13 more are stopped only by a constraint on the values the
   measure binds; that says a statement was answered, not that its answer is right;
 - its own end-to-end check, with its database on the engine's server: all 1,599 checks pass, as they do against
-  PostgreSQL 16 (1,592 before large values, 6dh).
+  PostgreSQL 16 (1,592 before large values, 6dh). That was its check at 6dh: its later checks failed on a temporary table, a correlated
+  aggregate inside an aggregate and PostgreSQL's constraint messages, which 6dr builds; they are to be counted again.
 
 **What the engine does not do yet:**
 - a correlated subquery in `from` (`lateral`), `with recursive`, two CTEs that write, `intersect` and `except`, window functions;
@@ -101,6 +102,10 @@ private):
   statement's `order by` (6dm);
 - `on conflict do update` by a unique index other than the key, or in an `insert ... select`;
 - a reference of several columns, `on update` actions;
+- a temporary table other than `create temp table ... as select` (columns written, `on commit delete rows`), written to, or joined
+  with itself; `generate_series` of a column (`lateral`), of times or of `smallint`s; FILTER on `json_agg` and the boolean aggregates;
+  the DETAIL of a broken constraint (its primary message is PostgreSQL's), and its message where two rows or two unique indexes could
+  name another (6dr);
 - a merge that carries a schema change, or merges counters;
 - a record of what was read (reads make no commit);
 - an `interval` column, an interval sorted, grouped or made distinct, a zone other than UTC (named zones would come from

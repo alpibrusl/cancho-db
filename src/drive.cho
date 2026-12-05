@@ -35,6 +35,9 @@ import cdb.nofrom;
 import cdb.draw;
 import cdb.cte;
 import cdb.insel;
+import cdb.front;
+import cdb.temp;
+import cdb.cmsg;
 
 // What the engine does with a statement's text before it parses it (docs/m3-engine.md 6ac, 6ad, 6ae) is src/pass.cho since 6dj: a subquery that stands where a value does is
 // run first and a parameter takes its place; so does the value a `nextval` will draw. Here, running the text it wrote (its mutants are in tests/mutants.py, group `engine`).
@@ -52,6 +55,22 @@ pub fn free[&h](heap: &!h Heap, b: subq.Sub) -> [heap] int {
 // A UNION ordered or cut as a whole (6dp 1) is the text `pass.union_order` wrote, prepared so.
 pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {
     let (p0, i0, e0) = corr.params(w);
+    // a temporary table's CREATE, FILTER, `generate_series` in a FROM, a temporary table's name (6dr): the text src/front.cho writes, prepared as the driver's
+    let fl = front.rewrite(w, b, sql);
+    if fl == 0 - 3 {
+        return fl;
+    }
+    if fl >= 0 {
+        exec.copy(contents(b.fa), 0, fl, contents(b.fb), 0);
+        let fu = pass.union_order_front(w, b, contents(b.fb)[0..fl]);
+        if fu < 0 {
+            return fu;
+        }
+        if fu > 0 {
+            return prepare_text(pg, w, b, contents(b.ct)[0..fu], root, p0, i0, e0, true, true);
+        }
+        return prepare_text(pg, w, b, contents(b.fb)[0..fl], root, p0, i0, e0, false, true);
+    }
     // a statement that begins with a parenthesis, or a UNION of parts in parentheses, as PostgreSQL's grammar reads it (6dq 7)
     let pl = pass.parens(b, sql);
     if pl > 0 {
@@ -60,25 +79,27 @@ pub fn prepare[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
             return ul;
         }
         if ul > 0 {
-            return prepare_text(pg, w, b, contents(b.ct)[0..ul], root, p0, i0, e0, true);
+            return prepare_text(pg, w, b, contents(b.ct)[0..ul], root, p0, i0, e0, true, false);
         }
-        return prepare_text(pg, w, b, contents(b.pp)[0..pl], root, p0, i0, e0, true);
+        return prepare_text(pg, w, b, contents(b.pp)[0..pl], root, p0, i0, e0, true, false);
     }
     let ul = pass.union_order(w, b, sql);
     if ul < 0 {
         return ul;
     }
     if ul > 0 {
-        return prepare_text(pg, w, b, contents(b.ct)[0..ul], root, p0, i0, e0, true);
+        return prepare_text(pg, w, b, contents(b.ct)[0..ul], root, p0, i0, e0, true, false);
     }
-    return prepare_text(pg, w, b, sql, root, p0, i0, e0, false);
+    return prepare_text(pg, w, b, sql, root, p0, i0, e0, false, false);
 }
 
-// `prepare` of the statement's text, or of the UNION's as written (`union`).
-fn prepare_text[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int, p0: int, i0: int, e0: int, union: bool) -> [file_read] int {
+// `prepare` of the statement's text, or of the UNION's as written (`union`), or of the text src/front.cho wrote (`front`).
+fn prepare_text[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int, p0: int, i0: int, e0: int, union: bool, front: bool) -> [file_read] int {
     var r = 0;
     if union {
         r = pass.prepare_union(pg, w, b, sql, root);
+    } else if front {
+        r = pass.prepare_front(pg, w, b, sql, root);
     } else {
         r = pass.prepare(pg, w, b, sql, root);
     }
@@ -540,6 +561,28 @@ pub fn settle[&q, &m, &b](w: &!q exec.Work, m: &!m Run, b: &b subq.Sub) -> [] in
         } else if hw[0] == o_error() {
             done(hw, o_refused(), exec.order_dependent());
         }
+    }
+    if temp.pending(w) {
+        // a temporary table's CREATE (6dr 1): what its SELECT answered is the table, and its answer the SELECT's tag and no rows
+        if hw[0] == o_ok() && hw[2] == 6 && hw[3] == 1 {
+            let rc = temp.made(w, contents(m.ir)[0..hw[4]], exec.columns_of(w));
+            if rc == 0 {
+                hw[2] = answer.k_create_as();
+                hw[3] = 0;
+            } else if rc > 0 {
+                exec.stmts_clear(w);
+                done(hw, o_error(), rc);
+                hw[3] = 0;
+            } else {
+                exec.stmts_clear(w);
+                done(hw, o_refused(), rc);
+                hw[3] = 0;
+            }
+        } else if hw[0] == o_ok() {
+            done(hw, o_refused(), codes.temp_table());
+            hw[3] = 0;
+        }
+        temp.unpend(w);
     }
     vtab.clear(contents(w.vti));
     return 0;
@@ -1445,6 +1488,7 @@ fn returned_table[&q, &m, &s, &t, &p, &d, &b](w: &!q exec.Work, m: &m Run, sql: 
 pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &!q exec.Work, m: &!m Run, sql: &s [byte], root: int, mode: int, part: bool, tk: &k [byte], reads: &r [byte]) -> [heap, file_read, file_write] int {
     let hw = contents(m.how);
     exec.stmts_clear(w);
+    cmsg.clear(w);
     if !part {
         // the derived tables are those of a text `prepare` wrote, and of no other (6dj)
         vtab.clear(contents(w.vti));
@@ -1764,6 +1808,11 @@ pub fn run[&h, &z, &q, &m, &s, &k, &r](heap: &!h Heap, pg: &!z pager.Pager, w: &
     }
     if rc < 0 {
         done(hw, o_refused(), rc);
+        return root;
+    }
+    if rc > 0 && cmsg.several(w) && cmsg.worded(rc) {
+        // two rows of the statement name two constraints, in an order that is the engine's (6dr 3)
+        done(hw, o_refused(), exec.order_dependent());
         return root;
     }
     if rc > 0 {

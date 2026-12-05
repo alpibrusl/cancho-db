@@ -25,6 +25,8 @@ import cdb.index;
 import cdb.build;
 import cdb.row;
 import cdb.large;
+import cdb.temp;
+import cdb.cmsg;
 
 // `enginecheck PAGEFILE [CRASH TORN]`: the engine's statements (src/exec.cho, src/execw.cho) over a page file, for tests/engine_check.py. PAGEFILE is made if it is missing; the branch is slot 0 of its catalog. Standard
 // input, a line each:
@@ -271,7 +273,7 @@ fn run_sql[&h, &i, &z, &q, &s, &f, &r, &b](heap: &!h Heap, io: &!i Io, pg: &!z p
                 put_str(io, "DROPINDEX ");
             } else if kind == answer.k_truncate() {
                 put_str(io, "TRUNCATE ");
-            } else if kind == 7 || kind == 13 {
+            } else if kind == 7 || kind == 13 || kind == answer.k_create_as() {
                 put_str(io, "CREATE ");
             } else {
                 put_str(io, "DROP ");
@@ -323,6 +325,16 @@ fn run_sql[&h, &i, &z, &q, &s, &f, &r, &b](heap: &!h Heap, io: &!i Io, pg: &!z p
                 put_str(io, drive.refusal(m));
             }
             putchar(io, '\n');
+            if o == drive.o_error() && flag[49 + 4096] == 1 && len(cmsg.text(w, drive.code(m))) > 0 {
+                put_str(io, "M ");
+                let mt = cmsg.text(w, drive.code(m));
+                var mi = 0;
+                while mi < len(mt) {
+                    hex_byte(io, int_of(mt[mi]));
+                    mi = mi + 1;
+                }
+                putchar(io, '\n');
+            }
             flag[0] = 1;
         }
     }
@@ -530,7 +542,7 @@ fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, 
     var status = 0;
     var cur = 0;
     var view = 0 - 1;
-    var flags = box_slice(heap, 49 + 4096, 0);
+    var flags = box_slice(heap, 49 + 4096 + 1, 0);
     borrow mut flags as &!fw in {
         borrow mut roots as &!rw in {
             let rs = contents(rw);
@@ -950,7 +962,12 @@ fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, 
                         put_str(io, "err params\n");
                         status = 5;
                     }
+                } else if starts(all, ls, le, "!messages") {
+                    // after an error with PostgreSQL's own message (6dr 3), a line `M` and the message in hex
+                    fl[49 + 4096] = 1;
                 } else if le > ls {
+                    // the connection's temporary tables in the room (6dr 1)
+                    temp.load(w, 0);
                     if view >= 0 {
                         w.past = true;
                         run_sql(heap, io, pg, w, all[ls..le], view, 1, fl, false, all[0..0], sub, 0 - 1);
@@ -1005,6 +1022,10 @@ fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, 
                                 }
                                 let nr = session.close(heap, pg, w, fl[40..48], rs[cur], after, fl[0] != 0, key, who, rec);
                                 let said = session.said(fl[40..48]);
+                                if session.state(fl[40..48]) == session.idle() {
+                                    // out of a transaction: its temporary tables that go at its end go, and those it made if it was rolled back (6dr 1)
+                                    temp.ended(w, 0, said == 3 || said == 5);
+                                }
                                 if said == 1 {
                                     put_str(io, "ok BEGIN 0\nG BEGIN\n");
                                 } else if said == 2 {

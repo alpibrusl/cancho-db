@@ -472,6 +472,15 @@ fn put_safe[&o](out: &!o [byte], at: int, t: &static [byte]) -> [] int {
 // one (it is prepared as it is); -2 if its parameters are not ones the engine reads (it runs as it is, and is refused); -3 if it is refused here: an ORDER BY key
 // that is not a column's position or bare name with `asc` or `desc`, a FETCH, anything else after it, or a name of the room's in it.
 pub fn union_order[&q, &b, &s](w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte]) -> [] int {
+    return union_ordered(w, b, sql, true);
+}
+
+// `union_order` of the text src/front.cho wrote (6dr), the names of the room's tables in it.
+pub fn union_order_front[&q, &b, &s](w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte]) -> [] int {
+    return union_ordered(w, b, sql, false);
+}
+
+fn union_ordered[&q, &b, &s](w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], own: bool) -> [] int {
     if 4 * (len(sql) + 4) > 32768 || len(sql) + 256 > 16384 {
         return 0;
     }
@@ -505,7 +514,7 @@ pub fn union_order[&q, &b, &s](w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte]
     if last < 0 || tail < 0 {
         return 0;
     }
-    if derived.spells_derived(sql, toks, n) {
+    if own && derived.spells_derived(sql, toks, n) {
         return derived.refuse(b, exec.unsupported());
     }
     // the ORDER BY: keys of a position or a bare name, each with `asc` or `desc`, separated by commas
@@ -705,6 +714,32 @@ pub fn prepare_union[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &
     derived.reset(b);
     if 4 * (len(sql) + 4) > 32768 || len(sql) + 256 > 16384 {
         return derived.refuse(b, exec.too_big());
+    }
+    return prepared(pg, w, b, sql, root, true, false);
+}
+
+// `prepare` of the text src/front.cho wrote (docs/m3-engine.md 6dr): the names of the room's tables in it (the connection's temporary tables, its series),
+// and so run as the driver wrote it whatever the passes find.
+pub fn prepare_front[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {
+    subq.reads_clear(b);
+    vtab.clear(contents(w.vti));
+    derived.reset(b);
+    if 4 * (len(sql) + 4) > 32768 || len(sql) + 256 > 16384 {
+        return derived.refuse(b, exec.too_big());
+    }
+    let n = lex.tokenize(sql, contents(b.t2));
+    if n < 0 {
+        return derived.refuse(b, exec.unsupported());
+    }
+    if parse.kw(sql, contents(b.t2), 0, n, "with") {
+        let l = cte.inline(sql, contents(b.t2), n, contents(b.ct), contents(b.nx));
+        if l < 0 {
+            return derived.refuse(b, l);
+        }
+        if 4 * (l + 4) > 32768 || l + 256 > 16384 {
+            return derived.refuse(b, exec.too_big());
+        }
+        return prepared(pg, w, b, contents(b.ct)[0..l], root, true, false);
     }
     return prepared(pg, w, b, sql, root, true, false);
 }

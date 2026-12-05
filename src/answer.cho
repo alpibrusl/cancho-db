@@ -207,6 +207,11 @@ pub fn k_truncate() -> [] int {
     return 14;
 }
 
+// A temporary table made by a SELECT (docs/m3-engine.md 6dr 1): its tag is the SELECT's.
+pub fn k_create_as() -> [] int {
+    return 15;
+}
+
 pub fn k_begin() -> [] int {
     return 20;
 }
@@ -224,7 +229,7 @@ pub fn k_rollback() -> [] int {
 pub fn tag[&o](kind: int, n: int, out: &!o [byte]) -> [] int {
     var at = 0;
     var counted = true;
-    if kind == k_select() {
+    if kind == k_select() || kind == k_create_as() {
         at = word(out, 0, "SELECT ");
     } else if kind == k_insert() {
         at = word(out, 0, "INSERT 0 ");
