@@ -8654,6 +8654,111 @@ end-to-end check passes 1,599 of 1,599 with `deletes=erase`, and its feature scr
 erasure check, 4 distinctive values of the accounts it erases are found **0 times** in the page file with `deletes=erase` and **135 times**
 without it (`grep -a -c -F` on the file kept at the server's end); a value of an account it does not erase is found in both, as it should be.
 
+## 6dv. Real root keys and login tokens: `build/keys` (design, written before the code)
+
+*Design, written before the code. Each statement is a choice (marked), a read (with the file), or measured (with its command), or open.*
+
+**Why.** The server takes a root's public key in a file and lets in a connection whose password is a token signed under that root (6at), and it reads
+the root's list of revoked tokens (6bd). The only thing that makes a root, a token or a revocation is `tools/mint.py`, whose keys are derived from fixed
+strings (read: `tools/gen_login.py` `seed`, "for testing only"): every key it makes is known to anyone who reads this repository. So no one can set up a
+login that is not a test's. An operator needs to make a root from the system's randomness, mint a token for a principal with its grants, branch and expiry,
+and revoke one, with nothing but the programs this repository builds.
+
+**What the server takes, read.**
+
+- *The root's public key*: a file of 64 lowercase hexadecimal digits and at most a newline (read: `proxy/engine.cho` `hex_file`, the server's ROOTFILE). The
+  log's signing seed (KEYFILE) is the same form.
+- *The password*: `base64url(token || seed of the token's last key)`, RFC 4648 section 5 with no padding (read: `src/login.cho` `decode_b64url`, `check`).
+  The token is `u32 count` and its blocks; a block is `principal (32) || branch (u16 length, bytes) || effects (u32 count, each kind u8 and target u16
+  length, bytes, strictly ascending by kind and then target as bytes) || expiry (u64 ms, 2^64-1 none) || next_key (32) || signature (64)`, the signature
+  Ed25519 by the previous block's `next_key` (the root for the first) over `"cancho-db/token-block/v1" || 0x00 || payload || next_key` (read:
+  `docs/spec/token.md` section 1, `src/token.cho` `chain_ok`). The kinds are `0` read, `1` write, `2` ddl, `3` call, `4` nondet (read:
+  `docs/spec/commit.md` section 2).
+- *The revocation list*: `CHODBRV1`, then entries of 104 bytes, a token's id (`SHA-256("cancho-db/token/v1" || 0x00 || u32(k) || the first k blocks)`), a
+  `since` (u64 ms) and the root's signature over `"cancho-db/revoke/v1" || 0x00 || id || since`; at most 256; a list that does not check under the root
+  stops every login (read: `src/revoke.cho` `load`, `docs/spec/token.md` section 3). The server reads it again whenever its size changes, through the file
+  it opened when it started (read: `proxy/engine.cho` `revoked_file`), so a list is **added to in place**, never replaced by a rename.
+
+**The tool (choice: a program in cancho, `proxy/keys.cho`, built by `scripts/check.sh` as `build/keys` beside `build/engine`, from `src/commit.cho`,
+`src/build.cho`, `src/token.cho`, `src/login.cho` and `src/revoke.cho`: the token is made by the same modules that check it, and its signatures by
+`std.ed25519`, its ids by `std.crypto`; no Python).** It holds no network; it reads `/dev/urandom`, the files it is named, the clock, and writes the
+files it is named and the console.
+
+```
+keys root PRIVATE PUBLIC
+keys mint (--key PRIVATE | --from PASSWORDFILE) --grants KIND:TARGET[,KIND:TARGET...] (--expires-in SECONDS | --expires-at MS | --no-expiry)
+          [--database PATTERN] [--principal HEX] [--out FILE]
+keys revoke --key PRIVATE --list FILE (--id HEX | --password-file FILE) [--since MS]
+```
+
+1. *`root`*: 32 bytes from `/dev/urandom` are the root's seed. PRIVATE is made with the seed in 64 hexadecimal digits and a newline, **created with mode
+   0600** and never over a file that exists (choice: `dir_open_new_mode`, `O_CREAT|O_EXCL|O_NOFOLLOW`, the mode given at creation, so there is no moment
+   with other bits and no file is replaced). PUBLIC is made the same way, 0644, with the public key in the server's form. Both are synced, and their
+   directories. The seed is written nowhere else and to neither stream.
+2. *Reading a private key* (every command that signs): the file's permission bits are read first (`dir_mode`, which does not follow a link). Any bit
+   for the group or for others (`0o077`) is a refusal, `keys-key-mode`, and the file is not opened (choice: as `ssh` refuses a loose key; a link reads
+   as `0o777` and is refused too). Then it must be 64 lowercase hexadecimal digits and at most a newline (`keys-key-unreadable`).
+3. *`mint`*: a fresh 32-byte seed from `/dev/urandom` is the token's last key; its public key is the block's `next_key`, and the seed is the last 32
+   bytes of the password, so whoever holds the password holds the key (the presentation the server takes, 6at). One block, signed by the root's seed.
+   - *Grants* (choice of spelling): `read`, `write`, `ddl`, `call`, `nondet`, or `mint.py`'s letters `r`, `w`, `d`, `c`, `n`, a colon, and a pattern
+     (`*`, `orders`, `orders.*`, `orders.total`; `docs/spec/token.md` section 2). The tool sorts them into the order the specification requires; one
+     given twice, an unknown kind, an empty or over-long target (1 to 127 bytes), more than 32, is `keys-bad-grant`. "Create" is `ddl` (a table
+     made, dropped, renamed or given a column, an index, a sequence: 6at).
+   - *Expiry* (choice: **one of the three must be given**, so that a token that never expires is asked for by name): `--expires-in` from the
+     machine's clock, `--expires-at` in ms since the epoch, `--no-expiry`. An expiry that is not after now is `keys-expiry-past` (a token no server
+     would take is not made).
+   - *Database* (choice: `main` if not given, the one name a server without branches takes): a pattern of 1 to 63 bytes (`*`, `agent/*`).
+   - *Principal* (choice): 64 hexadecimal digits, an Ed25519 public key as `docs/design.md` names it, which the server records in each commit made
+     under the token; none given is 32 zero bytes, any principal (a bearer's token, as `mint.py` makes). A principal that is not 64 hex digits is
+     `keys-bad-principal`. The tool does not check that it is a point of the curve: the specification compares bytes.
+   - *Out*: the password and a newline to standard output, or with `--out` to a file **made new with mode 0600** (refused over one that exists, as 1).
+     The newline is what `mint.py` prints and what the sidecar strips (read: `proxy/sidecar.cho`); `$(...)` strips it too.
+   - The token's id, in hexadecimal, goes to standard error (`keys: token ID`): it is what `revoke --id` takes, and it is no secret (the log records it).
+4. *`mint --from PASSWORDFILE`* (choice): the token of that password is extended by one block signed by its last key, as `docs/spec/token.md` section
+   5 allows anyone holding that key to do: the new token can only narrow (every block must allow what is done). PASSWORDFILE is held to 2 (it holds a
+   key). It does not need the root's key, so the root can be kept offline: an operator mints one broad token for an *issuing key*, keeps the root's
+   file elsewhere, and mints every day's tokens `--from` it. A password that does not decode, or whose seed is not its last key's, is
+   `keys-bad-password`.
+5. *`revoke`*: the list is read and **every entry checked under the root's public key** (derived from PRIVATE) with the server's own `revoke.load`;
+   one that does not check is `keys-revocations-unreadable` and nothing is written (choice: adding to a list the server will refuse would lock out
+   everyone; so would adding a list of another root). A list of 256 entries is `keys-revocations-full`: a 257th would make the server refuse the whole
+   list. The entry is the id given (`--id`, 64 hex digits: any prefix's id, as mint printed it) or the whole token's id of a password file; `since` is
+   now by the machine's clock unless given. It is appended with one write (an empty or absent file gets the magic in the same write) and synced. An id
+   of an issuing token (4) revokes every token minted from it: that is the specification's prefix rule (`revoke.hit`), not something the tool adds.
+6. *Refusals*: each is one line on standard error, `keys: refused <tag>: <why>`, and status 1; a command line it does not take is `keys-usage` and
+   status 2. Nothing is written by a command that is refused, and no input reaches a panic (buffers are bounded: a password file of 8 KiB, a list of
+   256 entries).
+
+**Rotation.** *Read:* the server takes one root key, read once when it starts (`proxy/engine.cho`), and a token's chain begins at it; there is no second
+root nor a root signed by the one before. So **a root cannot be rotated without a restart that makes every token it signed useless**: make a new root,
+mint new tokens, restart the server with the new PUBLIC. That is open: a server that trusts two roots at once, or a root chain, is a change to the
+server and to `docs/spec/token.md`, not to this tool. What the existing chain *does* give is 4: the issuing key below the root is rotated by revoking
+its token (every token minted from it goes with it) and minting a new one, with the server running and the root's file untouched.
+
+**Length** (to be measured, `build/keys` with typical grants): `mint.py`'s three grants `r:*,w:*,c:*` on branch `*` make a password of exactly 255
+characters (6at), the most `cancho-hooks` takes. A block is 142 bytes and its branch and grants (`3 + len(target)` each); the password is
+`4 + blocks + 32` bytes, four characters for every three. Tokens for a branch of four letters and table names will pass 255; the measure says which.
+
+**Tests, written before the code** (`tests/engine_keys.py BUILD/ENGINE KEYS`, through `build/engine`, no Python key material: every key is the tool's):
+
+1. *A root*: two runs make different seeds and different public keys; PRIVATE is 0600, PUBLIC 0644; a second `root` over existing files is refused and
+   leaves them as they were.
+2. *A token logs in*: through the test's client, through psql, through psycopg (when the venv of `scripts/drivers_setup.sh` is there), through TLS
+   (Python's `ssl` and psql with `verify-full`), and through the sidecar (its password file is `--out`'s). A read-only token is refused a write
+   `42501 effect-denied`; a token for one table writes it and is refused another; one with `ddl` makes a table, one without is refused.
+3. *Refused at the login, each with its tag*: an expired token (`--expires-in 1`, after it passes: `login-expired`); a token of another root
+   (`login-bad-signature`); a byte of a token changed (`login-bad-signature` or `login-bad-token`); a revoked token, at its login and on a connection
+   that was in (`login-revoked`, `token-revoked`); every token minted from a revoked issuing token; another database (`login-branch-denied`).
+4. *Refused by the tool, each with its tag and nothing written*: a private key of mode 0640, 0604 and a link to one (`keys-key-mode`); a key that is
+   not hex; grants that are not grants; an expiry passed; no expiry said; `--out` over a file; a list of another root (`keys-revocations-unreadable`);
+   a list that is full; a password file that is not one; a command line it does not take.
+5. *The private key is nowhere else*: its 64 digits, and its 32 bytes raw, searched for in everything each command wrote to standard output and error,
+   in every other file the test made (the public key, the passwords, the list, the page file, every export of `logexport`): none.
+6. *The verifiers*: the log of a session under a minted token, its tokens and the tool's list given to the three L2 verifiers (`tools/verify.py`,
+   `build/verify`, `build/verify-go`) with `--root` the tool's PUBLIC: `ok ... level=2`; under another root's key, refused.
+7. *Lengths*: the password for typical grants, measured and printed.
+8. *Mutants*, labelled `keys:`, judged by this test, each killed or retired with its reason.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
