@@ -4191,7 +4191,9 @@ WIRE = [
     ('erase2: a statement of its own barred is answered', 'src/serve.cho', '                    if session.state(st[8..16]) == session.idle() {\n                        pre = wipe_bar(gs, st);', '                    if false {\n                        pre = wipe_bar(gs, st);'),
     ('erase2: a transaction is not marked as erasing', 'src/serve.cho', '                    st[30] = 1;', '                    st[30] = 0;'),
     ('erase2: the mark outlives its transaction', 'src/serve.cho', '                    st[30] = 0;\n', '\n'),
-    ('erase2: an erase notes its own rows', 'src/serve.cho', 'wipe.set(w, gs[layout.g_erasing()] == 1 && el == 0 - 1 && mg == 0 - 1);', 'wipe.set(w, gs[layout.g_erasing()] == 1);'),
+    # ('erase2: an erase notes its own rows' is retired as equivalent: it differs only for a merge that writes over more rows than the notes' room
+    # holds, some 20,000, and a merge of more than 4,000 to 6,000 rows is refused commit-too-large first (measured, docs/m3-engine.md 6du, as built;
+    # tests/engine_wipe.py `bigmerge`, a merge of 4,000 under the mode, is answered); an erase is by key, one row a call)
     ('erase2: the file is served as found', 'src/serve.cho', '    return pstore.commit(pg, exec.scratch(w), roots, seq);', '    if false {\n        return pstore.commit(pg, exec.scratch(w), roots, seq);\n    }\n    return seq;'),
     # a table joined with itself under one name, as a statement over tables read as of a commit is run (docs/m3-engine.md 6dl 1: refused, tests/engine_wire.py `functions`)
     ('join: a table joined to itself is taken', 'src/exec.cho', '    if tid == w.tid && !again {\n        return unsupported();\n    }', '    if false {\n        return unsupported();\n    }'),

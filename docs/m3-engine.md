@@ -8623,7 +8623,7 @@ about twice an UPDATE's commit, one and a half times an erasure's, nothing for a
 written over mostly to erase; (c) remains the next step for one that is not.
 
 **Mutants** (`MUTANT_ONLY=erase2: python3 tests/mutants.py wire ...`, judged by `tests/engine_wipe.py`): 25; 24 killed, one standing, explained
-below. The first runs left more standing, each a hole in the test, closed: the index entries of the row as the statement found it, of the past
+below *(corrected in place: that one is retired as equivalent, below, so 24, all killed)*. The first runs left more standing, each a hole in the test, closed: the index entries of the row as the statement found it, of the past
 versions, of a second index, and the history's keys not scrubbed once deleted (the test's tables had one index and few rows, so whether an entry was
 a leaf's bound was chance: one run killed the last of these and the next did not; the test of 1,500 rows above makes the bounds); the mark outliving
 a rolled-back transaction (the check of the transaction after a rollback); and the server's own side transaction (`st[23]`), which `g_sides`
@@ -8634,7 +8634,11 @@ builds.
 pass that reads the notes: an erase removes the row's past itself, and a merge is run by `branches`, so its notes are never read and the next
 statement forgets them (measured: a merge that writes over a row, under the mode, is answered as without it). The two differ only where a merge
 writes over more rows than the notes' room holds (2 MiB, some 20,000 rows of one index), which the mutant would refuse `engine-too-big`; the test
-does not make a merge that large. The condition is kept so that a merge is never refused for the mode.
+does not make a merge that large. The condition is kept so that a merge is never refused for the mode. *(Corrected in place, after CI's
+`mutants-j` reported it as surviving: no merge that large can be made. A merge of 4,000 rows of a table and its index commits; one of 6,000,
+8,000, 10,000 or more is refused `commit-too-large` (`54000`) first, with the mode or without it (measured with `tests/engine_wipe.py`'s
+`bigmerge` at each size). An erase is by key, a row a call. So the mutant is equivalent, and it is retired; `bigmerge`, a merge of 4,000 rows
+under the mode, is in the test.)*
 
 *The older mutants of the files this touched*: every mutant of `src/exec.cho`, `src/serve.cho`, `src/drive.cho`, `src/index.cho`,
 `src/layout.cho`, `src/codes.cho` and `proxy/engine.cho` still finds its text once (399); the 42 of the server's group in `src/drive.cho`,

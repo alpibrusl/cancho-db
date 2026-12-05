@@ -471,9 +471,35 @@ def crash(d):
           "values is in the page file, or it is not and the rows are as before" % (n - 1, hit), not odd and hit >= 3, odd[:3])
 
 
+def bigmerge(d):
+    # a merge under the mode of as many rows as a commit takes (4,000: one of 6,000 is refused commit-too-large, with or without the mode, 6du as built):
+    # it is answered, its writes its own (6dd), not erased and not refused
+    n = 4000
+    srv = Server(os.path.join(d, "bigmerge.db"))
+    c = Client(srv.port)
+    made = [c.query(s)[5] for s in ["create table crate_77 (k bigint primary key, tag text)", "create index crate_77_tag on crate_77 (tag)",
+                                    ] + ["insert into crate_77 select g, 'a' from generate_series(%d, %d) g" % (i + 1, i + 2000) for i in range(0, n, 2000)]]
+    fk = c.query("select cancho_fork('wide')")
+    f = Client(srv.port, database="wide")
+    fu = [f.query("update crate_77 set tag = 'b' where k > %d and k <= %d" % (i, i + 2000))[5] for i in range(0, n, 2000)]
+    f.close()
+    c.close()
+    srv.stop()
+    srv = Server(srv.path, erasing=True)
+    c = Client(srv.port)
+    mg = c.query("select cancho_merge('wide')")
+    now = c.query("select tag, count(*) from crate_77 group by tag")[4]
+    check("6du: a merge under the mode that writes over %d rows of a table and its index is answered as without the mode" % n,
+          made[2:] == ["INSERT 0 2000"] * (n // 2000) and fk[0] is None and fu == ["UPDATE 2000"] * (n // 2000) and mg[0] is None and now == [[b"b", str(n).encode()]],
+          (made[:3], fk[:2], fu[:2], mg[:2], now))
+    c.close()
+    srv.stop()
+
+
 with tempfile.TemporaryDirectory() as d:
     differential(d)
     fixed(d)
+    bigmerge(d)
     ec.admin("drop database if exists " + DB)
 
 if ew.FAILED:
