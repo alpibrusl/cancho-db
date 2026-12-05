@@ -174,7 +174,7 @@ echo "== a large value's cost (docs/m3-engine.md 6dh): a smoke run of the measur
 quiet 2 python3 scripts/measure_large.py build/engine 20 200
 echo "== a server whose DELETEs and UPDATEs erase (docs/m3-engine.md 6du): beside PostgreSQL, the page file and every export searched for each value no row holds, AS OF, rollback, the refusals, a sync failed at each place"
 for seed in 1 2; do quiet 2 python3 tests/engine_wipe.py build/engine build/enginecheck 300 $seed; done
-echo "== what erasing DELETEs and UPDATEs cost (docs/m3-engine.md 6du): a smoke run of the measure (the numbers are in claims C278)"
+echo "== what erasing DELETEs and UPDATEs cost (docs/m3-engine.md 6du): a smoke run of the measure (the numbers are in claims C279)"
 quiet 2 python3 scripts/measure_wipe.py build/engine 20 500
 echo "== the engine's server under load for a minute (docs/m3-engine.md 6az): money never made or lost, the journal, a copy of the log kept up beside it, kills;"
 echo "   and beside those (6bg) definitions, erases and reads as of a commit, with the log archived and the history trimmed"
