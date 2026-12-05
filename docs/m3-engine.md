@@ -5419,7 +5419,9 @@ whole.)*
 *(With 6ds built, measured again: of those seven, the 4 that failed on the transaction that makes temporary tables pass all their checks but those
 that make the transaction fail on purpose with a trigger (3 pass whole; 1 fails 4 checks, the engine having no triggers), and that transaction
 commits; the regular expression in a join and the function are answered (1 more script passes whole); what is left fails only on the catalogue
-(2 scripts, 3 checks).)*
+(2 scripts, 3 checks).)* *(With 6dt built, measured again: those 2 scripts pass all their checks, each with PostgreSQL's exit status; of the
+seven, only the 4 trigger checks of 1 script still fail. Measure (a) is unchanged: 56 of 56 migrations, 126 of 149 queries; measure (b) below
+is 1,599 of 1,599, so the join bound of decision 8 refuses none of its statements.)*
 (b) **Its own end-to-end check, with its database on the engine's server** (new, and the measure that counts): **1,592 of 1,599** checks
 pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`. *(Measured again with 6dh built, the engine at
 the commit that builds it: **1,599 of 1,599**.)*
