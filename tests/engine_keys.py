@@ -474,7 +474,7 @@ def lengths(d):
     for label, grants, more in (("read:*", "read:*", []), ("read:*,write:*", "read:*,write:*", []), ("read:*,write:*,call:*", "r:*,w:*,c:*", []),
                                 ("read:*,write:*,call:* --database '*'", "r:*,w:*,c:*", ["--database", "*"]),
                                 ("all five kinds, *", ALL, []), ("all five kinds, * --database '*'", ALL, ["--database", "*"]),
-                                ("read and write two tables", "read:accounts,read:orders,write:accounts,write:orders", []),
+                                ("read and write two tables", "read:cabinets,read:crates,write:cabinets,write:crates", []),
                                 ("read:*,write:*,ddl:*,nondet:* (a service that migrates and calls now())", "read:*,write:*,ddl:*,nondet:*", [])):
         pw, _ = mint(d, "a.key", grants, *more)
         rows.append((label, len(pw)))

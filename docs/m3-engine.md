@@ -8830,6 +8830,11 @@ list with the magic (`printf CHODBRV1 > revoked`). The difference between the se
 - *The principal as a name*: `--principal` takes a public key, as the specification says; a name for it is the operator's to keep.
 - *Memory*: the root's seed is in the tool's memory until it ends (a few milliseconds); it is not overwritten first.
 
+**Measured with the sibling** (counts only, its repository being private): a root made by `keys root` and a token minted with all five kinds
+on `*` and the database `main` (270 characters) log the sibling's own client in; its end-to-end check passes **1,599 of 1,599** through that
+login. A token of `read:*,write:*,ddl:*,nondet:*` (264) is refused `effect-denied` at its first migration: the sibling's schema needs `call`.
+Its client takes the 270 characters; the 255-character limit above is `cancho-hooks`'s.
+
 
 ## 7. Taking over, safely
 
