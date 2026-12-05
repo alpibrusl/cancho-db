@@ -8998,7 +8998,7 @@ For 4, two more: `insub: a CASE is not quiet` and `insub: a CASE is quiet whatev
 quiet`, `quiet: a cast to text is not quiet` and `shape: no call is quiet`, were stale, their text gone where `quiet`'s line took `|| tag == 9`, so they had
 not run; re-anchored on the new line with the same change and run, all three killed. A whole-table check of every mutant's text found no other.)*
 
-**Open.** A LEFT JOIN's (or any join's) table searched by its key, not read whole for each row (4: quadratic, refused past 2^28 of work); a write's `in` past 63 values; a correlated part, or a part with GROUP BY, HAVING, an aggregate, ORDER BY or LIMIT, past 48 values; a column
+**Open.** A LEFT JOIN's (or any join's) table searched by its key, not read whole for each row (4: quadratic, refused past 2^28 of work) *(built for a stored table, 6dx)*; a write's `in` past 63 values; a correlated part, or a part with GROUP BY, HAVING, an aggregate, ORDER BY or LIMIT, past 48 values; a column
 cast on the left side (its ON is not quiet); a condition of a later table computed before the tables after it; the NOT EXISTS of the shape past 6do's
 1,000,000 visits (a room unkeyed by its OR); a join method but the nested loop. *(Corrected in place: a frame with a LEFT JOIN beside the rooms was
 not listed here, and was refused `engine-unsupported` past 48 values until 4.)*
@@ -9097,8 +9097,8 @@ The cost is M log M once (nothing for a primary key), and then N log M for the s
 Integers of the three widths compare as one 64-bit value, as `eval.unify` widens them; a `text` compares byte by byte, as `eval.compare` does,
 so `'n1'` and `'n1 '` and `'N1'` are three keys. A literal or a parameter of no type takes the column's type, as `=` gives it one (`eval.unify`); if it is not
 one (`'x'` for an integer), the value is an error value and no row is tried, as none would be bound. A value of a type `=` does not compare with the column
-(42883) leaves no answer: the loop's first ON would refuse, and so does the search, `engine-unsupported`, where there is a row to try. The order of rows
-without ORDER BY is the loop's, unchanged. Quiet and not quiet (6k, 6dp, 6dw 4): unchanged, a join whose ON or WHERE can raise is refused as before, and a
+(42883) leaves no answer: the loop's first ON would refuse, and so does the search, `engine-unsupported`, where there is a row to try.
+*(Corrected when built: `text = bigint` is answered with PostgreSQL's 42883 before any row, as at 2737659.)* The order of rows without ORDER BY is the loop's, unchanged. Quiet and not quiet (6k, 6dp, 6dw 4): unchanged, a join whose ON or WHERE can raise is refused as before, and a
 WHERE that is not quiet gives no key.
 
 **4. The work (choice).** 6dt 8's count stays (2 and a quarter of a row's bytes for each row bound, half the statement's bytes for each set the WHERE is
@@ -9127,6 +9127,62 @@ cost N log M, where PostgreSQL may start from the small one); the 16 MiB and 262
 3. *The cost* (`python3 scripts/measure_keyjoin.py build/enginecheck`): the seven statements above at 50 to 100,000 rows, before and after.
 4. *Mutants* labelled `keyjoin:`, each killed by the differential or retired as equivalent with its reason; the older mutants of `rows_next`,
    `probe.enter`, `via.where_static` and `lead_calm` run again; and every mutant's original text checked to occur exactly once in its file.
+
+**As built.** Commits: the design (d986805), the gate before the code (284ea55: at 2737659 it fails, 54 of its statements refused `engine-too-big`), the
+code (4c80490). `src/keyjoin.cho` (501 lines): `plan`, `take`, `take_all` (1), `order_rows`, `merge_pass`, `enter`, `cmp_val` (2), `max_work` (4, moved
+from `src/execs.cho`); `src/probe.cho` `enter` gives a stored table to `keyjoin.enter`; `src/via.cho` `where_static` calls `plan` and `lead_calm` calls
+`reset`; `src/eval.cho` `meet` (3: an untyped literal or parameter given the column's type, `unify`'s conversion). Sizes: `src/execs.cho` 1,977 lines,
+`src/eval.cho` 1,993, `src/via.cho` 587, `src/probe.cho` 221; no source file over 2,000. Three things differ from the design:
+
+- *No `bytea` key.* The design took `bytea` columns; no stored table here can have one (measured: `create table kb (n integer primary key, b bytea)` is
+  refused `unknown-type` at 4c80490, as the README says), so a key is an integer or a text, and the gate has no bytea.
+- *The sort's room.* A region holds 64 KiB in all, so the merge sort could not take its two arrays from one (the first build trapped, `region chunk
+  exhausted`, on a table of a few thousand rows): it uses `idx2` and `gix`, which no statement uses before its rows are read (a grouped query's records and a distinct
+  aggregate's sort fill them after). A key whose columns' longest texts take more than 32 KiB is not taken (the search holds the key in a region); the
+  table is read whole, as before.
+- *`text = bigint` in an ON* is answered with PostgreSQL's 42883, before any row, as it was at 2737659; the gate first listed it among the refusals.
+
+**Measured.** `ENGINE_CHECK_ONLY=keyjoin PG_E2E_PORT=5595 python3 tests/engine_check.py build/enginecheck`: 194 statements as PostgreSQL 16.15 answers
+them, none refused (rows 160, an error 2, DDL 14, the writes' changes 18 and facts 12, and 6 writes whose facts the engine does not give, `F -`, which this
+list allows as the others of `engine_check.py` do); at 2737659 the same list has 54 refused `engine-too-big` (11 with the first table at 1,000 rows, 13 at
+12,000, 18 at 100,000, the rest at other sizes or by a comma). 5 refused on purpose, each beside PostgreSQL's answer.
+
+The cost (`PG_E2E_PORT=5595 python3 scripts/measure_keyjoin.py build/enginecheck`, as before the code, at 4c80490; ms, engine / PostgreSQL; every answer
+PostgreSQL's):
+
+| N | left | lplain | inner | comma | three | plainix | noindex |
+|---|---|---|---|---|---|---|---|
+| 50 | 2.7 / 0.5 | 0.4 / 0.2 | 0.4 / 0.1 | 0.3 / 0.1 | 0.5 / 0.2 | 0.4 / 0.1 | 0.4 / 0.1 |
+| 500 | 19.3 / 1.9 | 1.5 / 0.3 | 1.2 / 0.3 | 1.3 / 0.3 | 3.1 / 0.4 | 2.0 / 0.2 | 1.0 / 0.2 |
+| 5,000 | 222.8 / 3.2 | 21.0 / 1.5 | 20.2 / 1.3 | 20.1 / 0.8 | 49.5 / 1.5 | 42.2 / 1.6 | 19.5 / 1.0 |
+| 7,000 | 298.4 / 4.3 | 30.0 / 1.2 | 28.3 / 1.0 | 28.3 / 0.9 | 66.7 / 3.2 | 45.0 / 2.2 | 28.2 / 1.5 |
+| 10,000 | 437.9 / 8.3 | 42.4 / 1.6 | 41.3 / 1.3 | 47.3 / 1.2 | 102.6 / 2.6 | 64.8 / 3.1 | 40.0 / 2.1 |
+| 20,000 | 904.6 / 12.4 | 86.3 / 5.2 | 95.7 / 2.6 | 82.7 / 2.4 | 195.2 / 8.9 | 133.0 / 5.7 | 82.0 / 2.7 |
+| 100,000 | **refused** / 97.3 | 497.3 / 31.7 | 474.9 / 13.8 | 467.5 / 13.1 | 1,252.3 / 35.4 | 904.5 / 31.7 | 556.0 / 14.1 |
+
+(**refused** is `engine-too-big`.)
+
+Every join is now about linear in N (at 100,000 rows, 5 to 6 microseconds a row of `pal` for a key of one column, 12 for `three`'s two searches, 9 for
+`plainix`, whose first 999 rows find 100 rows of `seat` each), 15 to 40 times PostgreSQL's time; at 7,000 rows the LEFT JOIN alone went from 3,031.8 ms to 30.0. `left` keeps 6dw's cost of its
+subquery (204.9 ms at 5,000 in 6dw) and at 100,000 rows is refused `engine-too-big` by the NOT EXISTS's unkeyed room past 6do's 1,000,000 visits
+(measured: the same statement without the NOT EXISTS is answered at 100,000), not by the join.
+
+**Mutants.** `PG_E2E_PORT=5595 MUTANT_ONLY='keyjoin: ' python3 tests/mutants.py engine $(which cancho)`: 13 labelled `keyjoin:`, all killed (a stored
+table read whole; no plan; an ON or the WHERE giving no key; a column on the right of the `=` no key; a column of the table itself taken as a value; a
+key of one column only; the rows not sorted; a value larger than the column's longest text searched; each halving off by one; an untyped value given no
+type; a text key cut at the column's longest). Four more were run and every statement agreed, so they are retired as equivalent, each with its reason
+in `tests/mutants.py`: a left join's WHERE giving a key (its row of nulls fails that WHERE's `=` as the rows left out would have), a null key looked
+for (the ON binds none of the rows found), the sort not stable (only the order of rows that tie, which the differential does not compare where
+PostgreSQL's plan decides it), a search counting no work (at most 74 a search, no statement of the gate within that of 2^28). The older mutants of the
+code this touches, run again, all 10 killed: `corr: a keyed room is read whole`, `corr: the bound is not kept`, `corr: halving finds the last below`,
+`corr: halving stops at the first` (`probe.enter`); `insub: a WHERE that can raise is filtered first`, `insub: no WHERE is filtered first`, `insub: a calm
+WHERE's conditions are listed whatever it is`, `insub: a condition of a later table is the first's`, `insub: a true condition drops the row`, `insub: the
+first table's conditions are not looked at` (`where_static`, `lead_calm`); `cat: a join's work is not bounded` (`max_work`). Every mutant's original text occurs exactly once in its file (3,014 checked, none stale).
+
+**Open.** A derived table's, a CTE's or a temporary table's rows searched by a key; a `boolean`, a time or a `bytea` key; an equality inside an OR, or a
+range, used to search; a key whose texts are longer than 32 KiB together; the join order as written (a large first table and a small later one cost N log
+M, where PostgreSQL may begin from the small one); the 16 MiB and 262,144 rows of the tables after the first; the NOT EXISTS of 6dw's shape past
+1,000,000 visits.
 
 ## 7. Taking over, safely
 

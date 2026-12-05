@@ -124,8 +124,10 @@ private):
   with a view's column where PostgreSQL gives `name`;
 - a join whose nested loop passes a bound of work (refused after 2 to 9 seconds, measured: three derived tables of 303 rows or four views
   of 301 joined by a comma, two tables of 7,400 rows joined by an `on`) is refused `engine-too-big` where PostgreSQL's hash join answers:
-  no join method but the nested loop, whose only shortcut is to filter the first table by its own conditions first (6dt 8, 6dw 2): a table left
-  joined by its key is read whole for each row (beside an `in` past 48 values: 3.5 s at 7,000 rows, refused at 20,000, 6dw 4);
+  no join method but the nested loop, with two shortcuts: the first table filtered by its own conditions first (6dt 8, 6dw 2), and a later
+  stored table searched by the integer or text columns its ON (or an inner join's quiet WHERE) equates to values of the tables before it
+  (6dx: linear in the rows, 100,000 rows of the first table left joined to 50,000 by their key in 0.5 s); a join by no such equality (an OR,
+  a range, a derived table's rows) still reads the table whole for each row;
 - a merge that carries a schema change, or merges counters;
 - a record of what was read (reads make no commit);
 - an `interval` column, an interval sorted, grouped or made distinct, a zone other than UTC (named zones would come from
