@@ -1,0 +1,946 @@
+edition 9;
+
+import std.io;
+import std.crypto;
+import std.ed25519;
+import cdb.commit;
+import cdb.build;
+import cdb.token;
+import cdb.login;
+import cdb.revoke;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// Roots, tokens and revocations for Cancho DB's server (docs/m3-engine.md 6dv), from the system's randomness:
+//
+//     keys root PRIVATE PUBLIC
+//     keys mint (--key PRIVATE | --from PASSWORDFILE) --grants KIND:TARGET[,...] (--expires-in SECONDS | --expires-at MS | --no-expiry)
+//               [--database PATTERN] [--principal HEX] [--out FILE]
+//     keys revoke --key PRIVATE --list FILE (--id HEX | --password-file FILE) [--since MS]
+//
+// `root` makes a root: PRIVATE, its seed in 64 hexadecimal digits, made new with mode 0600; PUBLIC, its public key in the form the server's ROOTFILE takes, made
+// new with mode 0644. `mint` writes a password the server takes (base64url of a token and the seed of its last key) to standard output, or with `--out` to a file
+// made new with mode 0600, and the token's id to standard error. KIND is read, write, ddl, call or nondet (or r, w, d, c, n). `--from` adds a block to the token of
+// a password, signed by its last key: a token that can only narrow, minted without the root's key. `revoke` adds an entry to the root's list of revoked tokens
+// (docs/spec/token.md section 3) after checking every entry already there under the root. A private key, and a password file given to `--from`, whose mode lets
+// the group or others in is refused. Status 0; 1 a refusal, with its tag on standard error; 2 a command line it does not take. No key is written to either stream.
+
+fn usage_text() -> [] &static [byte] {
+    return "usage: keys root PRIVATE PUBLIC\n       keys mint (--key PRIVATE | --from PASSWORDFILE) --grants KIND:TARGET[,...] (--expires-in SECONDS | --expires-at MS | --no-expiry) [--database PATTERN] [--principal HEX] [--out FILE]\n       keys revoke --key PRIVATE --list FILE (--id HEX | --password-file FILE) [--since MS]\n";
+}
+
+// A refusal: its tag and why, one line on standard error. Status 1.
+fn refuse[&i, &w](io: &!i Io, tag: &static [byte], why: &w [byte]) -> [err_write] int {
+    io.error_all(io, "keys: refused ");
+    io.error_all(io, tag);
+    io.error_all(io, ": ");
+    io.error_all(io, why);
+    io.error_all(io, "\n");
+    return 1;
+}
+
+fn usage[&i](io: &!i Io, why: &static [byte]) -> [err_write] int {
+    refuse(io, "keys-usage", why);
+    io.error_all(io, usage_text());
+    return 2;
+}
+
+fn hexval(c: int) -> [] int {
+    if c >= '0' && c <= '9' {
+        return c - '0';
+    }
+    if c >= 'a' && c <= 'f' {
+        return c - 'a' + 10;
+    }
+    if c >= 'A' && c <= 'F' {
+        return c - 'A' + 10;
+    }
+    return 0 - 1;
+}
+
+// The 32 bytes `text` holds as 64 hexadecimal digits, and at most a newline after them, into `out`: whether it does.
+fn unhex32[&t, &o](text: &t [byte], out: &!o [byte]) -> [] bool {
+    var n = len(text);
+    if n == 65 && int_of(text[64]) == 10 {
+        n = 64;
+    }
+    if n != 64 {
+        return false;
+    }
+    var i = 0;
+    while i < 32 {
+        let hi = hexval(int_of(text[2 * i]));
+        let lo = hexval(int_of(text[2 * i + 1]));
+        if hi < 0 || lo < 0 {
+            return false;
+        }
+        out[i] = byte_of(hi * 16 + lo);
+        i = i + 1;
+    }
+    return true;
+}
+
+fn digit(v: int) -> [] int {
+    if v < 10 {
+        return '0' + v;
+    }
+    return 'a' + v - 10;
+}
+
+// `data` in lowercase hexadecimal into `out` from `at`: the offset after it.
+fn hex_into[&d, &o](data: &d [byte], out: &!o [byte], at: int) -> [] int {
+    var i = 0;
+    while i < len(data) {
+        out[at + 2 * i] = byte_of(digit(int_of(data[i]) / 16));
+        out[at + 2 * i + 1] = byte_of(digit(int_of(data[i]) % 16));
+        i = i + 1;
+    }
+    return at + 2 * len(data);
+}
+
+fn b64_char(v: int) -> [] int {
+    if v < 26 {
+        return 'A' + v;
+    }
+    if v < 52 {
+        return 'a' + v - 26;
+    }
+    if v < 62 {
+        return '0' + v - 52;
+    }
+    if v == 62 {
+        return '-';
+    }
+    return '_';
+}
+
+// `data` in base64url with no padding (RFC 4648 section 5, as `login.decode_b64url` reads it) into `out`: how many characters.
+fn b64url[&d, &o](data: &d [byte], out: &!o [byte]) -> [] int {
+    var w = 0;
+    var i = 0;
+    while i + 3 <= len(data) {
+        let v = int_of(data[i]) * 65536 + int_of(data[i + 1]) * 256 + int_of(data[i + 2]);
+        out[w] = byte_of(b64_char(v / 262144));
+        out[w + 1] = byte_of(b64_char(v / 4096 % 64));
+        out[w + 2] = byte_of(b64_char(v / 64 % 64));
+        out[w + 3] = byte_of(b64_char(v % 64));
+        w = w + 4;
+        i = i + 3;
+    }
+    let left = len(data) - i;
+    if left == 1 {
+        let v = int_of(data[i]);
+        out[w] = byte_of(b64_char(v / 4));
+        out[w + 1] = byte_of(b64_char(v % 4 * 16));
+        w = w + 2;
+    } else if left == 2 {
+        let v = int_of(data[i]) * 256 + int_of(data[i + 1]);
+        out[w] = byte_of(b64_char(v / 1024));
+        out[w + 1] = byte_of(b64_char(v / 16 % 64));
+        out[w + 2] = byte_of(b64_char(v % 16 * 4));
+        w = w + 3;
+    }
+    return w;
+}
+
+// A count written in decimal, 1 to 15 digits: its value, or -1.
+fn number_of[&t](text: &t [byte]) -> [] int {
+    if len(text) == 0 || len(text) > 15 {
+        return 0 - 1;
+    }
+    var v = 0;
+    var i = 0;
+    while i < len(text) {
+        let c = int_of(text[i]);
+        if c < '0' || c > '9' {
+            return 0 - 1;
+        }
+        v = v * 10 + c - '0';
+        i = i + 1;
+    }
+    return v;
+}
+
+fn same[&a, &b](x: &a [byte], y: &b [byte]) -> [] bool {
+    if len(x) != len(y) {
+        return false;
+    }
+    var i = 0;
+    while i < len(x) {
+        if int_of(x[i]) != int_of(y[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn copy[&s, &d](src: &s [byte], dst: &!d [byte], at: int) -> [] int {
+    var i = 0;
+    while i < len(src) {
+        dst[at + i] = src[i];
+        i = i + 1;
+    }
+    return at + len(src);
+}
+
+// ---------------------------------------------------------------- files, each beneath its directory
+
+// Where the last component of `path` begins (0 if it has no directory part).
+fn name_at[&p](path: &p [byte]) -> [] int {
+    var i = len(path);
+    while i > 0 && int_of(path[i - 1]) != '/' {
+        i = i - 1;
+    }
+    return i;
+}
+
+// The directory of `path`: `.` for a bare name, `/` for one at the root.
+fn dir_of[&p](path: &p [byte]) -> [] &p [byte] {
+    let at = name_at(path);
+    if at == 0 {
+        return ".";
+    }
+    if at == 1 {
+        return path[0..1];
+    }
+    return path[0..at - 1];
+}
+
+fn base_of[&p](path: &p [byte]) -> [] &p [byte] {
+    return path[name_at(path)..len(path)];
+}
+
+// The permission bits of the file `path` names, as `dir_mode` reads them (a link is not followed): the bits, or -1 - errno.
+fn mode_of[&f, &p](fs: &f Fs(""), path: &p [byte]) -> [fs_read(""), dir_read] int {
+    var bits = 0 - 1;
+    match open_dir(fs, dir_of(path)) {
+        DirOpened::Ok(dh) => {
+            let d = dh;
+            borrow d as &dr in {
+                match dir_mode(dr, base_of(path)) {
+                    Done::Ok(b) => {
+                        bits = b;
+                    }
+                    Done::Failed(e) => {
+                        bits = 0 - 1 - e;
+                    }
+                }
+            }
+            dir_close(d);
+        }
+        DirOpened::Failed(e) => {
+        }
+    }
+    return bits;
+}
+
+// The bytes of an open file into `out`, read until its end: how many, or -1 if they do not fit (or the read failed).
+fn read_all[&f, &o](file: &!f File, out: &!o [byte]) -> [file_read] int {
+    var n = 0;
+    var going = true;
+    while going {
+        if n == len(out) {
+            return 0 - 1;
+        }
+        match file_read(file, out[n..len(out)]) {
+            Read::Got(k) => {
+                n = n + k;
+            }
+            Read::End => {
+                going = false;
+            }
+            Read::Failed(e) => {
+                return 0 - 1;
+            }
+        }
+    }
+    return n;
+}
+
+// The bytes of the file `path` into `out`: how many; -1 if it does not fit or cannot be read; -2 if there is no such file.
+fn read_file[&f, &p, &o](fs: &f Fs(""), path: &p [byte], out: &!o [byte]) -> [fs_read(""), file_read] int {
+    var n = 0 - 1;
+    match open_read(fs, path) {
+        Opened::Ok(of) => {
+            var file = of;
+            borrow mut file as &!fw in {
+                n = read_all(fw, out);
+            }
+            file_close(file);
+        }
+        Opened::Failed(e) => {
+            if e == 2 {
+                n = 0 - 2;
+            }
+        }
+    }
+    return n;
+}
+
+// All of `data` to an open file, then synced: whether it was.
+fn write_synced[&f, &d](file: &!f File, data: &d [byte]) -> [file_write] bool {
+    var sent = 0;
+    while sent < len(data) {
+        match file_write(file, data[sent..len(data)]) {
+            Done::Ok(k) => {
+                if k <= 0 {
+                    return false;
+                }
+                sent = sent + k;
+            }
+            Done::Failed(e) => {
+                return false;
+            }
+        }
+    }
+    match file_sync(file) {
+        Done::Ok(k) => {
+            return true;
+        }
+        Done::Failed(e) => {
+            return false;
+        }
+    }
+}
+
+// A new file `path` with the permission bits `mode`, never over one that is there (O_EXCL, no link followed), holding `data`, synced with its directory: 0, 17 if
+// the name is taken, or another errno (-1 if the directory cannot be opened).
+fn make_file[&f, &p, &d](fs: &f Fs(""), path: &p [byte], mode: int, data: &d [byte]) -> [fs_read(""), dir_write, file_write] int {
+    var code = 0 - 1;
+    match open_dir(fs, dir_of(path)) {
+        DirOpened::Ok(dh) => {
+            let d = dh;
+            borrow d as &dr in {
+                match dir_open_new_mode(dr, base_of(path), mode) {
+                    Opened::Ok(nf) => {
+                        var file = nf;
+                        code = 5;
+                        borrow mut file as &!fw in {
+                            if write_synced(fw, data) {
+                                code = 0;
+                            }
+                        }
+                        file_close(file);
+                        match dir_sync(dr) {
+                            Done::Ok(k) => {
+                            }
+                            Done::Failed(e) => {
+                                code = e;
+                            }
+                        }
+                    }
+                    Opened::Failed(e) => {
+                        code = e;
+                    }
+                }
+            }
+            dir_close(d);
+        }
+        DirOpened::Failed(e) => {
+        }
+    }
+    return code;
+}
+
+// `data` added to the end of the file `path`, in one write, synced: whether it was.
+fn append_file[&f, &p, &d](fs: &f Fs(""), path: &p [byte], data: &d [byte]) -> [fs_read(""), dir_write, file_write] bool {
+    var ok = false;
+    match open_dir(fs, dir_of(path)) {
+        DirOpened::Ok(dh) => {
+            let d = dh;
+            borrow d as &dr in {
+                match dir_open_append(dr, base_of(path)) {
+                    Opened::Ok(af) => {
+                        var file = af;
+                        borrow mut file as &!fw in {
+                            ok = write_synced(fw, data);
+                        }
+                        file_close(file);
+                    }
+                    Opened::Failed(e) => {
+                    }
+                }
+            }
+            dir_close(d);
+        }
+        DirOpened::Failed(e) => {
+        }
+    }
+    return ok;
+}
+
+// 32 bytes from the system into `out`: whether there were.
+fn random[&f, &o](fs: &f Fs(""), out: &!o [byte]) -> [fs_read(""), file_read] bool {
+    var ok = false;
+    match open_read(fs, "/dev/urandom") {
+        Opened::Ok(uf) => {
+            var u = uf;
+            borrow mut u as &!uw in {
+                match file_read(uw, out) {
+                    Read::Got(n) => {
+                        ok = n == len(out);
+                    }
+                    Read::End => {
+                    }
+                    Read::Failed(e) => {
+                    }
+                }
+            }
+            file_close(u);
+        }
+        Opened::Failed(e) => {
+        }
+    }
+    return ok;
+}
+
+// A file that holds a key (a root's private key, or a password given to `--from`) into `out`, after its permission bits: how many bytes, or -1 if there is no
+// such file or it cannot be read (or is longer than `out`), -2 if the group or others may read or write it (or it is a link, whose bits are all set).
+fn secret_file[&f, &p, &o](fs: &f Fs(""), path: &p [byte], out: &!o [byte]) -> [fs_read(""), dir_read, file_read] int {
+    let bits = mode_of(fs, path);
+    if bits < 0 {
+        return 0 - 1;
+    }
+    if bits % 64 != 0 {
+        return 0 - 2;
+    }
+    let n = read_file(fs, path, out);
+    if n < 0 {
+        return 0 - 1;
+    }
+    return n;
+}
+
+fn secret_refused[&i](io: &!i Io, code: int) -> [err_write] int {
+    if code == 0 - 2 {
+        return refuse(io, "keys-key-mode", "the group or others may read or write it, or it is a link (chmod 600)");
+    }
+    return refuse(io, "keys-key-unreadable", "it cannot be read, or is too long to be a key or a password");
+}
+
+// ---------------------------------------------------------------- the command line
+
+// The options, each a slot: its value's place in the arguments (or 1 for a flag), -1 if not given.
+fn opt_slot[&t](name: &t [byte]) -> [] int {
+    if same(name, "--key") {
+        return 0;
+    }
+    if same(name, "--from") {
+        return 1;
+    }
+    if same(name, "--grants") {
+        return 2;
+    }
+    if same(name, "--expires-in") {
+        return 3;
+    }
+    if same(name, "--expires-at") {
+        return 4;
+    }
+    if same(name, "--no-expiry") {
+        return 5;
+    }
+    if same(name, "--database") {
+        return 6;
+    }
+    if same(name, "--principal") {
+        return 7;
+    }
+    if same(name, "--out") {
+        return 8;
+    }
+    if same(name, "--list") {
+        return 9;
+    }
+    if same(name, "--id") {
+        return 10;
+    }
+    if same(name, "--password-file") {
+        return 11;
+    }
+    if same(name, "--since") {
+        return 12;
+    }
+    return 0 - 1;
+}
+
+fn slots() -> [] int {
+    return 13;
+}
+
+// The options from the third word into `at`: whether every word is an option the command `allowed` (a string of 0 and 1 by slot) takes, none twice, each
+// with its value.
+fn options[&g, &a, &o](args: &g Args, allowed: &a [byte], at: &!o [int]) -> [args] bool {
+    var k = 0;
+    while k < slots() {
+        at[k] = 0 - 1;
+        k = k + 1;
+    }
+    var i = 2;
+    while i < arg_count(args) {
+        let s = opt_slot(arg(args, i));
+        if s < 0 || int_of(allowed[s]) != '1' || at[s] >= 0 {
+            return false;
+        }
+        if s == 5 {
+            at[s] = 1;
+            i = i + 1;
+        } else {
+            if i + 1 >= arg_count(args) {
+                return false;
+            }
+            at[s] = i + 1;
+            i = i + 2;
+        }
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------- root
+
+fn cmd_root[&i, &f, &g](io: &!i Io, fs: &f Fs(""), args: &g Args) -> [err_write, fs_read(""), dir_read, dir_write, file_read, file_write, args] int {
+    if arg_count(args) != 4 {
+        return usage(io, "root takes two paths");
+    }
+    let private = arg(args, 2);
+    let public = arg(args, 3);
+    if len(base_of(private)) == 0 || len(base_of(public)) == 0 || same(private, public) {
+        return usage(io, "two paths of files, not the same");
+    }
+    if mode_of(fs, private) != 0 - 3 || mode_of(fs, public) != 0 - 3 {
+        return refuse(io, "keys-exists", "a file is there already, or its directory cannot be read: a key is never written over");
+    }
+    var status = 0;
+    region r {
+        let seed = alloc_slice[r](32, byte_of(0));
+        let pk = alloc_slice[r](32, byte_of(0));
+        let text = alloc_slice[r](65, byte_of(10));
+        if !random(fs, seed) {
+            status = refuse(io, "keys-no-random", "/dev/urandom gave no 32 bytes");
+        } else {
+            ed25519.public_key_from_seed(seed, pk);
+            hex_into(seed, text, 0);
+            let made = make_file(fs, private, 384, text);
+            if made != 0 {
+                status = refuse(io, "keys-write-failed", "the private key could not be made");
+            } else {
+                hex_into(pk, text, 0);
+                if make_file(fs, public, 420, text) != 0 {
+                    status = refuse(io, "keys-write-failed", "the public key could not be made (the private key was)");
+                }
+            }
+        }
+    }
+    return status;
+}
+
+// ---------------------------------------------------------------- mint
+
+fn kind_of[&t](word: &t [byte]) -> [] int {
+    if same(word, "read") || same(word, "r") {
+        return 0;
+    }
+    if same(word, "write") || same(word, "w") {
+        return 1;
+    }
+    if same(word, "ddl") || same(word, "d") {
+        return 2;
+    }
+    if same(word, "call") || same(word, "c") {
+        return 3;
+    }
+    if same(word, "nondet") || same(word, "n") {
+        return 4;
+    }
+    return 0 - 1;
+}
+
+fn max_grants() -> [] int {
+    return 32;
+}
+
+// -1, 0 or 1: `a` against `b` as unsigned bytes, a prefix first (docs/spec/commit.md section 2).
+fn order[&a, &b](x: &a [byte], y: &b [byte]) -> [] int {
+    var i = 0;
+    while i < len(x) && i < len(y) {
+        if int_of(x[i]) != int_of(y[i]) {
+            if int_of(x[i]) < int_of(y[i]) {
+                return 0 - 1;
+            }
+            return 1;
+        }
+        i = i + 1;
+    }
+    if len(x) < len(y) {
+        return 0 - 1;
+    }
+    if len(x) > len(y) {
+        return 1;
+    }
+    return 0;
+}
+
+// The grants of `text` into `g` (three ints each: kind, where the target begins, where it ends), in the order the specification requires: how many, or -1.
+fn grants[&t, &o](text: &t [byte], g: &!o [int]) -> [] int {
+    var n = 0;
+    var start = 0;
+    while start <= len(text) {
+        var end = start;
+        while end < len(text) && int_of(text[end]) != ',' {
+            end = end + 1;
+        }
+        var colon = start;
+        while colon < end && int_of(text[colon]) != ':' {
+            colon = colon + 1;
+        }
+        if colon == end || n == max_grants() {
+            return 0 - 1;
+        }
+        let kind = kind_of(text[start..colon]);
+        let tl = end - colon - 1;
+        if kind < 0 || tl < 1 || tl > 127 {
+            return 0 - 1;
+        }
+        // into its place among those before it, by kind and then target
+        var at = n;
+        while at > 0 && (g[3 * (at - 1)] > kind || g[3 * (at - 1)] == kind && order(text[g[3 * (at - 1) + 1]..g[3 * (at - 1) + 2]], text[colon + 1..end]) > 0) {
+            g[3 * at] = g[3 * (at - 1)];
+            g[3 * at + 1] = g[3 * (at - 1) + 1];
+            g[3 * at + 2] = g[3 * (at - 1) + 2];
+            at = at - 1;
+        }
+        if at > 0 && g[3 * (at - 1)] == kind && order(text[g[3 * (at - 1) + 1]..g[3 * (at - 1) + 2]], text[colon + 1..end]) == 0 {
+            return 0 - 1;
+        }
+        g[3 * at] = kind;
+        g[3 * at + 1] = colon + 1;
+        g[3 * at + 2] = end;
+        n = n + 1;
+        start = end + 1;
+    }
+    return n;
+}
+
+// The block (docs/spec/token.md section 1) into `out` from `at`, signed by `signer` (a seed) over its payload and `next_key`: the offset after it.
+fn block[&p, &b, &t, &g, &k, &s, &o](principal: &p [byte], branch: &b [byte], text: &t [byte], g: &g [int], n: int, expiry: int, next_key: &k [byte], signer: &s [byte], out: &!o [byte], at: int) -> [] int {
+    var w = copy(principal, out, at);
+    w = build.put_be(out, w, len(branch), 2);
+    w = copy(branch, out, w);
+    w = build.put_be(out, w, n, 4);
+    var i = 0;
+    while i < n {
+        out[w] = byte_of(g[3 * i]);
+        w = build.put_be(out, w + 1, g[3 * i + 2] - g[3 * i + 1], 2);
+        w = copy(text[g[3 * i + 1]..g[3 * i + 2]], out, w);
+        i = i + 1;
+    }
+    if expiry < 0 {
+        i = 0;
+        while i < 8 {
+            out[w + i] = byte_of(255);
+            i = i + 1;
+        }
+        w = w + 8;
+    } else {
+        w = build.put_be(out, w, expiry, 8);
+    }
+    w = copy(next_key, out, w);
+    region r {
+        let msg = alloc_slice[r](25 + w - at, byte_of(0));
+        var m = copy("cancho-db/token-block/v1", msg, 0);
+        m = copy(out[at..w], msg, m + 1);
+        ed25519.sign(signer, msg, out[w..w + 64]);
+    }
+    return w + 64;
+}
+
+// The expiry the options ask for, in ms (-1 none), or a refusal's code below -1: -2 none of the three said or more than one, -3 not a number, -4 not after now.
+fn expiry_of[&g, &o](args: &g Args, at: &o [int], now: int) -> [args] int {
+    var said = 0;
+    var k = 3;
+    while k <= 5 {
+        if at[k] >= 0 {
+            said = said + 1;
+        }
+        k = k + 1;
+    }
+    if said != 1 {
+        return 0 - 2;
+    }
+    if at[5] >= 0 {
+        return 0 - 1;
+    }
+    var when = 0;
+    if at[3] >= 0 {
+        let s = number_of(arg(args, at[3]));
+        if s < 0 || s > 3153600000 {
+            return 0 - 3;
+        }
+        when = now + 1000 * s;
+    } else {
+        when = number_of(arg(args, at[4]));
+        if when < 0 {
+            return 0 - 3;
+        }
+    }
+    if when <= now {
+        return 0 - 4;
+    }
+    return when;
+}
+
+fn cmd_mint[&i, &f, &g, &k](io: &!i Io, fs: &f Fs(""), args: &g Args, clk: &k Clock) -> [err_write, io_write, fs_read(""), dir_read, dir_write, file_read, file_write, args, clock] int {
+    var status = 0;
+    region r {
+        let at = alloc_slice[r](slots(), 0);
+        if !options(args, "1111111110000", at) {
+            status = usage(io, "an option mint does not take, one given twice, or one without its value");
+        } else if at[0] >= 0 == at[1] >= 0 {
+            status = usage(io, "mint takes one of --key and --from");
+        } else if at[2] < 0 {
+            status = usage(io, "mint takes --grants");
+        } else {
+            let now = clock_unix_ms(clk);
+            let expiry = expiry_of(args, at, now);
+            let g = alloc_slice[r](3 * max_grants(), 0);
+            let gt = arg(args, at[2]);
+            let ng = grants(gt, g);
+            var branch = "main";
+            if at[6] >= 0 {
+                branch = arg(args, at[6]);
+            }
+            let principal = alloc_slice[r](32, byte_of(0));
+            // the key that signs the block: the root's seed, or the last key of the token of `--from`, whose blocks come first
+            let file = alloc_slice[r](8192, byte_of(0));
+            let raw = alloc_slice[r](6144, byte_of(0));
+            let signer = alloc_slice[r](32, byte_of(0));
+            var parent = 0;
+            var got = 0;
+            if at[0] >= 0 {
+                got = secret_file(fs, arg(args, at[0]), file);
+            } else {
+                got = secret_file(fs, arg(args, at[1]), file);
+            }
+            if expiry == 0 - 2 {
+                status = usage(io, "mint takes one of --expires-in, --expires-at and --no-expiry");
+            } else if expiry == 0 - 3 {
+                status = refuse(io, "keys-bad-expiry", "an expiry is a count of seconds, or of ms since the epoch");
+            } else if expiry == 0 - 4 {
+                status = refuse(io, "keys-expiry-past", "the expiry is not after now: no server would take the token");
+            } else if ng < 0 {
+                status = refuse(io, "keys-bad-grant", "a grant is KIND:TARGET, KIND one of read write ddl call nondet, a target of 1 to 127 bytes, at most 32, none twice");
+            } else if len(branch) < 1 || len(branch) > 63 {
+                status = refuse(io, "keys-bad-database", "a database is a pattern of 1 to 63 bytes");
+            } else if at[7] >= 0 && !unhex32(arg(args, at[7]), principal) {
+                status = refuse(io, "keys-bad-principal", "a principal is a public key, 64 hexadecimal digits");
+            } else if got < 0 {
+                status = secret_refused(io, got);
+            } else if at[0] >= 0 && !unhex32(file[0..got], signer) {
+                status = refuse(io, "keys-key-unreadable", "a private key is 64 hexadecimal digits and a newline");
+            } else {
+                if at[1] >= 0 {
+                    // a password: base64url of a token and the seed of its last key, and at most a newline
+                    var tn = got;
+                    if tn > 0 && int_of(file[tn - 1]) == 10 {
+                        tn = tn - 1;
+                    }
+                    let rn = login.decode_b64url(file[0..tn], raw);
+                    var good = rn >= 36 && token.decode(raw[0..rn - 32]);
+                    if good {
+                        copy(raw[rn - 32..rn], signer, 0);
+                        let pk = alloc_slice[r](32, byte_of(0));
+                        ed25519.public_key_from_seed(signer, pk);
+                        let lk = token.last_next_key(raw[0..rn - 32]);
+                        good = same(pk, raw[lk..lk + 32]);
+                        parent = rn - 32;
+                    }
+                    if !good {
+                        status = refuse(io, "keys-bad-password", "the file of --from holds no token and the seed of its last key");
+                    }
+                }
+                if status == 0 {
+                    status = minted(io, fs, args, at, raw[0..parent], signer, principal, branch, gt, g, ng, expiry);
+                }
+            }
+        }
+    }
+    return status;
+}
+
+// The token (the blocks of `parent`, if any, and a new block signed by `signer` naming a fresh last key), its password written out and its id said.
+fn minted[&i, &f, &g, &a, &p, &s, &c, &b, &t, &q](io: &!i Io, fs: &f Fs(""), args: &g Args, at: &a [int], parent: &p [byte], signer: &s [byte], principal: &c [byte], branch: &b [byte], gt: &t [byte], g: &q [int], ng: int, expiry: int) -> [err_write, io_write, fs_read(""), dir_write, file_read, file_write, args] int {
+    var status = 0;
+    region r {
+        let seed = alloc_slice[r](32, byte_of(0));
+        let pk = alloc_slice[r](32, byte_of(0));
+        let tk = alloc_slice[r](16384, byte_of(0));
+        let text = alloc_slice[r](22000, byte_of(0));
+        let ident = alloc_slice[r](32, byte_of(0));
+        if !random(fs, seed) {
+            status = refuse(io, "keys-no-random", "/dev/urandom gave no 32 bytes");
+        } else {
+            ed25519.public_key_from_seed(seed, pk);
+            var w = 4;
+            var nb = 1;
+            if len(parent) > 0 {
+                nb = token.blocks(parent) + 1;
+                w = copy(parent[4..len(parent)], tk, 4);
+            }
+            build.put_be(tk, 0, nb, 4);
+            w = block(principal, branch, gt, g, ng, expiry, pk, signer, tk, w);
+            w = copy(seed, tk, w);
+            var n = b64url(tk[0..w], text);
+            text[n] = byte_of(10);
+            n = n + 1;
+            token.prefix_id(tk[0..w - 32], nb, ident);
+            if at[8] >= 0 {
+                let made = make_file(fs, arg(args, at[8]), 384, text[0..n]);
+                if made == 17 {
+                    status = refuse(io, "keys-exists", "the file of --out is there already: a password is never written over");
+                } else if made != 0 {
+                    status = refuse(io, "keys-write-failed", "the file of --out could not be made");
+                }
+            } else {
+                io.write_all(io, text[0..n]);
+            }
+            if status == 0 {
+                let line = alloc_slice[r](64, byte_of(0));
+                hex_into(ident, line, 0);
+                io.error_all(io, "keys: token ");
+                io.error_all(io, line);
+                io.error_all(io, "\n");
+            }
+        }
+    }
+    return status;
+}
+
+// ---------------------------------------------------------------- revoke
+
+fn cmd_revoke[&i, &f, &g, &k](io: &!i Io, fs: &f Fs(""), args: &g Args, clk: &k Clock) -> [err_write, fs_read(""), dir_read, dir_write, file_read, file_write, args, clock] int {
+    var status = 0;
+    region r {
+        let at = alloc_slice[r](slots(), 0);
+        if !options(args, "1000000001111", at) {
+            status = usage(io, "an option revoke does not take, one given twice, or one without its value");
+        } else if at[0] < 0 || at[9] < 0 || at[10] >= 0 == at[11] >= 0 {
+            status = usage(io, "revoke takes --key, --list, and one of --id and --password-file");
+        } else {
+            let file = alloc_slice[r](8192, byte_of(0));
+            let seed = alloc_slice[r](32, byte_of(0));
+            let root = alloc_slice[r](32, byte_of(0));
+            let entry = alloc_slice[r](112, byte_of(0));
+            var since = clock_unix_ms(clk);
+            if at[12] >= 0 {
+                since = number_of(arg(args, at[12]));
+            }
+            let got = secret_file(fs, arg(args, at[0]), file);
+            if since < 0 {
+                status = refuse(io, "keys-bad-since", "since is a time in ms since the epoch");
+            } else if got < 0 {
+                status = secret_refused(io, got);
+            } else if !unhex32(file[0..got], seed) {
+                status = refuse(io, "keys-key-unreadable", "a private key is 64 hexadecimal digits and a newline");
+            } else if at[10] >= 0 && !unhex32(arg(args, at[10]), entry[8..40]) {
+                status = refuse(io, "keys-bad-id", "an id is 64 hexadecimal digits");
+            } else {
+                if at[11] >= 0 {
+                    // the id of the whole token of a password file
+                    let pn = read_file(fs, arg(args, at[11]), file);
+                    var tn = pn;
+                    if tn > 0 && int_of(file[tn - 1]) == 10 {
+                        tn = tn - 1;
+                    }
+                    let raw = alloc_slice[r](6144, byte_of(0));
+                    var rn = 0 - 1;
+                    if tn >= 0 {
+                        rn = login.decode_b64url(file[0..tn], raw);
+                    }
+                    if rn < 36 || !token.decode(raw[0..rn - 32]) {
+                        status = refuse(io, "keys-bad-password", "the password file holds no token and seed");
+                    } else {
+                        token.prefix_id(raw[0..rn - 32], token.blocks(raw[0..rn - 32]), entry[8..40]);
+                    }
+                }
+                if status == 0 {
+                    ed25519.public_key_from_seed(seed, root);
+                    status = appended(io, fs, arg(args, at[9]), seed, root, entry, since);
+                }
+            }
+        }
+    }
+    return status;
+}
+
+// The entry for the id in `entry[8..40]` from `since`, signed by the root, added to the list `path` once every entry there checks under `root`.
+fn appended[&i, &f, &p, &s, &k, &e](io: &!i Io, fs: &f Fs(""), path: &p [byte], seed: &s [byte], root: &k [byte], entry: &!e [byte], since: int) -> [err_write, fs_read(""), dir_write, file_read, file_write] int {
+    var status = 0;
+    region r {
+        let list = alloc_slice[r](8 + 104 * revoke.max() + 1, byte_of(0));
+        let gs = alloc_slice[r](revoke.stride() * revoke.max(), 0);
+        let n = read_file(fs, path, list);
+        var count = 0;
+        if n >= 0 {
+            count = revoke.load(list[0..n], root, gs, 0);
+        }
+        if n == 0 - 1 {
+            status = refuse(io, "keys-revocations-unreadable", "the list cannot be read, or is longer than 256 entries");
+        } else if count < 0 && count != revoke.too_many() {
+            status = refuse(io, "keys-revocations-unreadable", "the list does not check under this root: the server would let no one in");
+        } else if count < 0 || count >= revoke.max() {
+            status = refuse(io, "keys-revocations-full", "the list has 256 entries, the most a server takes");
+        } else {
+            copy("CHODBRV1", entry, 0);
+            build.put_be(entry, 40, since, 8);
+            let msg = alloc_slice[r](60, byte_of(0));
+            var m = copy("cancho-db/revoke/v1", msg, 0);
+            copy(entry[8..48], msg, m + 1);
+            ed25519.sign(seed, msg, entry[48..112]);
+            var from = 8;
+            if n <= 0 {
+                from = 0;
+            }
+            // (a list not there is made by the append, with the permission bits of any new file)
+            if !append_file(fs, path, entry[from..112]) {
+                status = refuse(io, "keys-write-failed", "the entry could not be added to the list");
+            }
+        }
+    }
+    return status;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(tty);
+    release(ffi);
+    release(net);
+    release(signals);
+    release(exec);
+    release(heap);
+    var status = 2;
+    borrow fs as &fr in {
+        borrow args as &g in {
+            borrow clock as &k in {
+                borrow mut io as &!o in {
+                    if arg_count(g) < 2 {
+                        status = usage(o, "no command");
+                    } else if same(arg(g, 1), "root") {
+                        status = cmd_root(o, fr, g);
+                    } else if same(arg(g, 1), "mint") {
+                        status = cmd_mint(o, fr, g, k);
+                    } else if same(arg(g, 1), "revoke") {
+                        status = cmd_revoke(o, fr, g, k);
+                    } else {
+                        status = usage(o, "the command is root, mint or revoke");
+                    }
+                }
+            }
+        }
+    }
+    release(fs);
+    release(args);
+    release(clock);
+    release(io);
+    return status;
+}

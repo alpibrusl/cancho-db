@@ -8759,6 +8759,78 @@ characters (6at), the most `cancho-hooks` takes. A block is 142 bytes and its br
 7. *Lengths*: the password for typical grants, measured and printed.
 8. *Mutants*, labelled `keys:`, judged by this test, each killed or retired with its reason.
 
+### 6dv, as built
+
+`proxy/keys.cho` (946 lines), built by `scripts/check.sh` as `build/keys` (128,064 bytes) from `src/commit.cho`, `src/build.cho`, `src/token.cho`,
+`src/login.cho` and `src/revoke.cho`; `tests/engine_keys.py`; the tool's authority pinned in `tests/authority.sh` (`args clock dir_read dir_write err_write
+file_read file_write fs_read("") io_write`: no network, no heap, no signal, no program, no foreign code).
+
+*Corrected as built:* a list that is not there is made by the append itself (`dir_open_append` creates it, with the bits of any new file), not by a
+separate creation: the two were the same file, and a branch no test could tell from the other was taken out.
+
+**Measured** (`python3 tests/engine_keys.py build/engine build/enginecheck`, 29 checks, about 10 s; 364 runs of the tool, 74 of them refused: 54 with a tag and status 1, 20 `keys-usage` with status 2):
+
+- *Roots*: two runs, two seeds and two public keys, each the other's derivation (Python's `cryptography` derives the public key of each seed); 0600 and
+  0644; a second `root` over either file refused `keys-exists` and nothing made or changed; seven command lines refused `keys-usage`, status 2.
+- *Logins*: a token with every grant makes tables and rows; `read:*,read:t1` reads and is refused an insert `42501 effect-denied`; `w:t1,r:t1x,r:t1` (given
+  out of order) writes `t1` and is refused `t2`; `read:*,write:*` writes and is refused a table made. psql 16 (in clear, and with `sslmode=verify-full`
+  through TLS), psycopg 3 and psycopg2 (from `build/venv`), the test's own client in clear and through Python's `ssl`, and the sidecar with the file of
+  `mint --out` as its password file: each logs in and is held to the grants.
+- *Refused at the login*: `--expires-in 1`, let in at once and `28P01 login-expired` 1.6 s later; another root's token, a byte of the principal and a
+  byte of the signature changed, `login-bad-signature`; a byte of the seed, `login-bad-proof`; another database and a pattern `agent/*` on `main`,
+  `3D000 login-branch-denied`. Revoked by `--id` (the id `mint` printed): the connection that was in is told `28P01 token-revoked` and ended, and the
+  token is not let in again (`login-revoked`); revoked by `--password-file` of an issuing token: the token minted `--from` it (two blocks, the root's
+  key not read) is refused too, and the others go on.
+- *Refused by the tool*: a key of mode 0640, 0604, 0660 and 0602, a link to a key, and a `--from` password of 0644, each `keys-key-mode`, for `mint` and
+  `revoke`, and no list made; six keys that are none, `keys-key-unreadable`; ten grant lists, `keys-bad-grant` (31 tables and a target of 127 bytes are
+  taken); expiries past, `keys-expiry-past`, not numbers or past 100 years, `keys-bad-expiry`, none said or two, `keys-usage`; principals, databases,
+  ids, times and password files that are none, each with its tag; `--out` over a file, `keys-exists`, the file as it was, and a file made by `--out` 0600
+  with one newline; a list of another root, one cut short, one of another magic, `keys-revocations-unreadable` and each as it was; an empty list takes 256
+  entries with the magic once, then `keys-revocations-full`, and a server given that list lets in a token not on it.
+- *The private keys* (64 hex digits, in upper case too, the 32 bytes raw, and their base64url) are in none of the 57 other files the test leaves (the
+  passwords, the lists, four page files and five exports of each) and none of the 374 outputs of the tool, psql, psycopg and the sidecar.
+- *The verifiers*: the log of the served session, its tokens and statements and the tool's list: `ok ... level=2+ir` for `tools/verify.py`,
+  `build/verify` and `build/verify-go` under the tool's PUBLIC (9 commits), and `reject rule=token-bad-signature` under the other root's. The golden vectors are not changed: their tokens
+  are made by `tools/gen_vectors.py` from fixed keys, and a vector of the tool's would be a different file at each run.
+- *Cost*: 50 `mint`s take 0.08 to 0.1 s (one process each, one signature each; one machine).
+
+**Lengths** (the password, without its newline; `tests/engine_keys.py` prints them, and they follow from the encoding, so they are the same each run):
+
+| grants | database | characters | fits `cancho-hooks`' 255 |
+|---|---|---|---|
+| `read:*` | `main` | 248 | yes |
+| `read:*,write:*` | `main` | 254 | yes |
+| `read:*,write:*,call:*` | `main` | 259 | no |
+| `read:*,write:*,call:*` | `*` | 255 | yes (6at's case) |
+| `read:*,write:*,ddl:*,nondet:*` | `main` | 264 | no |
+| all five kinds, `*` | `main` | 270 | no |
+| read and write two tables by name | `main` | 296 | no |
+| `read:*,write:*` `--from` an issuing token of all five kinds | `main` | 475 | no |
+
+A block costs 142 bytes and its database and grants (three bytes and the target each); the password is four characters for every three bytes of the
+token and its 32-byte seed. So a token for `main` fits 255 with two grants of `*` and no more, and a token from an issuing key never does. That is
+6at's finding, measured for the tokens an operator would make: a limit for `cancho-hooks` to raise, or a shorter presentation of a token, which is a change to the server and is not made here.
+
+**Mutants** (`python3 tests/mutants.py keys $(which cancho)`, group `keys`, shard `mutants-k`, judged by `tests/engine_keys.py`, four at once): 63, all
+killed. The first run left one standing, `keys: a prefix sorts last`: no grant list of the test put a target before a longer one that begins with it;
+the token of the decoding check now does (`r:orders,r:orders.total`). One written at first was not kept: the reading of a file longer than its room
+stopped instead of refused would read 8 KiB of a 9 KiB key and refuse it `keys-key-unreadable` all the same, so it measures nothing.
+
+*Found while testing.* The server takes an empty list of revocations (none) and the verifiers refuse it (`revocations-truncated`: `docs/spec/token.md`
+section 4 asks for the magic). The tool writes the magic with the first entry of an empty list, so its lists are read alike by both; the README makes a
+list with the magic (`printf CHODBRV1 > revoked`). The difference between the server and the specification is left as it is, and said here.
+
+**Open.**
+
+- *Rotating the root.* The server takes one root, read once when it starts; there is no second root and no root signed by the one before. A new root means
+  a restart and new tokens. What rotates with the server running is an issuing key below the root (`--from`, revoked by its token's id).
+- *A login by challenge with a key the agent made*: `mint` makes the token's last key itself and puts its seed in the password (the presentation of
+  6at). A token naming a public key the agent made and kept (`--holder`, so that the seed never exists outside the agent, 6de) is not built.
+- *A shorter presentation of a token* for clients that take 255 characters (above).
+- *The principal as a name*: `--principal` takes a public key, as the specification says; a name for it is the operator's to keep.
+- *Memory*: the root's seed is in the tool's memory until it ends (a few milliseconds); it is not overwritten first.
+
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
