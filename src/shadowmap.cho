@@ -135,6 +135,24 @@ pub fn s_cid() -> [] int {
     return 28;
 }
 
+// (6dy J5e) messages taken after its last Query or Sync; 0 followed, 1 unseen (its answers read, its units not replayed), 2 unseen and its answers
+// not read (paired inside a unit); 1 once it sent a Parse with a name; 1 while a run is asked for and its unit is open (it waits)
+pub fn s_trail() -> [] int {
+    return 36;
+}
+
+pub fn s_unseen() -> [] int {
+    return 37;
+}
+
+pub fn s_named() -> [] int {
+    return 38;
+}
+
+pub fn s_wait() -> [] int {
+    return 39;
+}
+
 // The globals, `contents(sh.g)`:
 pub fn g_run() -> [] int {
     return 0;
@@ -155,6 +173,15 @@ pub fn r_ended() -> [] int {
 
 pub fn r_none() -> [] int {
     return 4;
+}
+
+// (6dy J5e) a run asked for: its load waits for the clients inside a unit; and no run, one to be asked for at `g_next`
+pub fn r_asked() -> [] int {
+    return 5;
+}
+
+pub fn r_idle() -> [] int {
+    return 6;
 }
 
 pub fn g_end() -> [] int {
@@ -362,8 +389,72 @@ pub fn g_partial() -> [] int {
     return 58;
 }
 
-pub fn globals() -> [] int {
+// the load and the new runs (6dy J5e): `resync=` (0 none, 1 ends, 2 all) and `every=` (s); when a run may next be asked for (ms of the clock); the
+// runs started, the loads, their retries, tables, time (ms), the runs not started, the units in a load, the units of unseen clients; the last load's
+// `ord`; 1 while the engine is new (nothing loaded into it); when the last load began
+pub fn g_resync() -> [] int {
+    return 59;
+}
+
+pub fn g_every() -> [] int {
+    return 60;
+}
+
+pub fn g_next() -> [] int {
+    return 61;
+}
+
+pub fn g_runs() -> [] int {
+    return 62;
+}
+
+pub fn g_loads() -> [] int {
+    return 63;
+}
+
+pub fn g_retries() -> [] int {
     return 64;
+}
+
+pub fn g_ltables() -> [] int {
+    return 65;
+}
+
+pub fn g_lms() -> [] int {
+    return 66;
+}
+
+pub fn g_unloadable() -> [] int {
+    return 67;
+}
+
+pub fn g_inload() -> [] int {
+    return 68;
+}
+
+pub fn g_unseen() -> [] int {
+    return 69;
+}
+
+pub fn g_ord() -> [] int {
+    return 70;
+}
+
+pub fn g_fresh() -> [] int {
+    return 71;
+}
+
+pub fn g_lstart() -> [] int {
+    return 72;
+}
+
+// while a load reads PostgreSQL's rows: the DataRows of an answer held whole up to this (0: `cut()`)
+pub fn g_lcut() -> [] int {
+    return 73;
+}
+
+pub fn globals() -> [] int {
+    return 80;
 }
 
 // The run's end, by its tag (`g_end`).
@@ -391,6 +482,9 @@ pub fn end_tag(t: int) -> [] &static [byte] {
     }
     if t == 9 {
         return "shadow-pg";
+    }
+    if t == 10 {
+        return "shadow-unseen-write";
     }
     return "shadow-stopped";
 }
@@ -429,4 +523,8 @@ pub fn e_crossed_images() -> [] int {
 
 pub fn e_pg() -> [] int {
     return 9;
+}
+
+pub fn e_unseen_write() -> [] int {
+    return 10;
 }

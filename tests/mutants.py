@@ -1989,7 +1989,7 @@ ENGINE = [
     ('gencol: an insert does not read them', 'src/execw.cho', '    let ngc = gencol.load(p, w, root);\n    if ngc < 0 {\n        return ngc;\n    }\n    // its ON CONFLICT', '    let ngc = 0;\n    // its ON CONFLICT'),
     ('gencol: an update does not compute them again', 'src/execw.cho', '                        let gl = gencol.fill(p, w, contents(w.nrow)[0..ra], contents(w.tmp)[126976..131072]);', '                        let gl = exec.copy(contents(w.nrow), 0, ra, contents(w.tmp), 126976) - 126976;'),
     ("gencol: an update's error of the value is no error", 'src/execw.cho', '                        if gencol.code_of(gl) != 0 {\n                            exec.note(w, gencol.code_of(gl));\n                            bad = true;', '                        if gencol.code_of(gl) != 0 {\n                            bad = true;'),
-    ('gencol: a value given to one is taken', 'src/execw.cho', '        if c == ic || tables.generated(contents(w.ent)[0..el0], c) {', '        if c == ic {'),
+    ('gencol: a value given to one is taken', 'src/execw.cho', '        if c == ic && ld <= 0 || tables.generated(contents(w.ent)[0..el0], c) {', '        if c == ic && ld <= 0 {'),
     ('gencol: one is set by an update', 'src/execw.cho', '        if c == tables.identity_col(contents(w.ent)[0..el0]) || tables.generated(contents(w.ent)[0..el0], c) {', '        if c == tables.identity_col(contents(w.ent)[0..el0]) {'),
     ('gencol: a table with one is renamed', 'src/execd.cho', '    if r1 != 0 || r2 != 0 || r3 != 0 {', '    if r1 != 0 || r2 != 0 {'),
     ('log: a generated column is no line of the schema', 'src/tables.cho', 'let isgen = int_of(key2[4]) == 12;', 'let isgen = false;'),
@@ -2761,8 +2761,8 @@ ENGINE = [
      '        if c == tables.identity_col(contents(w.ent)[0..el0]) || tables.generated',
      '        if c == tables.identity_col(contents(w.ent)[0..el0]) + 100 || tables.generated'),
     ('identity: an insert gives an identity column a value', 'src/execw.cho',
-     '        if c == ic || tables.generated(contents(w.ent)[0..el0], c) {\n            // a value given to an identity column',
-     '        if c == ic + 100 || tables.generated(contents(w.ent)[0..el0], c) {\n            // a value given to an identity column'),
+     '        if c == ic && ld <= 0 || tables.generated(contents(w.ent)[0..el0], c) {\n            // a value given to an identity column',
+     '        if c == ic + 100 && ld <= 0 || tables.generated(contents(w.ent)[0..el0], c) {\n            // a value given to an identity column'),
     ('identity: a text column is an identity column', 'src/execc.cho',
      'if ty != row.t_int() && ty != row.t_int4() && ty != row.t_int2() || contents(w.pos)[exec.p_ddl() + 2] != 0 {',
      'if contents(w.pos)[exec.p_ddl() + 2] != 0 {'),
@@ -5656,7 +5656,7 @@ SHADOW = [
     ("shadow: DataRows are never cut", "src/compare.cho", "                if t == 'D' && fs[8] + n - 4 > cut {", "                if t == 'D' && fs[8] + n - 4 > cut * 1024 {"),
     ("shadow: a tee that ends with a client paired does not end the run", "proxy/shadow.cho", "            if g[sm.g_paired()] > 0 {", "            if g[sm.g_paired()] > 1000 {"),
     ("shadow: a refusal in a unit that wrote does not end the run", "proxy/shadow.cho", "                                if st[p + sm.s_cwrote()] == 1 {", "                                if st[p + sm.s_cwrote()] == 2 {"),
-    ("shadow: a log that is not empty starts a run", "proxy/shadow.cho", "                if compare.be(tb, a + 8, 8) == 0 {", "                if compare.be(tb, a + 8, 8) >= 0 {"),
+    ("shadow: a log that is not empty starts a run", "proxy/shadow.cho", "                } else if compare.be(tb, a + 8, 8) == 0 {", "                } else if compare.be(tb, a + 8, 8) >= 0 {"),
     ("shadow: a different SQLSTATE is said as outcome", "src/compare.cho", '        return "sqlstate";', '        return "outcome";'),
     ("shadow: a stream's new chunk is not linked after its last", "src/held.cho", "                hi[nbase() + hi[b + 2]] = k;", "                hi[nbase() + hi[b + 2]] = 0 - 1;"),
     # (6dy J5c) the images and the clock: the comparator's, and the engine's shadow mode (built into the engine the test is given)
@@ -5671,8 +5671,8 @@ SHADOW = [
     ("shadow-mode: an implicit commit's notice is dropped", "src/serve.cho", "    if p > at && st[2] == 0 && shadowmode.noticed(sub, out, at) {", "    if p > at && st[2] == 0 && shadowmode.noticed(sub, out, at) && false {"),
     ("shadow-mode: shadow with a key file is served", "proxy/engine.cho", "                if !(shadow && words(g) >= 4) && (words(g) == 3", "                if (words(g) == 3"),
     # (6dy J5d) several clients: crossed units counted beside the measure, a phantom ending the run, a commit the proxy failed, part of an exchange refused
-    ("shadow-crowd: every unit is alone", "proxy/shadow.cho", "        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_hold()] == 1 && st[q + sm.s_open()] == 1 {",
-     "        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_hold()] == 1 && st[q + sm.s_open()] == 1 && false {"),
+    ("shadow-crowd: every unit is alone", "proxy/shadow.cho", "        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_open()] == 1 {",
+     "        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_open()] == 1 && false {"),
     ("shadow-crowd: a crossed unit's agreement is counted in the measure", "proxy/shadow.cho", "                            if crossed {\n                                g[sm.g_cagreed()]",
      "                            if false {\n                                g[sm.g_cagreed()]"),
     ("shadow-crowd: a crossed unit's engine refusal is in the measure", "src/shadowrep.cho", " + g[sm.g_refused()] - g[sm.g_crefused()] + ", " + g[sm.g_refused()] + "),
@@ -5688,9 +5688,27 @@ SHADOW = [
      "            if field_at(ans, q + 5, next(ans, q), 'R') < 0 {\n                return ne;"),
     ("shadow-crowd: a Describe of a statement is walked as one of a portal", "src/compare.cho", "            if at + 5 < ne && int_of(ms[at + 5]) == 'S' {", "            if at + 5 < ne && int_of(ms[at + 5]) == 'X' {"),
     ("shadow-crowd: an Execute's rows are not walked", "src/compare.cho", "            while q >= 0 && (int_of(ans[q]) == 'D' || int_of(ans[q]) == 'd') {", "            while q >= 0 && int_of(ans[q]) == 'X' {"),
+    # (6dy J5e) the load, a new run after an end, shadow-unloadable: the comparator's, and the engine's load mode (built into the engine the test is given)
+    ('shadow-load: a sequence that moved while the snapshot was taken is not tried again', 'src/shadowload.cho', '        if same {\n            return 0;\n        }', '        if true {\n            return 0;\n        }'),
+    ('shadow-load: the engine is given no counter for a table', 'src/shadowload.cho', 'load_call(tab, sh, clk, es, number(defs, v[4], v[5]))', 'load_call(tab, sh, clk, es, 1)'),
+    ('shadow-load: what the definitions say stops a table is not read', 'src/shadowload.cho', '                if v[1] > 0 {\n                    // what stops it', '                if v[1] > 64 {\n                    // what stops it'),
+    ("shadow-load: a fetch's last rows are not given", 'src/shadowload.cho', '            if k > 0 && tl == 0 {\n                tl = give(', '            if false && tl == 0 {\n                tl = give('),
+    ('shadow-load: the indexes are not made', 'src/shadowload.cho', '                    if b > a && query_b(tab, sh, clk, es, defs[a..b]) != 0 {', '                    if false && query_b(tab, sh, clk, es, defs[a..b]) != 0 {'),
+    ('shadow-load: the fill insert is not given', 'src/shadowload.cho', '                if v[13] > 0 && query_b(', '                if false && query_b('),
+    ("shadow-load: the snapshot's place in the log is not kept", 'src/shadowload.cho', '        g[sm.g_ord()] = number(contents(sh.en), x[0], x[1]);', '        g[sm.g_ord()] = 0 - 1;'),
+    ('shadow-load: no new run after an end', 'proxy/shadow.cho', '(resync == 2 || resync == 1 && why != sm.e_divergence())', '(resync == 2 || resync == 1 && why != sm.e_divergence()) && false'),
+    ('shadow-load: a divergence is followed by a new run with resync=ends', 'proxy/shadow.cho', 'resync == 1 && why != sm.e_divergence()', 'resync == 1'),
+    ('shadow-load: a new run does not wait for every=', 'proxy/shadow.cho', '        g[sm.g_next()] = g[sm.g_lstart()] + 1000 * g[sm.g_every()];\n    }\n    return 0;', '        g[sm.g_next()] = 0;\n    }\n    return 0;'),
+    ("shadow-load: a client inside a unit is held from the run's start", 'proxy/shadow.cho', '                if between(st, p) {', '                if true {'),
+    ('shadow-load: a client that prepared by name is followed in the new engine', 'proxy/shadow.cho', 'st[p + sm.s_named()] == 1 && st[p + sm.s_unseen()] == 0 {', 'st[p + sm.s_named()] == 2 && st[p + sm.s_unseen()] == 0 {'),
+    ("shadow-load: an unseen client's write does not end the run", 'proxy/shadow.cho', '                    if st[p + sm.s_cidx()] > g[sm.g_ord()] {', '                    if false {'),
+    ('shadow-load: an unloadable database is not counted', 'proxy/shadow.cho', '        } else {\n            g[sm.g_unloadable()] = g[sm.g_unloadable()] + 1;', '        } else {\n            g[sm.g_unloadable()] = g[sm.g_unloadable()] + 0;'),
+    ('shadow-load: a unit that ended while the run was asked for is replayed', 'proxy/shadow.cho', '    if was == 1 && (g[sm.g_run()] == sm.r_asked() ||', '    if was == 1 && (false ||'),
+    ('shadow-load: the engine keeps no counter of a load', 'src/execw.cho', '    if ic >= 0 && sr == 0 && ld > 0 {', '    if ic >= 0 && sr == 0 && ld > 0 && false {'),
+    ("shadow-load: the engine's load call keeps no value", 'src/shadowmode.cho', '    contents(sub.si)[i_load() + slot] = v;', '    contents(sub.si)[i_load() + slot] = 0;'),
 ]
 
-SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho", "src/shadowmap.cho", "src/shadowimg.cho", "src/shadowrep.cho", "src/shadowio.cho")
+SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho", "src/shadowmap.cho", "src/shadowimg.cho", "src/shadowrep.cho", "src/shadowio.cho", "src/shadowload.cho")
 
 
 def run_shadow(cancho):

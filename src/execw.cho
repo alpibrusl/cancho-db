@@ -184,6 +184,8 @@ pub fn insert[&q, &z, &x, &k, &s, &t, &n, &d](p: &!z pager.Pager, w: &!q exec.Wo
     let ic = tables.identity_col(contents(w.ent)[0..el0]);
     let tid = w.tid;
     var last = 0;
+    // a load of a shadow run (6dy J5e): its counter, or 0 when this is none
+    let ld = contents(w.cx)[load_at()];
     if ic >= 0 {
         last = exec.seq_last(p, w, root, tid);
         if last < 0 {
@@ -199,8 +201,8 @@ pub fn insert[&q, &z, &x, &k, &s, &t, &n, &d](p: &!z pager.Pager, w: &!q exec.Wo
         if c < 0 {
             return exec.malformed();
         }
-        if c == ic || tables.generated(contents(w.ent)[0..el0], c) {
-            // a value given to an identity column, or to a generated one (6cc): PostgreSQL's error (428C9) is not reproduced
+        if c == ic && ld <= 0 || tables.generated(contents(w.ent)[0..el0], c) {
+            // a value given to an identity column, or to a generated one (6cc): PostgreSQL's error (428C9) is not reproduced; a load gives the identity column's
             return exec.unsupported();
         }
         var j = 0;
@@ -299,7 +301,7 @@ pub fn insert[&q, &z, &x, &k, &s, &t, &n, &d](p: &!z pager.Pager, w: &!q exec.Wo
                     }
                     i = i + 1;
                 }
-                if c == ic {
+                if c == ic && from < 0 {
                     if ra + 9 > exec.max_stored_row() {
                         return exec.too_big();
                     }
@@ -406,7 +408,18 @@ pub fn insert[&q, &z, &x, &k, &s, &t, &n, &d](p: &!z pager.Pager, w: &!q exec.Wo
             w.root = pr;
         }
     }
-    if ic >= 0 && sr >= 0 {
+    if ic >= 0 && sr == 0 && ld > 0 {
+        // a load (6dy J5e): nothing was drawn, and the counter is the load's, whether a row was stored or not
+        if !exec.seq_note(w, tid, ld) {
+            return exec.too_big();
+        }
+        let lroot = w.root;
+        let pr = exec.seq_put(p, w, lroot, tid, ld);
+        if pr < 0 {
+            return pr;
+        }
+        w.root = pr;
+    } else if ic >= 0 && sr >= 0 && ld <= 0 {
         // the values drawn are drawn for good (PostgreSQL draws one for each row it reaches): every row's, or those up to the row that failed
         var drawn = stored;
         if sr > 0 {
@@ -1418,5 +1431,17 @@ pub fn erase[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
         }
     }
     w.root = nroot;
+    return 0;
+}
+
+// Where the server leaves a shadow run's load (docs/m3-engine.md 6dy J5e, src/shadowmode.cho): a slot of the evaluation's context, after the clock's two (6bp) and
+// `pg_advisory_unlock`'s (6cx). 0: none; N >= 1: an INSERT may give its table's identity column, stores what it is given, draws nothing, and leaves the counter at N.
+fn load_at() -> [] int {
+    return eval.now_at() + 3;
+}
+
+// The load of the statement about to run.
+pub fn load_set[&q](w: &!q exec.Work, n: int) -> [] int {
+    contents(w.cx)[load_at()] = n;
     return 0;
 }

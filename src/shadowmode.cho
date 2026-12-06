@@ -52,7 +52,8 @@ pub fn bytes_size() -> [] int {
 }
 
 // `si`: [0] whether the server is `shadow`, [1] the list's state (0 its facts, 1 too many, 2 unknown), [2] how many facts, [3] the slot (and 1) whose they are,
-// [4] what the last commit sealed (0 nothing, 1 a root, 2 too many, 3 unknown); from 8 a connection's clock, given (1) or not, then its value; then the index.
+// [4] what the last commit sealed (0 nothing, 1 a root, 2 too many, 3 unknown); from 8 a connection's clock, given (1) or not, then its value; then the index;
+// then each connection's load (6dy J5e).
 fn i_clock() -> [] int {
     return 8;
 }
@@ -61,8 +62,13 @@ fn i_index() -> [] int {
     return 8 + 2 * 128;
 }
 
-pub fn ints_size() -> [] int {
+// a connection's load (6dy J5e), after the index
+fn i_load() -> [] int {
     return i_index() + max_facts();
+}
+
+pub fn ints_size() -> [] int {
+    return i_load() + 128;
 }
 
 // The server is started `shadow`.
@@ -91,7 +97,15 @@ fn word_at[&s](sql: &s [byte], at: int, lit: &static [byte]) -> [] bool {
 
 // `N` of the exact text `select cancho_shadow_clock(N)`, 1 to 18 digits, or -1.
 pub fn clock_value[&s](sql: &s [byte]) -> [] int {
-    let lead = "select cancho_shadow_clock(";
+    return call_value(sql, "select cancho_shadow_clock(");
+}
+
+// `N` of the exact text `select cancho_shadow_load(N)`, 1 to 18 digits, or -1 (6dy J5e).
+pub fn load_value[&s](sql: &s [byte]) -> [] int {
+    return call_value(sql, "select cancho_shadow_load(");
+}
+
+fn call_value[&s](sql: &s [byte], lead: &static [byte]) -> [] int {
     if !word_at(sql, 0, lead) || len(sql) < len(lead) + 2 || int_of(sql[len(sql) - 1]) != ')' {
         return 0 - 1;
     }
@@ -122,6 +136,25 @@ pub fn clock_call[&b, &s, &o](sub: &!b subq.Sub, slot: int, sql: &s [byte], out:
     contents(sub.si)[i_clock() + 2 * slot] = 1;
     contents(sub.si)[i_clock() + 2 * slot + 1] = v - 946684800000000;
     return wire.ready(out, wire.one_text(out, at, "cancho_shadow_clock", "", true), state);
+}
+
+// The load's call on a server started `shadow` (6dy J5e), a simple Query's whole text: answered as the clock's is, and connection `slot`'s load set to N (0: none;
+// N >= 1: its statements load a table whose counter is N, src/execw.cho). Where the answer ends, or -2: not the call.
+pub fn load_call[&b, &s, &o](sub: &!b subq.Sub, slot: int, sql: &s [byte], out: &!o [byte], at: int, state: int) -> [] int {
+    let v = load_value(sql);
+    if !on(sub) || v < 0 || slot < 0 || slot >= 128 {
+        return 0 - 2;
+    }
+    contents(sub.si)[i_load() + slot] = v;
+    return wire.ready(out, wire.one_text(out, at, "cancho_shadow_load", "", true), state);
+}
+
+// Connection `slot`'s load: 0 when none, or when the server is not `shadow`.
+pub fn load_of[&b](sub: &b subq.Sub, slot: int) -> [] int {
+    if !on(sub) || slot < 0 || slot >= 128 {
+        return 0;
+    }
+    return contents(sub.si)[i_load() + slot];
 }
 
 // The clock of a transaction that begins: the one given, once, or `now`.

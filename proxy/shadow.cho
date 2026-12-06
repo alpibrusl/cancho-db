@@ -9,12 +9,13 @@ import cdb.shadowmap as sm;
 import cdb.shadowimg as im;
 import cdb.shadowrep as rep;
 import cdb.shadowio as sio;
+import cdb.shadowload as ld;
 
 // The shadow run's comparator (docs/m3-engine.md 6dy, and "6dy J5b: the comparator, refined before its code"): it reads the proxy's tee, starts an
 // engine of its own from an empty page file, replays each client's units to it as they end, compares its answers with what the client was sent, and
 // writes counts. It says tags, its report and one line a divergence, and no value: rows are hashed in its memory, texts are fingerprinted.
 //
-//     shadow TEE_PORT ENGINE ENGINE_PORT REPORT_DIR [pages=DIR] [pg=PORT/ROLE/DATABASE]
+//     shadow TEE_PORT ENGINE ENGINE_PORT REPORT_DIR [pages=DIR] [pg=PORT/ROLE/DATABASE] [resync=none|ends|all] [every=SECONDS]
 //
 // With `pg=` (6dy J5c) it asks the proxy's PostgreSQL for the root of the images of each commit that wrote, and holds the engine's (its notice) to it.
 
@@ -24,6 +25,22 @@ fn say[&o](con: &!o Io, what: &static [byte]) -> [err_write] int {
     io.error_all(con, "shadow: ");
     io.error_all(con, what);
     io.error_all(con, "\n");
+    return 0;
+}
+
+// `shadow: run N <what><tag>` (6dy J5e): N the runs started, and one more for a run that did not start.
+fn say_run[&o, &s, &b](con: &!o Io, sh: &s sio.Sh, n: int, what: &static [byte], tag: &b [byte]) -> [err_write] int {
+    region r {
+        let t = alloc_slice[r](160, byte_of(0));
+        var p = rep.ps(t, 0, "shadow: run ");
+        p = rep.pn(t, p, n);
+        p = rep.ps(t, p, what);
+        if len(tag) <= 64 {
+            p = rep.pb(t, p, tag);
+        }
+        p = rep.ps(t, p, "\n");
+        io.error_all(con, t[0..p]);
+    }
     return 0;
 }
 
@@ -49,9 +66,11 @@ fn stop_engine[&t, &s, &k, &d, &m](tab: &!t conns.Table, sh: &!s sio.Sh, child: 
         }
         st[p + sm.s_eslot()] = 0 - 1;
         st[p + sm.s_hold()] = 0;
+        st[p + sm.s_wait()] = 0;
         k = k + 1;
     }
     let g = contents(sh.g);
+    g[sm.g_fresh()] = 0;
     if held.most(contents(sh.hi)) > g[sm.g_hmax()] {
         g[sm.g_hmax()] = held.most(contents(sh.hi));
     }
@@ -67,10 +86,148 @@ fn end_run[&o, &t, &s, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s si
     g[sm.g_run()] = sm.r_ended();
     g[sm.g_end()] = why;
     stop_engine(tab, sh, child, pages, name);
-    io.error_all(con, "shadow: run 1 ended ");
-    io.error_all(con, sm.end_tag(why));
-    io.error_all(con, "\n");
+    say_run(con, sh, g[sm.g_runs()], " ended ", sm.end_tag(why));
+    // a new run after this end (6dy J5e): with `pg=`, as `resync=` says, never after an end that leaves no tee or no PostgreSQL; at `every=`
+    let resync = g[sm.g_resync()];
+    if g[sm.g_pg()] >= 0 && why != sm.e_protocol() && why != sm.e_stopped() && why != sm.e_pg() && (resync == 2 || resync == 1 && why != sm.e_divergence()) {
+        g[sm.g_run()] = sm.r_idle();
+        g[sm.g_next()] = g[sm.g_lstart()] + 1000 * g[sm.g_every()];
+    }
     return 0;
+}
+
+// ------------------------------------------------------------------------------------------------ a new run (6dy J5e)
+
+fn same_tag[&b](b: &b [byte], w: &static [byte]) -> [] bool {
+    if len(b) != len(w) {
+        return false;
+    }
+    var i = 0;
+    while i < len(w) {
+        if int_of(b[i]) != int_of(w[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// Whether slot `p`'s client is between units: every Query and Sync it sent answered, its last ReadyForQuery `I`, nothing sent since.
+fn between[&t](st: &t [int], p: int) -> [] bool {
+    return st[p + sm.s_open()] == 0 && st[p + sm.s_enders()] == 0 && st[p + sm.s_trail()] == 0;
+}
+
+// Whether slot `p`'s messages and answers are held: it is replayed in the run going on, or will be in the run asked for.
+fn holding[&t, &g](st: &t [int], g: &g [int], p: int) -> [] bool {
+    return st[p + sm.s_hold()] == 1 && (g[sm.g_run()] == sm.r_running() || g[sm.g_run()] == sm.r_asked());
+}
+
+// A run asked for when one is wanted and `every=` allows (step 1): a followed client between units is held from its next message, one inside a unit
+// waits for its end. Answers whether the load can be made now: a run is asked for and no client waits.
+fn ask_run[&s, &c](sh: &!s sio.Sh, clk: &c Clock) -> [clock] bool {
+    let g = contents(sh.g);
+    let st = contents(sh.st);
+    let hi = contents(sh.hi);
+    if g[sm.g_run()] == sm.r_idle() && clock_ms(clk) >= g[sm.g_next()] {
+        g[sm.g_run()] = sm.r_asked();
+        var k = 0;
+        while k < sm.slots() {
+            let p = sm.stride() * k;
+            st[p + sm.s_hold()] = 0;
+            st[p + sm.s_wait()] = 0;
+            if st[p + sm.s_act()] == 1 && st[p + sm.s_unseen()] == 0 && st[p + sm.s_branch()] == 0 {
+                if between(st, p) {
+                    st[p + sm.s_hold()] = 1;
+                    held.clear(hi, 2 * k);
+                    held.clear(hi, 2 * k + 1);
+                } else {
+                    st[p + sm.s_wait()] = 1;
+                }
+            }
+            k = k + 1;
+        }
+    }
+    if g[sm.g_run()] != sm.r_asked() {
+        return false;
+    }
+    var k = 0;
+    while k < sm.slots() {
+        if st[sm.stride() * k + sm.s_act()] == 1 && st[sm.stride() * k + sm.s_wait()] == 1 {
+            return false;
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// The load (steps 3 and 4, src/shadowload.cho) into the new engine, and the run started; or the run not started, said by its tag.
+fn begin_run[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s sio.Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte]) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] conns.Table {
+    var table = tab;
+    let g = contents(sh.g);
+    let st = contents(sh.st);
+    let hi = contents(sh.hi);
+    g[sm.g_fresh()] = 0;
+    g[sm.g_lstart()] = clock_ms(clk);
+    g[sm.g_loads()] = g[sm.g_loads()] + 1;
+    g[sm.g_dirty()] = g[sm.g_dirty()] + 1;
+    // a client that prepared a statement by name: the new engine has not got it (6dy J5e)
+    var k = 0;
+    while k < sm.slots() {
+        let p = sm.stride() * k;
+        if st[p + sm.s_act()] == 1 && st[p + sm.s_named()] == 1 && st[p + sm.s_unseen()] == 0 {
+            st[p + sm.s_unseen()] = 1;
+            st[p + sm.s_hold()] = 0;
+            held.clear(hi, 2 * k);
+            held.clear(hi, 2 * k + 1);
+        }
+        k = k + 1;
+    }
+    region r {
+        let tagb = alloc_slice[r](64, byte_of(0));
+        let (t1, tl) = ld.load(heap, table, sh, net, clk, tagb);
+        table = t1;
+        g[sm.g_lms()] = g[sm.g_lms()] + clock_ms(clk) - g[sm.g_lstart()];
+        if tl == 0 {
+            g[sm.g_run()] = sm.r_running();
+            g[sm.g_runs()] = g[sm.g_runs()] + 1;
+            say_run(con, sh, g[sm.g_runs()], " started", "");
+        } else {
+            g[sm.g_unloadable()] = g[sm.g_unloadable()] + 1;
+            say_run(con, sh, g[sm.g_runs()] + 1, " not started shadow-unloadable ", tagb[0..tl]);
+            borrow mut table as &!tw in {
+                stop_engine(tw, sh, child, pages, name);
+            }
+            g[sm.g_run()] = sm.r_idle();
+            g[sm.g_next()] = g[sm.g_lstart()] + 1000 * g[sm.g_every()];
+            if same_tag(tagb[0..tl], "shadow-pg") {
+                // `shadow-pg`: PostgreSQL is lost, and no run can be loaded
+                g[sm.g_run()] = sm.r_ended();
+                g[sm.g_end()] = sm.e_pg();
+            }
+        }
+    }
+    return table;
+}
+
+// The records in the tee's buffer acted on, and a load made where one is asked for and the engine is new (0 status, `again` false); a load that
+// needs a new engine returns `again` (the caller starts one and comes back).
+fn step[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s sio.Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte]) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] (conns.Table, int, bool) {
+    var table = tab;
+    let g = contents(sh.g);
+    while true {
+        if ask_run(sh, clk) {
+            if g[sm.g_fresh()] != 1 {
+                return (table, 0, true);
+            }
+            table = begin_run(heap, table, con, sh, net, clk, child, pages, name);
+        }
+        let (t1, s) = records(heap, table, con, sh, net, clk, child, pages, name);
+        table = t1;
+        if s != 5 {
+            return (table, s, false);
+        }
+    }
+    return (table, 0, false);
 }
 
 // ------------------------------------------------------------------------------------------------ counts
@@ -176,7 +333,8 @@ fn say_divergence[&o, &s](con: &!o Io, sh: &!s sio.Sh, reason: int, k: int, at: 
     let st = contents(sh.st);
     var p = rep.ps(t, 0, "engine-divergence reason=");
     p = rep.ps(t, p, compare.reason(reason));
-    p = rep.ps(t, p, " run=1 unit=");
+    p = rep.kv(t, p, " run", contents(sh.g)[sm.g_runs()]);
+    p = rep.ps(t, p, " unit=");
     if st[sm.stride() * k + sm.s_cidx()] >= 0 {
         p = rep.pn(t, p, st[sm.stride() * k + sm.s_cidx()]);
     } else {
@@ -297,7 +455,7 @@ fn text_of[&s, &x](sh: &!s sio.Sh, a: int, e: int, x: &!x [int]) -> [] bool {
     return found && parses <= 1;
 }
 
-// A unit opens on slot `k`: it and every unit open now are crossed (6dy 2).
+// A unit opens on slot `k`: it and every unit open now are crossed (6dy 2), held or not (6dy J5e: the crossing argument).
 fn open_unit[&s](sh: &!s sio.Sh, k: int) -> [] int {
     let st = contents(sh.st);
     let p = sm.stride() * k;
@@ -305,7 +463,7 @@ fn open_unit[&s](sh: &!s sio.Sh, k: int) -> [] int {
     var j = 0;
     while j < sm.slots() {
         let q = sm.stride() * j;
-        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_hold()] == 1 && st[q + sm.s_open()] == 1 {
+        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_open()] == 1 {
             st[q + sm.s_crossed()] = 1;
             st[p + sm.s_crossed()] = 1;
         }
@@ -742,7 +900,41 @@ fn unit_end[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, co
     g[sm.g_seen()] = g[sm.g_seen()] + 1;
     let z = st[p + sm.s_zs()];
     var reopen = false;
-    if st[p + sm.s_hold()] == 1 && g[sm.g_run()] == sm.r_running() {
+    let was = st[p + sm.s_hold()];
+    if st[p + sm.s_unseen()] > 0 && g[sm.g_run()] == sm.r_running() {
+        g[sm.g_unseen()] = g[sm.g_unseen()] + 1;
+    }
+    if st[p + sm.s_wait()] == 1 {
+        // it waited for this end (6dy J5e, step 1): its unit is in the load, and it is held from its next message
+        g[sm.g_inload()] = g[sm.g_inload()] + 1;
+        if st[p + sm.s_enders()] - z <= 0 && st[p + sm.s_trail()] == 0 {
+            st[p + sm.s_wait()] = 0;
+            st[p + sm.s_hold()] = 1;
+            held.clear(hi, 2 * k);
+            held.clear(hi, 2 * k + 1);
+        }
+    }
+    if was == 1 && (g[sm.g_run()] == sm.r_asked() || g[sm.g_run()] == sm.r_running() && st[p + sm.s_cidx()] >= 0 && st[p + sm.s_cidx()] <= g[sm.g_ord()]) {
+        // in the load (6dy J5e, steps 2 and 4): it ended before the snapshot, or its commit is one the snapshot saw; not replayed
+        g[sm.g_inload()] = g[sm.g_inload()] + 1;
+        let nm = held.size(hi, 2 * k);
+        held.copy(contents(sh.hb), hi, 2 * k, contents(sh.ms)[0..nm]);
+        let mend = enders_end(sh, nm, z);
+        if mend < 0 || st[p + sm.s_big()] == 1 {
+            held.clear(hi, 2 * k);
+        } else {
+            held.drop(hi, 2 * k, mend);
+            reopen = opens_in(sh, mend, nm);
+        }
+        held.clear(hi, 2 * k + 1);
+        st[p + sm.s_big()] = 0;
+        if st[p + sm.s_named()] == 1 && g[sm.g_run()] == sm.r_running() {
+            // a statement prepared by name in a unit the engine was not given: the client is unseen from now
+            st[p + sm.s_unseen()] = 1;
+            st[p + sm.s_hold()] = 0;
+            held.clear(hi, 2 * k);
+        }
+    } else if was == 1 && g[sm.g_run()] == sm.r_running() {
         if st[p + sm.s_big()] == 1 {
             add_nc(sh, sm.nc_large(), 1);
             if st[p + sm.s_cwrote()] == 1 || st[p + sm.s_enders()] > z {
@@ -783,7 +975,7 @@ fn unit_end[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, co
                     }
                 }
                 held.drop(hi, 2 * k, mend);
-                reopen = g[sm.g_run()] == sm.r_running() && opens_in(sh, mend, nm);
+                reopen = opens_in(sh, mend, nm);
             }
         }
     } else if st[p + sm.s_branch()] == 1 && g[sm.g_run()] == sm.r_running() {
@@ -801,7 +993,7 @@ fn unit_end[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, co
     st[p + sm.s_cnow()] = 0 - 1;
     st[p + sm.s_first()] = 0 - 1;
     st[p + sm.s_feed() + 8] = 0;
-    if reopen {
+    if reopen && st[p + sm.s_unseen()] == 0 {
         open_unit(sh, k);
         st[p + sm.s_first()] = rclock;
     }
@@ -814,6 +1006,7 @@ fn start_run[&o, &s](con: &!o Io, sh: &!s sio.Sh) -> [err_write] int {
     let g = contents(sh.g);
     if g[sm.g_run()] == sm.r_waiting() {
         g[sm.g_run()] = sm.r_running();
+        g[sm.g_runs()] = 1;
         say(con, "run 1 started");
     }
     return 0;
@@ -838,7 +1031,7 @@ fn answers[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con
         if took < 0 {
             return (table, 4);
         }
-        if st[p + sm.s_hold()] == 1 && g[sm.g_run()] == sm.r_running() && st[p + sm.s_big()] == 0 && fs[11] > 0 {
+        if holding(st, g, p) && st[p + sm.s_big()] == 0 && fs[11] > 0 {
             if !held.put(contents(sh.hb), contents(sh.hi), 2 * k + 1, contents(sh.sp)[0..fs[11]]) {
                 borrow mut table as &!tw in {
                     end_run(con, tw, sh, child, pages, name, sm.e_overflow());
@@ -851,12 +1044,17 @@ fn answers[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con
                 // the login relay: its zone (6dy 3)
                 st[p + sm.s_login()] = 1;
                 fs[8] = 0;
-                if st[p + sm.s_hold()] == 1 && g[sm.g_run()] == sm.r_running() {
+                if holding(st, g, p) {
                     let hi = contents(sh.hi);
                     let na = held.size(hi, 2 * k + 1);
                     if na <= sm.answer_max() {
                         held.copy(contents(sh.hb), hi, 2 * k + 1, contents(sh.an)[0..na]);
                         if compare.zone_utc(contents(sh.an)[0..na]) == 0 {
+                            if g[sm.g_run()] == sm.r_asked() {
+                                // (6dy J5e) asked for: the run has not begun, and the client is not followed in it
+                                st[p + sm.s_hold()] = 0;
+                                st[p + sm.s_unseen()] = 1;
+                            }
                             borrow mut table as &!tw in {
                                 end_run(con, tw, sh, child, pages, name, sm.e_timezone());
                             }
@@ -875,7 +1073,7 @@ fn answers[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con
     return (table, 0);
 }
 
-fn paired[&s](sh: &!s sio.Sh, k: int, before: int, branch: int) -> [] int {
+fn paired[&s](sh: &!s sio.Sh, k: int, before: int, flags: int, branch: int) -> [] int {
     let st = contents(sh.st);
     let g = contents(sh.g);
     let p = sm.stride() * k;
@@ -889,8 +1087,18 @@ fn paired[&s](sh: &!s sio.Sh, k: int, before: int, branch: int) -> [] int {
     if branch != 0 {
         st[p + sm.s_branch()] = 1;
     }
-    if g[sm.g_run()] == sm.r_running() && before == 0 && branch == 0 {
+    if (g[sm.g_run()] == sm.r_running() || g[sm.g_run()] == sm.r_asked()) && before == 0 && branch == 0 {
         st[p + sm.s_hold()] = 1;
+    }
+    if before == 1 {
+        // paired before the comparator (6dy J5e): between units and nothing prepared, followed from a message; else unseen, and inside a unit its
+        // answers not read
+        st[p + sm.s_login()] = 1;
+        if flags % 2 == 1 {
+            st[p + sm.s_unseen()] = 2;
+        } else if flags >= 2 {
+            st[p + sm.s_unseen()] = 1;
+        }
     }
     st[p + sm.s_cidx()] = 0 - 1;
     st[p + sm.s_cnow()] = 0 - 1;
@@ -913,6 +1121,7 @@ fn records[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con
     let hi = contents(sh.hi);
     var at = 0;
     var going = true;
+    var status = 0;
     while going && g[sm.g_fill()] - at >= 15 {
         let kind = int_of(tb[at]);
         let k = compare.be(tb, at + 1, 2);
@@ -927,13 +1136,21 @@ fn records[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con
         }
         if g[sm.g_fill()] < e {
             going = false;
+        } else if kind != 'H' && kind != 'O' && ask_run(sh, clk) {
+            // (6dy J5e) the load, before this record: the caller makes it and comes back
+            going = false;
+            status = 5;
         } else {
             g[sm.g_dirty()] = g[sm.g_dirty()] + 1;
             if kind == 'H' {
                 if g[sm.g_run()] != 0 || k != 65535 || plen != 16 || !same8(tb, a, "CHODBTE1") {
                     return (table, 4);
                 }
-                if compare.be(tb, a + 8, 8) == 0 {
+                if g[sm.g_pg()] >= 0 {
+                    // with `pg=` the first run is a load too, asked for once the clients paired before are known (6dy J5e)
+                    g[sm.g_run()] = sm.r_idle();
+                    g[sm.g_next()] = 0;
+                } else if compare.be(tb, a + 8, 8) == 0 {
                     g[sm.g_run()] = sm.r_waiting();
                 } else {
                     g[sm.g_run()] = sm.r_none();
@@ -958,19 +1175,31 @@ fn records[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con
                 if st[p + sm.s_act()] == 1 {
                     g[sm.g_paired()] = g[sm.g_paired()] - 1;
                 }
-                paired(sh, k, before, int_of(tb[a + 2]));
+                paired(sh, k, before, int_of(tb[a + 1]), int_of(tb[a + 2]));
             } else if kind == 'M' {
                 if plen < 5 {
                     return (table, 4);
                 }
                 start_run(con, sh);
-                if st[p + sm.s_act()] == 1 && st[p + sm.s_hold()] == 1 && g[sm.g_run()] == sm.r_running() {
-                    let t = int_of(tb[a]);
-                    if st[p + sm.s_first()] < 0 {
-                        st[p + sm.s_first()] = rclock;
-                    }
+                let t = int_of(tb[a]);
+                if st[p + sm.s_act()] == 1 && st[p + sm.s_unseen()] == 0 {
+                    // every followed client's messages are counted, held or not (6dy J5e: whether it is between units when a run is asked for)
                     if is_ender(t) {
                         st[p + sm.s_enders()] = st[p + sm.s_enders()] + 1;
+                        st[p + sm.s_trail()] = 0;
+                    } else {
+                        st[p + sm.s_trail()] = st[p + sm.s_trail()] + 1;
+                    }
+                    if t == 'P' && int_of(tb[a + 5]) != 0 {
+                        st[p + sm.s_named()] = 1;
+                    }
+                }
+                if st[p + sm.s_act()] == 1 && st[p + sm.s_unseen()] < 2 && (t == 'Q' || t == 'E') && st[p + sm.s_open()] == 0 {
+                    open_unit(sh, k);
+                }
+                if st[p + sm.s_act()] == 1 && st[p + sm.s_unseen()] == 0 && holding(st, g, p) {
+                    if st[p + sm.s_first()] < 0 {
+                        st[p + sm.s_first()] = rclock;
                     }
                     if st[p + sm.s_big()] == 0 {
                         if held.size(hi, 2 * k) + plen > sm.unit_max() {
@@ -983,13 +1212,10 @@ fn records[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con
                             }
                         }
                     }
-                    if (t == 'Q' || t == 'E') && st[p + sm.s_open()] == 0 {
-                        open_unit(sh, k);
-                    }
                 }
             } else if kind == 'A' {
                 start_run(con, sh);
-                if st[p + sm.s_act()] == 1 {
+                if st[p + sm.s_act()] == 1 && st[p + sm.s_unseen()] < 2 {
                     let (t1, s) = answers(heap, table, con, sh, net, clk, child, pages, name, k, a, e, rclock);
                     table = t1;
                     if s != 0 {
@@ -1013,11 +1239,27 @@ fn records[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con
                 if int_of(tb[a + 41]) == 1 {
                     st[p + sm.s_cnow()] = compare.be(tb, a + 42, 8);
                 }
+                if st[p + sm.s_act()] == 1 && st[p + sm.s_unseen()] > 0 && int_of(tb[a + 40]) == 1 {
+                    // an unseen client wrote (6dy J5e): every unit open now is crossed, and a write past the load's the engine was not given
+                    var q = 0;
+                    while q < sm.slots() {
+                        if st[sm.stride() * q + sm.s_act()] == 1 && st[sm.stride() * q + sm.s_open()] == 1 {
+                            st[sm.stride() * q + sm.s_crossed()] = 1;
+                        }
+                        q = q + 1;
+                    }
+                    if st[p + sm.s_cidx()] > g[sm.g_ord()] {
+                        borrow mut table as &!tw in {
+                            end_run(con, tw, sh, child, pages, name, sm.e_unseen_write());
+                        }
+                    }
+                }
             } else if kind == 'X' {
                 start_run(con, sh);
                 if st[p + sm.s_act()] == 1 {
                     st[p + sm.s_act()] = 0;
                     st[p + sm.s_hold()] = 0;
+                    st[p + sm.s_wait()] = 0;
                     g[sm.g_paired()] = g[sm.g_paired()] - 1;
                     if st[p + sm.s_eslot()] >= 0 {
                         borrow mut table as &!tw in {
@@ -1042,7 +1284,7 @@ fn records[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con
         i = i + 1;
     }
     g[sm.g_fill()] = left;
-    return (table, 0);
+    return (table, status);
 }
 
 fn same8[&b](b: &b [byte], at: int, w: &static [byte]) -> [] bool {
@@ -1073,16 +1315,36 @@ fn token_signals() -> [] int {
     return 2;
 }
 
-// Read the tee to its end, or to a stop signal: the status to exit with.
-fn serve[&h, &o, &s, &n, &c, &k, &d, &m, &r, &w](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s sio.Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], rdir: &r Dir, watch: &!w SignalWatch) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write, file_write, signals_read] (conns.Table, int) {
+// Read the tee to its end, or to a stop signal: the status to exit with; or, `again`, stop for a new engine where a load needs one (6dy J5e: the
+// caller starts it and comes back, the tee's buffer kept).
+fn serve[&h, &o, &s, &n, &c, &k, &d, &m, &r, &w](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s sio.Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], rdir: &r Dir, watch: &!w SignalWatch) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write, file_write, signals_read] (conns.Table, int, bool) {
     var table = tab;
     let g = contents(sh.g);
     var status = 0;
     var why = 0;
+    // what was read before a new engine was asked for
+    let (t0, s0, a0) = step(heap, table, con, sh, net, clk, child, pages, name);
+    table = t0;
+    if a0 {
+        return (table, 0, true);
+    }
+    if s0 != 0 {
+        status = s0;
+        why = sm.e_protocol();
+    }
     while why == 0 {
         let ready = poller_wait(sh.tp, contents(sh.ev), 1000);
         if ready <= 0 {
             start_run(con, sh);
+            let (t5, s5, a5) = step(heap, table, con, sh, net, clk, child, pages, name);
+            table = t5;
+            if a5 {
+                return (table, 0, true);
+            }
+            if s5 != 0 {
+                status = s5;
+                why = sm.e_protocol();
+            }
             if g[sm.g_dirty()] > 0 {
                 report(sh, rdir, clk);
             }
@@ -1103,8 +1365,11 @@ fn serve[&h, &o, &s, &n, &c, &k, &d, &m, &r, &w](heap: &!h Heap, tab: conns.Tabl
                     why = sm.e_overflow();
                 } else if got > 0 {
                     g[sm.g_fill()] = g[sm.g_fill()] + got;
-                    let (t1, s) = records(heap, table, con, sh, net, clk, child, pages, name);
+                    let (t1, s, again) = step(heap, table, con, sh, net, clk, child, pages, name);
                     table = t1;
+                    if again {
+                        return (table, 0, true);
+                    }
                     if s != 0 {
                         status = s;
                         why = sm.e_protocol();
@@ -1135,7 +1400,7 @@ fn serve[&h, &o, &s, &n, &c, &k, &d, &m, &r, &w](heap: &!h Heap, tab: conns.Tabl
     let n = report(sh, rdir, clk);
     io.error_all(con, contents(sh.txt)[0..n]);
     io.error_all(con, "\n");
-    return (table, status);
+    return (table, status, false);
 }
 
 // The tee, connected to within 10 s: its slot in the table, or -1.
@@ -1217,13 +1482,14 @@ fn last_slash[&w](word: &w [byte]) -> [] int {
 
 fn usage[&o](con: &!o Io) -> [err_write] int {
     say(con, "shadow-usage");
-    io.error_all(con, "usage: shadow TEE_PORT ENGINE ENGINE_PORT REPORT_DIR [pages=DIR] [pg=PORT/ROLE/DATABASE]\n");
+    io.error_all(con, "usage: shadow TEE_PORT ENGINE ENGINE_PORT REPORT_DIR [pages=DIR] [pg=PORT/ROLE/DATABASE] [resync=none|ends|all] [every=SECONDS]\n");
     return 2;
 }
 
 // The engine started (`shadow`, 6dy J5c) beneath its directory, probed, PostgreSQL connected to if `pgw` is a `pg=` word, the tee connected, and
-// `serve`: the exit status. `pagedir` is the page file's directory as a path (for the engine's argument), `pname` its name.
-fn run_with[&h, &o, &n, &c, &x, &e, &d, &m, &r, &a, &b, &g, &w](heap: &!h Heap, con: &!o Io, net: &n Net("127.0.0.1"), clk: &c Clock, exec: &x Exec(""), edir: &e Dir, ename: &a [byte], pages: &d Dir, pagedir: &b [byte], pname: &m [byte], rdir: &r Dir, eport: int, tport: int, stop: &g Signals("INT,TERM"), pgw: &w [byte]) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write, file_write, exec_under, signals("INT,TERM"), signals_read] int {
+// `serve`: the exit status. `pagedir` is the page file's directory as a path (for the engine's argument), `pname` its name. A new run's engine (6dy
+// J5e) is a new child on a new page file, started here each time `serve` asks for one.
+fn run_with[&h, &o, &n, &c, &x, &e, &d, &m, &r, &a, &b, &g, &w](heap: &!h Heap, con: &!o Io, net: &n Net("127.0.0.1"), clk: &c Clock, exec: &x Exec(""), edir: &e Dir, ename: &a [byte], pages: &d Dir, pagedir: &b [byte], pname: &m [byte], rdir: &r Dir, eport: int, tport: int, stop: &g Signals("INT,TERM"), pgw: &w [byte], resync: int, every: int) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write, file_write, exec_under, signals("INT,TERM"), signals_read] int {
     var status = 3;
     region r {
         let argv = alloc_slice[r](len(pagedir) + len(pname) + 48, byte_of(0));
@@ -1237,105 +1503,129 @@ fn run_with[&h, &o, &n, &c, &x, &e, &d, &m, &r, &a, &b, &g, &w](heap: &!h Heap, 
         argv[p] = byte_of(0);
         p = rep.ps(argv, p + 1, "shadow");
         argv[p] = byte_of(0);
-        match exec_spawn_under(exec, edir, ename, argv[0..p + 1], "", Stdio::Null, Stdio::Null, Stdio::Null) {
-            Spawned::Ok(c) => {
-                var child = c;
+        match poller_new() {
+            Polling::Ok(tp) => {
                 match poller_new() {
-                    Polling::Ok(tp) => {
-                        match poller_new() {
-                            Polling::Ok(ep) => {
-                                var sh = sio.new_sh(heap, tp, ep);
-                                var table = conns.empty(heap, 256);
-                                borrow child as &kc in {
-                                    borrow mut sh as &!s in {
-                                        let g = contents(s.g);
-                                        g[sm.g_port()] = eport;
-                                        g[sm.g_since()] = clock_unix_ms(clk) / 1000;
-                                        held.init(contents(s.hi));
-                                        let st = contents(s.st);
-                                        var k = 0;
-                                        while k < sm.slots() {
-                                            st[sm.stride() * k + sm.s_eslot()] = 0 - 1;
-                                            k = k + 1;
-                                        }
-                                        let (t1, up) = sio.engine_probe(heap, table, s, net, clk);
-                                        table = t1;
-                                        // PostgreSQL (6dy J5c): within 30 s, before the tee
-                                        g[sm.g_pg()] = 0 - 1;
-                                        var pgup = true;
-                                        if up && len(pgw) > 0 {
-                                            let (t4, ps4) = sio.pg_open(heap, table, s, net, clk, pgw);
-                                            table = t4;
-                                            g[sm.g_pg()] = ps4;
-                                            pgup = ps4 >= 0;
-                                        }
-                                        if !up {
-                                            say(con, "shadow-engine-start");
-                                        } else if !pgup {
-                                            say(con, "shadow-pg");
-                                        } else {
-                                            let (t2, ts) = tee_open(heap, table, s, net, clk, tport);
-                                            table = t2;
-                                            if ts < 0 {
-                                                say(con, "shadow-tee");
-                                            } else {
-                                                g[sm.g_tee()] = ts;
-                                                match signals_watch(stop) {
-                                                    Watching::Ok(wt) => {
-                                                        var watch = wt;
-                                                        borrow mut watch as &!wh in {
-                                                            poller_add_signals(s.tp, wh, token_signals());
-                                                            let (t3, st3) = serve(heap, table, con, s, net, clk, kc, pages, pname, rdir, wh);
+                    Polling::Ok(ep) => {
+                        var sh = sio.new_sh(heap, tp, ep);
+                        var table = conns.empty(heap, 256);
+                        borrow mut sh as &!s in {
+                            let g = contents(s.g);
+                            g[sm.g_port()] = eport;
+                            g[sm.g_since()] = clock_unix_ms(clk) / 1000;
+                            g[sm.g_resync()] = resync;
+                            g[sm.g_every()] = every;
+                            g[sm.g_ord()] = 0 - 1;
+                            g[sm.g_pg()] = 0 - 1;
+                            held.init(contents(s.hi));
+                            let st = contents(s.st);
+                            var k = 0;
+                            while k < sm.slots() {
+                                st[sm.stride() * k + sm.s_eslot()] = 0 - 1;
+                                k = k + 1;
+                            }
+                            match signals_watch(stop) {
+                                Watching::Ok(wt) => {
+                                    var watch = wt;
+                                    borrow mut watch as &!wh in {
+                                        poller_add_signals(s.tp, wh, token_signals());
+                                        var going = true;
+                                        var first = true;
+                                        while going {
+                                            going = false;
+                                            match exec_spawn_under(exec, edir, ename, argv[0..p + 1], "", Stdio::Null, Stdio::Null, Stdio::Null) {
+                                                Spawned::Ok(c) => {
+                                                    var child = c;
+                                                    borrow child as &kc in {
+                                                        let (t1, up) = sio.engine_probe(heap, table, s, net, clk);
+                                                        table = t1;
+                                                        var ready = up;
+                                                        if up {
+                                                            g[sm.g_fresh()] = 1;
+                                                        }
+                                                        if first {
+                                                            first = false;
+                                                            // PostgreSQL (6dy J5c): within 30 s, before the tee
+                                                            if up && len(pgw) > 0 {
+                                                                let (t4, ps4) = sio.pg_open(heap, table, s, net, clk, pgw);
+                                                                table = t4;
+                                                                g[sm.g_pg()] = ps4;
+                                                                ready = ps4 >= 0;
+                                                                if !ready {
+                                                                    say(con, "shadow-pg");
+                                                                }
+                                                            } else if !up {
+                                                                say(con, "shadow-engine-start");
+                                                            }
+                                                            if ready {
+                                                                let (t2, ts) = tee_open(heap, table, s, net, clk, tport);
+                                                                table = t2;
+                                                                g[sm.g_tee()] = ts;
+                                                                ready = ts >= 0;
+                                                                if !ready {
+                                                                    say(con, "shadow-tee");
+                                                                }
+                                                            }
+                                                        } else {
+                                                            ready = true;
+                                                            if !up {
+                                                                // a new run's engine that does not answer: the run does not start, and is asked for again
+                                                                g[sm.g_unloadable()] = g[sm.g_unloadable()] + 1;
+                                                                say_run(con, s, g[sm.g_runs()] + 1, " not started shadow-unloadable ", "shadow-engine-start");
+                                                                g[sm.g_run()] = sm.r_idle();
+                                                                g[sm.g_next()] = clock_ms(clk) + 1000 * g[sm.g_every()] + 1000;
+                                                            }
+                                                        }
+                                                        if ready {
+                                                            let (t3, st3, again) = serve(heap, table, con, s, net, clk, kc, pages, pname, rdir, wh);
                                                             table = t3;
                                                             status = st3;
+                                                            going = again;
                                                         }
-                                                        signals_close(watch);
+                                                        child_kill(kc, 256);
                                                     }
-                                                    Watching::Failed(e) => {
-                                                        say(con, "shadow-signals");
+                                                    match child_wait(child) {
+                                                        Exited::Code(x) => {
+                                                        }
+                                                        Exited::Signaled(x) => {
+                                                        }
+                                                        Exited::Failed(x) => {
+                                                        }
                                                     }
+                                                    match dir_remove(pages, pname) {
+                                                        Done::Ok(x) => {
+                                                        }
+                                                        Done::Failed(e) => {
+                                                        }
+                                                    }
+                                                }
+                                                Spawned::Failed(e) => {
+                                                    if first {
+                                                        say(con, "shadow-engine-start");
+                                                    } else {
+                                                        say_run(con, s, g[sm.g_runs()] + 1, " not started shadow-unloadable ", "shadow-engine-start");
+                                                    }
+                                                    status = 3;
                                                 }
                                             }
                                         }
                                     }
+                                    signals_close(watch);
                                 }
-                                borrow child as &kk in {
-                                    child_kill(kk, 256);
-                                }
-                                match dir_remove(pages, pname) {
-                                    Done::Ok(x) => {
-                                    }
-                                    Done::Failed(e) => {
-                                    }
-                                }
-                                conns.drop(heap, table);
-                                sio.drop_sh(heap, sh);
-                            }
-                            Polling::Failed(e) => {
-                                poller_close(tp);
-                                borrow child as &kk in {
-                                    child_kill(kk, 256);
+                                Watching::Failed(e) => {
+                                    say(con, "shadow-signals");
                                 }
                             }
                         }
+                        conns.drop(heap, table);
+                        sio.drop_sh(heap, sh);
                     }
                     Polling::Failed(e) => {
-                        borrow child as &kk in {
-                            child_kill(kk, 256);
-                        }
-                    }
-                }
-                match child_wait(child) {
-                    Exited::Code(x) => {
-                    }
-                    Exited::Signaled(x) => {
-                    }
-                    Exited::Failed(x) => {
+                        poller_close(tp);
                     }
                 }
             }
-            Spawned::Failed(e) => {
-                say(con, "shadow-engine-start");
+            Polling::Failed(e) => {
             }
         }
     }
@@ -1354,23 +1644,46 @@ fn main(world: World) -> [] int {
     borrow args as &g in {
         borrow mut con as &!o in {
             let n = arg_count(g);
-            var ok = n >= 5 && n <= 7;
-            // `pages=` and `pg=` (6dy J5c), each at most once, in either order
+            var ok = n >= 5 && n <= 9;
+            // `pages=` and `pg=` (6dy J5c), `resync=` and `every=` (6dy J5e), each at most once, in any order
             var pa = 0 - 1;
             var pq = 0 - 1;
+            var resync = 0 - 1;
+            var every = 0 - 1;
             var w = 5;
             while ok && w < n {
-                if starts(arg(g, w), "pages=/") && len(arg(g, w)) > 7 && pa < 0 {
+                let word = arg(g, w);
+                if starts(word, "pages=/") && len(word) > 7 && pa < 0 {
                     pa = w;
-                } else if starts(arg(g, w), "pg=") && pq < 0 {
+                } else if starts(word, "pg=") && pq < 0 {
                     pq = w;
                     region rc {
-                        ok = im.pg_word(arg(g, w), alloc_slice[rc](5, 0));
+                        ok = im.pg_word(word, alloc_slice[rc](5, 0));
                     }
+                } else if starts(word, "resync=") && resync < 0 {
+                    let v = word[7..len(word)];
+                    if same_tag(v, "none") {
+                        resync = 0;
+                    } else if same_tag(v, "ends") {
+                        resync = 1;
+                    } else if same_tag(v, "all") {
+                        resync = 2;
+                    } else {
+                        ok = false;
+                    }
+                } else if starts(word, "every=") && every < 0 {
+                    every = number_of(word[6..len(word)]);
+                    ok = every >= 0 && every <= 86400;
                 } else {
                     ok = false;
                 }
                 w = w + 1;
+            }
+            if resync < 0 {
+                resync = 1;
+            }
+            if every < 0 {
+                every = 600;
             }
             if ok {
                 ok = is_port(number_of(arg(g, 1))) && is_port(number_of(arg(g, 3))) && len(arg(g, 2)) > 0 && last_slash(arg(g, 2)) < len(arg(g, 2)) - 1;
@@ -1433,7 +1746,7 @@ fn main(world: World) -> [] int {
                                                                                 if pq > 0 {
                                                                                     pgw = arg(g, pq);
                                                                                 }
-                                                                                status = run_with(h, o, nn, ck, x, eh, engine[slash + 1..len(engine)], pw, pagedir[0..pl], pname[0..nl], rw, number_of(arg(g, 3)), number_of(arg(g, 1)), sp, pgw);
+                                                                                status = run_with(h, o, nn, ck, x, eh, engine[slash + 1..len(engine)], pw, pagedir[0..pl], pname[0..nl], rw, number_of(arg(g, 3)), number_of(arg(g, 1)), sp, pgw, resync, every);
                                                                             }
                                                                         }
                                                                     }

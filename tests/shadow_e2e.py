@@ -1263,15 +1263,15 @@ LOAD_ROWS = int(os.environ.get("SHADOW_LOAD_ROWS", "100000"))
 
 
 def load_setup(db):
-    """What PostgreSQL holds before the proxy starts, made in it directly (6dy J5e gate 1): a table of LOAD_ROWS rows and an index on it, a table of
+    """What PostgreSQL holds before the proxy starts, made in it directly (6dy J5e gate 1): a table of LOAD_ROWS rows and a unique index on it (a row that repeats its value refused on both sides), a table of
     each type the engine stores with defaults, a check, a unique column and a generated column, a table that references it, a serial column and an
     identity column whose sequences have been drawn past their rows (a row deleted, a draw rolled back), the markers in stored rows."""
     sql = """
 create table ld_big (k integer primary key, v text, n bigint);
 insert into ld_big select g, 'v' || g, g * 7 from generate_series(1, %d) g;
 update ld_big set v = 'zq-marker-7341', n = 918273645 where k = 4;
-create index ld_big_n on ld_big (n);
-create table ld_typed (k integer primary key, b boolean not null default false, t timestamptz default now(), ts timestamp, s text default 'none',
+create unique index ld_big_n on ld_big (n);
+create table ld_typed (k integer primary key, b boolean not null default false, t timestamptz, ts timestamp, s text default 'none',
                        sm smallint, big bigint, u integer unique, c integer check (c > 0), g integer generated always as (k * 2) stored);
 insert into ld_typed (k, b, t, ts, s, sm, big, u, c) values
     (1, true, '2026-01-02 03:04:05.678901+00', '2026-01-02 03:04:05', 'a', 1, 9000000000, 10, 1),
@@ -1328,6 +1328,7 @@ def part_load():
                 "select k, v, n from ld_big where n = 918273645",
                 "update ld_big set n = n + 1 where k <= 10",
                 "select k, n from ld_big where k <= 12 order by k",
+                "insert into ld_big (k, v, n) values (0, 'zq-dup', 77)",
                 "select k, b, t, ts, s, sm, big, u, c, g from ld_typed order by k",
                 "insert into ld_ticket (note) values ('after-1')",
                 "insert into ld_ticket (note) values ('after-2')",
@@ -1340,9 +1341,14 @@ def part_load():
                 "select k, p, note from ld_ref order by k",
                 "select k, v from ld_pre order by k"):
         idle.q(sql)
-    send_history(idle, history(SEEDS[0]))
-    own_workload(idle)
-    check("load: the comparator sees the followed client's units end", sh.wait_fields(lambda x: int(x.get("seen", "0")) >= idle.units, 120), sh.fields())
+    # (the history and the gate's own workload on a client of their own, paired after the comparator: the workload prepares a statement by name, and
+    # a client that did is unseen in the runs after, 6dy J5e)
+    wk = Client(px.port)
+    send_history(wk, history(SEEDS[0]))
+    own_workload(wk)
+    wk.close()
+    check("load: the comparator sees the followed clients' units end", sh.wait_fields(lambda x: int(x.get("seen", "0")) >= idle.units + wk.units, 120),
+          sh.fields())
     f = sh.fields()
     print("     load, gate 1 from there: %s" % sh.counts().decode(errors="replace").splitlines()[:4])
     check("load: gate 1 from the load: divergent=0, the run not ended, every unit alone, statements agreed (%s)" % f.get("agreed"),
@@ -1508,6 +1514,13 @@ def part_unloadable():
     px.stop()
     sh.finish()
     QUIET.append(sh)
+    # a default that calls the clock: an insert that takes it would differ (the proxy's C carries now() only for a statement that names it)
+    px = Proxy(setup=lambda db: pg("create table ul_now (k integer primary key, t timestamptz default now())", db))
+    sh = Shadow(px)
+    check("unloadable: a column whose default is now(): shadow-unloadable load-default",
+          wait_for(lambda: b"run 1 not started shadow-unloadable load-default" in sh.stderr(), 60), sh.stderr()[-300:])
+    px.stop()
+    sh.finish()
     # the engine's call, on an engine's server of its own
     port = free_port()
     page = WORK / ("load%d.pages" % port)

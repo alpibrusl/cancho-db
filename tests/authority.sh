@@ -8,7 +8,7 @@ performs_of() { printf '%s\n' "$1" | sed -n '/^performs/,/^never touches/p' | se
 never_in() { printf '%s\n' "$1" | sed -n '/^never touches/,/^provably/p' | grep -q "^ *$2\$"; }
 
 # the verifier: the log and the console, and nothing else
-out=$("$CANCHO" authority $(ls src/*.cho | grep -v -e /serve.cho -e /servein.cho -e /shadowio.cho -e /tlsio.cho -e /tlsid.cho) --std)
+out=$("$CANCHO" authority $(ls src/*.cho | grep -v -e /serve.cho -e /servein.cho -e /shadowio.cho -e /shadowload.cho -e /tlsio.cho -e /tlsid.cho) --std)
 got=$(performs_of "$out")
 want='args err_write file_read fs_read("") heap io_write '
 [ "$got" = "$want" ] || { echo "verifier authority changed: performs [$got], expected [$want]" >&2; exit 1; }
@@ -76,7 +76,7 @@ echo "keys tool authority ok: $got"
 # the shadow run's comparator (docs/m3-engine.md 6dy J5b): it dials the loopback alone (the proxy's tee and the engine it starts), starts that engine
 # beneath the directory it is named and signals it, writes its report beneath its directory and removes the engine's page file, has the clock and two
 # signals; it listens on nothing and runs no foreign code.
-out=$("$CANCHO" authority proxy/shadow.cho src/compare.cho src/held.cho src/lex.cho src/shadowmap.cho src/shadowimg.cho src/shadowrep.cho src/shadowio.cho --std)
+out=$("$CANCHO" authority proxy/shadow.cho src/compare.cho src/held.cho src/lex.cho src/shadowmap.cho src/shadowimg.cho src/shadowrep.cho src/shadowio.cho src/shadowload.cho --std)
 got=$(performs_of "$out")
 want='args child_signal clock conn_read conn_write dir_write err_write exec_under file_write fs_read("") heap net_out("127.0.0.1") poll signals("INT,TERM") signals_read '
 [ "$got" = "$want" ] || { echo "comparator authority changed: performs [$got], expected [$want]" >&2; exit 1; }

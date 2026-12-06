@@ -8,6 +8,7 @@ import cdb.commit;
 import cdb.pager;
 import cdb.pstore;
 import cdb.exec;
+import cdb.execw;
 import cdb.codes;
 import cdb.drive;
 import cdb.draw;
@@ -305,6 +306,10 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
     if ext == 0 && shadowmode.clock_value(sql) >= 0 && shadowmode.on(sub) {
         return shadowmode.clock_call(sub, slot, sql, out, at, session.state(st[8..16]));
     }
+    // and its load (6dy J5e), the same
+    if ext == 0 && shadowmode.load_value(sql) >= 0 && shadowmode.on(sub) {
+        return shadowmode.load_call(sub, slot, sql, out, at, session.state(st[8..16]));
+    }
     exec.params_clear(w);
     var va = 0;
     var i = 0;
@@ -421,6 +426,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
     }
     // the connection's own clock: a statement another connection ran since has not moved it (6bs)
     exec.clock(w, st[20]);
+    execw.load_set(w, shadowmode.load_of(sub, slot));
     // whether another connection is in a transaction: this statement was let through as one that only reads, and is held to it
     let beside = gs[layout.g_owner()] != 0 && gs[layout.g_owner()] != slot + 1 && !side && !starts;
     // a merge's (6dd): its source's slot, name and length, then its conflicts and what it applied; its texts: the conflicts', the target's name, the call's IR
