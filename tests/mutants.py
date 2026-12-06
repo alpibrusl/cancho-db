@@ -5629,6 +5629,10 @@ SHADOW_ENGINE = [
     ("shadow-engine: columns: text's type oid is given as varchar's", "src/wire.cho", "        let oid = answer.oid(exec.type_of(w, c));\n        p = be(out, be(out, p, 0, 4), 0, 2);",
      "        var oid = answer.oid(exec.type_of(w, c));\n        if oid == 25 {\n            oid = 1043;\n        }\n        p = be(out, be(out, p, 0, 4), 0, 2);"),
     ("shadow-engine: status: the status after a failed statement is T", "src/wire.cho", "    } else if state == session.failed() {\n        c = 'E';", "    } else if state == session.failed() {\n        c = 'T';"),
+    # (6dy J5c) the row stored is right, so no answer can differ: only the images can tell
+    ("shadow-engine: images: an UPDATE's image after is its image before", "src/exec.cho",
+     "            il = row.image(contents(w.ctx)[64..64 + dl], new, contents(w.chg)[at + 4..rows_size()]);",
+     "            if has_old {\n                il = row.image(contents(w.ctx)[64..64 + dl], old, contents(w.chg)[at + 4..rows_size()]);\n            } else {\n                il = row.image(contents(w.ctx)[64..64 + dl], new, contents(w.chg)[at + 4..rows_size()]);\n            }"),
 ]
 
 # What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
@@ -5661,7 +5665,8 @@ SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.c
 
 
 def run_shadow(cancho):
-    """Each mutant is a comparator of its own, held to the whole of tests/shadow_e2e.py; the adversarial engines it needs are built once, before the first."""
+    """Each mutant is a comparator of its own, held to the whole of tests/shadow_e2e.py; the adversarial engines it needs are built once, before the first.
+    A mutant of a file of the engine's server (`shadow-mode:`, docs/m3-engine.md 6dy J5c) is built into the engine the test is given as well."""
     import concurrent.futures
     import queue
     only = os.environ.get("MUTANT_ONLY")
@@ -5710,8 +5715,14 @@ def run_shadow(cancho):
                 b = subprocess.run([cancho, "build", "--std"] + [str(work / s) for s in SHADOW_SRCS] + ["-o", str(exe)], capture_output=True, text=True)
                 if b.returncode != 0:
                     return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
+                engine = ROOT / "build/engine"
+                if rel in engine_sources():
+                    engine = work / "engine_mutant"
+                    b = subprocess.run([cancho, "build", "--std"] + [str(work / s) for s in engine_sources()] + tls_package(cancho) + ["-o", str(engine)], capture_output=True, text=True)
+                    if b.returncode != 0:
+                        return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
                 try:
-                    r = subprocess.run([sys.executable, str(work / "tests/shadow_e2e.py"), str(ROOT / "build/proxy"), str(exe), str(ROOT / "build/engine"), str(ROOT / "build/enginecheck")],
+                    r = subprocess.run([sys.executable, str(work / "tests/shadow_e2e.py"), str(ROOT / "build/proxy"), str(exe), str(engine), str(ROOT / "build/enginecheck")],
                                        capture_output=True, text=True, timeout=3600, env=dict(os.environ, E2E_DB=db, SHADOW_ADVERSARIES=str(adv), PG_E2E_PORT=port))
                     rc, out = r.returncode, r.stdout + r.stderr
                 except subprocess.TimeoutExpired:
