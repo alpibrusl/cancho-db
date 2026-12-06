@@ -6,12 +6,15 @@ import std.signals as sg;
 import cdb.compare;
 import cdb.held;
 import cdb.shadowmap as sm;
+import cdb.shadowimg as im;
 
 // The shadow run's comparator (docs/m3-engine.md 6dy, and "6dy J5b: the comparator, refined before its code"): it reads the proxy's tee, starts an
 // engine of its own from an empty page file, replays each client's units to it as they end, compares its answers with what the client was sent, and
 // writes counts. It says tags, its report and one line a divergence, and no value: rows are hashed in its memory, texts are fingerprinted.
 //
-//     shadow TEE_PORT ENGINE ENGINE_PORT REPORT_DIR [pages=DIR]
+//     shadow TEE_PORT ENGINE ENGINE_PORT REPORT_DIR [pages=DIR] [pg=PORT/ROLE/DATABASE]
+//
+// With `pg=` (6dy J5c) it asks the proxy's PostgreSQL for the root of the images of each commit that wrote, and holds the engine's (its notice) to it.
 
 res struct Sh {
     // what has come from the tee and is not yet a whole record
@@ -43,16 +46,19 @@ res struct Sh {
     // `compare.feed`'s state for the engine's answers
     ef: Box[[int]],
     ev: Box[[int]],
+    // `pg=` (6dy J5c): the role's length and bytes (0..64), the database's (64..128); PostgreSQL's root, the root of no fact, the engine's, the C's id
+    pw: Box[[byte]],
     tp: Poller,
     ep: Poller,
 }
 
 fn new_sh[&h](heap: &!h Heap, tp: Poller, ep: Poller) -> [heap] Sh {
-    return Sh { tb: box_slice(heap, sm.tee_buf(), byte_of(0)), hb: box_slice(heap, held.bytes(), byte_of(0)), hi: box_slice(heap, held.ints(), 0), st: box_slice(heap, sm.stride() * sm.slots(), 0), g: box_slice(heap, sm.globals(), 0), ms: box_slice(heap, sm.unit_max() + 2 * 65536, byte_of(0)), an: box_slice(heap, sm.answer_max(), byte_of(0)), en: box_slice(heap, sm.answer_max(), byte_of(0)), rb: box_slice(heap, sm.piece(), byte_of(0)), sp: box_slice(heap, sm.piece() + 16, byte_of(0)), sq: box_slice(heap, 256, byte_of(0)), w: box_slice(heap, compare.scratch_ints(), 0), tk: box_slice(heap, compare.toks_size(65536), 0), out: box_slice(heap, compare.out_ints(), 0), fpb: box_slice(heap, 8 * sm.fps(), byte_of(0)), fpi: box_slice(heap, 6 * sm.fps(), 0), rtb: box_slice(heap, sm.tag_len() * sm.tags_kept(), byte_of(0)), rti: box_slice(heap, 2 * sm.tags_kept(), 0), txt: box_slice(heap, 32768, byte_of(0)), ef: box_slice(heap, compare.feed_ints(), 0), ev: box_slice(heap, 32, 0), tp: tp, ep: ep };
+    return Sh { tb: box_slice(heap, sm.tee_buf(), byte_of(0)), hb: box_slice(heap, held.bytes(), byte_of(0)), hi: box_slice(heap, held.ints(), 0), st: box_slice(heap, sm.stride() * sm.slots(), 0), g: box_slice(heap, sm.globals(), 0), ms: box_slice(heap, sm.unit_max() + 2 * 65536, byte_of(0)), an: box_slice(heap, sm.answer_max(), byte_of(0)), en: box_slice(heap, sm.answer_max(), byte_of(0)), rb: box_slice(heap, sm.piece(), byte_of(0)), sp: box_slice(heap, sm.piece() + 16, byte_of(0)), sq: box_slice(heap, 256, byte_of(0)), w: box_slice(heap, compare.scratch_ints(), 0), tk: box_slice(heap, compare.toks_size(65536), 0), out: box_slice(heap, compare.out_ints(), 0), fpb: box_slice(heap, 8 * sm.fps(), byte_of(0)), fpi: box_slice(heap, 6 * sm.fps(), 0), rtb: box_slice(heap, sm.tag_len() * sm.tags_kept(), byte_of(0)), rti: box_slice(heap, 2 * sm.tags_kept(), 0), txt: box_slice(heap, 32768, byte_of(0)), ef: box_slice(heap, compare.feed_ints(), 0), ev: box_slice(heap, 32, 0), pw: box_slice(heap, 256, byte_of(0)), tp: tp, ep: ep };
 }
 
 fn drop_sh[&h](heap: &!h Heap, sh: Sh) -> [heap] int {
-    let Sh { tb, hb, hi, st, g, ms, an, en, rb, sp, sq, w, tk, out, fpb, fpi, rtb, rti, txt, ef, ev, tp, ep } = sh;
+    let Sh { tb, hb, hi, st, g, ms, an, en, rb, sp, sq, w, tk, out, fpb, fpi, rtb, rti, txt, ef, ev, pw, tp, ep } = sh;
+    unbox_slice(heap, pw);
     unbox_slice(heap, tb);
     unbox_slice(heap, hb);
     unbox_slice(heap, hi);
@@ -271,8 +277,17 @@ fn make_query[&s](sh: &!s Sh, text: &static [byte]) -> [] int {
 
 // A connection to the engine, logged in (a startup for database `main`, user `shadow`): its slot, or -1.
 fn engine_open[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock) -> [heap, net_out("127.0.0.1"), conn_read, conn_write, poll, clock] (conns.Table, int) {
+    return dial(heap, tab, sh, net, clk, false);
+}
+
+// A connection logged in: the engine's, or with `pg` PostgreSQL's (6dy J5c: `pg=`'s port, role and database, a login that asks no password).
+fn dial[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, pg: bool) -> [heap, net_out("127.0.0.1"), conn_read, conn_write, poll, clock] (conns.Table, int) {
     var table = tab;
-    match tcp_connect(net, "127.0.0.1", contents(sh.g)[sm.g_port()]) {
+    var port = contents(sh.g)[sm.g_port()];
+    if pg {
+        port = contents(sh.g)[sm.g_pgport()];
+    }
+    match tcp_connect(net, "127.0.0.1", port) {
         Dialed::Ok(conn) => {
             let (t1, s) = conns.put(heap, table, conn);
             table = t1;
@@ -283,18 +298,32 @@ fn engine_open[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net
             borrow mut table as &!tw in {
                 if conns.nonblocking(tw, s) == 0 && conns.nodelay(tw, s) == 0 && conns.watch(tw, sh.ep, s, s + 1, 1) == 0 {
                     let q = contents(sh.sq);
+                    let pw = contents(sh.pw);
                     be_put(q, 4, 196608, 4);
                     var e = ps(q, 8, "user");
                     q[e] = byte_of(0);
-                    e = ps(q, e + 1, "shadow");
+                    if pg {
+                        e = pb(q, e + 1, pw[1..1 + int_of(pw[0])]);
+                    } else {
+                        e = ps(q, e + 1, "shadow");
+                    }
                     q[e] = byte_of(0);
                     e = ps(q, e + 1, "database");
                     q[e] = byte_of(0);
-                    e = ps(q, e + 1, "main");
+                    if pg {
+                        e = pb(q, e + 1, pw[65..65 + int_of(pw[64])]);
+                    } else {
+                        e = ps(q, e + 1, "main");
+                    }
                     q[e] = byte_of(0);
                     q[e + 1] = byte_of(0);
                     be_put(q, 0, e + 2, 4);
                     ok = round(tw, sh, clk, s, 1, 0, e + 2) == 0;
+                    let en = contents(sh.en);
+                    if ok && pg {
+                        // AuthenticationOk, and no error after it
+                        ok = int_of(en[0]) == 'R' && compare.be(en, 5, 4) == 0 && compare.last_status(en[0..contents(sh.g)[sm.g_elen()]]) == 'I';
+                    }
                 }
                 if !ok {
                     conns.close(tw, s);
@@ -706,6 +735,17 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
             mp = me;
             i = i + 1;
         }
+        // the C's now() given to the engine before the unit (6dy J5c): the unit's rows are then compared in full
+        g[sm.g_eimg()] = im.i_none();
+        if st[p + sm.s_cnow()] >= 0 {
+            let q = im.clock_query(contents(sh.sq), st[p + sm.s_cnow()]);
+            if round(tab, sh, clk, eslot, 1, 0, q) < 0 {
+                crash(con, tab, sh, child, pages, name, k, 0, 1);
+            } else if int_of(contents(sh.en)[0]) == 'T' {
+                clock = false;
+                g[sm.g_images() + sm.im_clocks()] = g[sm.g_images() + sm.im_clocks()] + 1;
+            }
+        }
         mp = 0;
         var ap = 0;
         var before = 0;
@@ -787,6 +827,7 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
                         crash(con, tab, sh, child, pages, name, k, mp, before + 1);
                     } else {
                         st[p + sm.s_estat()] = contents(sh.ef)[10];
+                        note_images(sh);
                         if skip > 0 {
                             add_nc(sh, sm.nc_after(), nstat);
                         } else if g[sm.g_eover()] == 1 {
@@ -845,6 +886,117 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
             let pms = rclock - st[p + sm.s_first()];
             g[sm.g_pms()] = g[sm.g_pms()] + pms;
             fp_add(sh, unit_fp, 3, pms);
+        }
+        images(con, tab, sh, clk, child, pages, name, k, before);
+    }
+    return 0;
+}
+
+// What the engine's notices said in the answer just read (6dy J5c): the last of the unit's is its commit's. An answer too large to hold is unknown.
+fn note_images[&s](sh: &!s Sh) -> [] int {
+    let g = contents(sh.g);
+    let en = contents(sh.en)[0..g[sm.g_elen()]];
+    let pw = contents(sh.pw);
+    var at = 0;
+    while at >= 0 && at < len(en) {
+        let kind = im.notice_kind(en, at, pw[192..224]);
+        if kind != im.i_none() {
+            g[sm.g_eimg()] = kind;
+            var j = 0;
+            while j < 8 {
+                g[sm.g_eroot() + j] = compare.be(pw, 192 + 4 * j, 4);
+                j = j + 1;
+            }
+        }
+        at = compare.next(en, at);
+    }
+    if g[sm.g_eover()] == 1 {
+        g[sm.g_eimg()] = im.i_unknown();
+    }
+    return 0;
+}
+
+fn same32[&b](b: &b [byte], x: int, y: int) -> [] bool {
+    var i = 0;
+    while i < 32 {
+        if int_of(b[x + i]) != int_of(b[y + i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The images of slot `k`'s unit, replayed and its `at` statements answered (6dy J5c): the engine's root (its last notice, or the root of no fact) held to
+// PostgreSQL's for a C that wrote, and to the root of no fact otherwise. Counted; a difference is a divergence (the run's end), and so is PostgreSQL lost.
+fn images[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s Sh, clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, at: int) -> [err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] int {
+    let st = contents(sh.st);
+    let g = contents(sh.g);
+    let pw = contents(sh.pw);
+    let p = sm.stride() * k;
+    let c = sm.g_images();
+    if g[sm.g_run()] != sm.r_running() {
+        return 0;
+    }
+    let kind = g[sm.g_eimg()];
+    im.empty_root(pw[160..192]);
+    copy_into(pw[192..224], pw[160..192]);
+    var j = 0;
+    while j < 8 && kind == im.i_root() {
+        be_put(pw, 192 + 4 * j, g[sm.g_eroot() + j], 4);
+        j = j + 1;
+    }
+    var same = kind != im.i_malformed();
+    if kind == im.i_too_many() {
+        g[c + sm.im_too_many()] = g[c + sm.im_too_many()] + 1;
+    } else if kind == im.i_unknown() {
+        g[c + sm.im_unknown()] = g[c + sm.im_unknown()] + 1;
+    } else if st[p + sm.s_cidx()] < 0 || st[p + sm.s_cwrote()] != 1 {
+        // nothing written: the root of no fact
+        same = same && same32(pw, 160, 192);
+    } else if g[sm.g_pg()] < 0 {
+        g[c + sm.im_off()] = g[c + sm.im_off()] + 1;
+    } else {
+        j = 0;
+        while j < 8 {
+            be_put(pw, 224 + 4 * j, st[p + sm.s_cid() + j], 4);
+            j = j + 1;
+        }
+        let q = im.root_query(contents(sh.sq), pw[224..256]);
+        var r = 0;
+        if round(tab, sh, clk, g[sm.g_pg()], 1, 0, q) == 0 {
+            r = im.root_answer(contents(sh.en), g[sm.g_elen()], pw[128..160]);
+        }
+        if r == 0 {
+            say(con, "shadow-pg");
+            end_run(con, tab, sh, child, pages, name, sm.e_pg());
+            return 0;
+        }
+        if r == 2 {
+            g[c + sm.im_gone()] = g[c + sm.im_gone()] + 1;
+        } else {
+            g[c + sm.im_compared()] = g[c + sm.im_compared()] + 1;
+            same = same && same32(pw, 128, 192);
+            if same {
+                g[c + sm.im_agreed()] = g[c + sm.im_agreed()] + 1;
+            }
+        }
+    }
+    if !same {
+        if st[p + sm.s_crossed()] == 1 {
+            end_run(con, tab, sh, child, pages, name, sm.e_crossed_images());
+        } else {
+            let out = contents(sh.out);
+            j = 0;
+            while j < compare.out_ints() {
+                out[j] = 0;
+                j = j + 1;
+            }
+            out[13] = 0 - 1;
+            out[14] = 0 - 1;
+            g[sm.g_divergent()] = g[sm.g_divergent()] + 1;
+            say_divergence(con, sh, compare.r_images(), k, at, false);
+            end_run(con, tab, sh, child, pages, name, sm.e_divergence());
         }
     }
     return 0;
@@ -917,6 +1069,7 @@ fn unit_end[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, co
     st[p + sm.s_crossed()] = 0;
     st[p + sm.s_cidx()] = 0 - 1;
     st[p + sm.s_cwrote()] = 0;
+    st[p + sm.s_cnow()] = 0 - 1;
     st[p + sm.s_first()] = 0 - 1;
     st[p + sm.s_feed() + 8] = 0;
     if reopen {
@@ -1011,6 +1164,7 @@ fn paired[&s](sh: &!s Sh, k: int, before: int, branch: int) -> [] int {
         st[p + sm.s_hold()] = 1;
     }
     st[p + sm.s_cidx()] = 0 - 1;
+    st[p + sm.s_cnow()] = 0 - 1;
     st[p + sm.s_first()] = 0 - 1;
     st[p + sm.s_eslot()] = 0 - 1;
     st[p + sm.s_estat()] = 'I';
@@ -1120,6 +1274,16 @@ fn records[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con
                 start_run(con, sh);
                 st[p + sm.s_cidx()] = compare.be(tb, a, 8);
                 st[p + sm.s_cwrote()] = int_of(tb[a + 40]);
+                // its id and its now() (6dy J5c)
+                var j = 0;
+                while j < 8 {
+                    st[p + sm.s_cid() + j] = compare.be(tb, a + 8 + 4 * j, 4);
+                    j = j + 1;
+                }
+                st[p + sm.s_cnow()] = 0 - 1;
+                if int_of(tb[a + 41]) == 1 {
+                    st[p + sm.s_cnow()] = compare.be(tb, a + 42, 8);
+                }
             } else if kind == 'X' {
                 start_run(con, sh);
                 if st[p + sm.s_act()] == 1 {
@@ -1247,6 +1411,15 @@ fn report_text[&s, &f](sh: &!s Sh, first: &!f [int]) -> [] int {
     } else {
         p = ps(t, p, "-");
     }
+    // the images and the clock (6dy J5c)
+    let c = sm.g_images();
+    p = kv(t, ps(t, p, "\n"), "images-compared", g[c + sm.im_compared()]);
+    p = kv(t, p, " images-agreed", g[c + sm.im_agreed()]);
+    p = kv(t, p, " images-gone", g[c + sm.im_gone()]);
+    p = kv(t, p, " images-too-many", g[c + sm.im_too_many()]);
+    p = kv(t, p, " images-unknown", g[c + sm.im_unknown()]);
+    p = kv(t, p, " images-off", g[c + sm.im_off()]);
+    p = kv(t, p, " clocks", g[c + sm.im_clocks()]);
     p = ps(t, p, "\n");
     // at most ten fingerprints, the largest engine time first
     region r {
@@ -1411,6 +1584,32 @@ fn serve[&h, &o, &s, &n, &c, &k, &d, &m, &r, &w](heap: &!h Heap, tab: conns.Tabl
     return (table, status);
 }
 
+// PostgreSQL, `pg=PORT/ROLE/DATABASE` (6dy J5c), connected to and logged in within 30 s: its slot in the table, or -1.
+fn pg_open[&h, &s, &n, &c, &w](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, word: &w [byte]) -> [heap, net_out("127.0.0.1"), conn_read, conn_write, poll, clock] (conns.Table, int) {
+    var table = tab;
+    region r {
+        let cut = alloc_slice[r](5, 0);
+        im.pg_word(word, cut);
+        let pw = contents(sh.pw);
+        contents(sh.g)[sm.g_pgport()] = cut[0];
+        pw[0] = byte_of(cut[2] - cut[1]);
+        pb(pw, 1, word[cut[1]..cut[2]]);
+        pw[64] = byte_of(cut[4] - cut[3]);
+        pb(pw, 65, word[cut[3]..cut[4]]);
+    }
+    let deadline = clock_ms(clk) + 30000;
+    var s = 0 - 1;
+    while s < 0 && clock_ms(clk) < deadline {
+        let (t1, s1) = dial(heap, table, sh, net, clk, true);
+        table = t1;
+        s = s1;
+        if s < 0 {
+            poller_wait(sh.ep, contents(sh.ev), 200);
+        }
+    }
+    return (table, s);
+}
+
 // The tee, connected to within 10 s: its slot in the table, or -1.
 fn tee_open[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, port: int) -> [heap, net_out("127.0.0.1"), poll, clock] (conns.Table, int) {
     var table = tab;
@@ -1490,16 +1689,16 @@ fn last_slash[&w](word: &w [byte]) -> [] int {
 
 fn usage[&o](con: &!o Io) -> [err_write] int {
     say(con, "shadow-usage");
-    io.error_all(con, "usage: shadow TEE_PORT ENGINE ENGINE_PORT REPORT_DIR [pages=DIR]\n");
+    io.error_all(con, "usage: shadow TEE_PORT ENGINE ENGINE_PORT REPORT_DIR [pages=DIR] [pg=PORT/ROLE/DATABASE]\n");
     return 2;
 }
 
-// The engine started beneath its directory, probed, the tee connected, and `serve`: the exit status. `pagedir` is the page file's directory as a
-// path (for the engine's argument), `pname` its name.
-fn run_with[&h, &o, &n, &c, &x, &e, &d, &m, &r, &a, &b, &g](heap: &!h Heap, con: &!o Io, net: &n Net("127.0.0.1"), clk: &c Clock, exec: &x Exec(""), edir: &e Dir, ename: &a [byte], pages: &d Dir, pagedir: &b [byte], pname: &m [byte], rdir: &r Dir, eport: int, tport: int, stop: &g Signals("INT,TERM")) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write, file_write, exec_under, signals("INT,TERM"), signals_read] int {
+// The engine started (`shadow`, 6dy J5c) beneath its directory, probed, PostgreSQL connected to if `pgw` is a `pg=` word, the tee connected, and
+// `serve`: the exit status. `pagedir` is the page file's directory as a path (for the engine's argument), `pname` its name.
+fn run_with[&h, &o, &n, &c, &x, &e, &d, &m, &r, &a, &b, &g, &w](heap: &!h Heap, con: &!o Io, net: &n Net("127.0.0.1"), clk: &c Clock, exec: &x Exec(""), edir: &e Dir, ename: &a [byte], pages: &d Dir, pagedir: &b [byte], pname: &m [byte], rdir: &r Dir, eport: int, tport: int, stop: &g Signals("INT,TERM"), pgw: &w [byte]) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write, file_write, exec_under, signals("INT,TERM"), signals_read] int {
     var status = 3;
     region r {
-        let argv = alloc_slice[r](len(pagedir) + len(pname) + 32, byte_of(0));
+        let argv = alloc_slice[r](len(pagedir) + len(pname) + 48, byte_of(0));
         var p = pb(argv, 0, pagedir);
         p = ps(argv, p, "/");
         p = pb(argv, p, pname);
@@ -1507,6 +1706,8 @@ fn run_with[&h, &o, &n, &c, &x, &e, &d, &m, &r, &a, &b, &g](heap: &!h Heap, con:
         p = pn(argv, p + 1, eport);
         argv[p] = byte_of(0);
         p = ps(argv, p + 1, "places=64");
+        argv[p] = byte_of(0);
+        p = ps(argv, p + 1, "shadow");
         argv[p] = byte_of(0);
         match exec_spawn_under(exec, edir, ename, argv[0..p + 1], "", Stdio::Null, Stdio::Null, Stdio::Null) {
             Spawned::Ok(c) => {
@@ -1531,8 +1732,19 @@ fn run_with[&h, &o, &n, &c, &x, &e, &d, &m, &r, &a, &b, &g](heap: &!h Heap, con:
                                         }
                                         let (t1, up) = engine_probe(heap, table, s, net, clk);
                                         table = t1;
+                                        // PostgreSQL (6dy J5c): within 30 s, before the tee
+                                        g[sm.g_pg()] = 0 - 1;
+                                        var pgup = true;
+                                        if up && len(pgw) > 0 {
+                                            let (t4, ps4) = pg_open(heap, table, s, net, clk, pgw);
+                                            table = t4;
+                                            g[sm.g_pg()] = ps4;
+                                            pgup = ps4 >= 0;
+                                        }
                                         if !up {
                                             say(con, "shadow-engine-start");
+                                        } else if !pgup {
+                                            say(con, "shadow-pg");
                                         } else {
                                             let (t2, ts) = tee_open(heap, table, s, net, clk, tport);
                                             table = t2;
@@ -1614,9 +1826,23 @@ fn main(world: World) -> [] int {
     borrow args as &g in {
         borrow mut con as &!o in {
             let n = arg_count(g);
-            var ok = n == 5 || n == 6;
-            if ok && n == 6 {
-                ok = starts(arg(g, 5), "pages=/") && len(arg(g, 5)) > 7;
+            var ok = n >= 5 && n <= 7;
+            // `pages=` and `pg=` (6dy J5c), each at most once, in either order
+            var pa = 0 - 1;
+            var pq = 0 - 1;
+            var w = 5;
+            while ok && w < n {
+                if starts(arg(g, w), "pages=/") && len(arg(g, w)) > 7 && pa < 0 {
+                    pa = w;
+                } else if starts(arg(g, w), "pg=") && pq < 0 {
+                    pq = w;
+                    region rc {
+                        ok = im.pg_word(arg(g, w), alloc_slice[rc](5, 0));
+                    }
+                } else {
+                    ok = false;
+                }
+                w = w + 1;
             }
             if ok {
                 ok = is_port(number_of(arg(g, 1))) && is_port(number_of(arg(g, 3))) && len(arg(g, 2)) > 0 && last_slash(arg(g, 2)) < len(arg(g, 2)) - 1;
@@ -1628,8 +1854,8 @@ fn main(world: World) -> [] int {
                 region r {
                     let pagedir = alloc_slice[r](4096, byte_of(0));
                     var pl = 0;
-                    if n == 6 {
-                        pl = pb(pagedir, 0, arg(g, 5)[6..len(arg(g, 5))]);
+                    if pa > 0 {
+                        pl = pb(pagedir, 0, arg(g, pa)[6..len(arg(g, pa))]);
                     } else {
                         pl = ps(pagedir, 0, "/dev/shm");
                     }
@@ -1675,7 +1901,11 @@ fn main(world: World) -> [] int {
                                                                     borrow exec as &x in {
                                                                         borrow stop as &sp in {
                                                                             borrow mut heap as &!h in {
-                                                                                status = run_with(h, o, nn, ck, x, eh, engine[slash + 1..len(engine)], pw, pagedir[0..pl], pname[0..nl], rw, number_of(arg(g, 3)), number_of(arg(g, 1)), sp);
+                                                                                var pgw = arg(g, 0)[0..0];
+                                                                                if pq > 0 {
+                                                                                    pgw = arg(g, pq);
+                                                                                }
+                                                                                status = run_with(h, o, nn, ck, x, eh, engine[slash + 1..len(engine)], pw, pagedir[0..pl], pname[0..nl], rw, number_of(arg(g, 3)), number_of(arg(g, 1)), sp, pgw);
                                                                             }
                                                                         }
                                                                     }

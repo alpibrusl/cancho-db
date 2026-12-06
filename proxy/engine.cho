@@ -8,6 +8,7 @@ import cdb.drive;
 import cdb.subq;
 import cdb.wire;
 import cdb.serve;
+import cdb.shadowmode;
 import cdb.layout;
 import cdb.build;
 import cdb.tlsio;
@@ -16,7 +17,7 @@ import tls;
 
 // The engine's server (docs/m3-engine.md 6al): PostgreSQL's protocol in front of the engine, with no PostgreSQL behind it.
 //
-//     engine PAGEFILE PORT [KEYFILE [ROOTFILE [IDLE_MS WRITE_MS [REVOKEDFILE]]]] [tls=DIRECTORY] [places=N] [logins=challenge] [deletes=erase] [check-purge]
+//     engine PAGEFILE PORT [KEYFILE [ROOTFILE [IDLE_MS WRITE_MS [REVOKEDFILE]]]] [tls=DIRECTORY] [places=N] [logins=challenge] [deletes=erase] [shadow] [check-purge]
 //
 // `deletes=erase` (docs/m3-engine.md 6du): every statement that writes over or removes a row erases that row's past, and every commit that did so is made twice and the
 // file purged before it is answered, as `cancho_erase` is: no byte of what it removed or wrote over is left in the page file.
@@ -24,6 +25,8 @@ import tls;
 // `tls=DIRECTORY` (docs/m3-engine.md 6bq): the directory holds `chain.pem` and `key.pem` (ECDSA P-256), and a client that asks for TLS is given it. A directory whose
 // files cannot be read or are refused is a refusal to start (status 2), with the reason on standard error.
 //
+// `shadow` (docs/m3-engine.md 6dy J5c): a shadow run's engine. `select cancho_shadow_clock(N)` gives the connection's next transaction its clock, and each commit
+// says the root of the images it changed in a notice; with a KEYFILE or a ROOTFILE it is refused (`shadow-keyed`), status 2, before anything is opened.
 // `check-purge` as the last word (docs/m3-engine.md 6bh): the garbage an erase finds is held to the sweep's walk before it is zeroed, and the server stops if they differ. For the tests.
 //
 // REVOKEDFILE: the root's list of revoked tokens (docs/spec/token.md section 3), read again whenever it has grown (docs/m3-engine.md 6bd); a token on it, or made from one
@@ -264,7 +267,7 @@ fn begins[&w](word: &w [byte], lit: &static [byte]) -> [] bool {
 
 // Whether a word is one of the options that come after the words that have a place: `tls=DIRECTORY` (6bq), `places=N` (6bt).
 fn is_option[&w](word: &w [byte]) -> [] bool {
-    return begins(word, "tls=") || begins(word, "places=") || bytes_equal(word, "logins=challenge") || bytes_equal(word, "deletes=erase");
+    return begins(word, "tls=") || begins(word, "places=") || bytes_equal(word, "logins=challenge") || bytes_equal(word, "deletes=erase") || bytes_equal(word, "shadow");
 }
 
 fn bytes_equal[&w](word: &w [byte], lit: &static [byte]) -> [] bool {
@@ -398,6 +401,12 @@ fn main(world: World) -> [] int {
             if checking(g) {
                 checks = 1;
             }
+            let shadow = option_at(g, "shadow") >= 0;
+            if shadow && words(g) >= 4 {
+                borrow mut io as &!o0 in {
+                    io.error_all(o0, "engine: refused shadow-keyed\n");
+                }
+            }
             if words(g) == 7 || words(g) == 8 {
                 idle_ms = number_of(arg(g, 5));
                 write_ms = number_of(arg(g, 6));
@@ -421,7 +430,7 @@ fn main(world: World) -> [] int {
                         rooted = 1;
                     }
                 }
-                if (words(g) == 3 || words(g) == 4 || words(g) == 5 || words(g) == 7 || words(g) == 8 && rooted == 1) && number_of(arg(g, 2)) > 0 && number_of(arg(g, 2)) < 65536 && idle_ms > 0 && write_ms > 0 && keyed >= 0 && rooted >= 0 && places(g) > 0 {
+                if !(shadow && words(g) >= 4) && (words(g) == 3 || words(g) == 4 || words(g) == 5 || words(g) == 7 || words(g) == 8 && rooted == 1) && number_of(arg(g, 2)) > 0 && number_of(arg(g, 2)) < 65536 && idle_ms > 0 && write_ms > 0 && keyed >= 0 && rooted >= 0 && places(g) > 0 {
                     status = 3;
                     match open_new(fsr, arg(g, 1)) {
                         Opened::Ok(nf) => {
@@ -449,6 +458,11 @@ fn main(world: World) -> [] int {
                                 var pg = pager.new_pager(hh, f, size);
                                 var wk = exec.new_work(hh);
                                 var subs = drive.new(hh);
+                                if shadow {
+                                    borrow mut subs as &!s0 in {
+                                        shadowmode.start(s0);
+                                    }
+                                }
                                 var seeded = false;
                                 borrow mut wk as &!ww in {
                                     // the seed of the salts (docs/m3-engine.md 6ag): 32 bytes from the system, kept nowhere. With none there is no server

@@ -61,11 +61,19 @@ pub fn reason(r: int) -> [] &static [byte] {
     if r == 8 {
         return "description";
     }
+    if r == 10 {
+        return "images";
+    }
     return "crash";
 }
 
 pub fn r_crash() -> [] int {
     return 9;
+}
+
+// the roots of the images a commit changed differ (6dy J5c)
+pub fn r_images() -> [] int {
+    return 10;
 }
 
 // Why the rows of a statement were compared by their count only (`out[7 + p]`): 0 the clock, 1 cut, 2 a LIMIT with no ORDER BY, 3 an

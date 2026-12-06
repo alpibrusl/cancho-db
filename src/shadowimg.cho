@@ -1,0 +1,236 @@
+edition 9;
+module cdb.shadowimg;
+
+import std.crypto;
+import cdb.compare;
+
+// The shadow run's comparator's images and clock (docs/m3-engine.md "6dy J5c: the images and the clock, refined before its code"): its `pg=` word, the
+// messages it sends (the engine's clock, PostgreSQL's root of a commit's images) and what it reads of the answers (the engine's notice, PostgreSQL's
+// root). Nothing here touches a socket; proxy/shadow.cho does.
+
+fn digit_value(c: int) -> [] int {
+    if c >= '0' && c <= '9' {
+        return c - '0';
+    }
+    if c >= 'a' && c <= 'f' {
+        return c - 'a' + 10;
+    }
+    return 0 - 1;
+}
+
+// `pg=PORT/ROLE/DATABASE`: the port (1 to 65535, at most 5 digits) into `cut[0]`, where the role starts and ends into `cut[1]`, `cut[2]`, the database
+// into `cut[3]`, `cut[4]`; each of the two names 1 to 63 bytes with no slash. Whether the word is one.
+pub fn pg_word[&w, &c](word: &w [byte], cut: &!c [int]) -> [] bool {
+    let lead = "pg=";
+    if len(word) < len(lead) + 5 {
+        return false;
+    }
+    var i = 0;
+    while i < len(lead) {
+        if int_of(word[i]) != int_of(lead[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    var port = 0;
+    var nd = 0;
+    while i < len(word) && int_of(word[i]) >= '0' && int_of(word[i]) <= '9' {
+        port = port * 10 + int_of(word[i]) - '0';
+        nd = nd + 1;
+        i = i + 1;
+    }
+    if nd < 1 || nd > 5 || port < 1 || port > 65535 || i >= len(word) || int_of(word[i]) != '/' {
+        return false;
+    }
+    cut[0] = port;
+    var part = 0;
+    while part < 2 {
+        i = i + 1;
+        let from = i;
+        while i < len(word) && int_of(word[i]) != '/' {
+            i = i + 1;
+        }
+        if i - from < 1 || i - from > 63 {
+            return false;
+        }
+        cut[1 + 2 * part] = from;
+        cut[2 + 2 * part] = i;
+        part = part + 1;
+    }
+    return i == len(word) && int_of(word[cut[2]]) == '/';
+}
+
+// The root of no fact: SHA-256 of `cancho-db/shadow/images/v1` and a zero byte, into `out[0..32]`.
+pub fn empty_root[&o](out: &!o [byte]) -> [] int {
+    region r {
+        let sha = alloc_slice[r](crypto.sha256_state_len(), 0);
+        let nul = alloc_slice[r](1, byte_of(0));
+        crypto.sha256_init(sha);
+        crypto.sha256_update(sha, "cancho-db/shadow/images/v1");
+        crypto.sha256_update(sha, nul);
+        crypto.sha256_final(sha, out[0..32]);
+    }
+    return 0;
+}
+
+// 64 lowercase hexadecimal digits at `b[at..at + 64]` into `out[0..32]`: whether they were.
+fn unhex[&b, &o](b: &b [byte], at: int, out: &!o [byte]) -> [] bool {
+    if at < 0 || at + 64 > len(b) {
+        return false;
+    }
+    var i = 0;
+    while i < 32 {
+        let h = digit_value(int_of(b[at + 2 * i]));
+        let l = digit_value(int_of(b[at + 2 * i + 1]));
+        if h < 0 || l < 0 {
+            return false;
+        }
+        out[i] = byte_of(16 * h + l);
+        i = i + 1;
+    }
+    return true;
+}
+
+fn same_at[&b](b: &b [byte], at: int, end: int, lit: &static [byte]) -> [] bool {
+    if at < 0 || at + len(lit) > end {
+        return false;
+    }
+    var i = 0;
+    while i < len(lit) {
+        if int_of(b[at + i]) != int_of(lit[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn i_none() -> [] int {
+    return 0;
+}
+
+pub fn i_root() -> [] int {
+    return 1;
+}
+
+pub fn i_too_many() -> [] int {
+    return 2;
+}
+
+pub fn i_unknown() -> [] int {
+    return 3;
+}
+
+pub fn i_malformed() -> [] int {
+    return 4;
+}
+
+// The message at `b[at..]`, if it is the engine's notice of a commit's images (NoticeResponse, its message `cancho-shadow images ...`): `i_root` with
+// the root in `root[0..32]`, `i_too_many`, `i_unknown`, or `i_malformed`; `i_none` for any other message.
+pub fn notice_kind[&b, &o](b: &b [byte], at: int, root: &!o [byte]) -> [] int {
+    let end = compare.next(b, at);
+    if end < 0 || int_of(b[at]) != 'N' {
+        return i_none();
+    }
+    let m = compare.field_at(b, at + 5, end, 'M');
+    let lead = "cancho-shadow images ";
+    if !same_at(b, m, end, lead) {
+        return i_none();
+    }
+    let v = m + len(lead);
+    var e = v;
+    while e < end && int_of(b[e]) != 0 {
+        e = e + 1;
+    }
+    if e - v == 8 && same_at(b, v, e, "too-many") {
+        return i_too_many();
+    }
+    if e - v == 7 && same_at(b, v, e, "unknown") {
+        return i_unknown();
+    }
+    if e - v == 64 && unhex(b, v, root) {
+        return i_root();
+    }
+    return i_malformed();
+}
+
+// PostgreSQL's answer `b[0..n]` to `select cdb.image_root(...)`: 1 with the root in `root[0..32]`, 2 when it is null (the commit's rows were erased),
+// 0 for anything else (an error, no row, a value that is not 64 hexadecimal digits).
+pub fn root_answer[&b, &o](b: &b [byte], n: int, root: &!o [byte]) -> [] int {
+    var at = 0;
+    while at >= 0 && at < n {
+        let e = compare.next(b[0..n], at);
+        if e < 0 || int_of(b[at]) == 'E' {
+            return 0;
+        }
+        if int_of(b[at]) == 'D' {
+            if e - at < 11 || compare.be(b, at + 5, 2) != 1 {
+                return 0;
+            }
+            let l = compare.be(b, at + 7, 4);
+            if l == 4294967295 && e == at + 11 {
+                return 2;
+            }
+            if l == 64 && e == at + 75 && unhex(b, at + 11, root) {
+                return 1;
+            }
+            return 0;
+        }
+        at = e;
+    }
+    return 0;
+}
+
+fn put[&q](q: &!q [byte], at: int, s: &static [byte]) -> [] int {
+    var i = 0;
+    while i < len(s) {
+        q[at + i] = s[i];
+        i = i + 1;
+    }
+    return at + len(s);
+}
+
+// Close the simple Query begun at 0 of `q` and ending at `e`: its length.
+fn shut[&q](q: &!q [byte], e: int) -> [] int {
+    q[e] = byte_of(0);
+    var v = e;
+    var i = 4;
+    while i >= 1 {
+        q[i] = byte_of(v % 256);
+        v = v / 256;
+        i = i - 1;
+    }
+    q[0] = byte_of('Q');
+    return e + 1;
+}
+
+// `select cancho_shadow_clock(N)` as a simple Query into `q`, N the C's now() in µs since 1970: its length.
+pub fn clock_query[&q](q: &!q [byte], now: int) -> [] int {
+    var e = put(q, 5, "select cancho_shadow_clock(");
+    var d = 1;
+    while d * 10 <= now {
+        d = d * 10;
+    }
+    var v = now;
+    while d > 0 {
+        q[e] = byte_of('0' + v / d);
+        v = v % d;
+        d = d / 10;
+        e = e + 1;
+    }
+    return shut(q, put(q, e, ")"));
+}
+
+// `select cdb.image_root('\x<id>')` as a simple Query into `q`, `id` the commit's 32 bytes: its length.
+pub fn root_query[&q, &i](q: &!q [byte], id: &i [byte]) -> [] int {
+    let digits = "0123456789abcdef";
+    var e = put(q, 5, "select cdb.image_root('\\x");
+    var i = 0;
+    while i < len(id) {
+        q[e] = digits[int_of(id[i]) / 16];
+        q[e + 1] = digits[int_of(id[i]) % 16];
+        e = e + 2;
+        i = i + 1;
+    }
+    return shut(q, put(q, e, "')"));
+}

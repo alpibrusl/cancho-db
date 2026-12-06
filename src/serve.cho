@@ -32,6 +32,7 @@ import cdb.merge;
 import cdb.temp;
 import cdb.cmsg;
 import cdb.wipe;
+import cdb.shadowmode;
 import std.io;
 import tls;
 
@@ -684,6 +685,10 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
             return branches.fork_step(gs, layout.g_names(), layout.g_seq(), layout.g_stop(), pg, w, sql, tk, ext, out, at, roots, st);
         }
     }
+    // a shadow run's clock (6dy J5c): a simple Query of its own, on a server started `shadow`; elsewhere it is no call, and refused
+    if ext == 0 && shadowmode.clock_value(sql) >= 0 && shadowmode.on(sub) {
+        return shadowmode.clock_call(sub, slot, sql, out, at, session.state(st[8..16]));
+    }
     exec.params_clear(w);
     var va = 0;
     var i = 0;
@@ -796,6 +801,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
     if session.state(st[8..16]) == session.idle() {
         // now() is the time a transaction began (6bp): the clock is read when none is open, and a transaction keeps what its BEGIN read
         st[20] = (gs[layout.g_now()] - 946684800000) * 1000;
+        st[20] = shadowmode.clock(sub, slot, st[20]);
     }
     // the connection's own clock: a statement another connection ran since has not moved it (6bs)
     exec.clock(w, st[20]);
@@ -914,6 +920,8 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                         pre = wipe_bar(gs, st);
                     }
                 }
+                // what it changed, in the server's list of facts (6dy J5c)
+                shadowmode.fold(sub, w, slot, bound && pre == 0 && o == drive.o_ok() && after != on, drive.kind(m));
                 var nr = 0;
                 region kr {
                     // with a key, a commit is recorded in the tree with what it wrote (6as); one that cannot be recorded is not made, and the server stops
@@ -978,6 +986,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                     st[23] = 0;
                     gs[layout.g_sides()] = gs[layout.g_sides()] - 1;
                 }
+                shadowmode.seal(sub, slot, nr >= 0 && nr != roots[st[28]] && (session.said(st[8..16]) == 0 || session.said(st[8..16]) == 2));
                 if nr >= 0 && nr != roots[st[28]] {
                     // durable before it is acknowledged: the page file's commit comes before the answer
                     roots[st[28]] = nr;
@@ -1109,6 +1118,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                         } else if ext == 1 {
                             p = wire.bare(out, p, 'n');
                         }
+                        p = shadowmode.notice(sub, out, p);
                         if ext == 4 {
                             // (described, and not run for its answer: no tag)
                         } else if said == 1 {
@@ -1131,6 +1141,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
             drive.run_free(heap, run);
         }
     }
+    shadowmode.after(sub, slot, session.state(st[8..16]) == session.idle());
     unbox_slice(heap, mat);
     unbox_slice(heap, mtext);
     return p;
@@ -1140,6 +1151,10 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
 // nothing, unless it fails: then with its error, and `st[2]` is set.
 fn quiet[&h, &c, &g, &z, &q, &b, &y, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, sql: &static [byte], tk: &y [byte], out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
     let p = answer(heap, tab, eng, slot, gs, pg, w, sub, sql, sql[0..0], 0, tk, 3, out, at, roots, st, sq);
+    if p > at && st[2] == 0 && shadowmode.noticed(sub, out, at) {
+        // the images of the implicit commit (6dy J5c): its notice is kept
+        return at + 1 + commit.be(out, at + 1, 4);
+    }
     if p > at && st[2] == 0 && st[29] == 1 && int_of(out[at]) == 'S' {
         // the record of the commit it made, for the client to attest (6de): the answer's first message, and the only one kept
         return at + 1 + commit.be(out, at + 1, 4);

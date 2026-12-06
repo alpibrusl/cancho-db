@@ -10,7 +10,7 @@ pub fn slots() -> [] int {
 }
 
 pub fn stride() -> [] int {
-    return 32;
+    return 40;
 }
 
 // What is read from the tee at once: a record is at most the proxy's ring (4 MiB) and its header.
@@ -124,6 +124,15 @@ pub fn s_estat() -> [] int {
 // 1 while its unit is too large to hold
 pub fn s_big() -> [] int {
     return 26;
+}
+
+// the now() of its unit's C, µs since 1970 (-1: none), and the C's commit id, 4 bytes an int (6dy J5c)
+pub fn s_cnow() -> [] int {
+    return 27;
+}
+
+pub fn s_cid() -> [] int {
+    return 28;
 }
 
 // The globals, `contents(sh.g)`:
@@ -284,6 +293,57 @@ pub fn g_hmax() -> [] int {
     return 36;
 }
 
+// the images (6dy J5c): PostgreSQL's slot (-1: no `pg=`), what the engine's notices said in the unit replayed (`shadowimg.i_*`) and its root, 4
+// bytes an int; then the counts: compared, agreed, gone, too many, unknown, off, and the clocks given
+pub fn g_pg() -> [] int {
+    return 37;
+}
+
+pub fn g_eimg() -> [] int {
+    return 38;
+}
+
+pub fn g_eroot() -> [] int {
+    return 39;
+}
+
+pub fn g_images() -> [] int {
+    return 47;
+}
+
+pub fn im_compared() -> [] int {
+    return 0;
+}
+
+pub fn im_agreed() -> [] int {
+    return 1;
+}
+
+pub fn im_gone() -> [] int {
+    return 2;
+}
+
+pub fn im_too_many() -> [] int {
+    return 3;
+}
+
+pub fn im_unknown() -> [] int {
+    return 4;
+}
+
+pub fn im_off() -> [] int {
+    return 5;
+}
+
+pub fn im_clocks() -> [] int {
+    return 6;
+}
+
+// PostgreSQL's port (`pg=`)
+pub fn g_pgport() -> [] int {
+    return 54;
+}
+
 pub fn globals() -> [] int {
     return 64;
 }
@@ -307,6 +367,12 @@ pub fn end_tag(t: int) -> [] &static [byte] {
     }
     if t == 6 {
         return "shadow-protocol";
+    }
+    if t == 8 {
+        return "shadow-crossed-images";
+    }
+    if t == 9 {
+        return "shadow-pg";
     }
     return "shadow-stopped";
 }
@@ -337,4 +403,12 @@ pub fn e_protocol() -> [] int {
 
 pub fn e_stopped() -> [] int {
     return 7;
+}
+
+pub fn e_crossed_images() -> [] int {
+    return 8;
+}
+
+pub fn e_pg() -> [] int {
+    return 9;
 }
