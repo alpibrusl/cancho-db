@@ -1,0 +1,1719 @@
+edition 9;
+
+import std.io;
+import std.conns;
+import std.signals as sg;
+import cdb.compare;
+import cdb.held;
+import cdb.shadowmap as sm;
+
+// The shadow run's comparator (docs/m3-engine.md 6dy, and "6dy J5b: the comparator, refined before its code"): it reads the proxy's tee, starts an
+// engine of its own from an empty page file, replays each client's units to it as they end, compares its answers with what the client was sent, and
+// writes counts. It says tags, its report and one line a divergence, and no value: rows are hashed in its memory, texts are fingerprinted.
+//
+//     shadow TEE_PORT ENGINE ENGINE_PORT REPORT_DIR [pages=DIR]
+
+res struct Sh {
+    // what has come from the tee and is not yet a whole record
+    tb: Box[[byte]],
+    // what is held of units not ended (src/held.cho)
+    hb: Box[[byte]],
+    hi: Box[[int]],
+    st: Box[[int]],
+    g: Box[[int]],
+    // a unit's messages, its answers, the engine's answer to one exchange, what is read from the engine, a piece fed, a message made here
+    ms: Box[[byte]],
+    an: Box[[byte]],
+    en: Box[[byte]],
+    rb: Box[[byte]],
+    sp: Box[[byte]],
+    sq: Box[[byte]],
+    // `compare.exchange`'s scratch, tokens and answer
+    w: Box[[int]],
+    tk: Box[[int]],
+    out: Box[[int]],
+    // fingerprints: 8 bytes each; 6 ints each (used, statements, engine ms, pg ms, refused, crossed and differed)
+    fpb: Box[[byte]],
+    fpi: Box[[int]],
+    // the engine's refusal tags kept: `sm.tag_len()` bytes each; their lengths and counts
+    rtb: Box[[byte]],
+    rti: Box[[int]],
+    // a line or the report being made
+    txt: Box[[byte]],
+    // `compare.feed`'s state for the engine's answers
+    ef: Box[[int]],
+    ev: Box[[int]],
+    tp: Poller,
+    ep: Poller,
+}
+
+fn new_sh[&h](heap: &!h Heap, tp: Poller, ep: Poller) -> [heap] Sh {
+    return Sh { tb: box_slice(heap, sm.tee_buf(), byte_of(0)), hb: box_slice(heap, held.bytes(), byte_of(0)), hi: box_slice(heap, held.ints(), 0), st: box_slice(heap, sm.stride() * sm.slots(), 0), g: box_slice(heap, sm.globals(), 0), ms: box_slice(heap, sm.unit_max() + 2 * 65536, byte_of(0)), an: box_slice(heap, sm.answer_max(), byte_of(0)), en: box_slice(heap, sm.answer_max(), byte_of(0)), rb: box_slice(heap, sm.piece(), byte_of(0)), sp: box_slice(heap, sm.piece() + 16, byte_of(0)), sq: box_slice(heap, 256, byte_of(0)), w: box_slice(heap, compare.scratch_ints(), 0), tk: box_slice(heap, compare.toks_size(65536), 0), out: box_slice(heap, compare.out_ints(), 0), fpb: box_slice(heap, 8 * sm.fps(), byte_of(0)), fpi: box_slice(heap, 6 * sm.fps(), 0), rtb: box_slice(heap, sm.tag_len() * sm.tags_kept(), byte_of(0)), rti: box_slice(heap, 2 * sm.tags_kept(), 0), txt: box_slice(heap, 32768, byte_of(0)), ef: box_slice(heap, compare.feed_ints(), 0), ev: box_slice(heap, 32, 0), tp: tp, ep: ep };
+}
+
+fn drop_sh[&h](heap: &!h Heap, sh: Sh) -> [heap] int {
+    let Sh { tb, hb, hi, st, g, ms, an, en, rb, sp, sq, w, tk, out, fpb, fpi, rtb, rti, txt, ef, ev, tp, ep } = sh;
+    unbox_slice(heap, tb);
+    unbox_slice(heap, hb);
+    unbox_slice(heap, hi);
+    unbox_slice(heap, st);
+    unbox_slice(heap, g);
+    unbox_slice(heap, ms);
+    unbox_slice(heap, an);
+    unbox_slice(heap, en);
+    unbox_slice(heap, rb);
+    unbox_slice(heap, sp);
+    unbox_slice(heap, sq);
+    unbox_slice(heap, w);
+    unbox_slice(heap, tk);
+    unbox_slice(heap, out);
+    unbox_slice(heap, fpb);
+    unbox_slice(heap, fpi);
+    unbox_slice(heap, rtb);
+    unbox_slice(heap, rti);
+    unbox_slice(heap, txt);
+    unbox_slice(heap, ef);
+    unbox_slice(heap, ev);
+    poller_close(tp);
+    poller_close(ep);
+    return 0;
+}
+
+// ------------------------------------------------------------------------------------------------ lines
+
+fn ps[&t](t: &!t [byte], at: int, s: &static [byte]) -> [] int {
+    var i = 0;
+    while i < len(s) && at + i < len(t) {
+        t[at + i] = s[i];
+        i = i + 1;
+    }
+    return at + i;
+}
+
+fn pb[&t, &s](t: &!t [byte], at: int, s: &s [byte]) -> [] int {
+    var i = 0;
+    while i < len(s) && at + i < len(t) {
+        t[at + i] = s[i];
+        i = i + 1;
+    }
+    return at + i;
+}
+
+fn pn[&t](t: &!t [byte], at: int, n: int) -> [] int {
+    if n < 0 {
+        return pn(t, ps(t, at, "-"), 0 - n);
+    }
+    var d = 1;
+    while d * 10 <= n {
+        d = d * 10;
+    }
+    var p = at;
+    var v = n;
+    while d > 0 && p < len(t) {
+        t[p] = byte_of('0' + v / d);
+        v = v % d;
+        d = d / 10;
+        p = p + 1;
+    }
+    return p;
+}
+
+fn ph[&t, &s](t: &!t [byte], at: int, s: &s [byte]) -> [] int {
+    let digits = "0123456789abcdef";
+    var p = at;
+    var i = 0;
+    while i < len(s) && p + 1 < len(t) {
+        t[p] = digits[int_of(s[i]) / 16];
+        t[p + 1] = digits[int_of(s[i]) % 16];
+        p = p + 2;
+        i = i + 1;
+    }
+    return p;
+}
+
+fn say[&o](con: &!o Io, what: &static [byte]) -> [err_write] int {
+    io.error_all(con, "shadow: ");
+    io.error_all(con, what);
+    io.error_all(con, "\n");
+    return 0;
+}
+
+// ------------------------------------------------------------------------------------------------ the engine
+
+fn send_some[&t, &d](tab: &!t conns.Table, slot: int, data: &d [byte]) -> [conn_write] int {
+    match conns.write(tab, slot, data) {
+        Sent::Wrote(n) => {
+            return n;
+        }
+        Sent::Again => {
+            return 0;
+        }
+        Sent::Failed(e) => {
+            return 0 - 1;
+        }
+    }
+}
+
+fn read_some[&t, &b](tab: &!t conns.Table, slot: int, into: &!b [byte]) -> [conn_read] int {
+    match conns.read(tab, slot, into) {
+        Received::Data(n) => {
+            return n;
+        }
+        Received::End => {
+            return 0 - 1;
+        }
+        Received::Again => {
+            return 0;
+        }
+        Received::Failed(e) => {
+            return 0 - 1;
+        }
+    }
+}
+
+// Feed `n` bytes read from the engine into its answer: true once its ReadyForQuery has come, and -1 in `g_elen`'s place is not used: a stream that
+// is no messages' answers 2.
+fn take_engine[&s](sh: &!s Sh, n: int) -> [] int {
+    let g = contents(sh.g);
+    let en = contents(sh.en);
+    let rb = contents(sh.rb);
+    let ef = contents(sh.ef);
+    var at = 0;
+    while at < n {
+        var took = 0;
+        if g[sm.g_eover()] == 0 && g[sm.g_elen()] + n - at + 8 <= len(en) {
+            took = compare.feed(rb[at..n], ef, en[g[sm.g_elen()]..len(en)], sm.cut());
+            if took >= 0 {
+                g[sm.g_elen()] = g[sm.g_elen()] + ef[11];
+            }
+        } else {
+            g[sm.g_eover()] = 1;
+            took = compare.feed(rb[at..n], ef, contents(sh.sp), sm.cut());
+        }
+        if took < 0 {
+            return 2;
+        }
+        at = at + took;
+        if ef[9] == 'Z' {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Send the engine `src` (0: the unit's messages `ms[a..b]`; 1: the message made in `sq[a..b]`) and read its answer to its ReadyForQuery into
+// `en[0..g_elen]`. 0, or -1 when the engine is dead: its connection ended or failed, or no ReadyForQuery within `sm.engine_ms()`.
+fn round[&t, &s, &c](tab: &!t conns.Table, sh: &!s Sh, clk: &c Clock, eslot: int, src: int, a: int, b: int) -> [conn_read, conn_write, poll, clock] int {
+    let g = contents(sh.g);
+    compare.feed_reset(contents(sh.ef));
+    g[sm.g_elen()] = 0;
+    g[sm.g_eover()] = 0;
+    let deadline = clock_ms(clk) + sm.engine_ms();
+    var sent = a;
+    while true {
+        if clock_ms(clk) > deadline {
+            return 0 - 1;
+        }
+        var wrote = 0;
+        if sent < b {
+            if src == 0 {
+                wrote = send_some(tab, eslot, contents(sh.ms)[sent..b]);
+            } else {
+                wrote = send_some(tab, eslot, contents(sh.sq)[sent..b]);
+            }
+            if wrote < 0 {
+                return 0 - 1;
+            }
+            sent = sent + wrote;
+        }
+        let got = read_some(tab, eslot, contents(sh.rb));
+        if got < 0 {
+            return 0 - 1;
+        }
+        if got > 0 {
+            let r = take_engine(sh, got);
+            if r == 2 {
+                return 0 - 1;
+            }
+            if r == 1 {
+                if sent < b {
+                    return 0 - 1;
+                }
+                return 0;
+            }
+        } else if wrote == 0 {
+            poller_wait(sh.ep, contents(sh.ev), 20);
+        }
+    }
+    return 0 - 1;
+}
+
+fn be_put[&b](b: &!b [byte], at: int, v: int, n: int) -> [] int {
+    var i = n - 1;
+    var x = v;
+    while i >= 0 {
+        b[at + i] = byte_of(x % 256);
+        x = x / 256;
+        i = i - 1;
+    }
+    return at + n;
+}
+
+// A simple Query of `text` in `sq`: its length.
+fn make_query[&s](sh: &!s Sh, text: &static [byte]) -> [] int {
+    let q = contents(sh.sq);
+    q[0] = byte_of('Q');
+    be_put(q, 1, len(text) + 5, 4);
+    let e = ps(q, 5, text);
+    q[e] = byte_of(0);
+    return e + 1;
+}
+
+// A connection to the engine, logged in (a startup for database `main`, user `shadow`): its slot, or -1.
+fn engine_open[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock) -> [heap, net_out("127.0.0.1"), conn_read, conn_write, poll, clock] (conns.Table, int) {
+    var table = tab;
+    match tcp_connect(net, "127.0.0.1", contents(sh.g)[sm.g_port()]) {
+        Dialed::Ok(conn) => {
+            let (t1, s) = conns.put(heap, table, conn);
+            table = t1;
+            if s < 0 {
+                return (table, 0 - 1);
+            }
+            var ok = false;
+            borrow mut table as &!tw in {
+                if conns.nonblocking(tw, s) == 0 && conns.nodelay(tw, s) == 0 && conns.watch(tw, sh.ep, s, s + 1, 1) == 0 {
+                    let q = contents(sh.sq);
+                    be_put(q, 4, 196608, 4);
+                    var e = ps(q, 8, "user");
+                    q[e] = byte_of(0);
+                    e = ps(q, e + 1, "shadow");
+                    q[e] = byte_of(0);
+                    e = ps(q, e + 1, "database");
+                    q[e] = byte_of(0);
+                    e = ps(q, e + 1, "main");
+                    q[e] = byte_of(0);
+                    q[e + 1] = byte_of(0);
+                    be_put(q, 0, e + 2, 4);
+                    ok = round(tw, sh, clk, s, 1, 0, e + 2) == 0;
+                }
+                if !ok {
+                    conns.close(tw, s);
+                }
+            }
+            if ok {
+                return (table, s);
+            }
+            return (table, 0 - 1);
+        }
+        Dialed::Failed(e) => {
+            return (table, 0 - 1);
+        }
+    }
+}
+
+// The engine started and answering: a connection within 10 s, on which `select 1 from cdb_shadow_absent` is refused (the table the comparator sends
+// in place of what the proxy refused in a transaction must not be there). True if so.
+fn engine_probe[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock) -> [heap, net_out("127.0.0.1"), conn_read, conn_write, poll, clock] (conns.Table, bool) {
+    var table = tab;
+    let deadline = clock_ms(clk) + 10000;
+    var s = 0 - 1;
+    while s < 0 && clock_ms(clk) < deadline {
+        let (t1, s1) = engine_open(heap, table, sh, net, clk);
+        table = t1;
+        s = s1;
+        if s < 0 {
+            poller_wait(sh.ep, contents(sh.ev), 100);
+        }
+    }
+    if s < 0 {
+        return (table, false);
+    }
+    var ok = false;
+    borrow mut table as &!tw in {
+        let n = make_query(sh, "select 1 from cdb_shadow_absent");
+        if round(tw, sh, clk, s, 1, 0, n) == 0 {
+            let en = contents(sh.en);
+            let e = compare.next(en, 0);
+            ok = e > 0 && int_of(en[0]) == 'E';
+        }
+        conns.close(tw, s);
+    }
+    return (table, ok);
+}
+
+// ------------------------------------------------------------------------------------------------ the run's end
+
+// Stop the engine (SIGKILL; it is reaped when the comparator ends), close its connections, remove its page file, drop what is held.
+fn stop_engine[&t, &s, &k, &d, &m](tab: &!t conns.Table, sh: &!s Sh, child: &k Child, pages: &d Dir, name: &m [byte]) -> [child_signal, dir_write] int {
+    child_kill(child, 256);
+    match dir_remove(pages, name) {
+        Done::Ok(r) => {
+        }
+        Done::Failed(e) => {
+        }
+    }
+    let st = contents(sh.st);
+    var k = 0;
+    while k < sm.slots() {
+        let p = sm.stride() * k;
+        if st[p + sm.s_eslot()] >= 0 && st[p + sm.s_act()] == 1 {
+            conns.close(tab, st[p + sm.s_eslot()]);
+        }
+        st[p + sm.s_eslot()] = 0 - 1;
+        st[p + sm.s_hold()] = 0;
+        k = k + 1;
+    }
+    let g = contents(sh.g);
+    if held.most(contents(sh.hi)) > g[sm.g_hmax()] {
+        g[sm.g_hmax()] = held.most(contents(sh.hi));
+    }
+    held.init(contents(sh.hi));
+    return 0;
+}
+
+fn end_run[&o, &t, &s, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s Sh, child: &k Child, pages: &d Dir, name: &m [byte], why: int) -> [err_write, child_signal, dir_write] int {
+    let g = contents(sh.g);
+    if g[sm.g_run()] != sm.r_running() {
+        return 0;
+    }
+    g[sm.g_run()] = sm.r_ended();
+    g[sm.g_end()] = why;
+    stop_engine(tab, sh, child, pages, name);
+    io.error_all(con, "shadow: run 1 ended ");
+    io.error_all(con, sm.end_tag(why));
+    io.error_all(con, "\n");
+    return 0;
+}
+
+// ------------------------------------------------------------------------------------------------ counts
+
+fn fp_at() -> [] int {
+    return 240;
+}
+
+// The fingerprint of statement `s` of `text` (-1: of no token), into `sq[fp_at()..]`; `toks` as `compare.statements` filled it.
+fn fp_of[&s](sh: &!s Sh, a: int, e: int, s: int) -> [] int {
+    let q = contents(sh.sq);
+    compare.fingerprint(contents(sh.ms)[a..e], contents(sh.tk), s, q[fp_at()..fp_at() + 8]);
+    return 0;
+}
+
+// The fingerprint in `sq[fp_at()..]`'s place in the table, added if it is not there; -1 when the table is full.
+fn fp_slot[&s](sh: &!s Sh) -> [] int {
+    let q = contents(sh.sq);
+    let fb = contents(sh.fpb);
+    let fi = contents(sh.fpi);
+    var i = 0;
+    while i < sm.fps() {
+        if fi[6 * i] == 0 {
+            fi[6 * i] = 1;
+            copy_into(fb[8 * i..8 * i + 8], q[fp_at()..fp_at() + 8]);
+            return i;
+        }
+        var same = true;
+        var j = 0;
+        while j < 8 && same {
+            same = int_of(fb[8 * i + j]) == int_of(q[fp_at() + j]);
+            j = j + 1;
+        }
+        if same {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn fp_add[&s](sh: &!s Sh, f: int, field: int, n: int) -> [] int {
+    if f >= 0 {
+        let fi = contents(sh.fpi);
+        fi[6 * f + field] = fi[6 * f + field] + n;
+    }
+    return 0;
+}
+
+fn tag_char(c: int) -> [] bool {
+    return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_';
+}
+
+// Count the engine's refusal whose tag is `en[at..at + n]`: a tag of other characters, or past `sm.tags_kept()`, is `other`.
+fn count_tag[&s](sh: &!s Sh, at: int, n: int) -> [] int {
+    let g = contents(sh.g);
+    let en = contents(sh.en);
+    let tb = contents(sh.rtb);
+    let ti = contents(sh.rti);
+    var fine = n > 0 && n <= sm.tag_len();
+    var i = 0;
+    while i < n && fine {
+        fine = tag_char(int_of(en[at + i]));
+        i = i + 1;
+    }
+    if !fine {
+        g[sm.g_other()] = g[sm.g_other()] + 1;
+        return 0;
+    }
+    var t = 0;
+    while t < g[sm.g_tags()] {
+        if ti[2 * t] == n {
+            var same = true;
+            var j = 0;
+            while j < n && same {
+                same = int_of(tb[sm.tag_len() * t + j]) == int_of(en[at + j]);
+                j = j + 1;
+            }
+            if same {
+                ti[2 * t + 1] = ti[2 * t + 1] + 1;
+                return 0;
+            }
+        }
+        t = t + 1;
+    }
+    if g[sm.g_tags()] >= sm.tags_kept() {
+        g[sm.g_other()] = g[sm.g_other()] + 1;
+        return 0;
+    }
+    t = g[sm.g_tags()];
+    copy_into(tb[sm.tag_len() * t..sm.tag_len() * t + n], en[at..at + n]);
+    ti[2 * t] = n;
+    ti[2 * t + 1] = 1;
+    g[sm.g_tags()] = t + 1;
+    return 0;
+}
+
+// One divergence's line (6dy 5): its reason, the unit's commit, the client's slot, the statement's place in the unit, its fingerprint (in
+// `sq[fp_at()..]`), the message type, and from `out` the column and the two SQLSTATEs.
+fn say_divergence[&o, &s](con: &!o Io, sh: &!s Sh, reason: int, k: int, at: int, crossed: bool) -> [err_write] int {
+    let t = contents(sh.txt);
+    let out = contents(sh.out);
+    let st = contents(sh.st);
+    var p = ps(t, 0, "engine-divergence reason=");
+    p = ps(t, p, compare.reason(reason));
+    p = ps(t, p, " run=1 unit=");
+    if st[sm.stride() * k + sm.s_cidx()] >= 0 {
+        p = pn(t, p, st[sm.stride() * k + sm.s_cidx()]);
+    } else {
+        p = ps(t, p, "-");
+    }
+    p = ps(t, p, " slot=");
+    p = pn(t, p, k);
+    p = ps(t, p, " at=");
+    p = pn(t, p, at);
+    p = ps(t, p, " fp=");
+    p = ph(t, p, contents(sh.sq)[fp_at()..fp_at() + 8]);
+    p = ps(t, p, " msg=");
+    if out[2] >= 33 && out[2] <= 126 {
+        t[p] = byte_of(out[2]);
+        p = p + 1;
+    } else {
+        p = ps(t, p, "-");
+    }
+    if out[3] > 0 {
+        p = ps(t, p, " col=");
+        p = pn(t, p, out[3]);
+    }
+    if out[13] >= 0 || out[14] >= 0 {
+        p = ps(t, p, " pg=");
+        if out[13] >= 0 {
+            p = pb(t, p, contents(sh.an)[out[13]..out[13] + 5]);
+        } else {
+            p = ps(t, p, "-");
+        }
+        p = ps(t, p, " engine=");
+        if out[14] >= 0 {
+            p = pb(t, p, contents(sh.en)[out[14]..out[14] + 5]);
+        } else {
+            p = ps(t, p, "-");
+        }
+    }
+    if crossed {
+        p = ps(t, p, " crossed\n");
+    } else {
+        p = ps(t, p, " alone\n");
+    }
+    io.error_all(con, t[0..p]);
+    return 0;
+}
+
+// ------------------------------------------------------------------------------------------------ units
+
+fn is_ender(t: int) -> [] bool {
+    return t == 'Q' || t == 'S';
+}
+
+// Where the `n`th Query or Sync of `ms[0..nm]` ends (0 for none), or -1 if there are fewer.
+fn enders_end[&s](sh: &!s Sh, nm: int, n: int) -> [] int {
+    let ms = contents(sh.ms);
+    var seen = 0;
+    var at = 0;
+    while seen < n {
+        let e = compare.next(ms[0..nm], at);
+        if e < 0 {
+            return 0 - 1;
+        }
+        if is_ender(int_of(ms[at])) {
+            seen = seen + 1;
+        }
+        at = e;
+    }
+    return at;
+}
+
+// Is there a Query or an Execute in `ms[a..nm]`?
+fn opens_in[&s](sh: &!s Sh, a: int, nm: int) -> [] bool {
+    let ms = contents(sh.ms);
+    var at = a;
+    var e = compare.next(ms[0..nm], at);
+    while e > 0 {
+        if int_of(ms[at]) == 'Q' || int_of(ms[at]) == 'E' {
+            return true;
+        }
+        at = e;
+        e = compare.next(ms[0..nm], at);
+    }
+    return false;
+}
+
+fn zlen_at[&b](b: &b [byte], at: int, end: int) -> [] int {
+    var e = at;
+    while e < end && int_of(b[e]) != 0 {
+        e = e + 1;
+    }
+    return e - at;
+}
+
+// The text of the exchange `ms[a..e]`: a Query's, or its one Parse's, into `x[0]` and `x[1]` (where it starts and ends); false if it has none.
+fn text_of[&s, &x](sh: &!s Sh, a: int, e: int, x: &!x [int]) -> [] bool {
+    let ms = contents(sh.ms);
+    var parses = 0;
+    var found = false;
+    var at = a;
+    var n = compare.next(ms[0..e], at);
+    while n > 0 {
+        let t = int_of(ms[at]);
+        if t == 'Q' && !found {
+            x[0] = at + 5;
+            x[1] = at + 5 + zlen_at(ms, at + 5, n);
+            found = true;
+        } else if t == 'P' {
+            parses = parses + 1;
+            let q = at + 5 + zlen_at(ms, at + 5, n) + 1;
+            if !found && q < n {
+                x[0] = q;
+                x[1] = q + zlen_at(ms, q, n);
+                found = true;
+            }
+        }
+        at = n;
+        n = compare.next(ms[0..e], at);
+    }
+    return found && parses <= 1;
+}
+
+// A unit opens on slot `k`: it and every unit open now are crossed (6dy 2).
+fn open_unit[&s](sh: &!s Sh, k: int) -> [] int {
+    let st = contents(sh.st);
+    let p = sm.stride() * k;
+    st[p + sm.s_open()] = 1;
+    var j = 0;
+    while j < sm.slots() {
+        let q = sm.stride() * j;
+        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_hold()] == 1 && st[q + sm.s_open()] == 1 {
+            st[q + sm.s_crossed()] = 1;
+            st[p + sm.s_crossed()] = 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Where the first Query or Sync of `ms[0..nm]` at or after `from` ends, or -1.
+fn ender_from[&s](sh: &!s Sh, nm: int, from: int) -> [] int {
+    let ms = contents(sh.ms);
+    var at = from;
+    var e = compare.next(ms[0..nm], at);
+    while e > 0 {
+        if is_ender(int_of(ms[at])) {
+            return e;
+        }
+        at = e;
+        e = compare.next(ms[0..nm], at);
+    }
+    return 0 - 1;
+}
+
+// Where the first ReadyForQuery of `an[0..na]` at or after `from` ends, or -1.
+fn z_from[&s](sh: &!s Sh, na: int, from: int) -> [] int {
+    let an = contents(sh.an);
+    var at = from;
+    var e = compare.next(an[0..na], at);
+    while e > 0 {
+        if int_of(an[at]) == 'Z' {
+            return e;
+        }
+        at = e;
+        e = compare.next(an[0..na], at);
+    }
+    return 0 - 1;
+}
+
+fn add_nc[&s](sh: &!s Sh, which: int, n: int) -> [] int {
+    let g = contents(sh.g);
+    if n > 0 {
+        g[sm.g_nc() + which] = g[sm.g_nc() + which] + n;
+    }
+    return 0;
+}
+
+// The engine is dead in the exchange whose messages start at `mp`, statement `at` of the unit: its line, and the run's end.
+fn crash[&o, &t, &s, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s Sh, child: &k Child, pages: &d Dir, name: &m [byte], k: int, mp: int, at: int) -> [err_write, child_signal, dir_write] int {
+    let out = contents(sh.out);
+    var i = 0;
+    while i < compare.out_ints() {
+        out[i] = 0;
+        i = i + 1;
+    }
+    out[13] = 0 - 1;
+    out[14] = 0 - 1;
+    out[2] = int_of(contents(sh.ms)[mp]);
+    fp_of(sh, 0, 0, 0 - 1);
+    say_divergence(con, sh, compare.r_crash(), k, at, contents(sh.st)[sm.stride() * k + sm.s_crossed()] == 1);
+    end_run(con, tab, sh, child, pages, name, sm.e_divergence());
+    return 0;
+}
+
+// Replay the unit of slot `k` that has just ended: its messages in `ms[0..nm]`, its answers in `an[0..na]`, `z` exchanges (6dy 2, 3).
+fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s Sh, clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, nm: int, na: int, z: int, rclock: int) -> [err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] int {
+    let st = contents(sh.st);
+    let g = contents(sh.g);
+    let out = contents(sh.out);
+    let ms = contents(sh.ms);
+    let an = contents(sh.an);
+    let tk = contents(sh.tk);
+    let p = sm.stride() * k;
+    let crossed = st[p + sm.s_crossed()] == 1;
+    let eslot = st[p + sm.s_eslot()];
+    region r {
+        let x = alloc_slice[r](2, 0);
+        // the clock: any text of the unit that names it
+        var clock = false;
+        var mp = 0;
+        var i = 0;
+        while i < z && mp >= 0 {
+            let me = ender_from(sh, nm, mp);
+            if me > 0 && text_of(sh, mp, me, x) && compare.text_flags(ms[x[0]..x[1]], tk) % 2 == 1 {
+                clock = true;
+            }
+            mp = me;
+            i = i + 1;
+        }
+        mp = 0;
+        var ap = 0;
+        var before = 0;
+        var skip = 0;
+        var unit_fp = 0 - 1;
+        i = 0;
+        while i < z && g[sm.g_run()] == sm.r_running() {
+            let me = ender_from(sh, nm, mp);
+            let ae = z_from(sh, na, ap);
+            if me < 0 || ae < 0 {
+                i = z;
+            } else {
+                let known = text_of(sh, mp, me, x);
+                var ta = 0;
+                var te = 0;
+                var flags = 0;
+                var ns = 0 - 1;
+                if known {
+                    ta = x[0];
+                    te = x[1];
+                    flags = compare.text_flags(ms[ta..te], tk);
+                    if flags >= 4 {
+                        ns = compare.statements(ms[ta..te], tk);
+                    }
+                }
+                let nstat = compare.statements_in(an[ap..ae]);
+                g[sm.g_statements()] = g[sm.g_statements()] + nstat;
+                var f0 = 0 - 1;
+                var gi = 0;
+                while gi < nstat || gi == 0 {
+                    var s = 0 - 1;
+                    if ns > 0 {
+                        s = gi;
+                        if s >= ns {
+                            s = ns - 1;
+                        }
+                    }
+                    fp_of(sh, ta, te, s);
+                    let f = fp_slot(sh);
+                    if gi < nstat {
+                        fp_add(sh, f, 1, 1);
+                    }
+                    if gi == 0 {
+                        f0 = f;
+                    }
+                    gi = gi + 1;
+                }
+                if i == 0 {
+                    unit_fp = f0;
+                }
+                if flags / 2 % 2 == 1 {
+                    add_nc(sh, sm.nc_as_of(), nstat);
+                } else if compare.proxy_made(an[ap..ae]) {
+                    // the proxy answered: not compared; the engine given what leaves it where PostgreSQL is (6dy J5b)
+                    g[sm.g_proxy()] = g[sm.g_proxy()] + 1;
+                    let status = compare.last_status(an[ap..ae]);
+                    var q = 0;
+                    if status == 'T' {
+                        g[sm.g_own()] = g[sm.g_own()] + 1;
+                    } else if status == 'E' {
+                        q = make_query(sh, "select 1 from cdb_shadow_absent");
+                    } else if status == 'I' && st[p + sm.s_estat()] != 'I' {
+                        q = make_query(sh, "rollback");
+                    }
+                    if q > 0 {
+                        if round(tab, sh, clk, eslot, 1, 0, q) < 0 {
+                            crash(con, tab, sh, child, pages, name, k, mp, before + 1);
+                        } else {
+                            st[p + sm.s_estat()] = contents(sh.ef)[10];
+                        }
+                    }
+                } else {
+                    let t0 = clock_ms(clk);
+                    let rr = round(tab, sh, clk, eslot, 0, mp, me);
+                    let dt = clock_ms(clk) - t0;
+                    g[sm.g_ems()] = g[sm.g_ems()] + dt;
+                    fp_add(sh, f0, 2, dt);
+                    if rr < 0 {
+                        crash(con, tab, sh, child, pages, name, k, mp, before + 1);
+                    } else {
+                        st[p + sm.s_estat()] = contents(sh.ef)[10];
+                        if skip > 0 {
+                            add_nc(sh, sm.nc_after(), nstat);
+                        } else if g[sm.g_eover()] == 1 {
+                            add_nc(sh, sm.nc_large(), nstat);
+                        } else {
+                            let v = compare.exchange(an[ap..ae], contents(sh.en)[0..g[sm.g_elen()]], ms[ta..te], known, clock, tk, contents(sh.w), out);
+                            g[sm.g_agreed()] = g[sm.g_agreed()] + out[6];
+                            var q = 0;
+                            while q < compare.partials() {
+                                add_nc(sh, q, out[7 + q]);
+                                q = q + 1;
+                            }
+                            g[sm.g_unchecked()] = g[sm.g_unchecked()] + out[12];
+                            if v == compare.v_too_large() {
+                                add_nc(sh, sm.nc_large(), nstat);
+                            } else if v == compare.v_refused() {
+                                g[sm.g_refused()] = g[sm.g_refused()] + 1;
+                                count_tag(sh, out[15], out[16]);
+                                if ns > 0 {
+                                    compare.statements(ms[ta..te], tk);
+                                    fp_of(sh, ta, te, out[17]);
+                                }
+                                fp_add(sh, fp_slot(sh), 4, 1);
+                                add_nc(sh, sm.nc_after(), nstat - out[4] - 1);
+                                skip = 1;
+                                if st[p + sm.s_cwrote()] == 1 {
+                                    end_run(con, tab, sh, child, pages, name, sm.e_refused_write());
+                                }
+                            } else if v == compare.v_differ() {
+                                if ns > 0 {
+                                    compare.statements(ms[ta..te], tk);
+                                    fp_of(sh, ta, te, out[17]);
+                                } else {
+                                    fp_of(sh, ta, te, 0 - 1);
+                                }
+                                if crossed {
+                                    g[sm.g_cdiff()] = g[sm.g_cdiff()] + 1;
+                                    fp_add(sh, fp_slot(sh), 5, 1);
+                                    skip = 2;
+                                } else {
+                                    g[sm.g_divergent()] = g[sm.g_divergent()] + 1;
+                                    say_divergence(con, sh, out[1], k, before + out[4] + 1, false);
+                                    end_run(con, tab, sh, child, pages, name, sm.e_divergence());
+                                }
+                            }
+                        }
+                    }
+                }
+                before = before + nstat;
+                mp = me;
+                ap = ae;
+                i = i + 1;
+            }
+        }
+        if st[p + sm.s_first()] >= 0 {
+            let pms = rclock - st[p + sm.s_first()];
+            g[sm.g_pms()] = g[sm.g_pms()] + pms;
+            fp_add(sh, unit_fp, 3, pms);
+        }
+    }
+    return 0;
+}
+
+// The end of slot `k`'s unit (its last ReadyForQuery said `I`), at the clock `rclock`: replayed if the slot's units are, and its state made ready
+// for the next.
+fn unit_end[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, rclock: int) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] conns.Table {
+    var table = tab;
+    let st = contents(sh.st);
+    let g = contents(sh.g);
+    let hi = contents(sh.hi);
+    let p = sm.stride() * k;
+    g[sm.g_seen()] = g[sm.g_seen()] + 1;
+    let z = st[p + sm.s_zs()];
+    var reopen = false;
+    if st[p + sm.s_hold()] == 1 && g[sm.g_run()] == sm.r_running() {
+        if st[p + sm.s_big()] == 1 {
+            add_nc(sh, sm.nc_large(), 1);
+            if st[p + sm.s_cwrote()] == 1 || st[p + sm.s_enders()] > z {
+                borrow mut table as &!tw in {
+                    end_run(con, tw, sh, child, pages, name, sm.e_too_large());
+                }
+            }
+            st[p + sm.s_big()] = 0;
+        } else {
+            let nm = held.size(hi, 2 * k);
+            let na = held.size(hi, 2 * k + 1);
+            held.copy(contents(sh.hb), hi, 2 * k, contents(sh.ms)[0..nm]);
+            let mend = enders_end(sh, nm, z);
+            if mend < 0 || na > sm.answer_max() {
+                add_nc(sh, sm.nc_large(), 1);
+                held.clear(hi, 2 * k);
+                held.clear(hi, 2 * k + 1);
+            } else {
+                held.copy(contents(sh.hb), hi, 2 * k + 1, contents(sh.an)[0..na]);
+                held.clear(hi, 2 * k + 1);
+                if st[p + sm.s_eslot()] < 0 {
+                    let (t1, s) = engine_open(heap, table, sh, net, clk);
+                    table = t1;
+                    st[p + sm.s_eslot()] = s;
+                    st[p + sm.s_estat()] = 'I';
+                }
+                borrow mut table as &!tw in {
+                    if st[p + sm.s_eslot()] < 0 {
+                        crash(con, tw, sh, child, pages, name, k, 0, 1);
+                    } else {
+                        g[sm.g_units()] = g[sm.g_units()] + 1;
+                        if st[p + sm.s_crossed()] == 1 {
+                            g[sm.g_crossed()] = g[sm.g_crossed()] + 1;
+                        } else {
+                            g[sm.g_alone()] = g[sm.g_alone()] + 1;
+                        }
+                        replay(con, tw, sh, clk, child, pages, name, k, nm, na, z, rclock);
+                    }
+                }
+                held.drop(hi, 2 * k, mend);
+                reopen = g[sm.g_run()] == sm.r_running() && opens_in(sh, mend, nm);
+            }
+        }
+    } else if st[p + sm.s_branch()] == 1 && g[sm.g_run()] == sm.r_running() {
+        add_nc(sh, sm.nc_branch(), 1);
+    }
+    st[p + sm.s_zs()] = 0;
+    st[p + sm.s_enders()] = st[p + sm.s_enders()] - z;
+    if st[p + sm.s_enders()] < 0 {
+        st[p + sm.s_enders()] = 0;
+    }
+    st[p + sm.s_open()] = 0;
+    st[p + sm.s_crossed()] = 0;
+    st[p + sm.s_cidx()] = 0 - 1;
+    st[p + sm.s_cwrote()] = 0;
+    st[p + sm.s_first()] = 0 - 1;
+    st[p + sm.s_feed() + 8] = 0;
+    if reopen {
+        open_unit(sh, k);
+        st[p + sm.s_first()] = rclock;
+    }
+    return table;
+}
+
+// ------------------------------------------------------------------------------------------------ records
+
+fn start_run[&o, &s](con: &!o Io, sh: &!s Sh) -> [err_write] int {
+    let g = contents(sh.g);
+    if g[sm.g_run()] == sm.r_waiting() {
+        g[sm.g_run()] = sm.r_running();
+        say(con, "run 1 started");
+    }
+    return 0;
+}
+
+// The tee's record `A` of slot `k`, `tb[a..e]`: fed, a piece at a time; a ReadyForQuery acted on as it comes. Answers 0, or 4 for a stream of
+// answers that is no messages.
+fn answers[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, a: int, e: int, rclock: int) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] (conns.Table, int) {
+    var table = tab;
+    let st = contents(sh.st);
+    let g = contents(sh.g);
+    let tb = contents(sh.tb);
+    let p = sm.stride() * k;
+    let fs = st[p + sm.s_feed()..p + sm.s_feed() + compare.feed_ints()];
+    var at = a;
+    while at < e {
+        var n = e - at;
+        if n > sm.piece() {
+            n = sm.piece();
+        }
+        let took = compare.feed(tb[at..at + n], fs, contents(sh.sp), sm.cut());
+        if took < 0 {
+            return (table, 4);
+        }
+        if st[p + sm.s_hold()] == 1 && g[sm.g_run()] == sm.r_running() && st[p + sm.s_big()] == 0 && fs[11] > 0 {
+            if !held.put(contents(sh.hb), contents(sh.hi), 2 * k + 1, contents(sh.sp)[0..fs[11]]) {
+                borrow mut table as &!tw in {
+                    end_run(con, tw, sh, child, pages, name, sm.e_overflow());
+                }
+            }
+        }
+        at = at + took;
+        if fs[9] == 'Z' {
+            if st[p + sm.s_login()] == 0 {
+                // the login relay: its zone (6dy 3)
+                st[p + sm.s_login()] = 1;
+                fs[8] = 0;
+                if st[p + sm.s_hold()] == 1 && g[sm.g_run()] == sm.r_running() {
+                    let hi = contents(sh.hi);
+                    let na = held.size(hi, 2 * k + 1);
+                    if na <= sm.answer_max() {
+                        held.copy(contents(sh.hb), hi, 2 * k + 1, contents(sh.an)[0..na]);
+                        if compare.zone_utc(contents(sh.an)[0..na]) == 0 {
+                            borrow mut table as &!tw in {
+                                end_run(con, tw, sh, child, pages, name, sm.e_timezone());
+                            }
+                        }
+                    }
+                    held.clear(hi, 2 * k + 1);
+                }
+            } else {
+                st[p + sm.s_zs()] = st[p + sm.s_zs()] + 1;
+                if fs[10] == 'I' {
+                    table = unit_end(heap, table, con, sh, net, clk, child, pages, name, k, rclock);
+                }
+            }
+        }
+    }
+    return (table, 0);
+}
+
+fn paired[&s](sh: &!s Sh, k: int, before: int, branch: int) -> [] int {
+    let st = contents(sh.st);
+    let g = contents(sh.g);
+    let p = sm.stride() * k;
+    var i = 0;
+    while i < sm.stride() {
+        st[p + i] = 0;
+        i = i + 1;
+    }
+    st[p + sm.s_act()] = 1;
+    g[sm.g_paired()] = g[sm.g_paired()] + 1;
+    if branch != 0 {
+        st[p + sm.s_branch()] = 1;
+    }
+    if g[sm.g_run()] == sm.r_running() && before == 0 && branch == 0 {
+        st[p + sm.s_hold()] = 1;
+    }
+    st[p + sm.s_cidx()] = 0 - 1;
+    st[p + sm.s_first()] = 0 - 1;
+    st[p + sm.s_eslot()] = 0 - 1;
+    st[p + sm.s_estat()] = 'I';
+    let hi = contents(sh.hi);
+    held.clear(hi, 2 * k);
+    held.clear(hi, 2 * k + 1);
+    return 0;
+}
+
+// The whole records at the start of `tb[0..g_fill]`, each acted on; what is left of one not whole is moved to the start. Answers 0, or 4 when the
+// stream is not a tee's (`shadow-protocol`).
+fn records[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte]) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] (conns.Table, int) {
+    var table = tab;
+    let st = contents(sh.st);
+    let g = contents(sh.g);
+    let tb = contents(sh.tb);
+    let hi = contents(sh.hi);
+    var at = 0;
+    var going = true;
+    while going && g[sm.g_fill()] - at >= 15 {
+        let kind = int_of(tb[at]);
+        let k = compare.be(tb, at + 1, 2);
+        let rclock = compare.be(tb, at + 3, 8);
+        let plen = compare.be(tb, at + 11, 4);
+        let a = at + 15;
+        let e = a + plen;
+        let p = sm.stride() * k;
+        var bad = plen > sm.tee_buf() - 15 || g[sm.g_run()] == 0 && kind != 'H' || kind != 'H' && k >= sm.slots();
+        if bad {
+            return (table, 4);
+        }
+        if g[sm.g_fill()] < e {
+            going = false;
+        } else {
+            g[sm.g_dirty()] = g[sm.g_dirty()] + 1;
+            if kind == 'H' {
+                if g[sm.g_run()] != 0 || k != 65535 || plen != 16 || !same8(tb, a, "CHODBTE1") {
+                    return (table, 4);
+                }
+                if compare.be(tb, a + 8, 8) == 0 {
+                    g[sm.g_run()] = sm.r_waiting();
+                } else {
+                    g[sm.g_run()] = sm.r_none();
+                    say(con, "shadow-not-empty");
+                    borrow mut table as &!tw in {
+                        stop_engine(tw, sh, child, pages, name);
+                    }
+                }
+            } else if kind == 'O' {
+                if plen != 3 {
+                    return (table, 4);
+                }
+                let before = int_of(tb[a]);
+                if before == 1 && g[sm.g_run()] == sm.r_waiting() {
+                    g[sm.g_run()] = sm.r_none();
+                    say(con, "shadow-not-empty");
+                    borrow mut table as &!tw in {
+                        stop_engine(tw, sh, child, pages, name);
+                    }
+                }
+                start_run(con, sh);
+                if st[p + sm.s_act()] == 1 {
+                    g[sm.g_paired()] = g[sm.g_paired()] - 1;
+                }
+                paired(sh, k, before, int_of(tb[a + 2]));
+            } else if kind == 'M' {
+                if plen < 5 {
+                    return (table, 4);
+                }
+                start_run(con, sh);
+                if st[p + sm.s_act()] == 1 && st[p + sm.s_hold()] == 1 && g[sm.g_run()] == sm.r_running() {
+                    let t = int_of(tb[a]);
+                    if st[p + sm.s_first()] < 0 {
+                        st[p + sm.s_first()] = rclock;
+                    }
+                    if is_ender(t) {
+                        st[p + sm.s_enders()] = st[p + sm.s_enders()] + 1;
+                    }
+                    if st[p + sm.s_big()] == 0 {
+                        if held.size(hi, 2 * k) + plen > sm.unit_max() {
+                            st[p + sm.s_big()] = 1;
+                            held.clear(hi, 2 * k);
+                            held.clear(hi, 2 * k + 1);
+                        } else if !held.put(contents(sh.hb), hi, 2 * k, tb[a..e]) {
+                            borrow mut table as &!tw in {
+                                end_run(con, tw, sh, child, pages, name, sm.e_overflow());
+                            }
+                        }
+                    }
+                    if (t == 'Q' || t == 'E') && st[p + sm.s_open()] == 0 {
+                        open_unit(sh, k);
+                    }
+                }
+            } else if kind == 'A' {
+                start_run(con, sh);
+                if st[p + sm.s_act()] == 1 {
+                    let (t1, s) = answers(heap, table, con, sh, net, clk, child, pages, name, k, a, e, rclock);
+                    table = t1;
+                    if s != 0 {
+                        return (table, s);
+                    }
+                }
+            } else if kind == 'C' {
+                if plen != 50 {
+                    return (table, 4);
+                }
+                start_run(con, sh);
+                st[p + sm.s_cidx()] = compare.be(tb, a, 8);
+                st[p + sm.s_cwrote()] = int_of(tb[a + 40]);
+            } else if kind == 'X' {
+                start_run(con, sh);
+                if st[p + sm.s_act()] == 1 {
+                    st[p + sm.s_act()] = 0;
+                    st[p + sm.s_hold()] = 0;
+                    g[sm.g_paired()] = g[sm.g_paired()] - 1;
+                    if st[p + sm.s_eslot()] >= 0 {
+                        borrow mut table as &!tw in {
+                            conns.close(tw, st[p + sm.s_eslot()]);
+                        }
+                    }
+                    st[p + sm.s_eslot()] = 0 - 1;
+                    held.clear(hi, 2 * k);
+                    held.clear(hi, 2 * k + 1);
+                }
+            } else {
+                return (table, 4);
+            }
+            at = e;
+        }
+    }
+    // what is left, to the start
+    let left = g[sm.g_fill()] - at;
+    var i = 0;
+    while i < left {
+        tb[i] = tb[at + i];
+        i = i + 1;
+    }
+    g[sm.g_fill()] = left;
+    return (table, 0);
+}
+
+fn same8[&b](b: &b [byte], at: int, w: &static [byte]) -> [] bool {
+    var i = 0;
+    while i < 8 {
+        if int_of(b[at + i]) != int_of(w[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// ------------------------------------------------------------------------------------------------ the report
+
+fn kv[&t](t: &!t [byte], at: int, key: &static [byte], v: int) -> [] int {
+    var p = ps(t, at, key);
+    p = ps(t, p, "=");
+    return pn(t, p, v);
+}
+
+// The report (6dy J5b "The report") into `txt`: its length; the first line's in `first[0]`.
+fn report_text[&s, &f](sh: &!s Sh, first: &!f [int]) -> [] int {
+    let t = contents(sh.txt);
+    let g = contents(sh.g);
+    let fb = contents(sh.fpb);
+    let fi = contents(sh.fpi);
+    let rtb = contents(sh.rtb);
+    let rti = contents(sh.rti);
+    var p = kv(t, 0, "shadow run", 1);
+    p = kv(t, p, " since", g[sm.g_since()]);
+    p = kv(t, p, " units", g[sm.g_units()]);
+    p = kv(t, p, " alone", g[sm.g_alone()]);
+    p = kv(t, p, " crossed", g[sm.g_crossed()]);
+    p = kv(t, p, " statements", g[sm.g_statements()]);
+    p = kv(t, p, " compared", g[sm.g_agreed()] + g[sm.g_divergent()]);
+    p = kv(t, p, " agreed", g[sm.g_agreed()]);
+    p = kv(t, p, " divergent", g[sm.g_divergent()]);
+    p = ps(t, p, " measure=");
+    let den = g[sm.g_agreed()] + g[sm.g_refused()] + g[sm.g_divergent()];
+    if den > 0 {
+        p = pn(t, p, g[sm.g_agreed()] * 1000 / den);
+    } else {
+        p = ps(t, p, "-");
+    }
+    first[0] = p;
+    p = ps(t, p, "\n");
+    p = kv(t, p, "engine-refused", g[sm.g_refused()]);
+    p = ps(t, p, " (");
+    var i = 0;
+    while i < g[sm.g_tags()] {
+        p = pb(t, p, rtb[sm.tag_len() * i..sm.tag_len() * i + rti[2 * i]]);
+        p = ps(t, p, ":");
+        p = pn(t, p, rti[2 * i + 1]);
+        p = ps(t, p, " ");
+        i = i + 1;
+    }
+    p = ps(t, p, "other:");
+    p = pn(t, p, g[sm.g_other()]);
+    p = ps(t, p, ")");
+    p = kv(t, p, " proxy-answered", g[sm.g_proxy()]);
+    p = kv(t, p, " proxy-own", g[sm.g_own()]);
+    p = kv(t, p, " crossed-differed", g[sm.g_cdiff()]);
+    p = kv(t, p, " order-unchecked", g[sm.g_unchecked()]);
+    var nc = 0;
+    i = 0;
+    while i < sm.ncs() {
+        nc = nc + g[sm.g_nc() + i];
+        i = i + 1;
+    }
+    p = ps(t, p, "\n");
+    p = kv(t, p, "not-compared", nc);
+    p = kv(t, p, " (clock", g[sm.g_nc()]);
+    p = kv(t, p, " cut", g[sm.g_nc() + 1]);
+    p = kv(t, p, " as-of", g[sm.g_nc() + sm.nc_as_of()]);
+    p = kv(t, p, " limit", g[sm.g_nc() + 2]);
+    p = kv(t, p, " agg", g[sm.g_nc() + 3]);
+    p = kv(t, p, " text", g[sm.g_nc() + 4]);
+    p = kv(t, p, " after-refusal", g[sm.g_nc() + sm.nc_after()]);
+    p = kv(t, p, " branch", g[sm.g_nc() + sm.nc_branch()]);
+    p = kv(t, p, " too-large", g[sm.g_nc() + sm.nc_large()]);
+    p = ps(t, p, ")\n");
+    p = kv(t, p, "seen", g[sm.g_seen()]);
+    p = kv(t, p, " paired", g[sm.g_paired()]);
+    p = kv(t, p, " engine-ms", g[sm.g_ems()]);
+    p = kv(t, p, " pg-ms", g[sm.g_pms()]);
+    var hm = held.most(contents(sh.hi));
+    if g[sm.g_hmax()] > hm {
+        hm = g[sm.g_hmax()];
+    }
+    p = kv(t, p, " held-max", hm / 1024);
+    p = ps(t, p, " runs=1 runs-ended=");
+    if g[sm.g_end()] > 0 {
+        p = ps(t, p, sm.end_tag(g[sm.g_end()]));
+    } else {
+        p = ps(t, p, "-");
+    }
+    p = ps(t, p, "\n");
+    // at most ten fingerprints, the largest engine time first
+    region r {
+        let taken = alloc_slice[r](sm.fps(), false);
+        var n = 0;
+        while n < 10 {
+            var best = 0 - 1;
+            var j = 0;
+            while j < sm.fps() {
+                if fi[6 * j] == 1 && !taken[j] && (best < 0 || fi[6 * j + 2] > fi[6 * best + 2]) {
+                    best = j;
+                }
+                j = j + 1;
+            }
+            if best >= 0 {
+                taken[best] = true;
+                p = ps(t, p, "fp ");
+                p = ph(t, p, fb[8 * best..8 * best + 8]);
+                p = kv(t, p, " statements", fi[6 * best + 1]);
+                p = kv(t, p, " engine-ms", fi[6 * best + 2]);
+                p = kv(t, p, " pg-ms", fi[6 * best + 3]);
+                p = kv(t, p, " refused", fi[6 * best + 4]);
+                p = kv(t, p, " crossed-differed", fi[6 * best + 5]);
+                p = ps(t, p, "\n");
+            }
+            n = n + 1;
+        }
+    }
+    return p;
+}
+
+fn write_all[&f, &d](file: &!f File, data: &d [byte]) -> [file_write] bool {
+    var sent = 0;
+    while sent < len(data) {
+        match file_write(file, data[sent..len(data)]) {
+            Done::Ok(n) => {
+                if n <= 0 {
+                    return false;
+                }
+                sent = sent + n;
+            }
+            Done::Failed(e) => {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// `shadow.counts`, written as `shadow.counts.new` and renamed over it. Answers the first line's length.
+fn report[&s, &d, &c](sh: &!s Sh, rdir: &d Dir, clk: &c Clock) -> [dir_write, file_write, clock] int {
+    let g = contents(sh.g);
+    g[sm.g_dirty()] = 0;
+    g[sm.g_written()] = clock_ms(clk);
+    var first = 0;
+    region r {
+        let f = alloc_slice[r](1, 0);
+        let n = report_text(sh, f);
+        first = f[0];
+        match dir_remove(rdir, "shadow.counts.new") {
+            Done::Ok(x) => {
+            }
+            Done::Failed(e) => {
+            }
+        }
+        match dir_open_new(rdir, "shadow.counts.new") {
+            Opened::Ok(made) => {
+                var file = made;
+                var ok = false;
+                borrow mut file as &!w in {
+                    ok = write_all(w, contents(sh.txt)[0..n]);
+                }
+                file_close(file);
+                if ok {
+                    match dir_rename(rdir, "shadow.counts.new", "shadow.counts") {
+                        Done::Ok(x) => {
+                        }
+                        Done::Failed(e) => {
+                        }
+                    }
+                }
+            }
+            Opened::Failed(e) => {
+            }
+        }
+    }
+    return first;
+}
+
+// ------------------------------------------------------------------------------------------------ the loop
+
+fn token_tee() -> [] int {
+    return 1;
+}
+
+fn token_signals() -> [] int {
+    return 2;
+}
+
+// Read the tee to its end, or to a stop signal: the status to exit with.
+fn serve[&h, &o, &s, &n, &c, &k, &d, &m, &r, &w](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], rdir: &r Dir, watch: &!w SignalWatch) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write, file_write, signals_read] (conns.Table, int) {
+    var table = tab;
+    let g = contents(sh.g);
+    var status = 0;
+    var why = 0;
+    while why == 0 {
+        let ready = poller_wait(sh.tp, contents(sh.ev), 1000);
+        if ready <= 0 {
+            start_run(con, sh);
+            if g[sm.g_dirty()] > 0 {
+                report(sh, rdir, clk);
+            }
+        }
+        var j = 0;
+        while j < ready && why == 0 {
+            let tok = contents(sh.ev)[2 * j];
+            if tok == token_signals() {
+                if sg.any(signals_pending(watch), sg.stop_signals()) {
+                    why = sm.e_stopped();
+                }
+            } else if tok == token_tee() {
+                var got = 0;
+                borrow mut table as &!tw in {
+                    got = read_some(tw, g[sm.g_tee()], contents(sh.tb)[g[sm.g_fill()]..sm.tee_buf()]);
+                }
+                if got < 0 {
+                    why = sm.e_overflow();
+                } else if got > 0 {
+                    g[sm.g_fill()] = g[sm.g_fill()] + got;
+                    let (t1, s) = records(heap, table, con, sh, net, clk, child, pages, name);
+                    table = t1;
+                    if s != 0 {
+                        status = s;
+                        why = sm.e_protocol();
+                    }
+                }
+            }
+            j = j + 1;
+        }
+        if clock_ms(clk) - g[sm.g_written()] >= 10000 {
+            report(sh, rdir, clk);
+        }
+    }
+    borrow mut table as &!tw in {
+        if why == sm.e_overflow() {
+            // the tee ended: with a client still paired, the comparator cannot tell the proxy's ring overflowing from the proxy stopping (6dy 4)
+            if g[sm.g_paired()] > 0 {
+                end_run(con, tw, sh, child, pages, name, sm.e_overflow());
+            }
+            say(con, "tee ended");
+        } else if why == sm.e_protocol() {
+            say(con, "shadow-protocol");
+            end_run(con, tw, sh, child, pages, name, sm.e_protocol());
+        } else {
+            end_run(con, tw, sh, child, pages, name, sm.e_stopped());
+        }
+        stop_engine(tw, sh, child, pages, name);
+    }
+    let n = report(sh, rdir, clk);
+    io.error_all(con, contents(sh.txt)[0..n]);
+    io.error_all(con, "\n");
+    return (table, status);
+}
+
+// The tee, connected to within 10 s: its slot in the table, or -1.
+fn tee_open[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, port: int) -> [heap, net_out("127.0.0.1"), poll, clock] (conns.Table, int) {
+    var table = tab;
+    let deadline = clock_ms(clk) + 10000;
+    while clock_ms(clk) < deadline {
+        match tcp_connect(net, "127.0.0.1", port) {
+            Dialed::Ok(conn) => {
+                let (t1, s) = conns.put(heap, table, conn);
+                table = t1;
+                if s < 0 {
+                    return (table, 0 - 1);
+                }
+                var ok = false;
+                borrow mut table as &!tw in {
+                    ok = conns.nonblocking(tw, s) == 0 && conns.watch(tw, sh.tp, s, token_tee(), 1) == 0;
+                    if !ok {
+                        conns.close(tw, s);
+                    }
+                }
+                if ok {
+                    return (table, s);
+                }
+                return (table, 0 - 1);
+            }
+            Dialed::Failed(e) => {
+                poller_wait(sh.ep, contents(sh.ev), 100);
+            }
+        }
+    }
+    return (table, 0 - 1);
+}
+
+// ------------------------------------------------------------------------------------------------ the command line
+
+fn number_of[&w](word: &w [byte]) -> [] int {
+    var n = 0;
+    var i = 0;
+    if len(word) == 0 || len(word) > 5 {
+        return 0 - 1;
+    }
+    while i < len(word) {
+        let c = int_of(word[i]);
+        if c < '0' || c > '9' {
+            return 0 - 1;
+        }
+        n = 10 * n + c - '0';
+        i = i + 1;
+    }
+    return n;
+}
+
+fn is_port(n: int) -> [] bool {
+    return n > 0 && n <= 65535;
+}
+
+fn starts[&w](word: &w [byte], s: &static [byte]) -> [] bool {
+    if len(word) < len(s) {
+        return false;
+    }
+    var i = 0;
+    while i < len(s) {
+        if int_of(word[i]) != int_of(s[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn last_slash[&w](word: &w [byte]) -> [] int {
+    var i = len(word) - 1;
+    while i >= 0 && int_of(word[i]) != '/' {
+        i = i - 1;
+    }
+    return i;
+}
+
+fn usage[&o](con: &!o Io) -> [err_write] int {
+    say(con, "shadow-usage");
+    io.error_all(con, "usage: shadow TEE_PORT ENGINE ENGINE_PORT REPORT_DIR [pages=DIR]\n");
+    return 2;
+}
+
+// The engine started beneath its directory, probed, the tee connected, and `serve`: the exit status. `pagedir` is the page file's directory as a
+// path (for the engine's argument), `pname` its name.
+fn run_with[&h, &o, &n, &c, &x, &e, &d, &m, &r, &a, &b, &g](heap: &!h Heap, con: &!o Io, net: &n Net("127.0.0.1"), clk: &c Clock, exec: &x Exec(""), edir: &e Dir, ename: &a [byte], pages: &d Dir, pagedir: &b [byte], pname: &m [byte], rdir: &r Dir, eport: int, tport: int, stop: &g Signals("INT,TERM")) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write, file_write, exec_under, signals("INT,TERM"), signals_read] int {
+    var status = 3;
+    region r {
+        let argv = alloc_slice[r](len(pagedir) + len(pname) + 32, byte_of(0));
+        var p = pb(argv, 0, pagedir);
+        p = ps(argv, p, "/");
+        p = pb(argv, p, pname);
+        argv[p] = byte_of(0);
+        p = pn(argv, p + 1, eport);
+        argv[p] = byte_of(0);
+        p = ps(argv, p + 1, "places=64");
+        argv[p] = byte_of(0);
+        match exec_spawn_under(exec, edir, ename, argv[0..p + 1], "", Stdio::Null, Stdio::Null, Stdio::Null) {
+            Spawned::Ok(c) => {
+                var child = c;
+                match poller_new() {
+                    Polling::Ok(tp) => {
+                        match poller_new() {
+                            Polling::Ok(ep) => {
+                                var sh = new_sh(heap, tp, ep);
+                                var table = conns.empty(heap, 256);
+                                borrow child as &kc in {
+                                    borrow mut sh as &!s in {
+                                        let g = contents(s.g);
+                                        g[sm.g_port()] = eport;
+                                        g[sm.g_since()] = clock_unix_ms(clk) / 1000;
+                                        held.init(contents(s.hi));
+                                        let st = contents(s.st);
+                                        var k = 0;
+                                        while k < sm.slots() {
+                                            st[sm.stride() * k + sm.s_eslot()] = 0 - 1;
+                                            k = k + 1;
+                                        }
+                                        let (t1, up) = engine_probe(heap, table, s, net, clk);
+                                        table = t1;
+                                        if !up {
+                                            say(con, "shadow-engine-start");
+                                        } else {
+                                            let (t2, ts) = tee_open(heap, table, s, net, clk, tport);
+                                            table = t2;
+                                            if ts < 0 {
+                                                say(con, "shadow-tee");
+                                            } else {
+                                                g[sm.g_tee()] = ts;
+                                                match signals_watch(stop) {
+                                                    Watching::Ok(wt) => {
+                                                        var watch = wt;
+                                                        borrow mut watch as &!wh in {
+                                                            poller_add_signals(s.tp, wh, token_signals());
+                                                            let (t3, st3) = serve(heap, table, con, s, net, clk, kc, pages, pname, rdir, wh);
+                                                            table = t3;
+                                                            status = st3;
+                                                        }
+                                                        signals_close(watch);
+                                                    }
+                                                    Watching::Failed(e) => {
+                                                        say(con, "shadow-signals");
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                borrow child as &kk in {
+                                    child_kill(kk, 256);
+                                }
+                                match dir_remove(pages, pname) {
+                                    Done::Ok(x) => {
+                                    }
+                                    Done::Failed(e) => {
+                                    }
+                                }
+                                conns.drop(heap, table);
+                                drop_sh(heap, sh);
+                            }
+                            Polling::Failed(e) => {
+                                poller_close(tp);
+                                borrow child as &kk in {
+                                    child_kill(kk, 256);
+                                }
+                            }
+                        }
+                    }
+                    Polling::Failed(e) => {
+                        borrow child as &kk in {
+                            child_kill(kk, 256);
+                        }
+                    }
+                }
+                match child_wait(child) {
+                    Exited::Code(x) => {
+                    }
+                    Exited::Signaled(x) => {
+                    }
+                    Exited::Failed(x) => {
+                    }
+                }
+            }
+            Spawned::Failed(e) => {
+                say(con, "shadow-engine-start");
+            }
+        }
+    }
+    return status;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(ffi);
+    release(tty);
+    let stop = narrow(signals, "INT,TERM");
+    // the loopback alone: the engine it starts and the proxy's tee (6dy J5b)
+    let lo = narrow(net, "127.0.0.1");
+    var status = 2;
+    var con = io;
+    borrow args as &g in {
+        borrow mut con as &!o in {
+            let n = arg_count(g);
+            var ok = n == 5 || n == 6;
+            if ok && n == 6 {
+                ok = starts(arg(g, 5), "pages=/") && len(arg(g, 5)) > 7;
+            }
+            if ok {
+                ok = is_port(number_of(arg(g, 1))) && is_port(number_of(arg(g, 3))) && len(arg(g, 2)) > 0 && last_slash(arg(g, 2)) < len(arg(g, 2)) - 1;
+            }
+            if !ok {
+                status = usage(o);
+            } else {
+                status = 3;
+                region r {
+                    let pagedir = alloc_slice[r](4096, byte_of(0));
+                    var pl = 0;
+                    if n == 6 {
+                        pl = pb(pagedir, 0, arg(g, 5)[6..len(arg(g, 5))]);
+                    } else {
+                        pl = ps(pagedir, 0, "/dev/shm");
+                    }
+                    let pname = alloc_slice[r](32, byte_of(0));
+                    var nl = ps(pname, 0, "shadow-");
+                    nl = pn(pname, nl, number_of(arg(g, 3)));
+                    nl = ps(pname, nl, ".pages");
+                    let engine = arg(g, 2);
+                    let slash = last_slash(engine);
+                    let edir = alloc_slice[r](len(engine) + 2, byte_of(0));
+                    var el = 0;
+                    if slash < 0 {
+                        el = ps(edir, 0, ".");
+                    } else if slash == 0 {
+                        el = ps(edir, 0, "/");
+                    } else {
+                        el = pb(edir, 0, engine[0..slash]);
+                    }
+                    borrow fs as &f in {
+                        match open_dir(f, pagedir[0..pl]) {
+                            DirOpened::Ok(pd) => {
+                                var pages = pd;
+                                match open_dir(f, arg(g, 4)) {
+                                    DirOpened::Ok(rd) => {
+                                        var rdir = rd;
+                                        borrow pages as &pw in {
+                                            // a page file left by a comparator that was killed: an engine must start empty (6dy 1)
+                                            match dir_remove(pw, pname[0..nl]) {
+                                                Done::Ok(x) => {
+                                                }
+                                                Done::Failed(e) => {
+                                                }
+                                            }
+                                        }
+                                        match open_dir(f, edir[0..el]) {
+                                            DirOpened::Ok(ed) => {
+                                                var edh = ed;
+                                                borrow edh as &eh in {
+                                                    borrow pages as &pw in {
+                                                        borrow rdir as &rw in {
+                                                            borrow lo as &nn in {
+                                                                borrow clock as &ck in {
+                                                                    borrow exec as &x in {
+                                                                        borrow stop as &sp in {
+                                                                            borrow mut heap as &!h in {
+                                                                                status = run_with(h, o, nn, ck, x, eh, engine[slash + 1..len(engine)], pw, pagedir[0..pl], pname[0..nl], rw, number_of(arg(g, 3)), number_of(arg(g, 1)), sp);
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                dir_close(edh);
+                                            }
+                                            DirOpened::Failed(e) => {
+                                                say(o, "shadow-engine-start");
+                                            }
+                                        }
+                                        dir_close(rdir);
+                                    }
+                                    DirOpened::Failed(e) => {
+                                        say(o, "shadow-report");
+                                    }
+                                }
+                                dir_close(pages);
+                            }
+                            DirOpened::Failed(e) => {
+                                say(o, "shadow-pages");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    release(stop);
+    release(fs);
+    release(lo);
+    release(clock);
+    release(exec);
+    release(args);
+    release(con);
+    release(heap);
+    return status;
+}

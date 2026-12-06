@@ -1,0 +1,340 @@
+edition 9;
+module cdb.shadowmap;
+
+// The shadow run's comparator's limits and the layout of its ints (proxy/shadow.cho; docs/m3-engine.md "6dy J5b: the comparator, refined before
+// its code"), apart from it so that the comparator's file holds what it does.
+
+// The proxy's slots: a client's is below `2 * max_clients` (src/shared.cho).
+pub fn slots() -> [] int {
+    return 128;
+}
+
+pub fn stride() -> [] int {
+    return 32;
+}
+
+// What is read from the tee at once: a record is at most the proxy's ring (4 MiB) and its header.
+pub fn tee_buf() -> [] int {
+    return 8388608;
+}
+
+// A unit's messages, past which it is too large (6dy 4).
+pub fn unit_max() -> [] int {
+    return 4194304;
+}
+
+// The DataRows of a unit (of an exchange, the engine's) held whole (6dy 3, `shadow-answer-cut`).
+pub fn cut() -> [] int {
+    return 1048576;
+}
+
+pub fn answer_max() -> [] int {
+    return 8388608;
+}
+
+// A piece of an `A` record fed at once.
+pub fn piece() -> [] int {
+    return 65536;
+}
+
+pub fn fps() -> [] int {
+    return 256;
+}
+
+pub fn tags_kept() -> [] int {
+    return 32;
+}
+
+pub fn tag_len() -> [] int {
+    return 48;
+}
+
+pub fn engine_ms() -> [] int {
+    return 30000;
+}
+
+// A slot, `stride()` ints from `stride() * k`:
+pub fn s_act() -> [] int {
+    return 0;
+}
+
+// 1 when its units are replayed: paired while a run went on, on the first branch, its login seen
+pub fn s_hold() -> [] int {
+    return 1;
+}
+
+pub fn s_branch() -> [] int {
+    return 2;
+}
+
+pub fn s_login() -> [] int {
+    return 3;
+}
+
+// `compare.feed`'s state for its answers, 4 to 15
+pub fn s_feed() -> [] int {
+    return 4;
+}
+
+// ReadyForQuery since its last unit ended
+pub fn s_zs() -> [] int {
+    return 16;
+}
+
+// Query and Sync messages taken and not yet in a unit that ended
+pub fn s_enders() -> [] int {
+    return 17;
+}
+
+pub fn s_open() -> [] int {
+    return 18;
+}
+
+pub fn s_crossed() -> [] int {
+    return 19;
+}
+
+// the last C of its unit: the index (-1 none), and whether it wrote
+pub fn s_cidx() -> [] int {
+    return 20;
+}
+
+pub fn s_cwrote() -> [] int {
+    return 21;
+}
+
+// the clock of its unit's first message (-1 none), of its last record
+pub fn s_first() -> [] int {
+    return 22;
+}
+
+pub fn s_last() -> [] int {
+    return 23;
+}
+
+// its engine connection's slot (-1 none), and the status the engine last said on it
+pub fn s_eslot() -> [] int {
+    return 24;
+}
+
+pub fn s_estat() -> [] int {
+    return 25;
+}
+
+// 1 while its unit is too large to hold
+pub fn s_big() -> [] int {
+    return 26;
+}
+
+// The globals, `contents(sh.g)`:
+pub fn g_run() -> [] int {
+    return 0;
+}
+
+// 0 before H, 1 after an H of 0 commits, 2 a run going on, 3 the run ended, 4 no run (the log was not empty)
+pub fn r_waiting() -> [] int {
+    return 1;
+}
+
+pub fn r_running() -> [] int {
+    return 2;
+}
+
+pub fn r_ended() -> [] int {
+    return 3;
+}
+
+pub fn r_none() -> [] int {
+    return 4;
+}
+
+pub fn g_end() -> [] int {
+    return 1;
+}
+
+pub fn g_paired() -> [] int {
+    return 2;
+}
+
+pub fn g_seen() -> [] int {
+    return 3;
+}
+
+pub fn g_units() -> [] int {
+    return 4;
+}
+
+pub fn g_alone() -> [] int {
+    return 5;
+}
+
+pub fn g_crossed() -> [] int {
+    return 6;
+}
+
+pub fn g_statements() -> [] int {
+    return 7;
+}
+
+pub fn g_agreed() -> [] int {
+    return 8;
+}
+
+pub fn g_divergent() -> [] int {
+    return 9;
+}
+
+pub fn g_refused() -> [] int {
+    return 10;
+}
+
+pub fn g_proxy() -> [] int {
+    return 11;
+}
+
+pub fn g_own() -> [] int {
+    return 12;
+}
+
+pub fn g_cdiff() -> [] int {
+    return 13;
+}
+
+pub fn g_unchecked() -> [] int {
+    return 14;
+}
+
+// not compared, 15 + `nc_*`
+pub fn g_nc() -> [] int {
+    return 15;
+}
+
+pub fn nc_as_of() -> [] int {
+    return 5;
+}
+
+pub fn nc_after() -> [] int {
+    return 6;
+}
+
+pub fn nc_branch() -> [] int {
+    return 7;
+}
+
+pub fn nc_large() -> [] int {
+    return 8;
+}
+
+pub fn ncs() -> [] int {
+    return 9;
+}
+
+pub fn g_ems() -> [] int {
+    return 24;
+}
+
+pub fn g_pms() -> [] int {
+    return 25;
+}
+
+pub fn g_since() -> [] int {
+    return 26;
+}
+
+// records since the report was last written, and when it was
+pub fn g_dirty() -> [] int {
+    return 27;
+}
+
+pub fn g_written() -> [] int {
+    return 28;
+}
+
+pub fn g_fill() -> [] int {
+    return 29;
+}
+
+pub fn g_tee() -> [] int {
+    return 30;
+}
+
+// the engine's answer to the last round: its length, 1 if it did not fit
+pub fn g_elen() -> [] int {
+    return 31;
+}
+
+pub fn g_eover() -> [] int {
+    return 32;
+}
+
+pub fn g_tags() -> [] int {
+    return 33;
+}
+
+pub fn g_other() -> [] int {
+    return 34;
+}
+
+pub fn g_port() -> [] int {
+    return 35;
+}
+
+// the most bytes held at once, kept over the store's clearing at a run's end
+pub fn g_hmax() -> [] int {
+    return 36;
+}
+
+pub fn globals() -> [] int {
+    return 64;
+}
+
+// The run's end, by its tag (`g_end`).
+pub fn end_tag(t: int) -> [] &static [byte] {
+    if t == 1 {
+        return "engine-divergence";
+    }
+    if t == 2 {
+        return "engine-refused-write";
+    }
+    if t == 3 {
+        return "shadow-unit-too-large";
+    }
+    if t == 4 {
+        return "shadow-overflow";
+    }
+    if t == 5 {
+        return "shadow-timezone";
+    }
+    if t == 6 {
+        return "shadow-protocol";
+    }
+    return "shadow-stopped";
+}
+
+pub fn e_divergence() -> [] int {
+    return 1;
+}
+
+pub fn e_refused_write() -> [] int {
+    return 2;
+}
+
+pub fn e_too_large() -> [] int {
+    return 3;
+}
+
+pub fn e_overflow() -> [] int {
+    return 4;
+}
+
+pub fn e_timezone() -> [] int {
+    return 5;
+}
+
+pub fn e_protocol() -> [] int {
+    return 6;
+}
+
+pub fn e_stopped() -> [] int {
+    return 7;
+}

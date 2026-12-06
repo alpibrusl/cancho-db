@@ -9721,6 +9721,258 @@ is J5e's. A pass that queues more than the ring holds (the pass that serves wait
 tee even if the comparator keeps up: not seen at the gate's load, and no gate makes one. The cost with several clients at once and with a comparator
 that falls behind is not measured; one machine.
 
+### 6dy J5b: the comparator, refined before its code
+
+*Written before the code: what 1 to 8 leave to the comparator's build, decided for J5b (one run, from an empty database, no images, no clock). Each
+statement is a choice unless it says read, measured or open.*
+
+**The command line.**
+
+    shadow TEE_PORT ENGINE ENGINE_PORT REPORT_DIR [pages=DIR]
+
+`TEE_PORT` is the proxy's `shadow=` port on 127.0.0.1; `ENGINE` the path of the engine's server, started by its directory and its name
+(`exec_spawn_under`: the report then says `exec_under`, "a program of a directory it was given", not `exec("")`); `ENGINE_PORT` the loopback port the
+engine's server is told to listen on (the comparator has no way to ask the kernel for a free one and tell it to its child, so its operator chooses);
+`REPORT_DIR` the directory in which `shadow.counts` is rewritten (6); `pages=DIR` the directory of the engine's page file, `/dev/shm` without it (Q2).
+Anything else is the usage line and status 2 (`shadow-usage`), before anything is opened. The page file is `shadow-<ENGINE_PORT>.pages` in that
+directory: two comparators on one machine cannot share an engine port, so they cannot share a page file. A file of that name left by a comparator that
+was killed is removed before the engine starts, since an engine must start empty (1).
+
+**The start.** In this order, each failure a tag on standard error and an exit status, nothing left running: the page file's directory opened
+(`shadow-pages`, 3) and the report's (`shadow-report`, 3); the engine started, `ENGINE PAGEFILE ENGINE_PORT places=64` with its three streams to
+nothing (`shadow-engine-start`, 3: it writes rows' values in no message, but a trap's line is not something the comparator can promise is free of
+them), and connected to within 10 s (`shadow-engine-start`, 3); the tee connected to within 10 s (`shadow-tee`, 3). Then the first record must be `H`
+with `CHODBTE1`, or the stream is not a tee (`shadow-protocol`, 4).
+
+**One run, from an empty database (J5b).** A run starts when `H` says the log holds 0 commits and no `O` after it says its client was paired before
+the comparator connected (byte 0 is 1): then nothing has run through the proxy, the engine's empty page file is the database's equal, and `shadow: run
+1 started` is said. Otherwise the comparator says `shadow-not-empty`, starts no run, and goes on reading (and counting nothing) until the tee ends;
+the load that starts one from there is J5e's. *This departs from 1* ("the comparator asks PostgreSQL, on its own connection, for the tables of
+`public`"): J5b opens no PostgreSQL connection at all, so a table made in PostgreSQL behind the proxy's back before the first statement is not seen
+(it is 1's "writes PostgreSQL is given other than through the proxy", and shows as a divergence); the connection comes with J5c's images and J5e's
+load. The zone (3, `shadow-timezone`) is read without it: every paired client is sent PostgreSQL's `ParameterStatus` of `TimeZone` in the login relay,
+which the tee's `A` carries; a client whose zone is neither `UTC` nor `Etc/UTC` (*read*: `scripts/pg_throwaway.sh`'s server says `Etc/UTC`) ends the
+run (`shadow-timezone`), since every time it is sent would differ.
+
+**Records into units (read: 6dy J5a's records).** For each slot the comparator holds two streams, the client's messages (`M`, one whole message a
+record) and its answers (`A`, in pieces, parsed as they come). An *exchange* is the client's messages up to and including a `Query` or a `Sync`
+(read: `frame_client`; every other message, a function call and `COPY` included, ends no exchange, and `Terminate` none either), and its answer is
+the client's answer messages up to and including the next `ReadyForQuery`; the first `ReadyForQuery` of a slot is the login relay's and belongs to
+no exchange. A *unit* (2) is the exchanges up to an answer whose `ReadyForQuery` is `I`. It is *open* (2) from the record of its first `Query` or
+`Execute`, or, where the client sent the next unit's messages before this one ended, from the end of the one before. Alone and crossed are decided
+there, from the tee's order alone (2): when a unit opens, if another slot has a unit open, both are crossed, and every unit open at that moment too.
+A `C` between a unit's opening and its end is that unit's (the proxy's one thread puts it before the `A` of the unit's last `ReadyForQuery`, 6dy J5a
+records), and says whether it wrote. A slot's `X` drops whatever it holds of a unit not ended. A client on a branch other than the first (`O`'s byte
+2 is not 0) is not replayed (`shadow-branch`, counted): the engine is one branch, and a branch of its own is J6's.
+
+**Replay is at the unit's end, at once (choice; departs from 2's "keeps each client's records until its unit ends, then replays"* only in that the
+replay is not queued*).* When the `A` that completes a unit's last `ReadyForQuery` comes, the comparator replays that unit before it reads the rest of
+the record, so units are replayed in the order of their ends with nothing to queue: every unit ended earlier has been replayed, and a unit ending
+later cannot be, as its end has not been read. While it replays, the tee is not read and the proxy's ring holds what comes (4). So 6's
+`backlog-max`, the most units ended and not replayed, is always 1 and is not reported; `held-max`, the most bytes of units not ended that the
+comparator held at once, is reported in its place.
+
+**What is held, and its bounds (4).** Messages and answers of units not ended are held in a store of 64 MiB in chunks of 4 KiB, two streams a slot.
+A unit whose messages pass 4 MiB is *too large*: it is not replayed, and the run ends `shadow-unit-too-large` if its `C` says it wrote, else it is
+counted *(as built: the run ends too if the client had sent a Query or Sync of its next unit by then, since what was not held of it cannot be
+replayed)*. A `DataRow` past the first 1 MiB of a unit's `DataRow`s is not held: in its place a marker is held that counts it, so the answer is still
+compared by its columns, its count, its tag and its status (`shadow-answer-cut`, 3). The engine's answers are cut at the same 1 MiB of each
+exchange. A store that is full ends the run (`shadow-overflow`), as a tee that ends without the proxy's going does: the comparator cannot tell an
+overflow of the proxy's ring from a proxy that stopped, so when the tee ends it ends the run `shadow-overflow` if a client is still paired (no `X` came) or a
+unit is held unfinished, and says `shadow: tee ended` either way.
+
+**Replaying an exchange.** Each slot that has a unit to replay is given an engine connection of its own (a startup message for database `main` and
+user `shadow`, which the engine with no root key takes, read: `src/serve.cho`, 6dc), closed at the slot's `X`. The exchange's messages are sent as the
+client sent them, after the password: the client's own text (Q6). The engine's answer is read until its `ReadyForQuery`, at most 30 s (4), past
+which, or if its socket ends or the child ends, it is dead: `engine-divergence reason=crash`, the run ends. Exceptions, decided from the client's
+answer, which the comparator has whole before it replays:
+
+- *The proxy answered* (3, `shadow-proxy-answered`): an `ErrorResponse` with no routine field (`R`). *Read*: every error the proxy makes itself
+  goes through `login.error_response`, which writes the fields `S`, `V`, `C` and `M` only (`src/login.cho`, `src/shared.cho` `answer_error`, the
+  `unsupported-message` of `frame_client`), and an error of PostgreSQL 16 has `R` (*measured*, `psql -v VERBOSITY=verbose` against
+  `scripts/pg_throwaway.sh`'s server: a division by zero, an unknown table, a duplicate key, a text that is no integer and a syntax error each carry it). The exchange is
+  not compared, and the engine is given, according to the status the client's `ReadyForQuery` says: `E`, `select 1 from cdb_shadow_absent` (3: the
+  engine refuses it `unknown-table`, which fails its transaction as the proxy's refusal failed PostgreSQL's; checked absent at the start); `I` while the
+  engine's connection is in a transaction, `rollback` (a commit the proxy failed: PostgreSQL rolled it back); `I` otherwise, nothing (a refusal in
+  autocommit, or an autocommit statement whose commit failed, which PostgreSQL rolled back); `T`, nothing (`begin` inside a transaction, the proxy's
+  `25001` with the transaction going on, `shadow-proxy-own`). None of these answers is compared.
+- *`AS OF`* (3, `shadow-as-of`): an exchange whose text has the words `as of` is neither sent nor compared.
+- *After an engine refusal* in the unit (`shadow-after-refusal`): sent, so that the engine's connection ends the unit as the client did, and not compared.
+- *A run that has ended*: nothing is sent.
+
+**Comparing an exchange (3).** Both answers are cut into messages; `NoticeResponse`, `ParameterStatus` and `NotificationResponse` are dropped; each
+run of `DataRow`s is one item. The items are walked side by side, and the first that differs is the divergence: by the client's item, `columns` (a
+`RowDescription`: the count, or a column's name, type oid or format code; `col` is its number), `rows`, `order`, `tag` (a `CommandComplete`),
+`sqlstate` (two errors), `outcome` (an error on one side only), `status` (a `ReadyForQuery`), `description` (a `ParameterDescription`'s types, or any
+other item missing or extra). *An engine refusal comes first*: where the engine's item is an `ErrorResponse` of `0A000` whose message is `cancho-db:
+refused <tag>` and the client's is not the same, the statement is `engine-refused` with the tag, the statements before it in the exchange are
+compared as above, and the rest of the unit is `shadow-after-refusal`; if the unit's `C` says it wrote, the run ends `engine-refused-write` (5)
+*(measured as built: `C`'s byte is the proxy's two-phase flag, set by the guard's effects for every statement that calls a function, reads included:
+`select count(*)`, `max(k)` and `upper(v)` each have it, `select k from jt` has not; so the engine's refusal of such a read ends the run too)*. A
+*statement*, for every count of 6, is one of the client's `CommandComplete`, `ErrorResponse`, `EmptyQueryResponse` or `PortalSuspended`, and `at`
+is its place in the unit, from 1.
+
+*Rows.* Each `DataRow`'s body (its values' lengths and bytes, as sent) is hashed with SHA-256 in the comparator's memory, and the two multisets are
+compared as two sorted lists of the hashes' first 7 bytes (56 bits: two rows of a hundred thousand collide with a chance below one in a million;
+choice). The text of the statement that made the rows is the `Query`'s, cut into statements by the engine's lexer (`src/lex.cho` `tokenize` and
+`statements`), the statement of each result in turn; or, for the extended protocol, the `Parse` of the same exchange. *Where the text is not known*
+(a statement prepared in an earlier exchange: the comparator keeps no table of prepared statements in J5b, open) or does not lex, the rows are
+compared by their count only, and the statement counted `shadow-text-unknown`. The rows of a statement are compared *by their count only* where its
+text, at any depth, has `limit`, `offset` or `fetch` with no `order by` before it at the same depth (`shadow-limit-unordered`); calls `string_agg`,
+`array_agg`, `json_agg`, `jsonb_agg`, `json_object_agg` or `jsonb_object_agg` with no `order by` in their parentheses (`shadow-agg-unordered`); or the
+unit names the clock (`now`, `current_timestamp`, `current_date`, `current_time`, `localtimestamp`, `localtime`, `transaction_timestamp`,
+`statement_timestamp`, `clock_timestamp`: `shadow-clock`; in J5b every such unit, since `cancho_shadow_clock` is J5c's). *The order* is compared where
+the text has `order by` outside every parenthesis and each of its items is a number (a column's place) or a name equal to exactly one column's name in
+the `RowDescription`, each perhaps followed by `asc`, `desc`, `nulls first` or `nulls last`: the sequence of each row's values in those columns must be
+equal (rows that tie may come in any order, Q3). Any other item leaves the order unchecked (`shadow-order-unchecked`) and the rows compared as a
+multiset. A statement compared by count only that agrees is counted `not-compared` with its reason, not `agreed`.
+
+*Crossed units.* A difference in a crossed unit is `shadow-crossed` (counted, its fingerprint in the report): the rest of the unit is sent and not
+compared, and the run goes on. An engine that dies, a refused write, and a unit too large end the run in a crossed unit as in an alone one.
+
+**The fingerprint (5).** SHA-256 of `cancho-db/shadow/fp`, a zero byte, and the statement's tokens by the engine's lexer, each a kind byte and its
+text, a string or number as `?`, joined by a space; the first 8 bytes in hexadecimal. A statement whose text is not known or does not lex has the
+fingerprint of no token.
+
+**The end of a run.** On its first end (a divergence in an alone unit, `engine-refused-write`, `shadow-unit-too-large`, `shadow-overflow`,
+`shadow-timezone`): the engine is killed (`SIGKILL`) ~~and reaped~~ *(corrected as built: reaped when the comparator ends, since the `Child` that
+reaps it is held by the function that runs the whole loop)*, its connections closed, its page file removed, every unit held dropped, and `shadow:
+run 1 ended <tag>` said. No new run starts (J5e); the comparator reads the tee to its end, so that the proxy's ring does not fill, and replays
+nothing. The comparator ends when the tee ends, or at `SIGINT` or `SIGTERM` (a signals capability narrowed to those two): the run ends if it has not,
+the report is written, status 0.
+
+**The report (6).** `shadow.counts` (written as `shadow.counts.new` and renamed over it) every 10 s and at the end, and its first line on standard
+error *(as built: at the end only)*:
+
+    shadow run=1 since=<unix s> units=… alone=… crossed=… statements=… compared=… agreed=… divergent=… measure=<agreed/(agreed+engine-refused+divergent), per mille>
+    engine-refused=… (<tag>:n … other:n) proxy-answered=… proxy-own=… crossed-differed=… order-unchecked=…
+    not-compared=… (clock=n cut=n as-of=n limit=n agg=n text=n after-refusal=n branch=n too-large=n)
+    seen=… paired=… engine-ms=… pg-ms=… held-max=<KiB> runs=1 runs-ended=<tag or ->
+    fp <16 hex> statements=… engine-ms=… pg-ms=… refused=… crossed-differed=…      (at most 10 lines: the largest engine time)
+
+`compared` is `agreed + divergent`; `units`, `alone` and `crossed` count the units replayed, `seen` every unit that ended (replayed or not, the run
+ended or not), and `paired` the clients paired now: a test waits for `seen` to reach what its clients were sent and `paired=0`. Besides every 10 s and
+at the end, the report is written when the tee has been quiet for a second after records came, so that a test does not wait 10 s for it. The engine-refused tags are the engine's rule tags (a
+closed list of names, not payload), at most 32 kept, the rest counted under `other`; *(corrected as built: each written `<tag>:n`, not `<tag>=n`,
+so that no tag of the engine's can be read as one of the report's own fields, which are `name=value`)*. `pg-ms` sums, over the units replayed, the clock of the
+unit's last record less that of its first `M`; `engine-ms` the comparator's `clock_ms` around each exchange's replay.
+
+**What is logged, and what is not** (5, unchanged): the tags and the lines above, and for each divergence one line, `engine-divergence reason=…
+run=1 unit=<C's index or -> slot=… at=… fp=… msg=<the client's message type, or the engine's where the client's has none> [col=…] [pg=<SQLSTATE>
+engine=<SQLSTATE>] alone`. No value, row, count of rows, text, parameter or hash but the fingerprint.
+
+**Its gate (J5b: 1, 2 but `images`, 3, 4, 6 of section 7), written before the code** (`tests/shadow_e2e.py`, with `build/proxy`, `build/shadow`,
+`build/engine` and `build/enginecheck`, on databases of the C collation made empty for each run):
+
+1. `agree`: from an empty database, one client, the shadow attached: `tests/engine_check.py`'s generator, seeds 1 to 3, 1,500 statements each, its
+   statements with parameters by the extended protocol (`Parse`, `Bind`, `Describe`, `Execute`, `Sync` in one exchange) and the rest as simple
+   queries, after a first pass through the test program (`build/enginecheck`, the oracle of `tests/engine_check.py`) takes out every statement that
+   writes and that it refuses (a write PostgreSQL commits and the engine refuses ends the run, 5, and a run after it is J5e's) *(corrected as built: the
+   filter sends the history through a proxy with no shadow and to an engine's server of its own, each from empty, and takes out every statement the
+   proxy answers itself, every one the server refuses, and every one on which the two differ in their error, its SQLSTATE, the messages of the answer
+   or its rows as a multiset, until nothing more is taken out; the test program is not the oracle, as it and the server differ, measured below. What is
+   left is 94 to 217 statements of each 1,500)*; then a workload of
+   the gate's own with transactions, an error inside one, a rollback, a refusal of the guard inside and outside a transaction, a `begin` inside one,
+   rows with ties under `ORDER BY`, a `LIMIT` with no `ORDER BY`, `string_agg`, a statement prepared by name and run again later (a commit that
+   fails is J5d's). Each: the report says `divergent=0`, the run not ended, every unit alone, `compared` above 0; the test prints the measure.
+   *Refined*: 1's `tests/proxy_e2e.py`, `tests/ext_e2e.py` and `tests/erase_e2e.py` "unchanged against the same proxy" are J5f's (its row names
+   them): each starts proxies of its own, several clients at once among them, which J5d makes comparable.
+2. `adversary`: the history of seed 1 *(as built: and then gate 1's own workload, since the history left is short and has none of what four of the
+   adversaries change)* with an engine built from each mutant labelled `shadow-engine:` in `tests/mutants.py` (an integer's text one
+   more when it is 7, `rows`; `23505` answered `23514`, `sqlstate`; an UPDATE's tag one row short when it changed more than one, `tag`; the last row
+   of an answer of more than ten dropped, `rows`; `text`'s type oid given as `varchar`'s, `columns`; the status after a failed statement `T`,
+   `status`), and the engine killed (`SIGKILL`) once ~~500~~ *(corrected as built: half)* of the history's statements are answered (`crash`): each gives `engine-divergence` with the
+   reason named, the run ended. (2's `images` is J5c's.)
+3. `bytes`: one client, a workload with writes the engine refuses (so that the run ends `engine-refused-write`), statements of `now()`, and large
+   answers past 1 MiB, run with no shadow and with one, each from an empty database: every byte the client receives equal, `BackendKeyData` and the
+   table oids of a `RowDescription` blanked (as 6dy J5a's gate); and again with each adversarial engine of 2.
+4. `crash`: four clients writing, each its own tables, and 30 answers of 770 KB: with no shadow, then with the shadow and (a) the engine killed, (b)
+   the comparator killed, (c) the comparator stopped (`SIGSTOP`) until the proxy says `tee-overflow`, (d) the engine stopped likewise: every client's
+   bytes as with no shadow, no statement more than 1 s slower than the slowest with no shadow, the proxy's log verified by the three verifiers, and
+   the comparator, where it lives, saying the end it saw (`engine-divergence reason=crash`; `shadow-overflow`).
+5. `quiet`: the workloads of 1, 3 and 4 carry the invented markers `zq-marker-7341` and `918273645` in literals, parameters and stored rows; neither,
+   nor its SHA-256, is in the comparator's standard error or in `shadow.counts`, and after a run ends, and after the comparator ends, its page file is
+   gone. (6's "anything under the proxy's log directory" is not the comparator's to keep clean: the proxy's statement store keeps a statement's
+   constants by design, M2, and the comparator writes nothing there; checked, it writes only `shadow.counts`.)
+6. `refused`: a comparator given a bad command line (`shadow-usage`, 2), a tee that is not there (`shadow-tee`, 3), an engine that does not start
+   (`shadow-engine-start`, 3), a tee that has already run a statement (`shadow-not-empty`), and a stream that is not a tee (`shadow-protocol`, 4):
+   each said by its tag alone.
+7. *Mutants* `shadow:` of the comparator, judged by `tests/shadow_e2e.py` (with the adversarial engines built once), each killed or retired as
+   equivalent with its reason; every mutant's original text once in its file.
+
+**Not in J5b (each a later slice's, as 8 says).** Images and the clock (J5c); several clients beyond what 4 needs, a unit PostgreSQL rolled back that
+the engine would commit (an autocommit write whose commit failed is handled above by sending nothing), sequences drawn at once (J5d); the load and a
+new run (J5e); the suites (J5f). Open for J5b: the comparator keeps no table of statements prepared in an earlier exchange, so their rows are compared
+by count; window functions whose values depend on an order no `ORDER BY` fixes (`row_number() over ()`) are compared as any rows.
+
+### 6dy J5b, as built
+
+**As built.** Commits: the refinement above (6117f9d), the gate before the code (ebdebcb), the code (9eb990a), and this page with the mutants
+(the commit after it). `proxy/shadow.cho` (1,719 lines): the start, the tee's records into units, the replay, the end of a run, the report and the
+loop; `src/compare.cho` (1,071): the answers cut into messages and items, an exchange compared, the statements of a text, the fingerprint, the
+order's keys and the incremental reader of a client's answers (`feed`), which holds a marker in place of each `DataRow` past the cut;
+`src/held.cho` (192): the store of 64 MiB in chunks of 4 KiB; `src/shadowmap.cho` (340): the limits and the layout of the comparator's tables, split
+out of `proxy/shadow.cho` so that no file passes 2,000 lines. `scripts/check.sh` builds `build/shadow`; `tests/authority.sh` pins its authority:
+
+    args child_signal clock conn_read conn_write dir_write err_write exec_under file_write fs_read("") heap net_out("127.0.0.1") poll signals("INT,TERM") signals_read
+
+and checks that it never touches foreign code. What differs from the refinement, besides the three corrections in place above and the gate's two:
+
+- *The network is the loopback only*: the comparator's `net` is narrowed to `127.0.0.1` before anything is opened, so its authority says
+  `net_out("127.0.0.1")`, not `net_out("")`: it connects to the tee and to its engine and to nothing else.
+- *`pages=` must be an absolute path* (`shadow-usage`, 2, otherwise): the directory is opened by its path, and a relative one would depend on the
+  directory the comparator was started in.
+- *A stop signal ends the run `shadow-stopped`*, a tag of its own, so that the report says why a run ended that met nothing; a watch of the signals
+  that cannot be made is `shadow-signals` (3).
+- *At `shadow-not-empty` the engine is killed at once* and its page file removed, since no run will use it.
+- *Attribution.* Each line of the report's `fp` table counts the statements of that fingerprint replayed, their engine time (the exchange's, given to
+  its first statement) and PostgreSQL's (the unit's, given to its first statement), and its refusals and crossed differences.
+- *`held-max`* is the store's most chunks in use at once, in KiB (4 KiB a chunk), not the bytes in them.
+- *A crash's line* says `msg=` the type of the client's first message of the exchange the engine died in, `at=` the statement it was on, and the
+  fingerprint of no token, since which statement of the exchange the engine was running is not known.
+
+**Measured.** `PG_E2E_PORT=5597 python3 tests/shadow_e2e.py build/proxy build/shadow build/engine build/enginecheck` (the adversarial engines built
+once into `$SHADOW_ADVERSARIES`): 102 checks, all passed, on the code of 9eb990a. Gate 1: what the filter leaves of each 1,500 statements is 110
+(seed 1), 94 (seed 2) and 217 (seed 3); the comparator compared 111, 95 and 218 statements (the count includes the `EmptyQueryResponse`s and the
+filter counts the statements it sends) in 78, 59 and 168 units, all alone, all agreed (measure 1,000 per mille), 5 of seed 3 with the order
+unchecked; the gate's own workload, 144 units: 158 statements, 150 compared and agreed, 4 answered by the proxy and 1 its own (`begin` inside a
+transaction), 4 not compared (1 cut, 1 a `LIMIT` with no `ORDER BY`, 2 of a statement prepared in an earlier exchange), `held-max` 1,032 KiB (the
+large answer, cut at 1 MiB). Gate 2: each of the six adversarial engines gives its reason (`rows` twice, `sqlstate`, `tag`, `columns`, `status`) and
+ends the run, and the engine killed at statement 55 of 110 gives `crash`. Gate 3: the client receives 3,636,430 bytes, the same with no shadow, with
+the comparator and with each adversarial engine; the run ends `engine-refused-write`, the `now()` unit counted `clock`. Gate 4: four clients, 30
+answers of 770 KB; in each of the four cases every client's bytes are those of the run with no shadow, the proxy's log verifies with the three
+verifiers, and the slowest statement took 0.074 to 0.109 s against 0.159 s with no shadow (the gate allows 1 s more); the comparator says `crash`
+when its engine is killed or stopped, and `shadow-overflow` when it was itself stopped and the proxy said `tee-overflow`. Gate 5: no marker nor its
+SHA-256 in the comparator's standard error or report, nothing in its report directory but `shadow.counts`, its page file gone. Gate 6: each refusal
+said by its tag alone with its status. The whole run takes about 5 to 7 minutes, most of it gate 4.
+
+What the filter of gate 1 found, *measured* on the three seeds: the test program (`build/enginecheck`) and the engine's server differ, so the first
+cannot stand for the second. On seed 1 an aggregate in the wrong place (`42803`) is given by PostgreSQL at `Parse`, and by the server after
+`ParseComplete`; a parameter's type left to PostgreSQL to infer gives `42883` where the server runs it; `left()` of a text over the test database's
+`SQL_ASCII` encoding (*measured*: `show server_encoding`) cuts bytes, not characters. And the proxy's guard refuses most of the generator's
+statements (it calls functions the guard does not know), which is why so few are left. *Measured*: the engine refuses every unordered aggregate of
+the six the comparator looks for (`string_agg`, `array_agg`, `json_agg`, `jsonb_agg`, `json_object_agg`, `jsonb_object_agg` with no `order by`
+inside), so `shadow-agg-unordered` cannot be reached with this engine: such a statement is `engine-refused` first, and the gate's workload uses
+`string_agg(... order by ...)`.
+
+**Mutants.** `PG_E2E_PORT=5597 MUTANT_ONLY='<label>' python3 tests/mutants.py shadow $(which cancho)`, one at a time, judged by
+`tests/shadow_e2e.py` with the adversarial engines built once: 9 written, 9 killed, each by the check it was written against. The rows' hashes not
+compared and a different SQLSTATE said as `outcome`, by the adversarial engines (`rows`, `sqlstate`); an error with a routine field taken for the
+proxy's, DataRows never cut and a stream's new chunk not linked after its last, by the gate's own workload (a divergence, or the counts); an engine
+waited on for 300 s, by the stopped engine (not given up within 60 s); a tee that ends with a client paired not ending the run, by the stopped
+comparator (`shadow-overflow` not said); a refusal in a unit that wrote not ending the run, by gate 3 (`engine-refused-write`); a log not empty
+starting a run, by gate 6. A first run of the 9 reported two of them killed by a check of the gate that was itself wrong: gate 4's run with no
+shadow looked for `build/verify` and `build/verify-go` under the directory of the test file, which in the mutants' copy of `tests/` has none,
+so every mutant fails it. The test now takes them from beside the proxy it is given; the two were run again and killed by the checks named above.
+Every mutant's original text occurs exactly once in its file (3,060 checked, none stale). Each mutant's run takes 2 to 5 minutes.
+
+**Open.** The histories of gate 1 are short (94 to 217 statements of 1,500), since the guard refuses most of the generator; a generator whose
+statements the guard and the engine both take is not written. `C`'s wrote flag is the proxy's two-phase flag, so an engine refusal of a read that
+calls a function ends the run as a refused write would (counted, not wrong, but a run ended for less than it should be). A statement prepared in an
+earlier exchange is compared by its rows' count (`text`). No adversary breaks the order of an answer whose `ORDER BY` the comparator checks, nor
+gives a crossed unit; the agg rule is unreachable (above). One machine; the comparator's own cost on the proxy is gate 6 of J5a's, not measured
+again with a comparator that is not the stub.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
