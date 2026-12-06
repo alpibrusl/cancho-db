@@ -271,6 +271,15 @@ pub fn error[&o, &r](out: &!o [byte], at: int, fatal: bool, state: &static [byte
     return shut(out, at, zero(out, p));
 }
 
+// NoticeResponse: NOTICE, 01000, the message `lead` and `rest` (the images a shadow run's commit changed, docs/m3-engine.md 6dy J5c).
+pub fn notice[&o, &r](out: &!o [byte], at: int, lead: &static [byte], rest: &r [byte]) -> [] int {
+    var p = zero(out, text(out, be(out, open(out, at, 'N'), 'S', 1), "NOTICE"));
+    p = zero(out, text(out, be(out, p, 'V', 1), "NOTICE"));
+    p = zero(out, text(out, be(out, p, 'C', 1), "01000"));
+    p = zero(out, build.put_bytes(out, text(out, be(out, p, 'M', 1), lead), rest));
+    return shut(out, at, zero(out, p));
+}
+
 // ---- declared parameter types and binary values (docs/m3-engine.md 6cz)
 
 // The name of the engine's type that PostgreSQL's type `oid` is, as a cast says it (the engine has no `bytea` and no `varchar`): "" if the engine has none; "-" for no type (0, and 705, unknown).

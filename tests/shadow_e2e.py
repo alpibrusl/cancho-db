@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""The gate of J5b, the shadow run's comparator (docs/m3-engine.md 6dy, "6dy J5b: the comparator, refined before its code"), against a real PostgreSQL.
+"""The gates of J5b and J5c, the shadow run's comparator (docs/m3-engine.md 6dy, "6dy J5b: the comparator, refined before its code", and "6dy J5c:
+the images and the clock, refined before its code"), against a real PostgreSQL.
 
     PG_E2E_PORT=5532 python3 tests/shadow_e2e.py PROXY SHADOW ENGINE ENGINECHECK [PART ...]
 
-PARTs: agree, adversary, bytes, crash, quiet, refused (all of them without any). PostgreSQL must be on 127.0.0.1:$PG_E2E_PORT with trust login for
+PARTs: agree, images, clock, adversary, bytes, crash, quiet, refused (all of them without any). PostgreSQL must be on 127.0.0.1:$PG_E2E_PORT with trust login for
 `postgres` and max_prepared_transactions > 0 (scripts/pg_throwaway.sh). Each run of the proxy gets a database of its own of the C collation, made empty
 here (`$E2E_DB` and `_shd` and a number) and dropped at the end, and a log directory of its own. The comparator (SHADOW) is started beside it, attached
-to its `shadow=` port, and starts the engine's server (ENGINE) itself; ENGINECHECK is the engine's test program, the oracle of tests/engine_check.py,
+to its `shadow=` port and (but where a part says not) to the proxy's PostgreSQL by `pg=`, and starts the engine's server (ENGINE) itself; ENGINECHECK is the engine's test program, the oracle of tests/engine_check.py,
 used to take out of a random history the writes the engine refuses. The adversarial engines (the mutants labelled `shadow-engine:` in
 tests/mutants.py) are built here, or taken from $SHADOW_ADVERSARIES if it names a directory that has them. $SHADOW_SEEDS (default "1 2 3") and
 $SHADOW_N (default 1500) size the random histories. Exit status 1 if any check fails.
@@ -33,7 +34,7 @@ sys.path.insert(0, str(ROOT_DIR / "tests"))
 from pgtee import ensure_database  # noqa: E402
 
 PROXY, SHADOW, ENGINE, HARNESS = sys.argv[1:5]
-PARTS = sys.argv[5:] or ["refused", "agree", "adversary", "bytes", "crash", "quiet"]
+PARTS = sys.argv[5:] or ["refused", "agree", "images", "clock", "adversary", "bytes", "crash", "quiet"]
 PG_PORT = int(os.environ.get("PG_E2E_PORT", "5532"))
 BASE = os.environ.get("E2E_DB", "cdb_e2e")
 SEEDS = [int(x) for x in os.environ.get("SHADOW_SEEDS", "1 2 3").split()]
@@ -152,7 +153,7 @@ class Proxy:
 class Shadow:
     """The comparator, attached to a proxy's tee; its engine on a port of its own, its report in a directory of its own."""
 
-    def __init__(self, proxy, engine=ENGINE, argv=None):
+    def __init__(self, proxy, engine=ENGINE, argv=None, pg=True):
         RUNS[0] += 1
         self.rdir = WORK / ("report%d" % RUNS[0])
         self.rdir.mkdir()
@@ -162,6 +163,9 @@ class Shadow:
         self.err = WORK / ("shadow%d.err" % RUNS[0])
         if argv is None:
             argv = [SHADOW, str(proxy.sport), engine, str(self.eport), str(self.rdir)]
+            if pg:
+                # the images (6dy J5c): the comparator's own connection to the proxy's PostgreSQL
+                argv.append("pg=%d/postgres/%s" % (PG_PORT, proxy.db))
         self.p = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=open(self.err, "wb"))
         PROCS.append(self.p)
 
@@ -488,10 +492,11 @@ def own_workload(c):
 
 
 # ---------------------------------------------------------------------------------------------------- the parts
-def run_attached(label, work, engine=ENGINE, want_units=True):
-    """A proxy and a comparator, `work(client)` through the proxy, the proxy stopped once the comparator has seen every unit end. Answers (shadow, client)."""
+def run_attached(label, work, engine=ENGINE, want_units=True, pg=True, keep=False):
+    """A proxy and a comparator, `work(client)` through the proxy, the proxy stopped once the comparator has seen every unit end. Answers (shadow, client),
+    and with `keep` the proxy too (stopped, its database still there)."""
     px = Proxy()
-    sh = Shadow(px, engine)
+    sh = Shadow(px, engine, pg=pg)
     check("%s: the comparator connects and starts a run" % label, sh.wait_started() and b"run 1 started" in sh.stderr(), sh.stderr()[-300:])
     c = Client(px.port)
     try:
@@ -503,7 +508,22 @@ def run_attached(label, work, engine=ENGINE, want_units=True):
     px.stop()
     code = sh.finish()
     check("%s: the comparator ends when the tee does, status 0, and its page file is gone" % label, code == 0 and not sh.pages.exists(), (code, sh.stderr()[-300:]))
+    if keep:
+        return sh, c, px
     return sh, c
+
+
+def marks(db):
+    """The commits of the proxy's log that wrote (cdb.mark has one row for each, docs/m2-branches.md D30), in the log's order: their ids in hexadecimal."""
+    return [x for x in pg("select encode(commit_id, 'hex') from cdb.mark order by ord", db).stdout.split() if x]
+
+
+def images_agreed(label, f, want=None):
+    """6dy J5c: the images of every commit that wrote compared and agreed (`want` of them, when the test knows how many), none off or unknown."""
+    n = int(f.get("images-compared", "-1"))
+    check("%s: images compared (%d%s) and every one agreed, none off, too many or unknown" % (label, n, "" if want is None else " of %d" % want),
+          n > 0 and f.get("images-agreed") == str(n) and f.get("images-off") == "0" and f.get("images-too-many") == "0"
+          and f.get("images-unknown") == "0" and (want is None or n == want), f)
 
 
 def part_agree():
@@ -517,12 +537,184 @@ def part_agree():
               f.get("divergent") == "0" and f.get("runs-ended") == "-" and f.get("crossed") == "0"
               and int(f.get("compared", "0")) > len(stmts) // 3 and int(f.get("units", "0")) > 0, (f, sh.stderr()[-400:]))
         check("%s: engine-refused counted, the proxy's answers counted apart" % label, int(f.get("engine-refused", "-1")) >= 0 and "proxy-answered" in f, f)
+        images_agreed(label, f)
     sh, c = run_attached("agree, the gate's own workload", own_workload)
     f = sh.fields()
     print("     own workload: %s" % sh.counts().decode(errors="replace").splitlines()[:4])
     check("agree, the gate's own workload: divergent=0, the run not ended, the proxy's own answers, the unordered and the unknown counted apart",
           f.get("divergent") == "0" and f.get("runs-ended") == "-" and int(f.get("proxy-answered", "0")) >= 3 and int(f.get("proxy-own", "0")) >= 1
           and int(f.get("limit", "0")) >= 1 and int(f.get("text", "0")) >= 1 and int(f.get("cut", "0")) >= 1 and int(f.get("agreed", "0")) > 10, (f, sh.stderr()[-400:]))
+    images_agreed("agree, the gate's own workload", f)
+
+
+# ---------------------------------------------------------------------------------------------------- the images and the clock (6dy J5c)
+IMAGE_PREFIX = b"cancho-db/shadow/images/v1\0"
+
+
+def image_root(rows):
+    """The root of one commit's images (6dy J5c) from its delta rows [(tbl, pk, seq, old text or None, new text or None)]: this test's own reading
+    of what cdb.image_root and the engine both compute."""
+    net = {}
+    for tbl, pk, seq, old, new in sorted(rows, key=lambda r: r[2]):
+        k = (tbl, pk)
+        if k not in net:
+            net[k] = [old, new]
+        else:
+            net[k][1] = new
+    facts = []
+    for (tbl, pk), (old, new) in net.items():
+        if old is None and new is None or old == new:
+            continue
+        h = lambda x: "-" if x is None else hashlib.sha256(x).hexdigest()
+        kind = 0 if old is None else 2 if new is None else 1
+        facts.append((tbl, hashlib.sha256(pk).digest(), "%d:%s:%s:%s:%s" % (kind, tbl.hex(), hashlib.sha256(pk).hexdigest(), h(old), h(new))))
+    facts.sort(key=lambda x: (x[0], x[1]))
+    return hashlib.sha256(IMAGE_PREFIX + " ".join(x[2] for x in facts).encode()).hexdigest()
+
+
+def delta_rows(db, cid):
+    out = []
+    q = ("select encode(convert_to(tbl, 'UTF8'), 'hex'), encode(pk, 'hex'), seq, coalesce(encode(convert_to(old_row::text, 'UTF8'), 'hex'), '-'), "
+         "coalesce(encode(convert_to(new_row::text, 'UTF8'), 'hex'), '-') from cdb.delta where commit_id = '\\x%s'" % cid)
+    for line in pg(q, db).stdout.split():
+        tb, pk, seq, o, n = line.split("|")
+        out.append((bytes.fromhex(tb), bytes.fromhex(pk), int(seq), None if o == "-" else bytes.fromhex(o), None if n == "-" else bytes.fromhex(n)))
+    return out
+
+
+def images_workload(c):
+    """Rows out of their keys' order in one statement, an update of several, one that changes nothing, a key changed, a delete, a transaction rolled
+    back after it wrote, one that commits a row it made and removed, a now(), a Query of two statements (its implicit commit), 50 rows at once, text keys."""
+    for sql in ("create table iw (k integer primary key, v text, n integer, t timestamptz)",
+                "insert into iw (k, v, n) values (5, 'e', 5), (3, 'c', 3), (9, 'zq-marker-7341', 918273645), (1, 'a', 1)",
+                "update iw set n = n + 1 where k > 2",
+                "update iw set v = v where k = 1",
+                "update iw set k = 20 where k = 5",
+                "delete from iw where k = 3",
+                "begin", "insert into iw (k, v, n) values (30, 'x', 30)", "update iw set v = 'y' where k = 1", "rollback",
+                "begin", "insert into iw (k, v, n) values (31, 'x', 31)", "delete from iw where k = 31", "update iw set v = 'z' where k = 1", "commit",
+                "insert into iw (k, v, n, t) values (40, 'clock', 40, now())",
+                "insert into iw (k, v, n) values (50, 'm', 1); insert into iw (k, v, n) values (51, 'm', 2)",
+                "insert into iw (k, v, n) values " + ", ".join("(%d, 'r%d', %d)" % (k, k, k) for k in range(200, 150, -1)),
+                "create table iw2 (a text primary key, b integer)",
+                "insert into iw2 values ('b', 1), ('ab', 2), ('a', 3), ('', 4)",
+                "update iw2 set b = b * 2"):
+        c.q(sql)
+    c.ext("insert into iw (k, v, n) values ($1, $2, 7)", ["60", "zq-marker-7341"])
+
+
+def part_images():
+    sh, c, px = run_attached("images", images_workload, keep=True)
+    f = sh.fields()
+    print("     images: %s" % sh.counts().decode(errors="replace").splitlines()[:5])
+    ids = marks(px.db)
+    check("images: divergent=0, the run not ended", f.get("divergent") == "0" and f.get("runs-ended") == "-", (f, sh.stderr()[-400:]))
+    images_agreed("images", f, len(ids))
+    # a third reading: the root of each commit, from its delta rows, against cdb.image_root's
+    bad = [cid for cid in ids if pg("select cdb.image_root('\\x%s')" % cid, px.db).stdout.strip() != image_root(delta_rows(px.db, cid))]
+    check("images: cdb.image_root of each of the %d commits that wrote is the root this test computes from cdb.delta" % len(ids), ids and not bad, bad[:3])
+    empty = hashlib.sha256(IMAGE_PREFIX).hexdigest()
+    check("images: a commit with no delta row has the root of no fact", pg("select cdb.image_root('\\x00')", px.db).stdout.strip() == empty)
+    QUIET.append(sh)
+    # a commit's images erased (cdb.erase, behind the proxy's back) before the comparator asks for them: not compared, counted images-gone
+    px = Proxy()
+    sh = Shadow(px)
+    check("images, gone: the comparator starts a run", sh.wait_started() and b"run 1 started" in sh.stderr(), sh.stderr()[-300:])
+    c = Client(px.port)
+    c.q("create table ig (k integer primary key, v text)")
+    check("images, gone: the first unit seen", wait_for(lambda: int(sh.fields().get("seen", "0")) >= 1, 30), sh.fields())
+    os.kill(sh.p.pid, signal.SIGSTOP)
+    c.q("insert into ig values (1, 'zq-marker-7341'), (2, 'b')")
+    erased = pg("select cdb.erase('public', 'ig', '[1]')", px.db)
+    os.kill(sh.p.pid, signal.SIGCONT)
+    c.close()
+    sh.wait_ended(c.units)
+    px.stop()
+    sh.finish()
+    f = sh.fields()
+    check("images, gone: a commit whose rows were erased is counted images-gone, nothing divergent (%s)" % erased.stdout.strip()[:40],
+          f.get("images-gone") == "1" and f.get("divergent") == "0" and f.get("images-compared") == "1" and f.get("images-agreed") == "1", (f, erased.stderr))
+    # with no pg= nothing of the images is compared: each commit that wrote is counted images-off
+    sh, c, px = run_attached("images, no pg=", images_workload, pg=False, keep=True)
+    f = sh.fields()
+    check("images, no pg=: every commit that wrote counted images-off, none compared", f.get("images-off") == str(len(marks(px.db)))
+          and f.get("images-compared") == "0" and f.get("divergent") == "0", f)
+
+
+def clock_workload(c):
+    """Units that name the clock and commit (an insert of now(), a read that compares with now(), a transaction of several), and one rolled back."""
+    for sql in ("create table ck (k integer primary key, t timestamptz, v text)",
+                "insert into ck values (1, now(), 'a')",
+                "select k, t = now(), t <= now() from ck",
+                "begin", "insert into ck values (2, now(), 'b')", "select k, t = now() from ck order by k", "update ck set t = now() where k = 1", "commit",
+                "select k, t, v from ck order by k",
+                "begin", "insert into ck values (3, now(), 'c')", "select k, t = now() from ck order by k", "rollback"):
+        c.q(sql)
+
+
+def part_clock():
+    sh, c = run_attached("clock", clock_workload)
+    f = sh.fields()
+    print("     clock: %s" % sh.counts().decode(errors="replace").splitlines()[:5])
+    check("clock: divergent=0, the clock given to the engine for each unit that committed with now() (clocks=%s), the rolled back one counted clock"
+          % f.get("clocks"), f.get("divergent") == "0" and f.get("runs-ended") == "-" and int(f.get("clocks", "0")) >= 3
+          and int(f.get("clock", "0")) >= 1 and int(f.get("agreed", "0")) >= 8, (f, sh.stderr()[-400:]))
+    images_agreed("clock", f)
+    QUIET.append(sh)
+    # on an engine's server of its own: the call's units are the C's, microseconds since 1970, and the engine's text of that time is PostgreSQL's
+    n = 1767323045678901      # 2026-01-02 03:04:05.678901 UTC
+    want = pg("select to_timestamp(%d / 1000000.0)" % n).stdout.strip()
+    port = free_port()
+    page = WORK / ("clock%d.pages" % port)
+    p = subprocess.Popen([ENGINE, str(page), str(port), "places=4", "shadow"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    PROCS.append(p)
+    try:
+        check("clock: an engine started shadow listens", wait_for(lambda: _open(port), 20))
+        e = EngineClient(port)
+        e.q("create table ck (k integer primary key, t timestamptz)")
+        a = e.q("select cancho_shadow_clock(%d)" % n)
+        check("clock: cancho_shadow_clock is answered, one row, SELECT 1", [t for t, _ in a] == ["T", "D", "C", "Z"], a)
+        ins = e.q("insert into ck values (1, now())")
+        got = [b for t, b in e.q("select t from ck where k = 1") if t == "D"]
+        text = got[0][6:].decode() if got else None
+        check("clock: the next transaction's now() is the time given, as PostgreSQL writes it (%s)" % want, text == want, (text, want))
+        image = pg("select to_jsonb(x)::text from (select 1 as k, to_timestamp(%d / 1000000.0) as t) x" % n).stdout.strip().encode()
+        fact = "0:%s:%s:-:%s" % (b"ck".hex(), hashlib.sha256(b"[1]").hexdigest(), hashlib.sha256(image).hexdigest())
+        root = hashlib.sha256(IMAGE_PREFIX + fact.encode()).hexdigest()
+        notes = [b for t, b in ins if t == "N" and b"cancho-shadow images " in b]
+        check("clock: the insert's notice says the root of its image, as this test computes it from PostgreSQL's to_jsonb",
+              len(notes) == 1 and (b"cancho-shadow images " + root.encode()) in notes[0], (notes, root))
+        e.q("insert into ck values (2, now())")
+        later = [b[6:] for t, b in e.q("select t from ck where k = 2") if t == "D"]
+        check("clock: the transaction after it has the server's clock again", later and not later[0].startswith(want[:10].encode()), (later, want))
+        e.close()
+    finally:
+        p.kill()
+        p.wait()
+        if page.exists():
+            page.unlink()
+    # without shadow the call is no call; shadow with a key is refused
+    port = free_port()
+    page = WORK / ("clockn%d.pages" % port)
+    p = subprocess.Popen([ENGINE, str(page), str(port), "places=4"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    PROCS.append(p)
+    try:
+        wait_for(lambda: _open(port), 20)
+        e = EngineClient(port)
+        a = e.q("select cancho_shadow_clock(%d)" % n)
+        notes = [b for t, b in e.q("create table nk (k integer primary key)") if t == "N"]
+        e.close()
+        check("clock: an engine not started shadow refuses the call engine-unsupported, and says no images",
+              any(t == "E" and b"C0A000" in b and b"engine-unsupported" in b for t, b in a) and not notes, (a, notes))
+    finally:
+        p.kill()
+        p.wait()
+        if page.exists():
+            page.unlink()
+    keyf = WORK / "clock.key"
+    keyf.write_text("ab" * 32 + "\n")
+    r = subprocess.run([ENGINE, str(WORK / "clockk.pages"), str(free_port()), str(keyf), "shadow"], capture_output=True, timeout=30)
+    check("clock: shadow with a key file is refused shadow-keyed, status 2", r.returncode == 2 and b"shadow-keyed" in r.stderr, (r.returncode, r.stderr[-200:]))
 
 
 def adversaries():
@@ -569,6 +761,8 @@ def part_adversary():
         lines = [l for l in sh.stderr().split(b"\n") if l.startswith(b"engine-divergence ")]
         check("adversary %s: engine-divergence reason=%s, and the run ended by it" % (label, reason),
               bool(lines) and (b"reason=%s " % reason.encode()) in lines[0] and f.get("runs-ended") == "engine-divergence", (lines[:2], f))
+        if reason == "images":
+            check("adversary %s: no answer differed (one divergence, the images')" % label, len(lines) == 1 and f.get("divergent") == "1", (lines[:3], f))
     # the engine killed once half of the history's statements are answered
     holder = {}
     half = len(stmts) // 2
@@ -641,8 +835,9 @@ def part_bytes():
     check("bytes: what the client receives is the same with the shadow attached (%d bytes)" % len(base.got), blanked(c.got) == blanked(base.got),
           (len(c.got), len(base.got)))
     f = sh.fields()
-    check("bytes: the run ended engine-refused-write, a now() unit counted clock", f.get("runs-ended") == "engine-refused-write"
-          and int(f.get("clock", "0")) >= 1, (f, sh.stderr()[-300:]))
+    # (6dy J5c: the now() unit, whose C has now(), is given the clock and compared in full: counted `clocks`, no longer `clock`)
+    check("bytes: the run ended engine-refused-write, a now() unit given the clock", f.get("runs-ended") == "engine-refused-write"
+          and int(f.get("clocks", "0")) >= 1, (f, sh.stderr()[-300:]))
     check("bytes: the comparator says the run's end by its tag alone", b"run 1 ended engine-refused-write" in sh.stderr(), sh.stderr()[-300:])
     QUIET.append(sh)
     for label, reason, exe in adversaries():
@@ -780,6 +975,9 @@ def part_refused():
     refused("refused: a report directory that is not there", [SHADOW, str(free_port()), ENGINE, str(free_port()), str(d / "nope")], 3, "shadow-report")
     refused("refused: an engine that does not start", [SHADOW, str(free_port()), str(d / "no-engine"), str(free_port()), str(d)], 3, "shadow-engine-start")
     refused("refused: no tee to connect to", [SHADOW, str(free_port()), ENGINE, str(free_port()), str(d)], 3, "shadow-tee")
+    refused("refused: a pg= that is not PORT/ROLE/DATABASE", [SHADOW, "5000", ENGINE, "5001", str(d), "pg=5432/postgres"], 2, "shadow-usage")
+    refused("refused: two pg= words", [SHADOW, "5000", ENGINE, "5001", str(d), "pg=5432/a/b", "pg=5432/a/b"], 2, "shadow-usage")
+    refused("refused: no PostgreSQL at pg=", [SHADOW, str(free_port()), ENGINE, str(free_port()), str(d), "pg=%d/postgres/postgres" % free_port()], 3, "shadow-pg", secs=60)
     # a stream that is not a tee: a listener that sends something else
     ls = socket.socket()
     ls.bind(("127.0.0.1", 0))
@@ -807,7 +1005,7 @@ def part_refused():
 
 for part in PARTS:
     try:
-        {"agree": part_agree, "adversary": part_adversary, "bytes": part_bytes, "crash": part_crash, "quiet": part_quiet, "refused": part_refused}[part]()
+        {"agree": part_agree, "images": part_images, "clock": part_clock, "adversary": part_adversary, "bytes": part_bytes, "crash": part_crash, "quiet": part_quiet, "refused": part_refused}[part]()
     except Exception as e:  # noqa: BLE001
         check("%s: runs to its end" % part, False, repr(e))
 
