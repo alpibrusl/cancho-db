@@ -15,7 +15,7 @@ M3 replaces layers 4 and 6 with code in this repository. **Unchanged:** the prot
 and the L3a replay verifier. The commit's `changes` and `state` are still defined by `state.md`; the engine is simply the *producer* instead of the triggers.
 
 M3 does **not** remove PostgreSQL from the stack: catalog emulation for the client list (`pg_catalog`, `information_schema`, what the drivers ask at connect) is M4. Until then the engine serves a database
-that PostgreSQL is not needed for **only when a client does not need the catalog**; the default stays PostgreSQL, and the engine is switched on per database (section 7).
+that PostgreSQL is not needed for **only when a client does not need the catalog**; the default stays PostgreSQL, and the engine is switched on per database (section 7). *(Corrected in 6dy: the engine became a server of its own, `build/engine` (6al), not an option of the proxy; which serves a database is which program is run in front of it.)*
 
 What the engine has to run is exactly the IR (`spec/ir.md`): `Select2` (distinct, items, from, joins, where, group by, having, order by, limit, offset), `Insert`, `Update`, `Delete`, the four DDL kinds, and
 expressions (operators, `Unary`, `In`, `Case`, `Cast`, calls). The lowering already refuses what is outside; the engine's *declared subset* is that, minus what a flag has not yet switched on.
@@ -62,7 +62,7 @@ tests pass; a statement that needs an off feature is refused with a rule tag (`e
 the engine does not claim PostgreSQL's default locale ordering. NULL follows PostgreSQL's three-valued logic and sorts last ascending.
 
 **D-M3-6. The row image is the one the capture makes.** `to_jsonb(row)::text` of the supported types is simple enough to reproduce byte for byte, and the image is what the facts hash (`state.md`). Keeping it
-means the engine's `changes` and `state` for a statement can be compared with the capture's **byte for byte** in shadow mode (section 7): the strongest oracle available, and it needs no new verifier.
+means the engine's `changes` and `state` for a statement can be compared with the capture's **byte for byte** in shadow mode (section 7): the strongest oracle available, and it needs no new verifier. *(Corrected in 6dy: not byte for byte. Since 6ag each side salts every row version with random bytes of its own, so the same change has two hashes and two `changes` roots; the images are still equal (C150), and the shadow compares a root of the unsalted images instead, 6dy 3.)*
 
 **D-M3-7. Everything below the executor goes through one small file module**, `store`-style, with a numbered *crash point* before and after each write and sync of D-M3-3. A test build kills the process (or
 fails the call) at point *n*; that is how the crash and fsync-fault tests of section 5 are made without a fault-injecting kernel.
@@ -92,7 +92,7 @@ flush, a real SSD with a volatile write cache can be slower or faster, and a spi
    superblock to every length.
 3. **fsync faults.** A sync that fails at each point: the process stops (no retry, no acknowledgement of the commit), and the restart passes gate 2.
 4. **Differential against PostgreSQL** (`LC_COLLATE=C`), per feature: the statements of `tests/lower_diff.py` and `tests/parse_diff.py` (and the expression differentials they share), as it applies, the `sqllogictest` corpus, answered by both, compared as sets (as ordered lists where there is an `ORDER BY`); and the **`changes` root** of every write against the capture's.
-5. **Shadow run** (section 7) over the existing end-to-end suites with no divergence.
+5. **Shadow run** (section 7) over the existing end-to-end suites with no divergence. *(Made concrete in 6dy: what is compared, which units count, and the measure, 6dy 3, 2 and 6.)*
 6. **A feature is on only when its row of the table in section 6 is green**; the table is the engine's declared subset, in the repository, with the test for each row.
 
 ## 6. Slices
@@ -108,7 +108,7 @@ flush, a real SSD with a volatile write cache can be slower or faster, and a spi
 | **M3g** (built, 6k and 6l: nested loop; inner and left) | joins (nested loop first) | gate 4 |
 | **M3h** (built, 6q and 6r: `add column`; an index is a recorded name, no tree is built) | `alter table`, `create index` (an index is a second tree) | gate 4 on the catalog after each |
 | **M3i** (6n and 6o: the history, `AS OF`, a fork and an erase are built in the engine and its harness; merge and the proxy's functions are not) | native `cancho_fork`, `AS OF`, `cancho_merge`, `cancho_erase` on the engine | the existing fork, as-of, merge and erase end-to-end suites pass on it |
-| **M3j** (designed as seven slices, 6s; not built) | the shadow run, then a database option to serve from the engine | gate 5, then the full gate on the engine for one database |
+| **M3j** (designed as seven slices, 6s; *corrected in 6dy:* J1 to J4 are built (6v, 6am, 6af to 6ah) and J6's server (6al and after), J5 is designed in 6dy and not built) | the shadow run, then a database option to serve from the engine | gate 5, then the full gate on the engine for one database |
 
 ## 6b. M3a, built
 
@@ -613,19 +613,21 @@ share one space of names (`42P07` either way); `drop table` takes the table's in
 Everything above is the engine and a harness that reads statements from a pipe. Nothing a client connects to uses it. This section is the path from one to the other, written as slices with the gate
 of each, so that what is missing is a list and not an impression.
 
+*(Corrected in 6dy, 6 Dec 2026: "none of it is built" is no longer true. J1 and J2 are built (6v), J3 (6am, 6cz, 6da), J4 (6af to 6ah), and of J6 the engine's own server (6al, 6aq and after) with fork, merge and erase (6dc, 6dd, 6bf, 6du). J5 is designed in 6dy and not built. Each paragraph below says where it is no longer true.)*
+
 **J1. The answer as a client sees it.** A select's answer has column *names* (PostgreSQL's rules for a column without an alias, of which the lowering knows the `order by` part, 6h), type identifiers,
 and values as text (`t`/`f`, digits, bytes as they are; the wire's binary format is refused). An error is a SQLSTATE *and* a message; the engine has the first. A command has a tag (`INSERT 0 3`).
 *Gate:* the bytes after the proxy's framing equal PostgreSQL's for the random history, names and tags included; messages are compared by SQLSTATE only, and the page says so.
 *Built of it: the names.* `lower.output_names` writes, for a select, the name of each output column: an alias, or the one PostgreSQL makes up (a column's, a function's, a cast's type as the catalog
 spells it, `case`, `?column?`), a `*` giving its tables' columns. `tests/engine_check.py` now compares them with the names in PostgreSQL's row description for every select of the random history (8 seeds
-of 3,000 statements, aliases included: no disagreement; 6 mutants). The values as text and the tags followed (6v); the messages are not built.
+of 3,000 statements, aliases included: no disagreement; 6 mutants). The values as text and the tags followed (6v); the messages are not built *(corrected in 6dy: PostgreSQL's messages for a constraint are built since 6dr, `src/cmsg.cho`; the shadow compares SQLSTATEs only, 6dy 3)*.
 
 **J2. Transactions.** `begin`, `commit`, `rollback`: a transaction is a root of its own that the statements of one connection build on, published or dropped at the end. The history's rule for a key
 written twice in a transaction (6n) is then exercised for the first time. One writer at a time: a second connection's write waits or is refused; which, and what a reader sees meanwhile (the last
 published root: snapshot isolation for free), is decided there. *Gate:* the random history cut into transactions of random length, with rollbacks, against PostgreSQL at `read committed` run one
 connection at a time; interleavings are a separate test with its own model.
 
-**J3. Parameters and the extended protocol.** `Parse`/`Bind`/`Execute` with `$n`: the evaluator refuses a parameter today. The types PostgreSQL infers for parameters are a rule of their own.
+**J3. Parameters and the extended protocol.** `Parse`/`Bind`/`Execute` with `$n`: the evaluator refuses a parameter today *(no longer: the server takes the extended protocol since 6am, declared and binary parameters since 6cz, a statement's description since 6da)*. The types PostgreSQL infers for parameters are a rule of their own.
 *Gate:* `tests/ext_e2e.py`'s statements, against the engine.
 
 **J4. The facts of a commit.** The log's `changes` and `state` are hashes over facts: the table, the key, the salted hash of the image before and after, a salted commitment to the key
@@ -636,18 +638,19 @@ for the salts (the images are already equal, C150).
 
 **J5. The shadow run.** The proxy, serving from PostgreSQL as now, also gives each statement to the engine and compares: the answer (J1) and, at commit, the facts' images. A statement the engine
 refuses ends the comparison for that database (PostgreSQL ran a write the engine did not), and the proxy says so and goes on. Nothing the engine does can change what a client is sent.
+*(Corrected in 6dy, its design: the proxy does not give the engine anything itself, it copies what it is sent and sends to a comparator of its own process, which replays it to the engine's server; a refusal ends the comparison only where PostgreSQL committed a write in that transaction, and a refusal of a read is the measure, not an end; an ended comparison starts again from a load of PostgreSQL's tables; and the comparator, not the proxy, says so.)*
 *Gate 5 of section 5:* a workload runs for long enough to matter with no disagreement; the measure is how much of it the engine answered.
 
 **J6. Serving.** A database option: statements are answered by the engine, PostgreSQL is not there. Needs J1 to J4, `cancho_fork`, `cancho_merge` and `cancho_erase` as functions of SQL over the engine's
-own fork, history and erase (6o), and a merge, which does not exist. *Gate:* the proxy's end-to-end suites (`proxy_e2e`, `fork_e2e`, `asof_e2e`, `merge_e2e`, `erase_e2e`, `l3a_e2e`) with the engine in
+own fork, history and erase (6o), and a merge, which does not exist. *(Corrected in 6dy: it is a server of its own, `build/engine` (6al), not an option of the proxy; `cancho_fork` and `cancho_merge` are on it (6dc, 6dd), and `cancho_erase` (6bf).)* *Gate:* the proxy's end-to-end suites (`proxy_e2e`, `fork_e2e`, `asof_e2e`, `merge_e2e`, `erase_e2e`, `l3a_e2e`) with the engine in
 PostgreSQL's place, for the statements the engine takes.
 
 **J7. What clients ask beside their statements** (M4's "catalog emulation"): drivers read `pg_catalog` at connect, set session parameters, and ask for the server's version. None of it is in the
-subset. Until it is, only clients that send what `psql -c` sends can be served.
+subset. Until it is, only clients that send what `psql -c` sends can be served. *(Corrected in 6dy: psycopg 3, psycopg2 and pg8000 are served by the engine alone (6cz, 6da), and `information_schema.tables` and `columns` are answered (6dt); `pg_catalog` is not, and asyncpg stops at a parameter's type, 6da.)*
 
 *An honest size:* J1 and J2 are each about what a slice above was; J3 and J4 more; J5 and J6 are integration, where the tests get slow and the surprises are in the proxy, not the engine; J7 is open-ended.
 M3's exit ("the differential suite passes on the declared subset; crash and fsync-fault tests pass") is met for the engine as a library but for the failing `fsync`; it is not met for anything a client
-can reach, and M4's ("one cancho product runs on it in daily use") cannot be met from inside this repository at all.
+can reach *(corrected in 6dy: a failing `fsync` is provoked under the server since 6bm, and a client reaches the engine through its own server since 6al)*, and M4's ("one cancho product runs on it in daily use") cannot be met from inside this repository at all.
 
 ## 6v. J1 and J2, built: the answer as a client is sent it, and transactions
 
@@ -9184,13 +9187,384 @@ range, used to search; a key whose texts are longer than 32 KiB together; the jo
 M, where PostgreSQL may begin from the small one); the 16 MiB and 262,144 rows of the tables after the first; the NOT EXISTS of 6dw's shape past
 1,000,000 visits.
 
+## 6dy. M3j J5: the shadow run (design, written before the code)
+
+*Design, written before the code. Each statement is a choice (marked), a read (with the file), measured (with its command), or open. It is 6s's J5, and
+section 5's gate 5 made concrete; what 6s and section 7 said of it that is no longer true is corrected in place there, each correction naming this section.*
+
+**Why.** Section 7 says a database moves to the engine only after a shadow run: the engine given what PostgreSQL is given, its answers compared, PostgreSQL's
+served. Gate 5 asks for it "over the existing end-to-end suites with no divergence", and its measure is how much of a workload the engine answered. Nothing
+of it exists: the proxy (`proxy/proxy.cho`) serves from PostgreSQL and knows nothing of the engine, and the engine's server (`proxy/engine.cho`,
+`src/serve.cho`) serves alone. This section decides how the two meet without the engine ever reaching a client.
+
+**What there is (read).**
+
+- *The proxy is one thread with one poller* (`proxy/proxy.cho`, its header comment, `run`): up to 64 clients (`src/shared.cho` `max_clients`), each paired
+  with a PostgreSQL connection of its own (`pair_one`), so PostgreSQL runs their statements concurrently. Every byte a paired client is sent goes through
+  `shared.send` (`src/shared.cho`: `emit` writes without waiting, keeps what the kernel did not take in a queue of `queue_size()`, 64 KiB, and answers -1,
+  and the connection is closed, when the queue cannot hold the rest); a client's messages are taken whole in `frame_client`.
+- *The proxy, not PostgreSQL, decides the order of commits* (`src/commitpath.cho` `conclude`): at the end of every transaction that ran a statement, the
+  proxy itself builds the commit, appends it to the log and then sends `COMMIT PREPARED` (a write) or `COMMIT` (a read), waiting for each inside its one
+  thread (`upstream_exec`). A read is a commit in the log too (`conclude`: `n > 0` statements always reach `store_append`). So the log is a total order of
+  every transaction that ran a statement, and when the proxy is between two of its loop's steps no commit is half made.
+- *The proxy answers some things itself* (`proxy/proxy.cho`): a statement the guard refuses (`refused_query`), `BEGIN`, `COMMIT` and `ROLLBACK`
+  (`transaction_control`), and the errors of a commit that fails (`finish_autocommit`: `40000`, `58000`, `40001`, `54000`). It sends PostgreSQL the guard's
+  *rendering* of a statement, not the client's text (`run_query`, and `src/extended.cho`'s header: "the server gets the RENDERING under the same name").
+- *`now()` is recorded*: if a transaction's effects say `nondet now`, `conclude` reads PostgreSQL's `now()` inside it, in microseconds, before anything is
+  durable, and the commit's `nondet` holds it (`src/commitpath.cho`; `docs/m1-commit-path.md` P2-D9). The other nondeterministic calls (`random`,
+  `nextval`, `clock_timestamp`, `gen_random_uuid`, `currval` and the rest) are refused by the lowering (`src/lower.cho` `is_nondeterministic`), so through
+  the proxy a sequence is drawn only by a column's default.
+- *The capture keeps the images* (`sql/capture.sql`): `cdb.delta` holds each fact's row before and after (`old_row`, `new_row`, jsonb), its salts and its
+  hashes, stamped with the commit's id after the commit (`conclude`'s `update cdb.delta set commit_id`), indexed by it (`delta_commit`).
+- *The two sides' facts cannot be compared byte for byte.* Both salt every row version with random bytes of their own (`sql/capture.sql` version 2; the
+  engine, 6ag), so the same change has two different hashes and two different `changes` roots. The images are equal (C150, `tests/engine_check.py`).
+- *The engine's server* takes no login and logs nothing when it is started without a key (6as), serves up to 128 connections with `places=` (6bt), runs one
+  statement at a time and gives a plain `begin` the database to itself (6aq), reads the clock for `now()` when a transaction begins (`src/serve.cho`, "now()
+  is the time a transaction began"), and answers in PostgreSQL's messages (`src/wire.cho`; J1, 6v). `src/serve.cho` is 1,943 lines (`wc -l`), 57 under
+  the ceiling; `proxy/proxy.cho` is 1,641.
+- *cancho's clock is in milliseconds* (`clock_ms`, monotonic; `docs/native-sockets.md` of the cancho repository), and a cancho program can start another
+  and be told when it ends (`exec_spawn`, `poller_add_child`; `docs/processes.md` of the cancho repository).
+
+**Measured** (`PG_PORT=5597 python3 scripts/measure_shadow.py build/proxy build/engine 400`, a new script; at 55f2969; PostgreSQL 16 from
+`scripts/pg_throwaway.sh` with `fsync` and `synchronous_commit` turned on for the run; one machine of 4 processors; three runs, each cell the lowest and
+highest median of the three, ms; `txn` is a whole transaction of five statements; every statement answered without an error):
+
+| one client, median | point select | insert | update | txn (5) | scan of 1,000 rows |
+|---|---|---|---|---|---|
+| PostgreSQL directly | 0.06 to 0.08 | 0.06 to 0.29 | 0.07 to 1.77 | 0.36 to 2.41 | 0.13 to 0.21 |
+| the proxy in front of it (what a client is served) | 1.86 to 2.04 | 3.00 to 3.19 | 4.93 to 5.42 | 9.30 to 9.42 | 2.92 to 3.56 |
+| the engine's server, no key, page file on this disk | 0.07 to 0.10 | 0.64 to 0.71 | 0.49 to 0.61 | 0.94 to 1.13 | 0.75 to 0.76 |
+| the same, page file in `/dev/shm` | 0.07 to 0.10 | 0.18 to 0.27 | 0.21 to 0.23 | 0.58 to 0.73 | 0.73 to 0.76 |
+
+A mix of the five (a point select, an insert, an update, another select, a count over a condition), 400 statements a client: **through the proxy, 387 to
+410 statements a second with 4 clients at once** (304 to 355 with one); **the engine's server from one client, 1,926 to 2,583 a second with its page file
+on this disk, 2,732 to 3,327 in `/dev/shm`**. A statement of the mix is about 43 bytes from the client and 51 to it (the third run). PostgreSQL's own
+column moved by a factor of up to 25 between runs (the disk under its `fsync`); the proxy's moved by at most a quarter, the engine's by at most a half.
+
+So on this mix the engine, one statement at a time, is **about 5 to 8.5 times as fast as the proxy is with four clients**, and a shadow that feeds it one
+statement at a time keeps up with room to spare; the queue (4) is for bursts, not for a steady state. That is not true of every statement. *Read* (6dx's
+table): a join of 100,000 rows that PostgreSQL answers in 13 to 35 ms takes the engine 0.5 to 1.3 s, and a workload made of those grows the shadow's backlog
+by about a second a statement, whatever the queue: past its bound the run ends (4), and the report names the statements that were slower (6).
+
+**1. Topology.**
+
+**A separate comparator, fed by a tee in the proxy, driving the engine's own server (choice).**
+
+    client  <->  proxy  <->  PostgreSQL                 (unchanged: what the client is sent is the proxy's and PostgreSQL's, as now)
+                   |
+                   |  the tee: one loopback connection, which the comparator opens; the proxy never waits on it
+                   v
+              comparator (build/shadow)  <->  the engine's server (build/engine, started `shadow`, no key, page file in /dev/shm)
+                   |
+                   +--> PostgreSQL, a connection of its own: the images of each commit (3), and the load (1)
+
+- *The proxy only copies.* With an eleventh word on its command line, `shadow=PORT` (the proxy takes exactly ten today, `main`), it listens on that
+  loopback port for one comparator. While one is connected it sends it four kinds of record, each a byte, the client's slot, the proxy's `clock_ms` and a
+  length: **M**, a client message as `frame_client` takes it whole (a Query, or Parse, Bind, Describe, Execute, Close, Sync); **A**, bytes `shared.send`
+  queued for that client, after its pairing; **C**, a commit `conclude` put in the log (its index in the log, its id, whether it wrote, its `now()` or
+  none); **O** and **X**, the client paired and gone. Nothing else of the proxy changes: not what it sends PostgreSQL, not what it sends the client, not
+  its order. The proxy does not parse, compare or keep anything for the shadow beyond the bytes of the queue.
+- *Why not in the proxy.* The proxy is one thread; an engine statement run inside it would be time every client waits, and an engine that traps would
+  take the proxy with it. Measured above: the engine needs 0.1 to 1.1 ms for what the proxy serves in 1.9 to 9.4.
+- *Why the engine's server, not the engine as a library.* J6 is the engine's server answering clients. Replaying the client's own messages to that server
+  and comparing its bytes with what the client was sent judges exactly what J6 would send, the extended protocol, descriptions and tags included
+  (6am, 6cz, 6da), with no second copy of `src/serve.cho`'s handling in the comparator. The cost is the engine's socket, included in the table above.
+- *What the engine is given (choice): the client's own text and messages*, not the guard's rendering PostgreSQL was given. J6 would be given the
+  client's text. A difference can therefore be the guard's rendering as well as the engine; the report does not say which, and the person reading it does.
+- *The comparator starts the engine's server as its child* (`exec_spawn`, read above), `build/engine <page file> <port> places=64 shadow`, on a page file
+  in `/dev/shm` (choice: measured above, a write costs a third of what it costs on this disk, and nothing the shadow holds needs to survive a crash: a new
+  run starts again (5)). A file on a disk is allowed by naming a directory; the default is not on one. The comparator opens one engine connection for each
+  proxy client (an **O**), so that prepared statements, temporary tables and a failed transaction stay that connection's, and closes it at its **X**.
+- *`shadow` on the engine's server (choice)* is refused with a key or a login (6as, 6at): a shadow engine records nothing and is reached by its
+  comparator only. It adds two things, each in a new file (`src/serve.cho` has 57 lines left): the root of a commit's images (3), and the clock of a
+  transaction set by its comparator (3). Without `shadow` the server is as it is.
+
+**How the engine's copy starts equal to PostgreSQL's: from empty, and else by a load (choice).**
+
+- *From empty.* When the comparator connects, the proxy's first record says how many commits its log holds; the comparator asks PostgreSQL, on its own
+  connection, for the tables of `public` (after the units already under way have ended, below). A log of 0 and no table: the engine starts on an empty page file and every statement from there, migrations
+  included, reaches both. This is what every test does and what the first slices build. A database whose migrations are sent through the proxy after the
+  shadow is attached needs nothing more: replaying the migrations is not a mechanism of its own.
+- *A load*, for a database that is not empty (slice J5e). The comparator, on its own connection, opens a `repeatable read, read only` transaction and in
+  it reads `max(ord)` of `cdb.mark` (the log index of the last write it sees: `sql/capture.sql`, a mark is inserted in the commit's own transaction), each
+  table's definition (`information_schema.columns` and the keys) and its rows, and gives them to the engine as `create table` and `insert` statements
+  over one connection; then every unit (2) whose commit index is at most that `ord` is skipped and the rest replayed. It is exact because the tee started
+  first: the comparator connects, the proxy's loop accepts it between two steps, when no commit is half made (read above), so every commit before the tee
+  is committed in PostgreSQL before the load's snapshot is taken, and every commit after it is in the tee. A client already inside a unit when the tee
+  starts has sent part of it unseen: the proxy's **O** record for it says so, and the comparator takes its snapshot (or, for a start from empty, looks at
+  the log and the tables) only once every such unit has ended, so that each is either before the snapshot or not replayed at all. *Not exact:* a sequence is not transactional,
+  so the comparator reads each sequence's `last_value` before and after its snapshot and loads again if one moved. A table of a type, a default or a
+  constraint the engine refuses cannot be loaded: the run does not start (`shadow-unloadable` with the refusal's tag). The history before the load is not
+  the engine's: `AS OF` a commit before it is not compared (3).
+- *Writes PostgreSQL is given other than through the proxy* (a migration run by `psql` against PostgreSQL itself) never reach the engine. The log assumes
+  the proxy is the only writer too; the shadow assumes it, and the image comparison (3) is where such a write shows.
+
+**2. Ordering and concurrency.**
+
+**The engine is given whole units, in the order the proxy ended them (choice).** A *unit* is what one client sends from one `ReadyForQuery` of status
+`I` to the next: one transaction, explicit or the proxy's own around a statement, with every message of it. Its *end* is the record that carries that
+`ReadyForQuery`. The proxy sends a client its final `ReadyForQuery` only after `conclude` (read: `release_held`, `transaction_control`), so the order of
+ends in the tee is the order of the log for every unit that made a commit, and places each unit that made none (rolled back, failed) between the commits
+it ended between. The comparator keeps each client's records until its unit ends, then replays the unit on that client's engine connection, message by
+message, waiting for the engine's answer to each, and moves to the next unit only when this one is done. The engine never has two transactions open:
+nothing in 6aq or 6bv is exercised by the shadow.
+
+- *Rolled-back units are replayed too* (choice), in their place: a row a rolled-back statement drew from a column's default stays drawn in both
+  (PostgreSQL's sequences; the engine, 6al and 6y), and the next draw is then the same.
+- *A unit PostgreSQL did not commit but the engine would* (an autocommit write the proxy answered with a commit error, `finish_autocommit`): the
+  comparator knows before it replays (no **C** came), and replays it between a `begin` and a `rollback` of its own, which are not compared.
+- *Messages that end no unit* (a Parse and Sync outside a transaction, a Close) are kept with the client's next unit; they touch no data.
+
+**Alone and crossed (choice).** A unit is *open* from its first Query or Execute to its end. A unit is **alone** if no other client had a unit open at any
+moment while it was open; otherwise it is **crossed**. The comparator decides it from the order of the tee's records alone (the proxy's one thread makes
+that order), with no clock.
+
+- *An alone unit is comparable, statement by statement.* While it was open PostgreSQL ran nothing else, so it ran against exactly the state the units
+  ended before it left, and the engine, given those units in that order, holds the same state. Any difference in its answers or images is the engine's
+  (or the rendering's) and is `engine-divergence`.
+- *A crossed unit is compared, and a difference is not counted against the engine.* At `read committed` a statement of a crossed unit may have seen a
+  commit made while its transaction was open, or have waited on a row another held; the engine, running units one after the other, gives the answer of
+  the serial order of the ends, which PostgreSQL need not have given. A difference in a crossed unit's answers is `shadow-crossed` (counted, its
+  fingerprint reported, nothing ends); most crossed units, which touch different rows, still agree and are counted as agreeing, apart from the alone ones.
+- *A crossed unit whose images differ ends the run* (`shadow-crossed-images`): the two databases are no longer the same, and nothing after can be compared.
+  It is not counted against the engine, and the run starts again (5).
+- *Honestly not comparable:* the answers of a statement that read another unit's commit in the middle of its own transaction; which of two crossed
+  writers of a row "won" when the client's next statement depended on it; the values a column's default drew from a sequence while two units drew at
+  once (PostgreSQL gives them out in the order of the draws, the engine in the order of the ends); the time a lock was waited for. The measure of gate 5
+  (6) counts alone units and crossed units apart, so that a workload of many writers at once is not mistaken for one the engine answered.
+
+**3. What is compared.**
+
+**Each answer, message by message, against what the client was sent** (choice: the reference is the client's bytes, whoever made them, PostgreSQL or the
+proxy):
+
+| message | compared | not compared (read: what the engine gives, 6al, 6v) |
+|---|---|---|
+| `RowDescription` | the number of columns, each name, each type's oid, each format code | the table's oid and column number (the engine has none to give), the type's length and modifier |
+| `DataRow` | each value as its text (or null), as a multiset of rows; and, where the statement has an `ORDER BY` at its top, the order (below) | |
+| `CommandComplete` | the tag, exactly (`INSERT 0 3`, `SELECT 2`) | |
+| `ErrorResponse` | that there is one, and its SQLSTATE | the message and every other field (the engine has PostgreSQL's messages only for some, 6dr) |
+| `ReadyForQuery` | the transaction's status (`I`, `T`, `E`) | |
+| `ParseComplete`, `BindComplete`, `CloseComplete`, `NoData`, `ParameterDescription`, `EmptyQueryResponse`, `PortalSuspended` | that it came, in its place; a description's types | |
+| `NoticeResponse`, `ParameterStatus`, `NotificationResponse` | nothing | they are asynchronous or advice; PostgreSQL warns where the engine does not (6v, a `begin` in a transaction) |
+
+- *Where the proxy answered and PostgreSQL never saw the statement* (a guard's refusal, a commit's error): not compared, counted
+  `shadow-proxy-answered`. A refusal inside a transaction fails the proxy's transaction (`refused_query`); so that the engine's fails with it, the
+  comparator sends the engine in its place `select 1 from cdb_shadow_absent`, a table the comparator checks the engine does not have when a run starts,
+  which the engine refuses (`unknown-table`) and so fails its transaction (6v); its answer is not compared. *Measured* (`psql` against `build/engine` with no
+  key, at 55f2969): `select x from nowhere_at_all` is refused `unknown-table`, and `select 1/0`, `select 'x'::integer` and `select cast('x' as integer)`
+  are refused `engine-unsupported`, not answered `22012` or `22P02` as PostgreSQL answers them, so an error of PostgreSQL's would not have served here.
+- *The proxy's own answers that differ from PostgreSQL's* (read: a `begin` inside a transaction is the proxy's error `25001` with the transaction going on,
+  `transaction_control`, where PostgreSQL and the engine warn and answer `BEGIN`): listed in the comparator, each counted `shadow-proxy-own`.
+- *A refusal by the engine* (`0A000`, `cancho-db: refused <tag>`, 6al) of a statement PostgreSQL answered is no divergence: it is the measure (6),
+  counted `engine-refused` with the engine's tag. After it the engine's transaction is failed and PostgreSQL's is not, so the rest of the unit is not
+  compared (`shadow-after-refusal`); what happens to the database is 5.
+- *Rows as a multiset (choice).* Each row's values are hashed (SHA-256 over the lengths and bytes, in the comparator's memory) and the two sorted lists
+  of hashes compared. *The order* is compared only where the statement's text has `order by` outside every parenthesis, and only on the columns the
+  `ORDER BY` names by position or by an output column's name: rows that tie on those may come in any order, and do (6dx: the differential does not compare
+  them either). An `ORDER BY` of an expression that is no output column leaves the order unchecked (`shadow-order-unchecked`). The comparator finds these
+  with the engine's own lexer (`src/lex.cho`), counting parentheses.
+- *`LIMIT` or `OFFSET` without `ORDER BY`* chooses rows PostgreSQL's plan chooses: only the columns and the count are compared (`shadow-limit-unordered`).
+  So for an aggregate whose value depends on the order of its rows (`string_agg`, `array_agg`, `json_agg`, `jsonb_agg` with no `order by` of their own):
+  only the columns and the count (`shadow-agg-unordered`).
+- *An answer larger than 1 MiB* (choice) is not kept: the tee sends the client's `DataRow`s of a unit up to 1 MiB and after that only the other messages,
+  and the answer is compared by its columns, its tag and its status (`shadow-answer-cut`). The unit is still replayed.
+
+**At each commit, the images** (choice: the root of the images, not the `changes` root, which salts make different on each side, read above).
+
+- *The image root* of a commit is SHA-256 of `cancho-db/shadow/images/v1`, a zero byte, and its net facts in the order of the table's name and then the
+  plain key (both as bytes), each as `kind:table:H(plain key):H(image before):H(image after)`, hexadecimal, `-` for no image, separated by spaces; `kind`
+  0, 1, 2 for an insert, an update, a delete; `H` is SHA-256 with no salt. Net as `cdb.facts` nets (the first image before, the last after, nothing where
+  both are none), and a fact whose two images are equal dropped, on both sides.
+- *PostgreSQL's*, by a new function of the capture, `cdb.image_root(commit_id)` (`sql/capture.sql`, made by `tools/gen_capture.py`), over `cdb.delta`'s
+  `old_row` and `new_row` of that commit, asked by the comparator on its own connection once the **C** of a commit that wrote has come. It is a read after
+  the commit, by an index (`delta_commit`); **nothing is added to the client's commit**. A commit whose images were erased before the comparator asked
+  (a `cancho_erase` in between) is not compared (`shadow-images-gone`).
+- *The engine's*, from its server started `shadow`: beside its facts (6af, salted) it folds the same changes by table and plain key into a second list,
+  in memory, of unsalted hashes of the images, and at the commit sends the root to its client as a `NoticeResponse` of its own (code `01000`, the text
+  `cancho-shadow images <64 hex>`), before the `CommandComplete`. The comparator takes that notice out before comparing the answer. Up to 4,096 facts
+  (choice: the proxy's own bound, `src/shared.cho` `facts_max`, past which it refuses the commit); past it the notice says so and the images are not
+  compared (`shadow-images-too-many`).
+- *A difference* in an alone unit is `engine-divergence` reason `images`. It catches what no answer shows: a row the engine stored otherwise than
+  PostgreSQL did, in a column the workload never reads back.
+- *A definition* (a table made, altered or dropped) has no facts (6ai: a column added gives facts, and those are compared). It is compared by its answer
+  and by every statement after it; a definition the engine took differently shows there or not at all (open).
+
+**The unsalted hashes are payload.** An image can be guessed and its hash checked (`docs/m2g-erasure.md`, C135): the roots and each row's hash live in
+the comparator's memory and the engine's notice on a loopback socket, and are never written anywhere (5's logging rule).
+
+**Nondeterminism.**
+
+- *`now()`*: for a unit whose **C** carries PostgreSQL's `now()` (read above: the proxy reads it when a statement's effects say `nondet now`), the
+  comparator sends the engine `select cancho_shadow_clock(<microseconds>)` first, which a server started `shadow` takes as the time its next transaction
+  begins, and whose answer is not compared (elsewhere the name is unknown, `42883`). A unit that names the clock (`now`, `current_timestamp`,
+  `current_date`, `localtimestamp`, found by the lexer) and made no commit has no recorded time: its answers are compared by their columns, count and
+  tag only (`shadow-clock`). The text of a time depends on the session's zone: the comparator does not start unless its own PostgreSQL connection reports
+  `TimeZone` `UTC` (`shadow-timezone`), the engine's zone (6bp).
+- *`random()` and the rest*: refused by the proxy's lowering before PostgreSQL sees them (read above), so never in a unit.
+- *Sequences*: drawn only by a column's default through the proxy; equal in alone units, rolled-back units included (2); not comparable while two units
+  draw at once (2).
+- *Row order without `ORDER BY`*: the multiset. *With ties*: the columns of the `ORDER BY` only. *An aggregate's order*: above.
+- *Commit ids*: the engine with no key makes none (6as), so an `AS OF` a commit of the proxy's log names nothing on the engine: a statement with `as of`
+  is not replayed or compared (`shadow-as-of`).
+
+**4. Cost: asynchronous, bounded, and dropped rather than waited for.**
+
+**Asynchronous (choice).** The client is answered as now, before and whatever the shadow does. The proxy's whole part is a copy into a queue and a
+`conns.write` that does not wait (`emit`, read above).
+
+- *The proxy's queue to the comparator* is 4 MiB (choice: its own box, not `queue_size()`'s 64 KiB), about 44,000 statements of the measured mix, two
+  minutes of the proxy's measured rate with a comparator reading nothing. **When a record does not fit, the proxy closes the tee** and sends nothing more
+  until a comparator connects again; it never waits, never refuses a client for it, never says anything to a client about it. That is the one rule of the
+  proxy's side; everything else is the comparator's.
+- *The comparator's memory* for the units it has not replayed is 64 MiB (choice: about 700,000 statements of the measured mix, half an hour of the proxy at
+  its measured rate). Past it the comparator stops reading the tee, the proxy's queue fills, and the proxy closes it. Either way the run ends
+  `shadow-overflow` (5): a shadow that has dropped a record cannot replay what it did not see.
+- *An engine that is slow* makes the backlog grow (measured above: it does not on the mix; read, 6dx: it does on large joins). An engine that does not
+  answer one message within 30 s (choice) is treated as dead.
+- *An engine that dies* (its socket closes, or the child ends, `poller_add_child`): the unit being replayed is `engine-divergence` reason `crash`, its
+  fingerprint reported; the run ends (5). The client has its answer already, from PostgreSQL.
+- *A comparator that dies or is stopped*: the proxy sees the tee closed (a failed write, or the queue full) and goes on. A new comparator connects when it
+  is started, and a run starts from a load (1).
+- *A client a unit of which is too large to keep* (more than 4 MiB of messages, choice): its unit cannot be replayed; if it made a commit that wrote,
+  the run ends `shadow-unit-too-large`; if not, it is skipped and counted.
+
+What the tee costs the proxy is not measured (it is not built); the first slice's gate measures it (7).
+
+**5. A refusal, a divergence, and what is logged.**
+
+**A run is one copy of the database, from a start (1) to an end** (choice). It ends when the two databases may differ, and then the engine's page file
+is deleted (it holds rows a client may since have erased in PostgreSQL; in `/dev/shm` nothing of it stays on a disk) and every unit the comparator holds
+is dropped.
+
+| what happened | tag | the run | a new run (a load, 1) |
+|---|---|---|---|
+| an alone unit's answer or images differ, or the engine died | `engine-divergence` with its reason | ends | **not by itself** (choice): it waits for its operator, so that a divergence is looked at, not overwritten; with `resync=all` it does as below |
+| the engine refused a statement of a unit PostgreSQL committed with a write (the **C** says it wrote) | `engine-refused-write` with the engine's tag | ends: PostgreSQL ran a write the engine did not | yes, at most one every 10 minutes (choice) |
+| the engine refused a statement of a unit that wrote nothing, or that PostgreSQL rolled back | `engine-refused` with its tag | goes on: the databases are still the same | |
+| a crossed unit's images differ | `shadow-crossed-images` | ends | yes, as above |
+| the comparator's memory or the proxy's queue overflowed; a unit too large | `shadow-overflow`, `shadow-unit-too-large` | ends | yes, as above |
+| a definition or table that cannot be loaded | `shadow-unloadable` with the engine's tag | does not start | at the next attempt |
+
+*Ends, then a new load, rather than re-syncing in place (choice).* Re-syncing in place would need the rows the engine missed, which are a write's
+effects in PostgreSQL that the engine could not run; a load is the one way to them that does not depend on the engine's coverage, and it is the same code
+as the start (1). Its cost falls on PostgreSQL (one read of every table in one transaction), which is why it is bounded to one every 10 minutes and can be
+turned off (`resync=none`).
+
+**What is logged: tags, SQLSTATEs, fingerprints, positions; never a value or a statement's text** (choice, by CLAUDE.md's rule that no payload is ever
+logged). A divergence is one line on the comparator's standard error:
+
+    engine-divergence reason=sqlstate run=3 unit=1842 slot=5 at=2 fp=9c41e07a5d2b6f13 msg=E pg=23505 engine=23514 alone
+
+- `unit` is the commit's index in the log (`-` for a unit that made none), `slot` the client's connection, `at` the statement's place in its unit, `msg`
+  the message type where they first differ, `col` (for `rows` and `columns`) the column's number. Reasons: `outcome` (one answered, the other gave an
+  error), `sqlstate`, `tag`, `columns`, `rows`, `order`, `status`, `description`, `images`, `crash`.
+- *The fingerprint* `fp` is the first 8 bytes, in hexadecimal, of SHA-256 of `cancho-db/shadow/fp`, a zero byte and the statement's tokens (the engine's
+  lexer) with each literal (a number, a string, a bit string) written `?` and spaces and comments left out: the statement's shape, which names tables and
+  columns (schema, not payload) and none of the values. A parameter's value is never part of it.
+- *Not logged*: a value, a row, a row count (a count says how many rows matched a condition), a statement's text, a parameter, an unsalted hash of
+  anything (above), a hash of an answer. Hashes the comparator makes stay in its memory.
+- Every other tag of this section is counted (6), not written per occurrence, but for its fingerprint in the report's list of the most frequent.
+
+**6. What the run reports: gate 5's measure.**
+
+**A report every 10 s and at exit** (choice), a file `shadow.counts` rewritten whole and one line of it on standard error:
+
+    shadow run=3 since=1765000000 units=1204 alone=1180 crossed=24 statements=5531 compared=5390 agreed=5390 divergent=0
+      engine-refused=121 (engine-unsupported 80, engine-too-big 41) proxy-answered=12 crossed-differed=1 not-compared=8 (clock 3, cut 2, as-of 0, ...)
+      engine-ms=812 pg-ms=10432 backlog-max=37 runs=3 (ended: engine-refused-write 2)
+
+- **The measure of gate 5** is `agreed / (agreed + engine-refused + divergent)` over the statements PostgreSQL answered in alone units: *how much of the
+  workload the engine answered, and answered right*. Crossed units are counted beside it, not in it.
+- *Timings* in milliseconds, the only resolution cancho's clock has (read above): `pg-ms`, the sum over units of the proxy's clock from a unit's first
+  message to its end, as the tee stamps them (what the client waited, the proxy included); `engine-ms`, the comparator's from its first message to the
+  engine to the engine's last answer. Per statement they are sums over many, not single readings. And the 10 fingerprints with the largest sum of engine
+  time, with their counts and both sums, so that a workload the engine is slow on (4) names its statements.
+- `backlog-max`: the most units the comparator held at once.
+
+**7. Gates, written before the code, each able to fail.**
+
+All in Python where the tests already are, against a PostgreSQL of `scripts/pg_throwaway.sh`, with `build/proxy`, `build/shadow` and `build/engine`.
+
+1. **Agreement** (`tests/shadow_e2e.py agree`): from an empty database, with the shadow attached, one client at a time: `tests/engine_check.py`'s random
+   history (its generator, 3 seeds of 1,500 statements, sent through the proxy as raw simple queries), then `tests/proxy_e2e.py`, `tests/ext_e2e.py` and
+   `tests/erase_e2e.py` run unchanged against the same proxy. The report must say `divergent=0`, and the test prints the measure. Every unit is alone.
+2. **An adversarial engine is caught** (`tests/shadow_e2e.py adversary`): the same history, with an engine built from each of these mutants of the
+   engine (labelled `shadow-engine:` in `tests/mutants.py`, each built into a server of its own as 6al's are), and each must give `engine-divergence` with
+   the reason named: an integer's text one more than its value when it is 7 (`rows`); `23505` answered as `23514` (`sqlstate`); an UPDATE's tag counting
+   one row fewer when it changed more than one (`tag`); the last row of an answer of more than ten dropped (`rows`); a column's type oid of `text` given
+   as `varchar` (`columns`); the status after a failed statement `T` (`status`); an inserted row's last column stored as null where it was given a value,
+   in a table the history never reads back (`images`, and only `images`: the test checks that no answer differed); and the engine killed (`SIGKILL`) on
+   its 500th statement (`crash`). A comparator that compared nothing, or counted every unit crossed, passes 1 and fails here.
+3. **The client's bytes do not change** (`tests/shadow_e2e.py bytes`): a workload is run twice, once with no shadow and once with one, from the same empty
+   database, one client; every byte the client receives is recorded, `BackendKeyData` (PostgreSQL's process and secret) blanked; the two must be equal.
+   The workload has writes the engine refuses (a statement of each refusal `tests/engine_check.py` lists as refused on purpose that the proxy lets
+   through), so that runs end with `engine-refused-write` and start again by a load, and statements of `now()`. Run again with each of the adversarial
+   engines of 2: the client's bytes must still be equal.
+4. **A dead or stalled shadow does not fail the client** (`tests/shadow_e2e.py crash`): with the shadow attached and 4 clients writing, (a) the engine
+   killed, (b) the comparator killed, (c) the comparator stopped (`SIGSTOP`) for longer than the proxy's queue lasts, (d) the engine stopped likewise.
+   In each, every client statement is answered as in the run with no shadow (their bytes, as in 3), none waits more than 1 s longer than the slowest of
+   the run with no shadow (choice), the proxy's log verifies with the three verifiers, and the comparator, where it lives, reports the end it saw
+   (`engine-divergence crash`, `shadow-overflow`). A proxy that waited for room in the tee (a mutant, `tee:` in `tests/mutants.py`) fails (c).
+5. **Crossed units are not blamed on the engine** (`tests/shadow_e2e.py crossed`): two clients, scripted: (a) each updates its own rows, interleaved: all
+   agree, crossed; (b) a read-committed read skew (one client reads a row twice in a transaction, the other commits a change of it between): `shadow-crossed`
+   and `divergent=0`; (c) a lost update made by two clients reading and writing back one row: `shadow-crossed-images`, the run ends and a new one starts.
+   A comparator that took every unit for alone fails (b) and (c).
+6. **No payload is logged** (`tests/shadow_e2e.py quiet`): the workloads of 1 to 5 carry invented marker values (a text `zq-marker-7341`, a number
+   `918273645`) in literals, parameters and stored rows; none of them, nor its unsalted hash, is in the comparator's standard error, its `shadow.counts`, or
+   anything under the proxy's log directory; and after a run ends the engine's page file is gone.
+7. **The cost of the tee** (`scripts/measure_shadow.py`, with a fourth side: the proxy with a comparator attached): the medians of the five statements
+   with the tee and without; the gate is that the proxy's median moves by less than 0.1 ms (choice; the medians above are 1.86 to 9.42 ms), measured,
+   on this machine, and stated with the run.
+8. **Mutants** of the tee (`tee:`), the comparator (`shadow:`) and the engine's `shadow` mode (`shadow-mode:`), each killed by the tests above or retired
+   as equivalent with its reason, and each one's original text checked to occur once in its file, as for every group.
+
+**8. Slices.**
+
+| slice | what | gate |
+|---|---|---|
+| **J5a** | the tee in the proxy: `shadow=PORT`, the records M, A, O, X and C, the 4 MiB queue closed rather than waited on (a new `src/tee.cho`; `proxy/proxy.cho` and `src/shared.cho` call it) | 3, 4 (b) and (c) and 7 with a comparator written in Python for the test that only reads (and one that stops); `tee:` mutants |
+| **J5b** | the comparator (`proxy/shadow.cho`, with what it compares in a new `src/compare.cho`): units, alone and crossed, replay to the engine's server it starts, answers compared, fingerprints, the report; from an empty database only | 1, 2 but `images`, 3, 4, 6; `shadow:` mutants |
+| **J5c** | the images and the clock: `shadow` on the engine's server (a new file beside `src/serve.cho`), its notice, `cancho_shadow_clock`; `cdb.image_root` in the capture | 2 `images`; 1 again with the images compared; `now()` units agreeing; `shadow-mode:` mutants |
+| **J5d** | several clients: crossed units, rolled-back units replayed, a commit that failed, sequences by default | 5; 4 (a) and (d) with 4 clients |
+| **J5e** | the load, and a new run after an end; `shadow-unloadable` | 3 with runs that end and start again; a load of a database of 100,000 rows, then 1 from there; a sequence drawn during the load |
+| **J5f** | gate 5 run: the end-to-end suites with the shadow attached (`proxy_e2e`, `ext_e2e`, `erase_e2e`, `fork_e2e`, `merge_e2e`, `asof_e2e`, `l3a_e2e`, `drivers_e2e`), and `cancho-hooks`' own test through the proxy | `divergent=0` over each; the measure written down per suite, with the commit, as claims |
+
+**9. Open questions, each answered at a default (the owner's to overturn).**
+
+- **Q1. A new run after an `engine-divergence`?** *No*: the run waits for its operator, unless started `resync=all`. A divergence overwritten by a load
+  ten minutes later is a divergence nobody looks at.
+- **Q2. The engine's page file on a disk?** *No, in `/dev/shm`* unless a directory is named: nothing of it needs to survive, and it holds rows that
+  PostgreSQL may erase (5). The price: the shadow needs memory as large as the database.
+- **Q3. Is an order that differs only in rows that tie a divergence?** *No* (3): ties come in any order. Not checked where the `ORDER BY` names an
+  expression that is no output column.
+- **Q4. Do crossed units count in gate 5's measure?** *No*, beside it (6): the measure is over alone units, where a difference can only be the
+  engine's.
+- **Q5. Who starts the comparator?** *Its operator*, beside the proxy, with the proxy's PostgreSQL address and role; the comparator starts the engine's
+  server itself. The proxy never starts or dials anything for the shadow.
+- **Q6. The engine is given the client's text, not the guard's rendering?** *The client's* (1): it is what J6 would be given. The rendering is what
+  PostgreSQL ran; where the two differ in meaning the report shows a divergence that is the guard's, and the person reading it decides.
+- **Q7. Should a busy proxy drop reads from the tee to keep up?** *No*: every unit or none; an overflow ends the run (4). A sampled shadow could not keep
+  the engine's database equal.
+- **Q8. Which engine made a commit** (section 7 had it in the commit's `code`)? *Not part of J5*: neither the proxy nor the engine sets `code` today
+  (`src/commitpath.cho` `conclude` and `src/facts.cho` `seal` pass it empty). It is J6's to decide.
+- **Q9. How long is "long enough to matter" for gate 5?** *The end-to-end suites with `divergent=0` (J5f), and then a sibling's workload for 24 hours*,
+  its measure written down, not held to a threshold: the measure is what an owner decides J6 on.
+- **Q10. A definition's effect is compared only through the statements after it** (3). *Default: so*; comparing both catalogues after each definition
+  (`information_schema.columns`, which the engine answers, 6dt) is the alternative, at a read of PostgreSQL's catalogue per definition.
+
+**Not decided here (open).** What the engine answers for a statement after its transaction was failed by a refusal, beyond `25P02`, is not compared;
+savepoints and isolation levels the proxy lets through (if it does: read at J5b) are compared as any statement; a fork or a merge through the proxy is
+replayed and compared as any unit, and the engine's answer to `cancho_fork` and `cancho_merge` against the proxy's has not been read side by side;
+`COPY` and the function call are refused by the proxy (`frame_client`), so never in a unit.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
 
-* **The default is PostgreSQL** until gates 1 to 5 pass; the engine is built behind a **per-database option**, off.
-* **Shadow mode** runs each statement on the engine as well as on PostgreSQL and compares the answer and the `changes` root; a difference is an error in the log (`engine-divergence`), and the PostgreSQL answer is the one served. It is the differential suite run on real workloads, for as long as it takes.
-* **Serving from the engine** is a second option, on only for a database whose shadow run has been clean, and the log says which engine made each commit through the commit's `code` field (the hash of the code that ran, `spec/commit.md`), not through a new commit format.
+* **The default is PostgreSQL** until gates 1 to 5 pass; the engine is built behind a **per-database option**, off. *(Corrected in 6dy: the engine was built as a server of its own, `build/engine` (6al), not as an option of the proxy; PostgreSQL stays the default in that nothing serves from the engine unless its server is the program a database's clients are given.)*
+* **Shadow mode** runs each statement on the engine as well as on PostgreSQL and compares the answer and the `changes` root; a difference is an error in the log (`engine-divergence`), and the PostgreSQL answer is the one served. It is the differential suite run on real workloads, for as long as it takes. *(Corrected in 6dy, its design: not the `changes` root, which each side's own salts make different (6ag), but a root of the unsalted images of each commit; and a difference is a line of the shadow's own report, `engine-divergence` with a reason, never in the commit log. Statements are replayed in the order the proxy ended their transactions, and only those that ran with no other open beside them are held against the engine, 6dy 2.)*
+* **Serving from the engine** is a second option, on only for a database whose shadow run has been clean, and the log says which engine made each commit through the commit's `code` field (the hash of the code that ran, `spec/commit.md`), not through a new commit format. *(Corrected in 6dy: no commit says so today: the proxy's and the engine's both leave `code` empty, `src/commitpath.cho` `conclude` and `src/facts.cho` `seal`. It is open, 6dy Q8.)*
 
 ## 8. Open questions, answered at a default (the owner's to overturn)
 
@@ -9198,15 +9572,15 @@ The risk table of `design.md` says the largest risk is losing data, and the miti
 * **Q2. History as deltas or as page versions?** *Deltas* (D-M3-2): it is what erasure and replay already expect.
 * **Q3. Which types first?** *bigint, integer, smallint, boolean, text, varchar, bytea* (D-M3-5); the rest when a client on the list needs them.
 * **Q4. Collation.** *C*, byte order, stated (D-M3-5). PostgreSQL's locale ordering is not claimed.
-* **Q5. Row image.** *The capture's `to_jsonb` text*, so shadow mode compares hashes (D-M3-6).
+* **Q5. Row image.** *The capture's `to_jsonb` text*, so shadow mode compares hashes (D-M3-6). *(Corrected in 6dy: hashes of the images without their salts, made by each side for the comparison and never logged; the log's own hashes are salted and differ, 6ag.)*
 * **Q6. Platforms.** *Durability claims for Linux only*, as the language's own documents say.
 * **Q7. Directory layout.** *One directory* beside the log directory: `pages`, `super`, `deltas/`; opened and locked as the log directory is (`flock` on `super`).
-* **Q8. Can PostgreSQL and the engine run together?** *Yes, in shadow mode* (section 7); that is how the engine is trusted.
+* **Q8. Can PostgreSQL and the engine run together?** *Yes, in shadow mode* (section 7); that is how the engine is trusted. *(As designed in 6dy: PostgreSQL behind the proxy, and the engine's server behind a comparator the proxy copies to.)*
 * **Q9. A page size.** *4 KiB*; a row or key that does not fit one page is refused (`engine-row-too-large`) until overflow pages are designed, which is not in M3.
 
 ## 9. What this page does not show
 
-* **No engine exists.** Every number above is a measurement of the disk or of the proxy, not of the engine.
+* **No engine exists.** Every number above is a measurement of the disk or of the proxy, not of the engine. *(Corrected in 6dy: true when this page began, before 6b; the engine, its server and their measurements are in 6b to 6dx. The numbers of sections 1 to 4 are still the disk's and the proxy's.)*
 * The 0.6 ms is for one disk in a sandbox. It is not a claim about production hardware.
 * Section 5's gates are a plan. A gate that is not run is not a claim.
 * That the declared subset is *enough* for any client is M4's question; M3 only makes the subset real and checked.
