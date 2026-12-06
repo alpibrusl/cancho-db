@@ -10338,7 +10338,8 @@ the statements prepared afterwards). Two of J5b's mutants whose lines J5d moved 
 - *`images-unknown` is still not reached*, by design (the refinement): the comparator never leaves a transaction open on the engine between units,
   so only an engine that is wrong could say it. No test makes one.
 - *Sequences* are J5e's: no run from empty has one (measured in the refinement); the check that the proxy refuses each statement that makes one
-  will fail if that changes.
+  will fail if that changes. *(Reached at J5e: a sequence PostgreSQL holds is loaded as its table's counter, and draws during and after a load
+  agree, 6dy J5e as built.)*
 - *A fork or a merge through the proxy* is not replayed apart: their `40001` and `42710` when they raced are not told as a commit failed, and are
   answered by the proxy (not compared, the engine given the status's substitute, J5b). Not measured.
 - *A `Query` of several statements the proxy refused part of* is left as J5b left it (the walk follows the extended protocol only); whether the
@@ -10471,7 +10472,11 @@ client prepared, given to each new engine, would follow it.
   them but `timestamptz`, `timestamp`, `time` and `varchar(n)` for its long names; a column with a default `nextval` of the sequence it owns written
   `serial`, `bigserial` or `smallserial` and no default; an identity column `<type> generated always as identity` (`by default` as PostgreSQL
   says, which the engine refuses); a generated column `<type> generated always as (<expression>) stored`; `not null`; a default with its casts
-  (`::text`, `::integer` and the like) taken out; a one-column foreign key as the column's `references <table>(<column>)` with its actions;
+  (`::text`, `::integer` and the like) taken out *(corrected in J5e, as built: a default that calls a function or reads the clock, `now()`,
+  `current_…`, `localtime…`, makes the table `shadow-unloadable load-default`. Measured: after a load of a table with `default now()`, an insert
+  through the proxy that leaves the column out diverged, as the proxy's **C** carries PostgreSQL's `now()` only for a statement whose text names
+  the clock (6dy J5c), so the engine's default read its own clock)*; a one-column foreign key as the column's `references <table>(<column>)` with
+  its actions;
   the primary key, the unique constraints and the checks at the table's end, unnamed; a foreign key of several columns as PostgreSQL writes it
   (which the engine refuses). Identifiers as `format('%I')` writes them. *What the engine refuses is not the comparator's to work around*: it is
   1's "a table of a type, a default or a constraint the engine refuses cannot be loaded", and the tag says which.
@@ -10496,7 +10501,9 @@ value is stored as given and nothing is drawn; and the table's counter (the valu
 stored any or not. Without a load nothing changes: a value given to the column is refused as before. *PostgreSQL's counter in the engine's terms*:
 `pg_sequence_last_value + 1`, or the sequence's start when it has never been drawn; a sequence whose increment is not 1, or a counter below 1, is
 `shadow-unloadable load-sequence`. The call needs the connection's load to reach the statement's work: `src/serve.cho` gains one line where the clock
-reaches it (`exec.clock`), and `exec.Work` a field. *`src/serve.cho` is 1,958 lines*: before that line it is split, a commit of its own that changes
+reaches it (`exec.clock`), and `exec.Work` a field *(corrected in J5e, as built: no field; `src/exec.cho` is 1,994 lines, so the load is kept in
+a slot of the connection's context, `w.cx[eval.now_at() + 3]`, beside the clock's, set by `execw.load_set`)*. *`src/serve.cho` is 1,958 lines*:
+before that line it is split, a commit of its own that changes
 no behaviour (the tests of the engine's server run on it), so that the file is well under the ceiling.
 
 **The counter is read as a sequence is drawn.** The counters are part of the definitions (step 4, `pg_sequence_last_value` at that moment), and S1 =
@@ -10521,7 +10528,9 @@ every run.
 engine's start and probe) move to a new `src/shadowio.cho`, a commit of its own that changes no behaviour (the whole of `tests/shadow_e2e.py` run
 on it, older mutants re-anchored); the load (its queries, the definitions, the rows' statements) is a new `src/shadowload.cho`; the definitions'
 query is SQL text in it; the run's start and its new run in `proxy/shadow.cho`. The engine: `src/shadowmode.cho` the call, `src/exec.cho` the
-field, `src/execw.cho` the insert's two changes, `src/serve.cho` the line.
+field, `src/execw.cho` the insert's two changes, `src/serve.cho` the line. *(Corrected in J5e, as built: no field in `src/exec.cho`, above; and
+`src/serve.cho`'s split moved
+its start of a connection to `src/servein.cho`.)*
 
 **Its gate (J5e: 3 with runs that end and start again; a load of 100,000 rows, then 1 from there; a sequence drawn during the load), written
 before the code** (`tests/shadow_e2e.py`, four new parts; every comparator given `pg=`, and `every=0` where a new run is looked for):
@@ -10544,7 +10553,10 @@ before the code** (`tests/shadow_e2e.py`, four new parts; every comparator given
    its key: `divergent=0`, the images agreed, the engine's values PostgreSQL's. (b) while the comparator waits on a lock the test holds on
    `cdb.mark` (its snapshot taken, `pg_stat_activity` showing the wait), the test draws a value from the sequence in PostgreSQL directly and lets
    the lock go: `load-retries=1`; then an insert through the proxy: its value, PostgreSQL's (one past the value drawn), is the engine's
-   (`divergent=0`). A comparator that does not read S2 fails (b): the engine's counter is one behind.
+   (`divergent=0`). A comparator that does not read S2 fails (b): the engine's counter is one behind. *(Corrected in J5e, as built: false. The
+   draw in (b) is made in PostgreSQL directly, no unit of the log; the definitions are read after it, so their counter counts it whether S2 is read
+   or not, and the insert is 22 on both sides either way. (b) holds `load-retries=1` and the agreement at 22; a sequence moved between the
+   definitions and S2 is what S2 catches, and no test makes that happen at a chosen moment: open.)*
 3. `unloadable`: a table the engine refuses (`double precision`) made in PostgreSQL: `shadow: run 1 not started shadow-unloadable unknown-type`, no
    page file left; the table dropped in PostgreSQL directly: the next try starts run 1. A table of 65 columns: `load-too-wide`. On an engine's
    server of its own: `cancho_shadow_load(N)` answered; a value given to a serial column stored as given and the counter N after; `select
@@ -10565,6 +10577,101 @@ before the code** (`tests/shadow_e2e.py`, four new parts; every comparator given
 
 **Not in J5e.** The suites (J5f); a table of a client's statements prepared by name (above, open); a sequence drawn before S1 by a unit that commits
 after the snapshot (above, open); reading the tee while a load runs; a load of tables outside `public`; a fork or a merge through the proxy (open).
+
+### 6dy J5e, as built
+
+**As built.** Commits: the refinement above (629e8a6), the gate before the code (4d7245d: against the binaries of 4f72991, with
+`SHADOW_LOAD_ROWS=2000`, the new parts gave 33 checks failed), `src/serve.cho` split (872d23c: the connection's writing and its login steps to
+`src/servein.cho`, 1,958 lines to 1,574; the engine's wire, challenge and TLS tests passed on it, 32 mutants re-anchored), `proxy/shadow.cho`
+split (d872a8e: `Sh` and the connections' reading and writing to `src/shadowio.cho`; the whole of `tests/shadow_e2e.py` then gave J5d's checks,
+214, all passed), the code (0185ef1), and this page with the mutants (the commit after it).
+
+- *The comparator*: `src/shadowload.cho` (502 lines) the load, its definitions' query as four pieces of SQL text; `proxy/shadow.cho` (1,790) the
+  run's states (`r_asked`, `r_idle` beside J5b's), `ask_run`, `begin_run`, `step`, the unseen clients, every followed client's units opened and ended,
+  and `run_with`'s loop that starts an engine child for each run; `src/shadowio.cho` (343) the load's three buffers (S1 64 KiB, the definitions
+  2 MiB, a `fetch`'s answer) in `Sh`, as a region holds 64 KiB in all; `src/shadowmap.cho` (530) four slot fields, fifteen counts, `e_unseen_write`;
+  `src/shadowrep.cho` (245) the report's new words.
+- *The engine*: `src/shadowmode.cho` (481) the call; `src/execw.cho` (1,447) the insert's two changes and `load_set`; `src/serve.cho` (1,580)
+  the two lines; `src/subq.cho` the size of the server's integer slots, which the call's 128 grew (without it the engine stopped on an illegal
+  instruction at its first connection, measured). No file over 2,000 lines.
+
+What differs from the refinement (each corrected in place above where the refinement said otherwise):
+
+- *No `exec.Work` field*: the load is a slot of the connection's context beside the clock's (`src/exec.cho` is 1,994 lines).
+- *A default that calls a function or reads the clock is `load-default`*: measured, an insert after a load into a table with `default now()`
+  diverged (the proxy's **C** carries `now()` only for a statement that names the clock).
+- *Claim (b) of the sequence gate was false*: a draw made in PostgreSQL directly is in the definitions' counter whether S2 is read or not; (b)
+  holds `load-retries=1` and the value 22 on both sides.
+- *An engine that does not answer its probe at a new run* says `run N not started shadow-unloadable shadow-engine-start`, counted `unloadable`, and
+  is asked for again at `every` plus a second; an engine child that cannot be started at all ends the comparator, status 3, as at its first run.
+- *A tag from the engine* is its rule tag, else its SQLSTATE in lower case (the comparator's tags are lower case); PostgreSQL's error during the
+  load is `pg-error`, PostgreSQL lost `shadow-pg`, after which no run is asked for (the comparator has no PostgreSQL).
+- *The gate's tests, changed after its commit* (each in the code's commit or this one): the history and the gate's own workload of `load` run on a
+  client of their own, as the workload prepares by name and a client that did is unseen in the runs after; `ld_typed` has no `default now()` and
+  `unloadable` gained `load-default`; `ld_big`'s index is unique, and an insert that repeats a value is refused 23505 on both sides; `ld_empty`, a
+  serial column with no row whose sequence a rolled-back transaction drew, and an insert into it after the load (its counter is the fill insert's
+  alone); `$SHADOW_PARTS` names the parts to run (below). Three cases were added for mutants that lived (below): `sequence` (c), three
+  clients' commits made while the comparator waits on its first read of the sequences (the test holds `sq_hold` altered in a transaction left
+  open: `pg_sequence_last_value` waits on it, measured, where `lock table` refuses a sequence), read after the load: the two followed units
+  counted `in-load`, the unseen client's write no end; in `load`, a client that prepared by name in run 3 unseen in run 4, and a held client's
+  unit that begins and ends while run 4 is asked for counted `in-load` (2, with the unit open across run 3's end).
+
+**Measured.** `PG_E2E_PORT=5601 SHADOW_ADVERSARIES=<dir> python3 tests/shadow_e2e.py build/proxy build/shadow build/engine build/enginecheck` on the
+code of 0185ef1 and the gate as this commit has it: 301 checks, all passed, in 309 s with the adversarial engines built before (308 when they are
+built: J5d's 219 and 89 new); with the gate of 0185ef1, 298 checks in 628 s, the engines built. J5b's, J5c's and J5d's
+numbers as they were (seed 1 to 3 and the gate's workload 111, 95, 218 and 150 statements agreed, every comparator now given `pg=` and so starting
+by a load of an empty database).
+
+- *`load`, 100,000 rows*: run 1 started 5.7 to 6.9 s after the comparator connected, its load 4.6 to 5.8 s (`load-ms`, three runs of the part)
+  for 7 tables, `ld_big`'s 100,000 rows and some forty others; then gate 1 from there: 280 statements agreed, every unit alone, `divergent=0`. Three
+  clients paired before: the followed one's units compared; the one that prepared by name unseen, its units counted `unseen`, its write ending run 2
+  `shadow-unseen-write`; the one inside a transaction no `shadow-protocol`, its commit ending run 1 `shadow-unseen-write`. Run 3 ended `engine-refused-write`, run 4 waited for a transaction open
+  across that end and counted its unit and a held client's unit made meanwhile `in-load` (2); a client that prepared by name in run 3 was unseen
+  in run 4 (`unseen` 3 in all). Four runs, four loads (18.8 to 21.8 s in all), 284 statements agreed, 166 commits' images agreed, nothing
+  divergent. `load` and `sequence` each take under the refinement's minute (45 s for the two before the cases added below; in the last run their
+  comparators started 35 s and 21 s before the next part's), so the gate keeps the 100,000 rows and no measure script was written.
+- *`sequence`*: (a) 20 draws through the proxy while the comparator read `ld_big`'s rows, the first before `run 1 started`, then 5 more: 26
+  statements agreed, 25 images agreed. (b) the comparator held on the lock of `cdb.mark`, a value drawn in PostgreSQL (21): `load-retries=1`, the
+  insert 22 on both sides. (c) three inserts made while the comparator waited on S1: `in-load=2`, the run not ended, the next 2 statements agreed.
+- *`unloadable`*: `unknown-type` (a `double precision` column), then run 1 once it was dropped; `load-too-wide` (65 columns); `load-default`; the
+  engine's call answered, values stored as given, refused after `load(0)`, the next draw the counter given (42), refused without `shadow`.
+- *`again`*: three writes the engine refuses, four runs and four loads, `in-load=2`, 11 statements agreed after the ends; both clients' bytes the
+  same as with no comparator; `resync=none` one run; the default `every=` one run; an adversarial engine's divergence ends run 1 with no run 2, and
+  with `resync=all` run 2 starts.
+- *`refused`* and *`quiet`*: `every=` and `resync=` malformed or twice `shadow-usage`; every line of the new runs a tag, a run's start, end or
+  `not started`, a divergence or the report, no marker.
+
+**Mutants.** `PG_E2E_PORT=5601 SHADOW_ADVERSARIES=<dir> SHADOW_PARTS='<parts>' MUTANT_ONLY='<label>' python3 tests/mutants.py shadow $(which
+cancho)`, one at a time: 17 mutants labelled `shadow-load:`, all killed, none retired. `$SHADOW_PARTS` (new, read by `tests/shadow_e2e.py` and
+passed on by the runner) names the parts each was judged by, as a whole run takes about ten minutes and a mutant that makes a part wait for its
+time-outs some fifteen in `load` alone: a check that fails in a part fails the whole test, so a kill shown so holds for the whole (26 to 1,239 s a
+mutant). Fourteen were killed at once: the sequences not read again (`sequence` (b), `load-retries=0`); no counter given, a fetch's last rows not
+given, the indexes not made (`ld_big_n` is unique since this slice), the fill insert not given (`ld_empty` is new), each by gate 1 from the
+load's check; what the definitions say stops a table not read (`unloadable`: the table of 65 columns not said `load-too-wide`); no new run after an
+end (`load`, no run 2); a new run after a divergence with `resync=ends` (Q1); a new run that does not wait for `every=` (a second run in the default's time); a
+client inside a unit held at the run's start (`load`, run 4 started before its unit ended); an unseen client's write that does not end the run; an
+unloadable database not counted; the engine keeping no counter of a load, and its call keeping no value (`unloadable`, on the engine alone). Three
+lived against `load`, and a case was added to the gate for each, after which each was killed: the snapshot's place in the log not kept (`sequence`
+(c): the unseen write in the load ended the run), a client that prepared by name followed in the next engine (`load`: its statement refused by the
+new engine, not counted `unseen`), a unit that ended while the run was asked for replayed (`load`: `in-load` 1, not 2). Four older mutants whose
+lines J5e changed were re-anchored and run again, all killed: `gencol: a value given to one is taken` and `identity: an insert gives an identity
+column a value` (`engine`), `shadow: a log that is not empty starts a run` (`refused`), `shadow-crowd: every unit is alone` (`crossed`). Every
+mutant's original text occurs exactly once in its file (3,099 checked, none stale; the table has 3,099, `scripts/site.py`).
+
+**Open.**
+
+- *A sequence drawn before S1 by a unit that commits after the snapshot*, and one moved between the definitions and S2: as the refinement left them;
+  no test makes either at a chosen moment (the claim that (b) did is corrected above).
+- *A default that calls a function or reads the clock* makes its table unloadable (`load-default`). `default now()` is common; loading such a table
+  needs the proxy's **C** to carry `now()` for every statement that wrote, or the engine to be given a default's value, neither designed.
+- *A client that prepared by name* is unseen in every run after, and its writes end each run; a table of each client's statements given to each new
+  engine would follow it (the refinement's open item, unchanged).
+- *The tee is not read during a load*: the gate's load of 100,000 rows takes 4.6 to 5.8 s; a load long enough for the proxy's ring to fill while
+  clients write ends its run `shadow-overflow`, not measured. A database of millions of rows was not loaded.
+- *`$SHADOW_ADVERSARIES` reuses an adversarial engine built before* whenever its mutant's original text is still in its file, whatever else
+  changed: a directory of engines built from an older tree made every adversary fail to start (`shadow-engine-start`), and so killed a mutant for
+  the wrong reason, once, in this slice's work (the run was repeated with the directory emptied). The gate does not set it.
+- Tables outside `public`, a fork or a merge through the proxy, the suites under the comparator (J5f). One machine.
 
 ## 7. Taking over, safely
 

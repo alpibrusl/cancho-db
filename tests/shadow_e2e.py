@@ -35,7 +35,8 @@ sys.path.insert(0, str(ROOT_DIR / "tests"))
 from pgtee import ensure_database  # noqa: E402
 
 PROXY, SHADOW, ENGINE, HARNESS = sys.argv[1:5]
-PARTS = sys.argv[5:] or ["refused", "agree", "images", "clock", "crossed", "failed", "adversary", "bytes", "crash", "load", "sequence", "unloadable", "again",
+# (the parts to run: the arguments after the four programs, else $SHADOW_PARTS, else every part; tests/mutants.py passes $SHADOW_PARTS on, 6dy J5e)
+PARTS = sys.argv[5:] or os.environ.get("SHADOW_PARTS", "").split() or ["refused", "agree", "images", "clock", "crossed", "failed", "adversary", "bytes", "crash", "load", "sequence", "unloadable", "again",
                          "quiet"]
 PG_PORT = int(os.environ.get("PG_E2E_PORT", "5532"))
 BASE = os.environ.get("E2E_DB", "cdb_e2e")
@@ -1263,9 +1264,10 @@ LOAD_ROWS = int(os.environ.get("SHADOW_LOAD_ROWS", "100000"))
 
 
 def load_setup(db):
-    """What PostgreSQL holds before the proxy starts, made in it directly (6dy J5e gate 1): a table of LOAD_ROWS rows and a unique index on it (a row that repeats its value refused on both sides), a table of
-    each type the engine stores with defaults, a check, a unique column and a generated column, a table that references it, a serial column and an
-    identity column whose sequences have been drawn past their rows (a row deleted, a draw rolled back), the markers in stored rows."""
+    """What PostgreSQL holds before the proxy starts, made in it directly (6dy J5e gate 1): a table of LOAD_ROWS rows and a unique index on it (a row
+    that repeats its value is refused on both sides), a table of each type the engine stores with defaults, a check, a unique column and a generated
+    column, a table that references it, a serial column and an identity column whose sequences have been drawn past their rows (a row deleted, a draw
+    rolled back), a serial column of a table with no row whose sequence was drawn by a transaction rolled back, the markers in stored rows."""
     sql = """
 create table ld_big (k integer primary key, v text, n bigint);
 insert into ld_big select g, 'v' || g, g * 7 from generate_series(1, %d) g;
@@ -1285,11 +1287,14 @@ insert into ld_ticket (note) select 'n' || g from generate_series(1, 30) g;
 delete from ld_ticket where id in (7, 30);
 create table ld_ident (id bigint generated always as identity primary key, v text);
 insert into ld_ident (v) values ('i1'), ('i2'), ('zq-marker-7341');
+create table ld_empty (id serial primary key, note text);
 """ % LOAD_ROWS
     r = pg(sql, db)
     check("load: the database made in PostgreSQL directly", r.returncode == 0 and "ERROR" not in r.stderr, r.stderr[-300:])
     # a draw rolled back: the sequence moves past the rows
     pg("begin; insert into ld_ticket (note) values ('rolled back'); rollback;", db)
+    # and a table with no row whose sequence has moved: its counter is given by the load's fill insert alone
+    pg("begin; insert into ld_empty (note) values ('rolled back'); rollback;", db)
 
 
 def bind_named(c, stmt, params):
@@ -1318,8 +1323,8 @@ def part_load():
     sh.wait_fields(lambda x: x.get("loads") == "1", 30)
     f = sh.fields()
     print("     load: run 1 started %.1f s after the comparator (%d rows in ld_big): %s" % (took, LOAD_ROWS, sh.counts().decode(errors="replace").splitlines()[-2:]))
-    check("load: the comparator loads a database that is not empty and starts run 1 (loads=1, load-tables=6, load-ms=%s)" % f.get("load-ms"),
-          started and f.get("loads") == "1" and f.get("load-tables") == "6" and f.get("in-load") == "0" and b"shadow-not-empty" not in sh.stderr(),
+    check("load: the comparator loads a database that is not empty and starts run 1 (loads=1, load-tables=7, load-ms=%s)" % f.get("load-ms"),
+          started and f.get("loads") == "1" and f.get("load-tables") == "7" and f.get("in-load") == "0" and b"shadow-not-empty" not in sh.stderr(),
           (f, sh.stderr()[-400:]))
     check("load: a client paired inside a unit does not make the comparator end (no shadow-protocol)", b"shadow-protocol" not in sh.stderr(), sh.stderr()[-300:])
     # gate 1 from there: the loaded tables read and written, the history of seed 1, the gate's own workload, on the idle client (followed)
@@ -1335,6 +1340,8 @@ def part_load():
                 "select id, note from ld_ticket order by id",
                 "insert into ld_ident (v) values ('i-after')",
                 "select id, v from ld_ident order by id",
+                "insert into ld_empty (note) values ('first')",
+                "select id, note from ld_empty order by id",
                 "insert into ld_typed (k, u, c) values (5, 50, 5)",
                 "select k, b, s, g from ld_typed where k = 5",
                 "delete from ld_typed where k = 2",
@@ -1371,6 +1378,11 @@ def part_load():
     named.q("insert into ld_pre values (3, 'c')")
     check("load: the unseen client's write ends run 2 too, and run 3 starts", wait_for(lambda: b"run 2 ended shadow-unseen-write" in sh.stderr(), 30)
           and sh.wait_run(3, 300), sh.stderr()[-300:])
+    # a client paired in run 3 prepares a statement by name and uses it there (compared); the next run's engine has not got it, so the client is
+    # unseen in run 4
+    prep = Client(px.port)
+    prep.run(Parse("ld_named", "select k, v from ld_pre where k = $1"), Sync())
+    bind_named(prep, "ld_named", ["1"])
     # a unit across a run's start: the idle client's transaction is open when a refused write of another client ends run 3
     late = Client(px.port)
     idle.q("begin")
@@ -1379,14 +1391,21 @@ def part_load():
     check("load: a write the engine refuses ends run 3", wait_for(lambda: b"run 3 ended engine-refused-write" in sh.stderr(), 30), sh.stderr()[-300:])
     time.sleep(1.5)
     check("load: the new run waits for the unit open across its start (no run 4 before it ends)", b"run 4 started" not in sh.stderr(), sh.stderr()[-300:])
+    # meanwhile a held client's unit begins and ends while the run is asked for: in the load too
+    late.q("insert into ld_pre values (11, 'y')")
     idle.q("commit")
-    check("load: run 4 starts once it ended, the unit counted in the load", sh.wait_run(4, 300)
-          and sh.wait_fields(lambda x: int(x.get("in-load", "0")) >= 1), (sh.fields(), sh.stderr()[-300:]))
+    check("load: run 4 starts once it ended, both units counted in the load (in-load=2)", sh.wait_run(4, 300)
+          and sh.wait_fields(lambda x: x.get("in-load") == "2"), (sh.fields(), sh.stderr()[-300:]))
     a4 = int(sh.fields().get("agreed", "0"))
     idle.q("select k, v from ld_pre order by k")
     late.q("select k, v from ld_pre where k >= 2 order by k")
     check("load: run 4 agrees", sh.wait_fields(lambda x: int(x.get("agreed", "0")) >= a4 + 2) and sh.fields().get("divergent") == "0", sh.fields())
-    for c in (idle, named, inside, late):
+    f4 = sh.fields()
+    bind_named(prep, "ld_named", ["1"])
+    check("load: a client that prepared by name in run 3 is unseen in run 4: its unit counted unseen, not given to the engine",
+          sh.wait_fields(lambda x: int(x.get("unseen", "0")) == int(f4.get("unseen", "0")) + 1) and sh.fields().get("agreed") == f4.get("agreed")
+          and sh.fields().get("engine-refused") == f4.get("engine-refused") and sh.fields().get("divergent") == "0", (f4, sh.fields()))
+    for c in (idle, named, inside, late, prep):
         c.close()
     sh.wait_ended(0, 60)
     px.stop()
@@ -1478,6 +1497,49 @@ def part_sequence():
     check("sequence, while the snapshot is taken: the insert drew one past the value drawn (22), on both sides: divergent=0, images agreed",
           rows and rows[0][6:8] == b"22" and f.get("divergent") == "0" and f.get("runs-ended") == "-", (rows, f, sh.stderr()[-300:]))
     images_agreed("sequence, while the snapshot is taken", f)
+    # (c) committed before the snapshot, read after the load: the comparator waits on its first read of the sequences (S1) while the test holds a
+    # sequence altered in a transaction left open; meanwhile a followed client paired before, a client paired then, and an unseen client (it
+    # prepared by name before the comparator) each insert; the lock let go: their commits are in the load (their `C`s at most its `ord`), so the
+    # followed ones' units are counted in-load and not replayed, and the unseen one's write does not end the run
+    px = Proxy(setup=lambda db: pg(SEQ_SQL + "create sequence sq_hold;", db))
+    early = Client(px.port)
+    unseen = Client(px.port)
+    unseen.run(Parse("sq_named", "select id, note from sq_ticket where id = $1"), Sync())
+    lock = subprocess.Popen(["psql", "-q", "-At", "-h", "127.0.0.1", "-p", str(PG_PORT), "-U", "postgres", "-d", px.db], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, text=True)
+    PROCS.append(lock)
+    lock.stdin.write("begin; alter sequence sq_hold increment by 1; select 'locked';\n")
+    lock.stdin.flush()
+    check("sequence, committed before the snapshot: the test holds sq_hold", lock.stdout.readline().strip() == "locked")
+    sh = Shadow(px)
+    waiting = wait_for(lambda: any(x.startswith("Lock|") for x in comparator_query(px.db, "%pg_sequence_last_value%")), 60)
+    early.q("insert into sq_ticket (note) values ('early')")
+    late = Client(px.port)
+    late.q("insert into sq_ticket (note) values ('late')")
+    unseen.q("insert into sq_ticket (note) values ('unseen')")
+    still = b"run 1 started" not in sh.stderr()
+    lock.stdin.write("commit;\n")
+    lock.stdin.flush()
+    lock.stdin.close()
+    lock.wait()
+    check("sequence, committed before the snapshot: the comparator waited on S1 while three clients inserted", waiting and still, (waiting, still))
+    check("sequence, committed before the snapshot: the run starts, the two followed units counted in-load (in-load=2)", sh.wait_run(1, 120)
+          and sh.wait_fields(lambda x: x.get("in-load") == "2", 30), (sh.fields(), sh.stderr()[-300:]))
+    a0 = int(sh.fields().get("agreed", "0"))
+    early.q("insert into sq_ticket (note) values ('after')")
+    early.q("select id, note from sq_ticket order by id")
+    early.close()
+    late.close()
+    unseen.close()
+    sh.wait_ended(early.units + late.units)
+    px.stop()
+    sh.finish()
+    f = sh.fields()
+    check("sequence, committed before the snapshot: not replayed, the unseen write in the load, the run not ended; then 2 statements agreed",
+          f.get("divergent") == "0" and f.get("runs-ended") == "-" and f.get("agreed") == str(a0 + 2) and b"shadow-unseen-write" not in sh.stderr(),
+          (f, sh.stderr()[-300:]))
+    images_agreed("sequence, committed before the snapshot", f)
+    QUIET.append(sh)
 
 
 def part_unloadable():
