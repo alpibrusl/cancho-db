@@ -499,8 +499,84 @@ pub fn bounds[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int]) -> []
 // `exec.where_static`, and then the part of the table the key lets a scan leave out (`bounds`): what the statements call before their rows.
 pub fn where_static[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], wpos: int) -> [] int {
     let r = exec.where_static(w, e, kinds, wpos);
+    if r == 0 && w.ntab > 1 {
+        lead_list(w, e);
+    }
     if r != 0 || wpos == 0 {
         return r;
     }
     return bounds(w, e, kinds);
+}
+
+// ---- a join's first table filtered by its own conditions first (docs/m3-engine.md 6dw 2)
+
+// Before the rows of a join (`execs.join_load`): whether its WHERE is `calm` (6k: no row can raise an error), so that its first table's own conditions may be
+// computed first. -1 kept in that table's free slot of `pos` (`p_tab()` + 2) until `where_static` lists them; 0 none. 0.
+pub fn lead_calm[&q](w: &!q exec.Work, calm: bool) -> [] int {
+    contents(w.pos)[exec.p_tab() + 2] = 0;
+    if calm {
+        contents(w.pos)[exec.p_tab() + 2] = 0 - 1;
+    }
+    return 0;
+}
+
+// After the WHERE's conditions are listed (`exec.where_static`), a calm join's: which of them name columns of the first table only, at most five, kept in that
+// table's free slots of `pos` (`p_tab()` + 2: how many; + 3 on: where each is). 0.
+fn lead_list[&q, &x](w: &!q exec.Work, e: &x [byte]) -> [] int {
+    let t = exec.p_tab();
+    if contents(w.pos)[t + 2] != 0 - 1 {
+        return 0;
+    }
+    contents(w.pos)[t + 2] = 0;
+    var j = 0;
+    while j < w.nconj && contents(w.pos)[t + 2] < 5 {
+        let at = contents(w.pos)[exec.p_conj() + j];
+        if first_only(w, e, at) {
+            contents(w.pos)[t + 3 + contents(w.pos)[t + 2]] = at;
+            contents(w.pos)[t + 2] = contents(w.pos)[t + 2] + 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Whether the expression at `at` of `e` names a column, and every column it names is one of the first table's.
+fn first_only[&q, &x](w: &q exec.Work, e: &x [byte], at: int) -> [] bool {
+    var owed = 1;
+    var p = at;
+    var cols = 0;
+    while owed > 0 {
+        let (size, ops) = eval.node(e, p);
+        if size < 1 {
+            return false;
+        }
+        if int_of(e[p]) == 0 {
+            let tn = commit.be(e, p + 1, 2);
+            let cn = commit.be(e, p + 3 + tn, 2);
+            let (j, c) = eval.find_col(e, p + 3, tn, p + 5 + tn, cn, contents(w.ctx), contents(w.cx), w.ntab);
+            if j != 0 {
+                return false;
+            }
+            cols = cols + 1;
+        }
+        owed = owed - 1 + ops;
+        p = p + size;
+    }
+    return cols > 0;
+}
+
+// Whether the row of the first table just bound may be joined: false if one of its own conditions (`lead_set`) is false or null for it. A condition that
+// cannot be computed here is left to the WHERE.
+pub fn lead_pass[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int]) -> [] bool {
+    let t = exec.p_tab();
+    let b = eval.max_nodes();
+    var i = 0;
+    while i < contents(w.pos)[t + 2] {
+        let r = exec.ev(w, e, contents(w.pos)[t + 3 + i], kinds, 1);
+        if r >= 0 && (contents(w.ws)[b + 1] == 1 || contents(w.ws)[b + 1] == 0 && contents(w.ws)[b + 2] != 1) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
 }

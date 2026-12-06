@@ -28,6 +28,8 @@
     and without parameters, beside PostgreSQL's answers: the rows, the names and the types of the RowDescription (19 for `name`, 1043 for `character
     varying`, 23, 20), a parameter compared with `table_name` described as `text` (PostgreSQL: `name`); what is refused, refused with its tag; 6dt's long and deep forms
     (`engine_catalog.cat_long`), each answered or refused with a SQLSTATE and the server going on.
+  * 6dw: the shape of an `in` of a UNION past 48 values beside a correlated NOT EXISTS at 70 and 3,000 rows, by the simple protocol and by the extended one
+    with parameters, beside PostgreSQL's answers; a write past 63 values refused `engine-too-big`.
   * The server's log, whose commits are the tables' rows, verified (the reads through the room are no commits, and leave the log as it was).
 """
 import os
@@ -42,6 +44,7 @@ import engine_hard  # noqa: E402  (6dq's statements)
 import engine_sibling  # noqa: E402  (6dr's statements)
 import engine_nested  # noqa: E402  (6ds's statements)
 import engine_catalog  # noqa: E402  (6dt's statements)
+import engine_insub  # noqa: E402  (6dw's statements)
 import struct  # noqa: E402
 
 check, Server, Client, mint, ec = ew.check, ew.Server, ew.Client, ew.mint, ew.ec
@@ -197,6 +200,7 @@ SIBDB = "cdb_sib" + os.environ.get("E2E_DB", "")
 CORRDB = "cdb_corr" + os.environ.get("E2E_DB", "")
 NESTDB = "cdb_nest" + os.environ.get("E2E_DB", "")
 CATDB = "cdb_cat" + os.environ.get("E2E_DB", "")
+INSUBDB = "cdb_insub" + os.environ.get("E2E_DB", "")
 SIBTX = ["begin", engine_sibling.GONE, "select * from gone order by id", "select count(*) from itm where own_id in (select id from gone)",
          "delete from itm where own_id in (select id from gone)", "delete from tg t where exists (select 1 from gone g where g.id = t.own_id)", "commit",
          "select * from gone", "select id from itm order by id", "select id from tg order by id"]
@@ -429,6 +433,49 @@ def catalog(d):
           ([(a[0], a[1]) for a in lsimple + lext if (a[0] is not None) == (a[5] is not None) or "engine-malformed" in (a[1] or "")][:4], kept, after[:2], after[4]))
 
 
+def insub(d):
+    """6dw through the server: the shape of an `in` of a UNION past 48 values beside a correlated NOT EXISTS, at 70 and at 3,000 rows, by the simple protocol
+    and by the extended one with its sizes as parameters; beside a LEFT JOIN by the extended protocol; a write past 63 values refused engine-too-big; each beside
+    PostgreSQL's answer."""
+    ec.admin("drop database if exists " + INSUBDB)
+    ec.admin("create database " + INSUBDB + " encoding 'UTF8' lc_collate 'C' lc_ctype 'C' template template0")
+    pc = Client(ec.PORT, database=INSUBDB, user="postgres")
+    pc.strict = False
+    srv = Server(os.path.join(d, "insub.db"), login=True)
+    c = Client(srv.port, password=mint("password", "--effects", ew.ALL), database="main")
+
+    def both(f):
+        return f(c), f(pc)
+
+    def key(a):
+        return (a[0], a[4], a[5])
+    made = [both(lambda x: x.query(s)) for s, _ in engine_insub.SETUP]
+    shape = ("select p.id from pal p where (p.id = $3::bigint or p.id in (select m2.id from crew m1 join crew m2 on m1.team = m2.team where m1.id = $3::bigint and m2.id <= $1::bigint "
+             "union select a2.id from seat a1 join seat a2 on a1.box = a2.box where a1.id = $3::bigint and a2.id <= $2::bigint)) " + engine_insub.NOTEX + "order by p.id limit 200")
+    pairs = []
+    for n in (70, 3000):
+        pairs.append(both(lambda x: x.query(engine_insub.SHAPE % (n, n // 2, engine_insub.NOTEX))))
+        pairs.append(both(lambda x: x.extended(shape, [str(n), str(n // 2), "1"])))
+    pairs.append(both(lambda x: x.extended("select count(*) from pal p where p.id not in (select v from nul where id <= $1::bigint union all select id from seat where box = $2::bigint)", ["300", "1"])))
+    # beside a LEFT JOIN (6dw 4), the shape's literals as parameters, the joined table's columns under coalesce
+    lshape = (engine_insub.LSHAPE.replace("m1.id = 1", "m1.id = $1::bigint").replace("a1.id = 1", "a1.id = $1::bigint").replace("p.id = 1 or", "p.id = $1::bigint or")
+              % (3000, 1500, engine_insub.NOTEX.replace("b.a = 1", "b.a = $1::bigint").replace("b.b = 1", "b.b = $1::bigint")))
+    for one in ("1", "5"):
+        pairs.append(both(lambda x: x.extended(lshape, [one])))
+    written = both(lambda x: x.extended("delete from gone where id in (select id from crew where team = 'u' and id <= $1::bigint union select id from seat where box = 1)", ["600"]))
+    pc.close()
+    c.close()
+    srv.stop()
+    ec.admin("drop database if exists " + INSUBDB)
+    check("6dw: the shape of an `in` of a UNION of two self-joins past 48 values, under an OR beside a correlated NOT EXISTS, at 70 and 3,000 rows, by the simple "
+          "protocol and by the extended one with its sizes as parameters, beside a LEFT JOIN with its literals as parameters, and a `not in` of a UNION ALL with "
+          "nulls: each answer PostgreSQL's; a DELETE past 63 "
+          "values refused engine-too-big where PostgreSQL deletes",
+          all(e[0] is None and p[0] is None for e, p in made) and all(key(e) == key(p) and e[0] is None for e, p in pairs)
+          and written[0][0] == "0A000" and "engine-too-big" in (written[0][1] or "") and written[1][0] is None,
+          ([(i, e[:2], p[:2], len(e[4] or []), len(p[4] or [])) for i, (e, p) in enumerate(pairs) if key(e) != key(p)][:4], written[0][:2], written[1][:2]))
+
+
 def main():
     ec.admin("drop database if exists " + CORRDB)
     ec.admin("create database " + CORRDB + " encoding 'UTF8' lc_collate 'C' lc_ctype 'C' template template0")
@@ -522,6 +569,7 @@ def main():
         sibling(d)
         nested(d)
         catalog(d)
+        insub(d)
     ec.admin("drop database if exists " + CORRDB)
     if ew.FAILED:
         print("FAIL engine corr: %d failed" % len(ew.FAILED))

@@ -1823,7 +1823,7 @@ ENGINE = [
     ('lock: a void is null', 'src/execd.cho', '    } else if !null {\n        // an empty text', '    } else if false {\n        // an empty text'),
     # a join in an `in`, a UNION in an `in`, a subquery in a join's WHERE (docs/m3-engine.md 6cy)
     ('quiet: a cast of constants is not quiet', 'src/execs.cho', '        if tag == 10 {\n            end = constant_end(e, at);', '        if false {\n            end = constant_end(e, at);'),
-    ('quiet: coalesce is not quiet', 'src/execs.cho', ' || to_text || co || tag == 4', ' || to_text || tag == 4'),
+    ('quiet: coalesce is not quiet', 'src/execs.cho', ' || to_text || co || tag == 9 || tag == 4', ' || to_text || tag == 9 || tag == 4'),
     ('quiet: a column is a constant', 'src/execs.cho', 'if p >= len(e) || int_of(e[p]) == 0 || int_of(e[p]) == 3', 'if p >= len(e) || int_of(e[p]) == 3'),
     ('quiet: a call is a constant', 'src/execs.cho', ' || int_of(e[p]) == 3 || int_of(e[p]) == 4 {', ' || int_of(e[p]) == 3 {'),
     ('in: a UNION is not cut', 'src/subq.cho', '} else if depth == 0 && parse.kw(sql, contents(b.tb), i, n, "union") {', '} else if false {'),
@@ -1867,7 +1867,7 @@ ENGINE = [
     ('nofrom: a refusal of a constant is answered', 'src/execd.cho', '            let s = exec.stat(w, r);\n            if s < 0 {\n                return s;\n            }\n        } else if contents(w.ws)[b + 1] == 2 {', '            let s = exec.stat(w, r);\n        } else if contents(w.ws)[b + 1] == 2 {'),
     ('nofrom: no row', 'src/execd.cho', '    w.count = 1;\n    w.nitems = ni;', '    w.count = 0;\n    w.nitems = ni;'),
     # ---- a cast to text is quiet (docs/m3-engine.md 6cd)
-    ('quiet: a cast to text is not quiet', 'src/execs.cho', ' || tag == 7 && (int_of(e[at + 1]) != 1 || minus_int(e, at)) || to_text || co || tag == 4', ' || tag == 7 && (int_of(e[at + 1]) != 1 || minus_int(e, at)) || co || tag == 4'),
+    ('quiet: a cast to text is not quiet', 'src/execs.cho', ' || tag == 7 && (int_of(e[at + 1]) != 1 || minus_int(e, at)) || to_text || co || tag == 9 || tag == 4', ' || tag == 7 && (int_of(e[at + 1]) != 1 || minus_int(e, at)) || co || tag == 9 || tag == 4'),
     ('quiet: every cast is quiet', 'src/execs.cho', "        let to_text = tag == 10 && at + 7 <= len(e) && commit.be(e, at + 1, 2) == 4 && int_of(e[at + 3]) == 't'", "        let to_text = tag == 10 && at + 7 <= len(e) && int_of(e[at + 3]) == 't' || tag == 10"),
     ('scalar: an aggregate over no row is null', 'src/subq.cho', '            if agg {\n                m = put_const(w, b, uty, exec.row_at(w, 0), dflt, 0);', '            if false {\n                m = put_const(w, b, uty, exec.row_at(w, 0), dflt, 0);'),
     ('scalar: an aggregate is not grouped by the keys', 'src/subq.cho', '        if agg {\n            ng = nc;', '        if agg {\n            ng = 0;'),
@@ -2284,7 +2284,7 @@ ENGINE = [
      '        } else if false {\n'),
     ('join: arithmetic counted as unable to raise', 'src/execs.cho', 'tag == 5 && (int_of(e[at + 1]) <= 7 || int_of(e[at + 1]) == 16 || like_lit(e, at)) || tag == 7', 'tag == 5 || tag == 7'),
     ('join: a WHERE that can raise is taken', 'src/execs.cho',
-     '        if !quiet(e, wpos, end) && !probe.only_marked(w) {\n            return exec.unsupported();\n        }',
+     '        if !calm && !probe.only_marked(w) {\n            return exec.unsupported();\n        }',
      '        if false {\n            return exec.unsupported();\n        }'),
     ('join: an ON that can raise is taken', 'src/execs.cho',
      '            if !quiet(e, onpos, end) {\n                return exec.unsupported();\n            }',
@@ -3857,7 +3857,7 @@ ENGINE = [
     ("corr: DESC is ascending", 'src/corr.cho', '                desc = true;\n                oe1 = oe1 - 1;', '                oe1 = oe1 - 1;'),
     ("corr: an `in`'s null is false", 'src/corr.cho', '.\\"#m\\" is not null then null::boolean else false end)");', '.\\"#m\\" is not null then false else false end)");'),
     ("corr: an `in`'s second room is keyed by its item", 'src/corr.cho', '        if kind == k_in() && two == 0 {\n            keyed = true;', '        if kind == k_in() {\n            keyed = true;'),
-    ("corr: a null left side of `in` meets no null", 'src/corr.cho', '            put(et, st, ".\\"#n\\" or (");', '            put(et, st, ".\\"#n\\" and (");'),
+    ("corr: a null left side of `in` meets no null", 'src/corr.cho', '\n            put(et, st, ".\\"#n\\" or (");', '\n            put(et, st, ".\\"#n\\" and (");'),
     ("corr: a count of no rows is null", 'src/corr.cho', '            if rooms[0] / 4096 == 1 {', '            if false {'),
     ("corr: a whole EXISTS item is not named", 'src/corr.cho', '                put(et, st, " as \\"exists\\"");', ''),
     ("corr: a whole `in` item is not named", 'src/corr.cho', '                put(et, st, " as \\"?column?\\"");', ''),
@@ -3866,21 +3866,21 @@ ENGINE = [
     ("corr: the kept conjuncts are dropped", 'src/corr.cho', '                if o == 0 {\n                    if wh {', '                if false {\n                    if wh {'),
     ("corr: a value's key of two rows is answered", 'src/corr.cho', '        if c == 0 && one && !ordered {', '        if false {'),
     ("corr: a tie in the order is answered", 'src/corr.cho', '            if exec.same(x, xa, xz - xa, y, ya, yz - ya) {', '            if false {'),
-    ("corr: a room is not marked semi", 'src/corr.cho', '        var fl = vtab.semi();', '        var fl = 0;'),
+    ("corr: a room is not marked semi", 'src/corr.cho', '\n        var fl = vtab.semi();', '\n        var fl = 0;'),
     ("corr: the semi join reads every row", 'src/probe.cho', '        contents(w.pos)[t + 3] = contents(w.pos)[t + 2];', ''),
     ("corr: a keyed room is read whole", 'src/probe.cho', '    if fl / vtab.keyed() % 2 == 1 {', '    if false {'),
     ("corr: the bound is not kept", 'src/probe.cho', '    if !vtab.visit(contents(w.vti), hi - lo + 1) {', '    if false {'),
     ("corr: halving finds the last below", 'src/probe.cho', '                    if c < 0 {\n                        a = m + 1;', '                    if c <= 0 {\n                        a = m + 1;'),
     ("corr: halving stops at the first", 'src/probe.cho', '                    if c <= 0 {\n                        a2 = m + 1;', '                    if c < 0 {\n                        a2 = m + 1;'),
     ("corr: the key side is the ON's first", 'src/probe.cho', '        at = at + size;\n    }', '    }'),
-    ("corr: a WHERE beside the room is held quiet", 'src/execs.cho', '        if !quiet(e, wpos, end) && !probe.only_marked(w) {', '        if !quiet(e, wpos, end) {'),
+    ("corr: a WHERE beside the room is held quiet", 'src/execs.cho', '        if !calm && !probe.only_marked(w) {', '        if !calm {'),
     ("corr: a WHERE beside any derived table is not held quiet", 'src/probe.cho', '        if !vtab.is_tid(tid) || vtab.flags(contents(w.vti), vtab.table_of(tid)) == 0 || ', '        if !vtab.is_tid(tid) || '),
-    ("corr: the first level is not entered", 'src/execs.cho', '            let pr = probe.enter(w, e, kinds, 1);\n            if pr < 0 {\n                return pr;\n            }', ''),
+    ("corr: the first level is not entered", 'src/execs.cho', '                let pr = probe.enter(w, e, kinds, 1);\n                if pr < 0 {\n                    return pr;\n                }', ''),
     ("corr: a match does not end a semi table", 'src/execs.cho', '                    probe.matched(w, level);\n', ''),
     ("corr: a room's join rows are not kept", 'src/execs.cho', '            vtab.set_join_rows(contents(w.vti), vtab.table_of(tid), n, n2 - n);\n', ''),
     ("corr: the visits are not counted from 0", 'src/vtab.cho', '    vi[4] = 0;\n    vi[136] = 0;', '    vi[4] = 0;'),
     ("corr: an `in`'s join is not run as any SELECT", 'src/subq.cho', '            let r = scalar(pg, w, b, sql, root);\n            if r == 0 {\n                return 0;\n            }\n', ''),
-    ("corr: integers of two widths are not widened", 'src/subq.cho', '            if r == 0 && exec.columns_of(w) == 1 && !wide && ty >= 0 && pt != ty && is_int(pt) && is_int(ty) {', '            if false {'),
+    ("corr: integers of two widths are not widened", 'src/subq.cho', '            } else if r == 0 && exec.columns_of(w) == 1 && !wide && ty >= 0 && pt != ty && is_int(pt) && is_int(ty) {', '            } else if false {'),
     ("corr: widened, the first part is not run again", 'src/subq.cho', '                ty = 1;\n                p = 0 - 1;', '                ty = 1;\n                p = 0;'),
     ("corr: a SELECT's text forms are not bounded", 'src/subq.cho', '        return 48;', '        return 4800;'),
     ("corr: a SELECT with no FROM is refused for any parameter", 'src/subq.cho', '        if ptype.any_in(w, sql, contents(b.tb), n) {', '        if ptype.any(w) {'),
@@ -3952,7 +3952,7 @@ ENGINE = [
     ("shape: lower's argument gives no type", 'src/ptype.cho', '                            // an argument of `lower`, `upper` or `strpos`, a text to PostgreSQL (6dp 8)\n                            ty = 3;', '                            ty = 0;'),
     ("shape: any call's argument is a text", 'src/ptype.cho', 'eval.scalar_fn(e, par) >= 21 && eval.scalar_fn(e, par) <= 23', 'eval.scalar_fn(e, par) >= 1'),
     # found after the build (6dp 9): the calls that are quiet in a join's WHERE
-    ("shape: no call is quiet", 'src/execs.cho', ' || co || tag == 4 && quiet_call(e, at);', ' || co;'),
+    ("shape: no call is quiet", 'src/execs.cho', ' || co || tag == 9 || tag == 4 && quiet_call(e, at);', ' || co || tag == 9;'),
     ('shape: strpos is not quiet', 'src/execs.cho', '    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 23 || f == 26 {', '    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 26 {'),
     ('shape: chr is quiet', 'src/execs.cho', '    if f == 6 || f == 7 || f == 16 || f == 21 || f == 22 || f == 23 || f == 26 {', '    if f == 6 || f == 7 || f == 12 || f == 16 || f == 21 || f == 22 || f == 23 || f == 26 {'),
     ('shape: a field 0 is quiet', 'src/execs.cho', '    return f != 13 || row.int_at(e, p + 2) > 0;', '    return true;'),
@@ -4163,6 +4163,52 @@ ENGINE = [
     ('regex: an empty branch is read', 'src/regex.cho', '            if z == a && (z < len(p) || a > 0) || compile(p[a..z], prog) < 0 {\n                found = unsupported();', '            if compile(p[a..z], prog) < 0 {\n                found = unsupported();'),
     ("regex: a branch's case is not ignored", 'src/regex.cho', '                if fold_case {\n                    fold(prog);', '                if false {\n                    fold(prog);'),
     ('regex: a branch outside the subset is quiet', 'src/regex.cho', '            if z == a && (z < len(p) || a > 0) || compile(p[a..z], prog) < 0 {\n                rc = unsupported();', '            if false {\n                rc = unsupported();'),
+    # an `in` subquery of more than a few dozen rows (docs/m3-engine.md 6dw), judged by its part of the differential (ENGINE_CHECK_ONLY=insub)
+    # 3: past the bounds, engine-too-big (src/subq.cho, src/pass.cho)
+    ('insub: a part too big to run is a part of another form', 'src/subq.cho', '            if r == exec.too_big() {\n                // a part too big to run', '            if false {\n                // a part too big to run'),
+    ("insub: past the list's bytes is a part of another form", 'src/subq.cho', '                        if f2 == 0 - 1 {\n                            // past the list', '                        if false {\n                            // past the list'),
+    ("insub: a write's list of 64 values goes on", 'src/pass.cho', 'values > subq.text_values(sql, contents(b.t2), n, 63) {', 'values > subq.text_values(sql, contents(b.t2), n, 640) {'),
+    ('insub: too many values are refused subquery', 'src/pass.cho', "                // past the text's values, the list's bytes, or a part too big to run (docs/m3-engine.md 6dw 3): a SELECT's goes to the room (6do 4) first\n                return derived.refuse(b, exec.too_big());", '                return 0 - 2;'),
+    ('insub: a list too big is not refused', 'src/pass.cho', '            if lf == 0 - 2 || lf >= 0 && values >', '            if lf >= 0 && values >'),
+    # 1: an `in` of a UNION, two rooms (src/corr.cho)
+    ("insub: an `in`'s UNION is left as before", 'src/corr.cho', '        if kind == k_in() && derived.union_at(sql, toks, i + 1, c) < c {', '        if false && derived.union_at(sql, toks, i + 1, c) < c {'),
+    ("insub: the UNION's parts are run again as parts", 'src/corr.cho', '            rooms[0] = rk;\n            nr = 1;\n            pa = c;', '            rooms[0] = rk;\n            nr = 1;'),
+    ("insub: a GROUP BY or a HAVING is a part's WHERE", 'src/corr.cho', '            if pcl[2] >= 0 || pcl[3] >= 0 || pcl[4] >= 0 || pcl[5] >= 0 || pcl[6] >= 0 {\n                return 0 - 1;', '            if pcl[4] >= 0 || pcl[5] >= 0 || pcl[6] >= 0 {\n                return 0 - 1;'),
+    ("insub: a UNION's ORDER BY and LIMIT are dropped", 'src/corr.cho', '            if pcl[2] >= 0 || pcl[3] >= 0 || pcl[4] >= 0 || pcl[5] >= 0 || pcl[6] >= 0 {\n                return 0 - 1;', '            if pcl[2] >= 0 || pcl[3] >= 0 {\n                return 0 - 1;'),
+    ('insub: the first room is not met by equality', 'src/corr.cho', '                put(et, st, ".\\"#k\\" = (");\n                put_raw(et, st, sql, toks, n, x0, x1);\n                put(et, st, ") ");', '                put(et, st, ".\\"#k\\" >= (");\n                put_raw(et, st, sql, toks, n, x0, x1);\n                put(et, st, ") ");'),
+    ('insub: a null among the values is met only by a null', 'src/corr.cho', '                put(et, st, ".\\"#n\\" or (");\n                put_raw(et, st, sql, toks, n, x0, x1);\n                put(et, st, ") is null) ");', '                put(et, st, ".\\"#n\\" and (");\n                put_raw(et, st, sql, toks, n, x0, x1);\n                put(et, st, ") is null) ");'),
+    ('insub: the parts are joined by UNION ALL', 'src/corr.cho', '                if p > 0 {\n                    put(et, st, " union ");', '                if p > 0 {\n                    put(et, st, " union all ");'),
+    ('insub: the first room keeps the nulls', 'src/corr.cho', '                if two == 0 {\n                    put_raw(et, st, sql, toks, n, pt[7 * p + 1], pt[7 * p + 2]);\n                    put(et, st, ") is not null");', '                if two == 0 {\n                    put_raw(et, st, sql, toks, n, pt[7 * p + 1], pt[7 * p + 2]);\n                    put(et, st, ") is not null or true");'),
+    ('insub: the second room says whether a value is there', 'src/corr.cho', '                    put(et, st, ") is null) as \\"#n\\", true as \\"#m\\" from ");\n                }\n                put_raw(et, st, sql, toks, n, pt[7 * p + 2] + 1, pt[7 * p + 3]);', '                    put(et, st, ") is not null) as \\"#n\\", true as \\"#m\\" from ");\n                }\n                put_raw(et, st, sql, toks, n, pt[7 * p + 2] + 1, pt[7 * p + 3]);'),
+    ("insub: a part's WHERE is dropped", 'src/corr.cho', '                    put(et, st, " where (");\n                    put_raw(et, st, sql, toks, n, pt[7 * p + 4] + 1, pt[7 * p + 5]);\n                    put(et, st, ")");', '                    put(et, st, " where (true");\n                    put(et, st, ")");'),
+    ('insub: the first room is never keyed', 'src/corr.cho', '            let ck = check(w, num, two == 0, false, false);', '            let ck = check(w, num, false, false, false);'),
+    # 4: a CASE is quiet (src/execs.cho quiet), so a frame joined to the rooms beside a LEFT JOIN is taken
+    ("insub: a CASE is not quiet", 'src/execs.cho', '|| to_text || co || tag == 9 || tag == 4 && quiet_call(e, at);', '|| to_text || co || tag == 4 && quiet_call(e, at);'),
+    ("insub: a CASE is quiet whatever its parts", 'src/execs.cho', '        if end > at {\n            at = end;\n        } else if !ok || n < 1 {', '        if tag == 9 {\n            return true;\n        } else if end > at {\n            at = end;\n        } else if !ok || n < 1 {'),
+    # (equivalent, measured and retired, each run with every statement of 6dw agreeing:
+    # - 'an aggregate is a part's item' and 'a correlated part is taken' (`in_union`'s guards): such a part is written into the room's SELECT alone, where
+    #   the aggregate stands in a WHERE and the outer name is no table's, so `derived.compute` refuses it and the subquery is left as before, refused by the
+    #   pass; the guards say so before the room is computed;
+    # - 'the room past its rows is the pass's refusal' (`rc == exec.too_big()`) and 'a refusal of the union's rooms is the pass's' (`rk < 0 - 1`): a room
+    #   past its bounds is a part past the pass's 48 values, which the pass already refuses `engine-too-big` (6dw 3), so passing the room's refusal on and
+    #   leaving the pass's give the same tag;
+    # - 'an error of a part's row is a part of another form' (`rc > 0`): the pass's `in_list` runs every part first, and a part that raises is refused
+    #   `subquery` before the room is tried (docs/m3-engine.md 6dw, corrected when built), so no error reaches the room;
+    # - 'six conditions of the first table are kept' (`< 6`): the sixth is written over the second table's number in `pos`, read again only by a room's
+    #   probe, which then reads the room whole by its ON; a room's rows are distinct, so the rows are the same and only the cost differs (measured: three
+    #   frames of 7 first-table conjuncts beside an EXISTS, an IN and a NOT IN of rooms, and the 7-conjunct self-join, as the 5-slot build).)
+    # the left side cast to a type (src/corr.cho left_side)
+    ('insub: a cast parameter is no left side', 'src/corr.cho', '        if toks[4 * (nt - 3)] == lex.t_param() {\n            return nt - 3;', '        if false {\n            return nt - 3;'),
+    ('insub: a cast column of a table is no left side', 'src/corr.cho', '        if nt >= 5 && subq.is_column(sql, toks, nt - 5, nt - 2, n) {', '        if false {'),
+    ('insub: a cast bare column is no left side', 'src/corr.cho', "        if subq.is_column(sql, toks, nt - 3, nt - 2, n) && !is(sql, toks, nt - 4, n, '.') {\n            return nt - 3;", '        if false {\n            return nt - 3;'),
+    ("insub: a cast's type is the left side", 'src/corr.cho', '    if nt >= 3 && toks[4 * (nt - 2)] == lex.t_cast() {\n        // a parameter or a column cast', '    if false {\n        // a parameter or a column cast'),
+    # 2: a join's first table filtered by its own conditions first (src/execs.cho, src/via.cho)
+    ('insub: a WHERE that can raise is filtered first', 'src/execs.cho', '    via.lead_calm(w, calm);', '    via.lead_calm(w, true);'),
+    ('insub: no WHERE is filtered first', 'src/via.cho', '    if r == 0 && w.ntab > 1 {\n        lead_list(w, e);', '    if r == 0 && w.ntab > 8 {\n        lead_list(w, e);'),
+    ("insub: a condition of a later table is the first's", 'src/via.cho', '            if j != 0 {\n                return false;\n            }\n            cols = cols + 1;', '            if j > 1 {\n                return false;\n            }\n            cols = cols + 1;'),
+    ('insub: a true condition drops the row', 'src/via.cho', 'contents(w.ws)[b + 1] == 0 && contents(w.ws)[b + 2] != 1) {\n            return false;', 'contents(w.ws)[b + 1] == 0 && contents(w.ws)[b + 2] != 0) {\n            return false;'),
+    ("insub: the first table's conditions are not looked at", 'src/execs.cho', '            if via.lead_pass(w, e, kinds) {\n                level = 1;', '            if true {\n                level = 1;'),
+    ("insub: a calm WHERE's conditions are listed whatever it is", 'src/via.cho', '    if contents(w.pos)[t + 2] != 0 - 1 {\n        return 0;\n    }\n    contents(w.pos)[t + 2] = 0;', '    if false {\n        return 0;\n    }\n    contents(w.pos)[t + 2] = 0;'),
 ]
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
@@ -5634,6 +5680,13 @@ def run_engine(cancho):
             if label.startswith("cat: "):
                 # the catalogue (docs/m3-engine.md 6dt) is judged by its part of the differential, which runs alone
                 r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=1500, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="catalog"))
+                if r.returncode != 0:
+                    first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                    return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("insub: "):
+                # an `in` subquery past a few dozen rows (docs/m3-engine.md 6dw) is judged by its part of the differential, which runs alone
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=1500, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="insub"))
                 if r.returncode != 0:
                     first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
                     return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False

@@ -180,6 +180,8 @@ echo "== a server whose DELETEs and UPDATEs erase (docs/m3-engine.md 6du): besid
 for seed in 1 2; do quiet 2 python3 tests/engine_wipe.py build/engine build/enginecheck 300 $seed; done
 echo "== what erasing DELETEs and UPDATEs cost (docs/m3-engine.md 6du): a smoke run of the measure (the numbers are in claims C279)"
 quiet 2 python3 scripts/measure_wipe.py build/engine 20 500
+echo "== an in of a UNION past 48 values (docs/m3-engine.md 6dw): a smoke run of the measure, the engine beside PostgreSQL (the numbers are in claims C284)"
+quiet 2 python3 scripts/measure_insub.py build/enginecheck 50 500
 echo "== the engine's server under load for a minute (docs/m3-engine.md 6az): money never made or lost, the journal, a copy of the log kept up beside it, kills;"
 echo "   and beside those (6bg) definitions, erases and reads as of a commit, with the log archived and the history trimmed"
 quiet 12 python3 tests/engine_soak.py build/engine build/enginecheck 60 1 archive,mixed
