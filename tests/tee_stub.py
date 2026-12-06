@@ -12,8 +12,11 @@ It connects to 127.0.0.1:PORT (trying for 10 s), appends every byte it receives 
   slow          4 KiB every 2 ms
   close N       N bytes, then it closes the connection itself (OUT.end says `closed`)
   send          one byte TO the proxy (which a comparator never sends), then everything
+  drain         everything, as fast as it comes, keeping only the first 64 bytes in OUT (H and the start of what follows) and the count in OUT.end
+                (`eof N`, or `stopped N` on SIGTERM): the lightest reader, for scripts/measure_shadow.py, so that what it measures is the proxy's work, not the stub's writes
 """
 import os
+import signal
 import socket
 import sys
 import time
@@ -45,6 +48,12 @@ if mode == "pause":
 if mode == "send":
     s.sendall(b"!")
 got = 0
+if mode == "drain":
+    def stopped(sig, frame):
+        with open(Path_end, "w") as e:
+            e.write("stopped %d" % got)
+        os._exit(0)
+    signal.signal(signal.SIGTERM, stopped)
 how = "eof"
 while True:
     want = 65536
@@ -61,11 +70,12 @@ while True:
         d = b""
     if not d:
         break
-    f.write(d)
+    if mode != "drain" or got < 64:
+        f.write(d if mode != "drain" else d[:64 - got])
     got += len(d)
     if mode == "slow":
         time.sleep(0.002)
 s.close()
 f.close()
 with open(Path_end, "w") as e:
-    e.write(how)
+    e.write(how if mode != "drain" else "%s %d" % (how, got))

@@ -1212,8 +1212,9 @@ fn tee_greet[&c](core: &!c shared.Core) -> [] int {
     return 0;
 }
 
-// After each step of the loop: hand the comparator what was queued, stamped with the time the step ended, and say each of the tee's events by its
-// tag alone (6dy J5a "What is logged").
+// At the end of each pass of the loop (and in the middle of one when the ring holds a quarter of its size, `tee.pressing`): hand the comparator what
+// was queued, stamped with the time of the flush, and say each of the tee's events by its tag alone (6dy J5a "What is logged"). Not after each step:
+// a client's query would then wait for the tee's write before it is sent on (6dy J5a, as built).
 fn tee_after[&t, &c, &k, &o](io: &!o Io, tt: &!t conns.Table, core: &!c shared.Core, clk: &k Clock) -> [err_write, conn_write, poll, clock] int {
     let ti = contents(core.ti);
     if ti[1] > 0 {
@@ -1352,7 +1353,9 @@ fn run[&h, &l, &n, &k, &o](heap: &!h Heap, io: &!o Io, listener: &!l Listener, t
                     }
                     borrow mut teet as &!tt in {
                         borrow mut core as &!cw in {
-                            tee_after(io, tt, cw, clk);
+                            if tee.pressing(contents(cw.tq), contents(cw.ti)) {
+                                tee_after(io, tt, cw, clk);
+                            }
                         }
                     }
                     j = j + 1;
@@ -1366,6 +1369,7 @@ fn run[&h, &l, &n, &k, &o](heap: &!h Heap, io: &!o Io, listener: &!l Listener, t
                     borrow mut tab as &!tw in {
                         sweep(tw, cw, clk);
                     }
+                    // the tee is written once a pass, after every client's bytes of the pass have been sent on (6dy J5a, as built: the clock)
                     borrow mut teet as &!tt in {
                         tee_after(io, tt, cw, clk);
                     }

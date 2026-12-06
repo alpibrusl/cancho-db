@@ -260,6 +260,11 @@ pub fn drop_conn[&t, &i](tab: &!t conns.Table, ti: &!i [int]) -> [] int {
     return 0;
 }
 
+// Whether the ring holds a quarter of its size or more: the loop then flushes in the middle of a pass, not only at its end (6dy J5a, as built).
+pub fn pressing[&q, &i](tq: &q [byte], ti: &i [int]) -> [] bool {
+    return ti[1] > 0 && ti[3] * 4 >= len(tq);
+}
+
 // Stamp what was queued with `now`, and hand the comparator what the kernel takes at once; never wait. A tee closed by an overflow is closed here.
 pub fn flush[&t, &p, &q, &i](tab: &!t conns.Table, poller: &!p Poller, tq: &!q [byte], ti: &!i [int], now: int) -> [conn_write, poll] int {
     if ti[1] == 0 {
