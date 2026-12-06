@@ -1213,7 +1213,7 @@ fn tee_greet[&c](core: &!c shared.Core) -> [] int {
 }
 
 // At the end of each pass of the loop (and in the middle of one when the ring holds a quarter of its size, `tee.pressing`): hand the comparator what
-// was queued, stamped with the time of the flush, and say each of the tee's events by its tag alone (6dy J5a "What is logged"). Not after each step:
+// was queued, stamped with the time of the flush, and say whatever befalls the tee by its tag alone (6dy J5a "What is logged"). Not after each step:
 // a client's query would then wait for the tee's write before it is sent on (6dy J5a, as built).
 fn tee_after[&t, &c, &k, &o](io: &!o Io, tt: &!t conns.Table, core: &!c shared.Core, clk: &k Clock) -> [err_write, conn_write, poll, clock] int {
     let ti = contents(core.ti);

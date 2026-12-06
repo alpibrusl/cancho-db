@@ -576,7 +576,7 @@ PROXY = [
     ('tee: a taken shadow port is let be', 'proxy/proxy.cho', '                missing = shadow_port > 0 && option.is_none(tr);', '                missing = false;'),
     ('tee: the ring is not written at the end of a pass', 'proxy/proxy.cho', '                    borrow mut teet as &!tt in {\n                        tee_after(io, tt, cw, clk);\n                    }', '                    borrow mut teet as &!tt in {\n                    }'),
     # retired as equivalent at every load a test can make: the flush in the middle of a pass (`tee.pressing`) only bounds what one pass queues. A pass's
-    # reads are at most 64 events of 32 KiB (2 MiB), less than the 4 MiB ring, and what the pass that serves waiting queries adds is bounded by 64 KiB a
+    # reads are at most 64 reads of 32 KiB (2 MiB), less than the 4 MiB ring, and what the pass that serves waiting queries adds is bounded by 64 KiB a
     # client; so with it or without it the same records reach the comparator, stamped with the same clock but for the milliseconds of one pass, and no
     # test can make a pass queue the ring's 4 MiB (6dy J5a, as built, open).
     # ('tee: the ring is written only at the end of a pass', 'proxy/proxy.cho', '                            if tee.pressing(contents(cw.tq), contents(cw.ti)) {', '                            if false {'),

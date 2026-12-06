@@ -9598,8 +9598,8 @@ the extended protocol's statements and portals, which outlive a unit: bit 2 says
 for the tee's write before it was sent on, about 0.1 ms on a point select; the loop now flushes once a pass, and in the middle of one when the ring
 holds a quarter of its size)*. cancho's clock is read through a `Clock`, which `shared.send` and the commit path do not hold (read: their
 effects). So records are queued unstamped, and stamped when the queue is flushed, which the loop (`run`, which holds the clock) does ~~after each step: an
-accept, the events of one connection, the pass that serves waiting queries. Every record of one step carries the time that step ended.~~ at the end of
-each pass (the events of one wait, then the pass that serves waiting queries). Every record of one pass carries the time that pass ended. A commit's waits
+accept, what one connection is ready for, the pass that serves waiting queries. Every record of one step carries the time that step ended.~~ at the end of
+each pass (what one wait returned, then the pass that serves waiting queries). Every record of one pass carries the time that pass ended. A commit's waits
 (`PREPARE`, the log's `fsync`, `COMMIT PREPARED`) are inside the step that makes it, so the `A` that ends its unit carries a time after them: 6's `pg-ms`
 is what the client waited, at the resolution of a step.
 
@@ -9640,8 +9640,8 @@ J5a: the clock, above)*.
    none of the workload's invented marker values (`zq-marker-7341`, `918273645`).
 6. *The cost* (`scripts/measure_shadow.py`, a side added: ~~the proxy with the stub attached, run in alternation with the proxy without one against two
    databases, so that the disk's drift falls on both~~ *(corrected at J5a, as built: two proxies side by side differ by more than 0.1 ms with no
-   comparator on either; one proxy started with `shadow=`, a stub attached for half the blocks of each statement's repetitions and gone for the others,
-   with a control of the same blocks and no stub, the disk taken out)*): each statement's median through the proxy moves by less than 0.1 ms.
+   comparator on either; one proxy started with `shadow=`, a stub attached for half the rounds of each statement's repetitions and gone for the others,
+   with a control of the same rounds and no stub, the disk taken out)*): each statement's median through the proxy moves by less than 0.1 ms.
 7. *Mutants* `tee:` judged by `tests/tee_e2e.py`, among them a proxy that waits for room in the tee (fails 4), each killed or retired as equivalent
    with its reason; the older mutants of the functions touched run again; every mutant's original text once in its file.
 
@@ -9667,11 +9667,11 @@ and `main` the listener and `shadow=`. Sizes: `proxy/proxy.cho` 1,774 lines, `sr
   the tee's write to the comparator before the pass that serves waiting queries sent it on: a point select took 0.078 to 0.111 ms longer with a stub
   attached in five of six measurements by the three methods tried (+0.003 in the sixth), 0.103 ms against a control of -0.003 in the one below. Flushed at the end of the pass, the client's
   bytes and PostgreSQL's have been sent on before the tee is written. So that a pass cannot fill the ring by itself, it is also written in the middle
-  of a pass once it holds a quarter of its size (`tee.pressing`); a pass's reads are at most 64 events of 32 KiB (2 MiB).
+  of a pass once it holds a quarter of its size (`tee.pressing`); a pass's reads are at most 64 reads of 32 KiB (2 MiB).
 - *The cost is measured on one proxy* (gate 6, corrected in place). Two proxies side by side, neither with a comparator, differed by up to 1.635 ms in
   a median (one on the long-used `$E2E_DB`, one on a new database; 0.674 ms with two new ones; the disk out), and with the disk in, the side with the
   tee was the faster on a transaction by 0.78 to 0.94 ms in each of three runs: neither tells 0.1 ms. So one proxy is started with `shadow=`, and
-  each statement's repetitions run in blocks of 100, a stub attached for half of them, A B B A, after a control of the same blocks with no stub.
+  each statement's repetitions run in rounds of 100, a stub attached for half of them, A B B A, after a control of the same rounds with no stub.
 
 **Measured.** `PG_E2E_PORT=5596 python3 tests/tee_e2e.py build/proxy`: 69 checks, all passed, about 38 s (on the final code). The workload: seven clients (one, then four at
 once, then two), simple and extended queries, transactions, an error, a refusal of the guard, a `now()`, 30 selects of a table of 23 MB; 23,267,701
@@ -9682,9 +9682,9 @@ stub holding 2,821,021 (the kernels' buffers, the rest of the 4 MiB dropped with
 slowly 4,368,624; the slowest statement of each run 0.026 to 0.028 s, against 0.177 s with no shadow (the gate allows 1 s more).
 
 The cost (`PG_PORT=5596 TEE_ONLY=1 python3 scripts/measure_shadow.py build/proxy build/engine`, the side added: one proxy started with
-`shadow=`, one client, 8,000 of each statement in blocks of 100, A B B A; a stub that reads everything and keeps nothing, `tests/tee_stub.py` mode
-`drain`, attached for the A blocks; the disk out, `fsync` and `synchronous_commit` off and the log in `/dev/shm`, since the tee touches no disk; at
-the code of this slice; three runs, about 5 minutes each; ms, how far each median moved with the stub attached, and in the control, the same blocks
+`shadow=`, one client, 8,000 of each statement in rounds of 100, A B B A; a stub that reads everything and keeps nothing, `tests/tee_stub.py` mode
+`drain`, attached for the A rounds; the disk out, `fsync` and `synchronous_commit` off and the log in `/dev/shm`, since the tee touches no disk; at
+the code of this slice; three runs, about 5 minutes each; ms, how far each median moved with the stub attached, and in the control, the same rounds
 with no stub, in brackets):
 
 | run | point | insert | update | txn (5 statements) | scan |

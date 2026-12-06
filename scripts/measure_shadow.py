@@ -20,7 +20,7 @@ it). Then the rate of four clients at once through the proxy, a mix of the five,
 (a shadow feeds its engine one statement at a time). Nothing is asserted but that every statement answered without an error: it is the table the design reads.
 
 Then the cost of the tee (6dy J5a, gate 6): one proxy started with `shadow=PORT`, on a new database (`$E2E_DB` and `_tee`), one client, and each
-statement's TEE_N repetitions (8,000 unless set; scans too) in blocks of 100 taken in the order A B B A, a stub comparator that reads everything and
+statement's TEE_N repetitions (8,000 unless set; scans too) in rounds of 100 taken in the order A B B A, a stub comparator that reads everything and
 keeps nothing (tests/tee_stub.py, mode `drain`) attached for each A block and gone for each B; first a control with no comparator in either. One proxy,
 one database and one connection for both halves: two proxies side by side differ by more than the 0.1 ms looked for (6dy J5a, as built). The tee
 touches no disk, so the disk is taken out of this part (`fsync` and `synchronous_commit` off, the log in /dev/shm) unless TEE_DISK=1. The medians of
@@ -193,9 +193,9 @@ def attach(sport, rec):
     return None
 
 
-def tee_blocks(c, reps, sport, rec, with_stub):
-    """`reps` on one connection in blocks of BLOCK, the blocks taken in the order A B B A (A: with a stub attached if `with_stub`; B: none), so
-    that a drift in time falls on both alike. Answers the times of the A blocks, those of the B blocks, and the bytes the stubs were given."""
+def tee_rounds(c, reps, sport, rec, with_stub):
+    """`reps` on one connection in rounds of BLOCK, the rounds taken in the order A B B A (A: with a stub attached if `with_stub`; B: none), so
+    that a drift in time falls on both alike. Answers the times of the A rounds, those of the B rounds, and the bytes the stubs were given."""
     ta, tb, given = [], [], 0
     for at in range(0, len(reps), BLOCK):
         is_a = (at // BLOCK) % 4 in (0, 3)
@@ -222,7 +222,7 @@ def tee_blocks(c, reps, sport, rec, with_stub):
 
 def tee_cost(d, shm):
     """The tee's cost (gate 6 of 6dy J5a): one proxy started with `shadow=`, on a new database, one client; each statement's repetitions in
-    blocks, a stub comparator attached in half of them and none in the others, and first a control with none attached in either half. The tee
+    rounds, a stub comparator attached in half of them and none in the others, and first a control with none attached in either half. The tee
     touches no disk, so unless TEE_DISK=1 the disk is taken out (PostgreSQL's `fsync` and `synchronous_commit` off, the log in /dev/shm). Answers
     True if no median moved by 0.1 ms or more with the stub attached."""
     disk = os.environ.get("TEE_DISK") == "1"
@@ -240,11 +240,11 @@ def tee_cost(d, shm):
     proxy, port = start_proxy(d, logs, "log_tee", tdb, ["shadow=%d" % sport])
     c = Raw(port, mint("password", "--effects", "r:*,w:*,d:*,c:*,n:*"), db="main")
     rec = Path(d, "tee.records")
-    print("the tee's cost: one proxy started with shadow=, one client, each statement's %d repetitions in blocks of %d, A B B A (ms); the disk %s"
+    print("the tee's cost: one proxy started with shadow=, one client, each statement's %d repetitions in rounds of %d, A B B A (ms); the disk %s"
           % (TEE_N, BLOCK, "in (fsync on, the log on this disk)" if disk else "out (fsync and synchronous_commit off, the log in /dev/shm)"))
     worst = {}
     for title, with_stub, base in (("the control: no comparator in either half", False, 7000000),
-                                   ("a stub comparator attached in the A blocks, none in the B", True, 8000000)):
+                                   ("a stub comparator attached in the A rounds, none in the B", True, 8000000)):
         print()
         print(title)
         print("| statement | B, none: median / 95th | A: median / 95th | median moved |")
@@ -253,7 +253,7 @@ def tee_cost(d, shm):
         for k, reps in kinds(base, TEE_N):
             if k not in TEE_KINDS:
                 continue
-            ta, tb, g = tee_blocks(c, reps, sport, rec, with_stub)
+            ta, tb, g = tee_rounds(c, reps, sport, rec, with_stub)
             given += g
             moved = statistics.median(ta) - statistics.median(tb)
             moved_most = max(moved_most, abs(moved))
