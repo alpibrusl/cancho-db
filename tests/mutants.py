@@ -5647,7 +5647,7 @@ def engine_sources():
 SHADOW = [
 ]
 
-SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho")
+SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho", "src/shadowmap.cho")
 
 
 def run_shadow(cancho):
@@ -5722,7 +5722,7 @@ def run_shadow(cancho):
 
 def tls_package(cancho):
     """The files of the compiler's TLS package (docs/m3-engine.md 6bq): in the compiler's repository, which the compiler was built in."""
-    root = Path(shutil.which(cancho) or cancho).resolve().parents[2]
+    root = Path(os.environ["CANCHO_REPO"]) if os.environ.get("CANCHO_REPO") else Path(shutil.which(cancho) or cancho).resolve().parents[2]
     return [str(root / "packages/tls" / (n + ".cho")) for n in ("tls", "record", "message", "slot", "cident", "client12", "client", "hello", "identity", "clientauth", "ticket", "server", "saved")] + \
            [str(root / "packages/x509" / (n + ".cho")) for n in ("verify", "names", "x509", "key")]
 

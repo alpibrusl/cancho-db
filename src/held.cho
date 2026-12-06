@@ -1,0 +1,192 @@
+edition 9;
+module cdb.held;
+
+// What the shadow run's comparator holds of units not ended (docs/m3-engine.md 6dy J5b, "What is held, and its bounds"): one store of bytes in
+// chunks of `chunk()` bytes, shared by `chains()` streams (two a client slot: its messages and its answers), each a list of chunks. A stream is
+// appended to at its end, copied out from its start and dropped from its start; a chunk emptied goes back to the free list. Nothing here knows
+// what the bytes are.
+//
+// `hi`, the store's ints:
+//
+//     0   the first free chunk, or -1
+//     1   chunks in use
+//     2   the most chunks in use at once
+//     8 + 5 * c   stream c: its first chunk (-1 none), where its first byte is in that chunk, its last chunk (-1 none), how much of the last chunk
+//                 is used, how many bytes it holds
+//     nbase() + k   the chunk after chunk k in its list (-1 none)
+
+pub fn chunk() -> [] int {
+    return 4096;
+}
+
+// 64 MiB (6dy 4: the comparator's memory for units not ended).
+pub fn chunks() -> [] int {
+    return 16384;
+}
+
+pub fn chains() -> [] int {
+    return 256;
+}
+
+fn cbase(c: int) -> [] int {
+    return 8 + 5 * c;
+}
+
+fn nbase() -> [] int {
+    return 8 + 5 * chains();
+}
+
+pub fn ints() -> [] int {
+    return nbase() + chunks();
+}
+
+pub fn bytes() -> [] int {
+    return chunk() * chunks();
+}
+
+fn empty_chain[&i](hi: &!i [int], c: int) -> [] int {
+    let b = cbase(c);
+    hi[b] = 0 - 1;
+    hi[b + 1] = 0;
+    hi[b + 2] = 0 - 1;
+    hi[b + 3] = 0;
+    hi[b + 4] = 0;
+    return 0;
+}
+
+// Every chunk free, every stream empty.
+pub fn init[&i](hi: &!i [int]) -> [] int {
+    var k = 0;
+    while k < chunks() {
+        hi[nbase() + k] = k + 1;
+        k = k + 1;
+    }
+    hi[nbase() + chunks() - 1] = 0 - 1;
+    hi[0] = 0;
+    hi[1] = 0;
+    hi[2] = 0;
+    var c = 0;
+    while c < chains() {
+        empty_chain(hi, c);
+        c = c + 1;
+    }
+    return 0;
+}
+
+pub fn size[&i](hi: &i [int], c: int) -> [] int {
+    return hi[cbase(c) + 4];
+}
+
+// The most bytes held at once, in chunks' worth.
+pub fn most[&i](hi: &i [int]) -> [] int {
+    return hi[2] * chunk();
+}
+
+// Append `data` to stream `c`: false when the store is full (what was taken of it stays; the caller ends the run, which clears every stream).
+pub fn put[&b, &i, &d](hb: &!b [byte], hi: &!i [int], c: int, data: &d [byte]) -> [] bool {
+    let b = cbase(c);
+    var i = 0;
+    while i < len(data) {
+        if hi[b + 2] < 0 || hi[b + 3] == chunk() {
+            let k = hi[0];
+            if k < 0 {
+                return false;
+            }
+            hi[0] = hi[nbase() + k];
+            hi[nbase() + k] = 0 - 1;
+            if hi[b + 2] >= 0 {
+                hi[nbase() + hi[b + 2]] = k;
+            } else {
+                hi[b] = k;
+                hi[b + 1] = 0;
+            }
+            hi[b + 2] = k;
+            hi[b + 3] = 0;
+            hi[1] = hi[1] + 1;
+            if hi[1] > hi[2] {
+                hi[2] = hi[1];
+            }
+        }
+        var n = chunk() - hi[b + 3];
+        if n > len(data) - i {
+            n = len(data) - i;
+        }
+        let at = hi[b + 2] * chunk() + hi[b + 3];
+        copy_into(hb[at..at + n], data[i..i + n]);
+        hi[b + 3] = hi[b + 3] + n;
+        hi[b + 4] = hi[b + 4] + n;
+        i = i + n;
+    }
+    return true;
+}
+
+// Copy the first `len(out)` bytes of stream `c` into `out` (it must hold at least that many).
+pub fn copy[&b, &i, &o](hb: &b [byte], hi: &i [int], c: int, out: &!o [byte]) -> [] int {
+    let b = cbase(c);
+    var k = hi[b];
+    var off = hi[b + 1];
+    var got = 0;
+    while got < len(out) && k >= 0 {
+        var end = chunk();
+        if k == hi[b + 2] {
+            end = hi[b + 3];
+        }
+        var n = end - off;
+        if n > len(out) - got {
+            n = len(out) - got;
+        }
+        copy_into(out[got..got + n], hb[k * chunk() + off..k * chunk() + off + n]);
+        got = got + n;
+        k = hi[nbase() + k];
+        off = 0;
+    }
+    return got;
+}
+
+fn free_chunk[&i](hi: &!i [int], k: int) -> [] int {
+    hi[nbase() + k] = hi[0];
+    hi[0] = k;
+    hi[1] = hi[1] - 1;
+    return 0;
+}
+
+// Drop the first `n` bytes of stream `c`.
+pub fn drop[&i](hi: &!i [int], c: int, n: int) -> [] int {
+    let b = cbase(c);
+    var left = n;
+    if left >= hi[b + 4] {
+        return clear(hi, c);
+    }
+    while left > 0 {
+        let k = hi[b];
+        var end = chunk();
+        if k == hi[b + 2] {
+            end = hi[b + 3];
+        }
+        let here = end - hi[b + 1];
+        if left < here {
+            hi[b + 1] = hi[b + 1] + left;
+            hi[b + 4] = hi[b + 4] - left;
+            left = 0;
+        } else {
+            hi[b] = hi[nbase() + k];
+            hi[b + 1] = 0;
+            hi[b + 4] = hi[b + 4] - here;
+            left = left - here;
+            free_chunk(hi, k);
+        }
+    }
+    return 0;
+}
+
+// Empty stream `c`.
+pub fn clear[&i](hi: &!i [int], c: int) -> [] int {
+    var k = hi[cbase(c)];
+    while k >= 0 {
+        let next = hi[nbase() + k];
+        free_chunk(hi, k);
+        k = next;
+    }
+    empty_chain(hi, c);
+    return 0;
+}

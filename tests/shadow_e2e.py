@@ -331,24 +331,107 @@ def errors_of(answer):
 
 
 # ---------------------------------------------------------------------------------------------------- the histories
+def shape(ans):
+    """An answer's message types, as the comparator walks them (notices and parameters dropped, a run of DataRows one), and its rows, sorted."""
+    out = []
+    for t, _ in ans:
+        if t in "NSA" or t == "D" and out and out[-1] == "D":
+            continue
+        out.append(t)
+    return "".join(out), sorted(body for t, body in ans if t == "D")
+
+
+def outcomes(stmts):
+    """Each statement of `stmts` sent through a proxy with no shadow, from an empty database: (the SQLSTATE of an error PostgreSQL made, or None;
+    True if the proxy answered it itself, an error with no routine field)."""
+    px = Proxy(shadow=False)
+    c = Client(px.port)
+    out = []
+    try:
+        for sql in stmts:
+            params = getattr(sql, "params", None)
+            ans = c.q(str(sql)) if params is None else c.ext(str(sql), list(params))
+            code, own = None, False
+            for t, body in ans:
+                if t == "E":
+                    f = dict((x[:1], x[1:]) for x in body.split(b"\0") if x)
+                    own = own or b"R" not in f
+                    code = code or (f.get(b"C") or b"").decode()
+            out.append((code, own, shape(ans)))
+        c.q("rollback")
+    finally:
+        c.close()
+        px.stop()
+    return out
+
+
+class EngineClient(Client):
+    """A raw client of the engine's server started with no key (no password asked, any database is `main`), as the comparator logs in."""
+
+    def __init__(self, port):
+        self.s = socket.create_connection(("127.0.0.1", port), timeout=120)
+        body = struct.pack(">I", 196608) + b"user\0shadow\0database\0main\0\0"
+        self.s.sendall(struct.pack(">I", len(body) + 4) + body)
+        self.buf, self.got, self.lat, self.units = b"", b"", [], 0
+        self.z()
+
+
+def engine_outcomes(stmts):
+    """Each statement of `stmts` sent to an engine's server of its own, from an empty page file, as the comparator replays it: (SQLSTATE or None, refused)."""
+    port = free_port()
+    page = WORK / ("oracle%d.pages" % port)
+    p = subprocess.Popen([ENGINE, str(page), str(port), "places=64"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    PROCS.append(p)
+    out = []
+    try:
+        if not wait_for(lambda: _open(port), 20):
+            raise SystemExit("shadow_e2e: the engine's server did not start")
+        c = EngineClient(port)
+        for sql in stmts:
+            params = getattr(sql, "params", None)
+            ans = c.q(str(sql)) if params is None else c.ext(str(sql), list(params))
+            code, refused = None, False
+            for t, body in ans:
+                if t == "E" and code is None:
+                    f = dict((x[:1], x[1:]) for x in body.split(b"\0") if x)
+                    code = (f.get(b"C") or b"").decode()
+                    refused = code == "0A000" and (f.get(b"M") or b"").startswith(b"cancho-db: refused ")
+            out.append((code, refused, shape(ans)))
+        c.close()
+    finally:
+        p.kill()
+        p.wait()
+        if page.exists():
+            page.unlink()
+    return out
+
+
+def _open(port):
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+        return True
+    except OSError:
+        return False
+
+
 def history(seed):
-    """The generator's history of `seed`, without the statements the test program refuses that write, or that it refuses inside a transaction (each would end a run, 5)."""
+    """The generator's history of `seed`, without what would end a run or is not the comparator's to judge: a statement the proxy answers itself (the
+    history is the engine's generator's, and the proxy's guard refuses much of it; the gate's own workload has the proxy's answers), one the engine's
+    server refuses (a refusal in a unit whose commit the proxy made two-phase ends the run, 5, and the proxy makes every statement that calls a function
+    two-phase, reads included: measured, 6dy J5b), and one on which the engine's server and PostgreSQL behind the proxy disagree on whether it fails,
+    on its SQLSTATE, on the messages of its answer or on its rows as a multiset (engine_check's to find, and a divergence the comparator reports: with
+    the creates the proxy refuses taken out, the history reaches tables the generator did not shape; seed 1 has an error PostgreSQL gives at Parse and
+    the engine after ParseComplete, seed 3 `left` of a two-byte character in a database of `SQL_ASCII`; measured, 6dy J5b). The oracle is the
+    engine's server, as the comparator replays to it. Repeated until nothing more is taken out."""
     ec.SEED = seed
     stmts = [st[0] for st in ec.generate(random.Random(seed), COUNT)]
-    for _ in range(6):
-        blocks = ec.run_engine(str(WORK / ("h%d.db" % RUNS[0])), ec.lines(stmts))
-        RUNS[0] += 1
-        if len(blocks) != len(stmts):
-            raise SystemExit("shadow_e2e: %d answers of the test program for %d statements" % (len(blocks), len(stmts)))
-        keep, state, dropped = [], "I", 0
-        for sql, b in zip(stmts, blocks):
-            refused = b[0].startswith("refused ")
-            write = not re.match(r"\s*(select|with|values|show)\b", str(sql), re.I)
-            if refused and (write or state != "I"):
-                dropped += 1
-                continue
-            keep.append(sql)
-            state = b[-1].split()[1]
+    for _ in range(8):
+        pgo = outcomes(stmts)
+        stmts = [sql for sql, o in zip(stmts, pgo) if not o[1]]
+        pgo = [o for o in pgo if not o[1]]
+        eng = engine_outcomes(stmts)
+        keep = [sql for sql, (code, _, sa), (ecode, refused, sb) in zip(stmts, pgo, eng) if not refused and ecode == code and sa == sb]
+        dropped = len(stmts) - len(keep)
         stmts = keep
         if dropped == 0:
             break
@@ -370,7 +453,8 @@ def send_history(c, stmts, after=None):
 
 def own_workload(c):
     """The gate's own statements (1): transactions, an error inside one, a rollback, the guard's refusals in and out of a transaction, a `begin` inside one,
-    ties under ORDER BY, a LIMIT with no ORDER BY, an unordered string_agg, a statement prepared by name and run in a later exchange; the markers in stored rows,
+    ties under ORDER BY, a LIMIT with no ORDER BY, a string_agg (ordered: the engine refuses every unordered aggregate of 6dy J5b's list, measured, and
+    a refusal of a statement that calls a function ends the run), a statement prepared by name and run in a later exchange; the markers in stored rows,
     literals and parameters."""
     for sql in ("create table jt (k integer primary key, g integer, v text, n bigint)",
                 "insert into jt values (1, 1, 'a', 7), (2, 1, 'b', 7), (3, 2, 'c', 8), (4, 2, 'zq-marker-7341', 918273645), (5, 3, 'e', 9)",
@@ -378,7 +462,7 @@ def own_workload(c):
                 "begin", "insert into jt values (6, 6, 'x', 1)", "insert into jt values (6, 6, 'dup', 1)", "rollback",
                 "begin", "select nope from nowhere_x", "rollback",
                 "select k, g from jt order by g", "select k, g, v from jt order by 2 desc, k",
-                "select k from jt limit 2", "select string_agg(v, ',') from jt",
+                "select k from jt limit 2", "select string_agg(v, ',' order by k) from jt",
                 "insert into jt select k + 10, g, v, n from jt",
                 "begin", "insert into jt select k + 20, g, v, n from jt", "rollback",
                 "begin", "begin", "update jt set n = n + 1 where g = 2", "commit",
@@ -393,8 +477,9 @@ def own_workload(c):
     c.q("select k, g, v, n from jt order by k")
     # 1.2 MB of rows in one unit: past the 1 MiB the comparator holds of a unit's rows (shadow-answer-cut)
     c.q("create table jb (k integer primary key, v text)")
-    for i in range(0, 600, 20):
-        c.q("insert into jb values " + ", ".join("(%d, '%s')" % (k, "y" * 2000) for k in range(i, i + 20)))
+    # (five rows a statement: the proxy refuses one of 20 kB, `too-big`, and takes one of 10 kB, measured)
+    for i in range(0, 600, 5):
+        c.q("insert into jb values " + ", ".join("(%d, '%s')" % (k, "y" * 2000) for k in range(i, i + 5)))
     c.q("begin")
     c.q("select k, v from jb")
     c.q("commit")
@@ -468,18 +553,26 @@ def adversaries():
 
 
 def part_adversary():
+    # the history of seed 1 and then the gate's own workload: after the proxy's refusals are taken out the history is short (about a tenth of its
+    # 1,500 statements, measured), and the workload has what each adversary changes (a 7, a duplicate key, an UPDATE of several rows, answers of
+    # more than ten rows, text columns, an error inside a transaction)
     stmts = history(SEEDS[0])
+
+    def both(cl):
+        send_history(cl, stmts)
+        own_workload(cl)
     for label, reason, exe in adversaries():
-        sh, c = run_attached("adversary %s" % label, lambda cl: send_history(cl, stmts), engine=exe)
+        sh, c = run_attached("adversary %s" % label, both, engine=exe)
         f = sh.fields()
         lines = [l for l in sh.stderr().split(b"\n") if l.startswith(b"engine-divergence ")]
         check("adversary %s: engine-divergence reason=%s, and the run ended by it" % (label, reason),
               bool(lines) and (b"reason=%s " % reason.encode()) in lines[0] and f.get("runs-ended") == "engine-divergence", (lines[:2], f))
-    # the engine killed once 500 of the history's statements are answered
+    # the engine killed once half of the history's statements are answered
     holder = {}
+    half = len(stmts) // 2
 
     def kill_at(n):
-        if n == 500 and holder.get("sh"):
+        if n == half and holder.get("sh"):
             pid = holder["sh"].engine_pid()
             if pid:
                 os.kill(pid, signal.SIGKILL)
@@ -495,7 +588,7 @@ def part_adversary():
     px.stop()
     sh.finish()
     lines = [l for l in sh.stderr().split(b"\n") if l.startswith(b"engine-divergence ")]
-    check("adversary, the engine killed at statement 500: engine-divergence reason=crash, the run ended", bool(lines) and b"reason=crash " in lines[0]
+    check("adversary, the engine killed at statement %d: engine-divergence reason=crash, the run ended" % half, bool(lines) and b"reason=crash " in lines[0]
           and sh.fields().get("runs-ended") == "engine-divergence", (lines[:2], sh.fields()))
 
 
@@ -504,6 +597,7 @@ def bytes_workload(c):
                 "insert into bt (k, v, n) values (1, 'zq-marker-7341', 918273645)",
                 "select v, n from bt where k = 1",
                 "insert into bt (k, v, n, t) values (2, 'clock', 2, now())",
+                "select k, t <= now() from bt where k = 2",          # rows in a unit that names the clock: compared by their count (clock)
                 "select k, v from bt where k = 1",
                 "update bt set v = initcap(v) where k = 1",          # the engine refuses it, PostgreSQL commits it: engine-refused-write
                 "select k, v, n from bt order by k"):
@@ -545,7 +639,7 @@ def part_bytes():
     check("bytes: what the client receives is the same with the shadow attached (%d bytes)" % len(base.got), blanked(c.got) == blanked(base.got),
           (len(c.got), len(base.got)))
     f = sh.fields()
-    check("bytes: the run ended engine-refused-write, rows past 1 MiB counted cut, a now() unit counted clock", f.get("runs-ended") == "engine-refused-write"
+    check("bytes: the run ended engine-refused-write, a now() unit counted clock", f.get("runs-ended") == "engine-refused-write"
           and int(f.get("clock", "0")) >= 1, (f, sh.stderr()[-300:]))
     check("bytes: the comparator says the run's end by its tag alone", b"run 1 ended engine-refused-write" in sh.stderr(), sh.stderr()[-300:])
     QUIET.append(sh)
@@ -560,7 +654,7 @@ def crash_workload(port, out, i, big):
     for j in range(40):
         c.q("insert into cw%d values (%d, 'zq-marker-7341', %d)" % (i, j, 918273645 if j == 3 else j))
         c.q("update cw%d set n = n + 1 where k = %d" % (i, j // 2))
-        if big and j % 4 == 0:
+        if big and j % 4 != 3:
             c.q("select k, v from cwbig")
     c.q("select count(*) from cw%d" % i)
     c.close()
@@ -576,8 +670,8 @@ def crash_run(label, how):
     c = Client(px.port)
     c.q("create table cwbig (k integer primary key, v text)")
     row = "'" + "q" * 1900 + "'"
-    for i in range(0, 400, 20):
-        c.q("insert into cwbig values " + ", ".join("(%d, %s)" % (k, row) for k in range(i, i + 20)))
+    for i in range(0, 400, 5):
+        c.q("insert into cwbig values " + ", ".join("(%d, %s)" % (k, row) for k in range(i, i + 5)))
     c.close()
     if sh and not sh.wait_ended(c.units, 60):
         check("%s: the comparator keeps up with the table's load" % label, False, sh.fields())
@@ -613,7 +707,10 @@ def crash_run(label, how):
     elif how == "engine-stopped":
         # the engine answers nothing for 30 s: the comparator takes it for dead (6dy 4), and kills it
         check("%s: the comparator gives the engine up" % label, wait_for(lambda: b"reason=crash" in sh.stderr(), 60), sh.stderr()[-300:])
-        os.kill(stopped, signal.SIGCONT)
+        try:
+            os.kill(stopped, signal.SIGCONT)
+        except ProcessLookupError:
+            pass      # the comparator has killed it, as the end of a run does (6dy J5b)
     if sh:
         wait_for(lambda: sh.p.poll() is not None or b"run 1 ended" in sh.stderr(), 60)
     px.stop()
