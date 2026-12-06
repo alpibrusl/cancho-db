@@ -10154,7 +10154,7 @@ with a key file served, by the refusal (the engine runs, the test's wait times o
 (the table has 3,071, `scripts/site.py`; the 2,874 of them in `src/` and `proxy/` checked, none stale).
 
 **Open.** One client's units, replayed one at a time, never leave two transactions open on the engine, so `unknown` is not reached by any test, nor
-`too-many` (4,096 facts or a table name over 63 bytes), nor `shadow-crossed-images` (no crossed unit), nor a lost PostgreSQL connection in a run
+`too-many` (4,096 facts or a table name over 63 bytes), nor `shadow-crossed-images` (no crossed unit; *reached at J5d*, a phantom, 6dy J5d as built), nor a lost PostgreSQL connection in a run
 (`shadow-pg` is tested at the start only). No mutant makes the engine write facts where PostgreSQL wrote none, so the check of a unit that did not
 write against the root of no fact is not shown to bite. A table dropped in a transaction that wrote to it, temporary tables, and `current_date`,
 `current_timestamp` and `localtimestamp` (refused by the engine) are open. The connection's clock given and not used (the unit refused before a
@@ -10271,6 +10271,80 @@ for a commit failed go in `src/compare.cho` (1,079 lines); the counts in `src/sh
 
 **Not in J5d.** Sequences, the load and a new run after an end (J5e); the suites (J5f); a fork or a merge through the proxy (open); `unknown`
 reached only by an engine that is wrong (above).
+
+### 6dy J5d, as built
+
+**As built.** Commits: the refinement above (92d8602), the gate before the code (75d50ca: against the binaries of cf74cf9, `crossed failed` gave
+4 checks failed of 27, and the two new cases of `crash` passed, as J5b's code already ends a run on a dead engine in a crossed unit), the report
+split out of `proxy/shadow.cho` (4cf4e48), the code (2bac073), and this page with the mutants (the commit after it).
+
+- *The split* (4cf4e48): `src/shadowrep.cho` (231 lines then, 236 now) takes the lines the comparator writes (`ps`, `pb`, `pn`, `ph`, `kv`) and
+  its report (`report_text`, `write_all`, `report`), over the comparator's slices rather than its struct; `proxy/shadow.cho` went from 1,949 to
+  1,725 lines. *No change of behaviour, measured*: the whole of `tests/shadow_e2e.py` on the comparator of 4cf4e48 gave the checks and the counts
+  of the comparator of cf74cf9, J5b's and J5c's numbers among them (111, 95, 218 and 150 statements agreed; the same 4 checks of J5d failed); the
+  comparator's authority is unchanged (`tests/authority.sh`); every mutant's original text is once in its file.
+- *The code* (2bac073): `src/compare.cho` (1,170 lines) `commit_failed` and the walk `refused_at`; `proxy/shadow.cho` (1,795) `give` (a message
+  to the engine, not compared, its status kept, a crash said) and `proxied` (the exchange the proxy answered, J5b's branch of `replay` moved into
+  it with the two new cases), and the crossed counts in `replay`; `src/shadowmap.cho` (432) four counts; `src/shadowrep.cho` the report's four
+  fields and the measure's denominator. No file over 2,000 lines; `src/serve.cho` and the engine are not touched.
+
+The report's second line now reads `engine-refused=… (…) proxy-answered=… proxy-own=… commit-failed=… proxy-partial=… crossed-agreed=…
+crossed-refused=… crossed-differed=… order-unchecked=…`. What differs from the refinement:
+
+- *The gate's own workload grew, and one of its checks was wrong* (both in the code's commit). Check (a) asked for 8 crossed units or more where its
+  script makes 7 (and 4 alone; the script is deterministic): it now holds the counts exactly. (a) also gained a read the engine refuses in a crossed
+  unit (`select k, 1/0 from cr ...`: PostgreSQL's `22012`, the engine's `engine-unsupported`, *measured* on the engine alone), so that
+  `crossed-refused` is reached and the measure's denominator is held. `failed` gained an exchange whose walk goes through a `Describe` of a
+  statement, a `Bind` and an `Execute` before the message refused (`proxy-partial` 2).
+- *A commit failed is told before the walk.* In the extended protocol the proxy keeps PostgreSQL's answers to an `Execute` until the commit and
+  drops them when it fails (*measured above*: `ParseComplete`, `ParseComplete`, `BindComplete` and the error), so the walk alone takes the error for
+  a refusal of the `Execute` and gives the engine only the messages before it. That leaves the statements prepared by name as PostgreSQL has them,
+  and the mutant that does it is killed by `failed`'s counts, below.
+
+**Measured.** `PG_E2E_PORT=5599 SHADOW_ADVERSARIES=<dir> python3 tests/shadow_e2e.py build/proxy build/shadow build/engine build/enginecheck` on
+the code of 2bac073: 219 checks, all passed, in 231 s with the adversarial engines built before (7 checks more when they are built). J5b's and J5c's
+gates as they were: seeds 1 to 3 and the gate's own workload 111, 95, 218 and 150 statements agreed, every unit alone, `crossed-agreed=0`.
+
+| run | units (alone, crossed) | agreed | crossed-agreed | crossed-refused | crossed-differed | images compared, agreed | the run |
+|---|---|---|---|---|---|---|---|
+| (a) four clients, each its own rows | 12 (4, 8) | 4 | 23 | 1 | 0 | 8, 8 | goes on, measure 1,000 |
+| (b) a read skew | 5 (3, 2) | 3 | 2 | 0 | 1 | 3, 3 | goes on |
+| (c) a lost update | 5 (3, 2) | 3 | 5 | 0 | 1 | 4, 4 | goes on |
+| (d) a phantom | 4 (2, 2) | 2 | 4 | 0 | 1 | 4, 3 | ends `shadow-crossed-images` |
+
+`failed`, one client: 64 units, 52 statements agreed, `commit-failed=3` (the update of 4,200 rows in autocommit, in an exchange that prepares
+`keep`, and in a transaction), `proxy-partial=2`, 12 answered by the proxy (those 5 and the 7 statements that would make a sequence), 4 not compared
+(`text`: statements prepared in an earlier exchange, 6dy J5b), 47 commits' images agreed, nothing divergent: `keep`, `keep2` and `keep3` are used
+after their exchanges as PostgreSQL has them, and `gone`, which the guard refused, is prepared again without `42P05`. The proxy refuses each of the
+7 statements that would make a column draw from a sequence, by the tags measured in the refinement. `crash` midway: two clients' crossed units,
+then four clients, the engine killed (or stopped) once each has run 13 of its 40 rounds: 277 (275 stopped) units replayed crossed before the
+comparator said `engine-divergence reason=crash`; every client's bytes those of the run with no shadow; the slowest statement 0.109 to 0.112 s
+against 0.193 s with no shadow; the proxy's log verified by the three verifiers.
+
+**Mutants.** `PG_E2E_PORT=5599 SHADOW_ADVERSARIES=<dir> MUTANT_ONLY='<label>' python3 tests/mutants.py shadow $(which cancho)`, one at a time,
+judged by the whole of `tests/shadow_e2e.py`: 11 mutants labelled `shadow-crowd:`, all killed, none
+retired (about 240 s each). Every unit alone, by (a)'s counts (`crossed=0`); a crossed agreement counted in the measure, and a crossed refusal
+kept in its denominator, by (a)'s counts and its measure; a crossed difference said as a divergence, by the read skew; a crossed unit's images that
+differ said as `engine-divergence`, by the phantom; a commit failed not told, by `failed`'s counts (`commit-failed=0`, `proxy-partial=3`: the walk
+takes the error for the `Execute`'s); its exchange given with no `begin`, what PostgreSQL ran of a refused exchange not given, the message refused
+given with those before it, a `Describe` of a statement walked as a portal's, an `Execute`'s rows not walked, each by `failed` (the counts, and
+the statements prepared afterwards). Two of J5b's mutants whose lines J5d moved (`shadow: an error with a routine field taken for the proxy's`,
+`shadow: a refusal in a unit that wrote does not end the run`) run again: killed. Every mutant's original text occurs exactly once in its file
+(3,195 checked, none stale; the table has 3,082, `scripts/site.py`).
+
+**Open.**
+
+- *`images-unknown` is still not reached*, by design (the refinement): the comparator never leaves a transaction open on the engine between units,
+  so only an engine that is wrong could say it. No test makes one.
+- *Sequences* are J5e's: no run from empty has one (measured in the refinement); the check that the proxy refuses each statement that makes one
+  will fail if that changes.
+- *A fork or a merge through the proxy* is not replayed apart: their `40001` and `42710` when they raced are not told as a commit failed, and are
+  answered by the proxy (not compared, the engine given the status's substitute, J5b). Not measured.
+- *A `Query` of several statements the proxy refused part of* is left as J5b left it (the walk follows the extended protocol only); whether the
+  proxy refuses a part of such a `Query` after running the rest is not read.
+- *The crossed units' differences are what PostgreSQL's isolation allows* in the four scripted cases; four clients writing at random rows, with
+  locks waited on, are not run (the scripts wait for each answer, so that no statement waits on another's lock).
+- One machine.
 
 ## 7. Taking over, safely
 
