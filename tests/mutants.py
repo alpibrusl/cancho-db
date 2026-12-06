@@ -5672,7 +5672,7 @@ SHADOW = [
     ("shadow-mode: shadow with a key file is served", "proxy/engine.cho", "                if !(shadow && words(g) >= 4) && (words(g) == 3", "                if (words(g) == 3"),
 ]
 
-SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho", "src/shadowmap.cho", "src/shadowimg.cho")
+SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho", "src/shadowmap.cho", "src/shadowimg.cho", "src/shadowrep.cho")
 
 
 def run_shadow(cancho):

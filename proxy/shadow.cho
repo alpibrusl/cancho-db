@@ -7,6 +7,7 @@ import cdb.compare;
 import cdb.held;
 import cdb.shadowmap as sm;
 import cdb.shadowimg as im;
+import cdb.shadowrep as rep;
 
 // The shadow run's comparator (docs/m3-engine.md 6dy, and "6dy J5b: the comparator, refined before its code"): it reads the proxy's tee, starts an
 // engine of its own from an empty page file, replays each client's units to it as they end, compares its answers with what the client was sent, and
@@ -86,56 +87,6 @@ fn drop_sh[&h](heap: &!h Heap, sh: Sh) -> [heap] int {
 }
 
 // ------------------------------------------------------------------------------------------------ lines
-
-fn ps[&t](t: &!t [byte], at: int, s: &static [byte]) -> [] int {
-    var i = 0;
-    while i < len(s) && at + i < len(t) {
-        t[at + i] = s[i];
-        i = i + 1;
-    }
-    return at + i;
-}
-
-fn pb[&t, &s](t: &!t [byte], at: int, s: &s [byte]) -> [] int {
-    var i = 0;
-    while i < len(s) && at + i < len(t) {
-        t[at + i] = s[i];
-        i = i + 1;
-    }
-    return at + i;
-}
-
-fn pn[&t](t: &!t [byte], at: int, n: int) -> [] int {
-    if n < 0 {
-        return pn(t, ps(t, at, "-"), 0 - n);
-    }
-    var d = 1;
-    while d * 10 <= n {
-        d = d * 10;
-    }
-    var p = at;
-    var v = n;
-    while d > 0 && p < len(t) {
-        t[p] = byte_of('0' + v / d);
-        v = v % d;
-        d = d / 10;
-        p = p + 1;
-    }
-    return p;
-}
-
-fn ph[&t, &s](t: &!t [byte], at: int, s: &s [byte]) -> [] int {
-    let digits = "0123456789abcdef";
-    var p = at;
-    var i = 0;
-    while i < len(s) && p + 1 < len(t) {
-        t[p] = digits[int_of(s[i]) / 16];
-        t[p + 1] = digits[int_of(s[i]) % 16];
-        p = p + 2;
-        i = i + 1;
-    }
-    return p;
-}
 
 fn say[&o](con: &!o Io, what: &static [byte]) -> [err_write] int {
     io.error_all(con, "shadow: ");
@@ -270,7 +221,7 @@ fn make_query[&s](sh: &!s Sh, text: &static [byte]) -> [] int {
     let q = contents(sh.sq);
     q[0] = byte_of('Q');
     be_put(q, 1, len(text) + 5, 4);
-    let e = ps(q, 5, text);
+    let e = rep.ps(q, 5, text);
     q[e] = byte_of(0);
     return e + 1;
 }
@@ -300,20 +251,20 @@ fn dial[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Ne
                     let q = contents(sh.sq);
                     let pw = contents(sh.pw);
                     be_put(q, 4, 196608, 4);
-                    var e = ps(q, 8, "user");
+                    var e = rep.ps(q, 8, "user");
                     q[e] = byte_of(0);
                     if pg {
-                        e = pb(q, e + 1, pw[1..1 + int_of(pw[0])]);
+                        e = rep.pb(q, e + 1, pw[1..1 + int_of(pw[0])]);
                     } else {
-                        e = ps(q, e + 1, "shadow");
+                        e = rep.ps(q, e + 1, "shadow");
                     }
                     q[e] = byte_of(0);
-                    e = ps(q, e + 1, "database");
+                    e = rep.ps(q, e + 1, "database");
                     q[e] = byte_of(0);
                     if pg {
-                        e = pb(q, e + 1, pw[65..65 + int_of(pw[64])]);
+                        e = rep.pb(q, e + 1, pw[65..65 + int_of(pw[64])]);
                     } else {
-                        e = ps(q, e + 1, "main");
+                        e = rep.ps(q, e + 1, "main");
                     }
                     q[e] = byte_of(0);
                     q[e + 1] = byte_of(0);
@@ -515,49 +466,49 @@ fn say_divergence[&o, &s](con: &!o Io, sh: &!s Sh, reason: int, k: int, at: int,
     let t = contents(sh.txt);
     let out = contents(sh.out);
     let st = contents(sh.st);
-    var p = ps(t, 0, "engine-divergence reason=");
-    p = ps(t, p, compare.reason(reason));
-    p = ps(t, p, " run=1 unit=");
+    var p = rep.ps(t, 0, "engine-divergence reason=");
+    p = rep.ps(t, p, compare.reason(reason));
+    p = rep.ps(t, p, " run=1 unit=");
     if st[sm.stride() * k + sm.s_cidx()] >= 0 {
-        p = pn(t, p, st[sm.stride() * k + sm.s_cidx()]);
+        p = rep.pn(t, p, st[sm.stride() * k + sm.s_cidx()]);
     } else {
-        p = ps(t, p, "-");
+        p = rep.ps(t, p, "-");
     }
-    p = ps(t, p, " slot=");
-    p = pn(t, p, k);
-    p = ps(t, p, " at=");
-    p = pn(t, p, at);
-    p = ps(t, p, " fp=");
-    p = ph(t, p, contents(sh.sq)[fp_at()..fp_at() + 8]);
-    p = ps(t, p, " msg=");
+    p = rep.ps(t, p, " slot=");
+    p = rep.pn(t, p, k);
+    p = rep.ps(t, p, " at=");
+    p = rep.pn(t, p, at);
+    p = rep.ps(t, p, " fp=");
+    p = rep.ph(t, p, contents(sh.sq)[fp_at()..fp_at() + 8]);
+    p = rep.ps(t, p, " msg=");
     if out[2] >= 33 && out[2] <= 126 {
         t[p] = byte_of(out[2]);
         p = p + 1;
     } else {
-        p = ps(t, p, "-");
+        p = rep.ps(t, p, "-");
     }
     if out[3] > 0 {
-        p = ps(t, p, " col=");
-        p = pn(t, p, out[3]);
+        p = rep.ps(t, p, " col=");
+        p = rep.pn(t, p, out[3]);
     }
     if out[13] >= 0 || out[14] >= 0 {
-        p = ps(t, p, " pg=");
+        p = rep.ps(t, p, " pg=");
         if out[13] >= 0 {
-            p = pb(t, p, contents(sh.an)[out[13]..out[13] + 5]);
+            p = rep.pb(t, p, contents(sh.an)[out[13]..out[13] + 5]);
         } else {
-            p = ps(t, p, "-");
+            p = rep.ps(t, p, "-");
         }
-        p = ps(t, p, " engine=");
+        p = rep.ps(t, p, " engine=");
         if out[14] >= 0 {
-            p = pb(t, p, contents(sh.en)[out[14]..out[14] + 5]);
+            p = rep.pb(t, p, contents(sh.en)[out[14]..out[14] + 5]);
         } else {
-            p = ps(t, p, "-");
+            p = rep.ps(t, p, "-");
         }
     }
     if crossed {
-        p = ps(t, p, " crossed\n");
+        p = rep.ps(t, p, " crossed\n");
     } else {
-        p = ps(t, p, " alone\n");
+        p = rep.ps(t, p, " alone\n");
     }
     io.error_all(con, t[0..p]);
     return 0;
@@ -1329,184 +1280,9 @@ fn same8[&b](b: &b [byte], at: int, w: &static [byte]) -> [] bool {
 
 // ------------------------------------------------------------------------------------------------ the report
 
-fn kv[&t](t: &!t [byte], at: int, key: &static [byte], v: int) -> [] int {
-    var p = ps(t, at, key);
-    p = ps(t, p, "=");
-    return pn(t, p, v);
-}
-
-// The report (6dy J5b "The report") into `txt`: its length; the first line's in `first[0]`.
-fn report_text[&s, &f](sh: &!s Sh, first: &!f [int]) -> [] int {
-    let t = contents(sh.txt);
-    let g = contents(sh.g);
-    let fb = contents(sh.fpb);
-    let fi = contents(sh.fpi);
-    let rtb = contents(sh.rtb);
-    let rti = contents(sh.rti);
-    var p = kv(t, 0, "shadow run", 1);
-    p = kv(t, p, " since", g[sm.g_since()]);
-    p = kv(t, p, " units", g[sm.g_units()]);
-    p = kv(t, p, " alone", g[sm.g_alone()]);
-    p = kv(t, p, " crossed", g[sm.g_crossed()]);
-    p = kv(t, p, " statements", g[sm.g_statements()]);
-    p = kv(t, p, " compared", g[sm.g_agreed()] + g[sm.g_divergent()]);
-    p = kv(t, p, " agreed", g[sm.g_agreed()]);
-    p = kv(t, p, " divergent", g[sm.g_divergent()]);
-    p = ps(t, p, " measure=");
-    let den = g[sm.g_agreed()] + g[sm.g_refused()] + g[sm.g_divergent()];
-    if den > 0 {
-        p = pn(t, p, g[sm.g_agreed()] * 1000 / den);
-    } else {
-        p = ps(t, p, "-");
-    }
-    first[0] = p;
-    p = ps(t, p, "\n");
-    p = kv(t, p, "engine-refused", g[sm.g_refused()]);
-    p = ps(t, p, " (");
-    var i = 0;
-    while i < g[sm.g_tags()] {
-        p = pb(t, p, rtb[sm.tag_len() * i..sm.tag_len() * i + rti[2 * i]]);
-        p = ps(t, p, ":");
-        p = pn(t, p, rti[2 * i + 1]);
-        p = ps(t, p, " ");
-        i = i + 1;
-    }
-    p = ps(t, p, "other:");
-    p = pn(t, p, g[sm.g_other()]);
-    p = ps(t, p, ")");
-    p = kv(t, p, " proxy-answered", g[sm.g_proxy()]);
-    p = kv(t, p, " proxy-own", g[sm.g_own()]);
-    p = kv(t, p, " crossed-differed", g[sm.g_cdiff()]);
-    p = kv(t, p, " order-unchecked", g[sm.g_unchecked()]);
-    var nc = 0;
-    i = 0;
-    while i < sm.ncs() {
-        nc = nc + g[sm.g_nc() + i];
-        i = i + 1;
-    }
-    p = ps(t, p, "\n");
-    p = kv(t, p, "not-compared", nc);
-    p = kv(t, p, " (clock", g[sm.g_nc()]);
-    p = kv(t, p, " cut", g[sm.g_nc() + 1]);
-    p = kv(t, p, " as-of", g[sm.g_nc() + sm.nc_as_of()]);
-    p = kv(t, p, " limit", g[sm.g_nc() + 2]);
-    p = kv(t, p, " agg", g[sm.g_nc() + 3]);
-    p = kv(t, p, " text", g[sm.g_nc() + 4]);
-    p = kv(t, p, " after-refusal", g[sm.g_nc() + sm.nc_after()]);
-    p = kv(t, p, " branch", g[sm.g_nc() + sm.nc_branch()]);
-    p = kv(t, p, " too-large", g[sm.g_nc() + sm.nc_large()]);
-    p = ps(t, p, ")\n");
-    p = kv(t, p, "seen", g[sm.g_seen()]);
-    p = kv(t, p, " paired", g[sm.g_paired()]);
-    p = kv(t, p, " engine-ms", g[sm.g_ems()]);
-    p = kv(t, p, " pg-ms", g[sm.g_pms()]);
-    var hm = held.most(contents(sh.hi));
-    if g[sm.g_hmax()] > hm {
-        hm = g[sm.g_hmax()];
-    }
-    p = kv(t, p, " held-max", hm / 1024);
-    p = ps(t, p, " runs=1 runs-ended=");
-    if g[sm.g_end()] > 0 {
-        p = ps(t, p, sm.end_tag(g[sm.g_end()]));
-    } else {
-        p = ps(t, p, "-");
-    }
-    // the images and the clock (6dy J5c)
-    let c = sm.g_images();
-    p = kv(t, ps(t, p, "\n"), "images-compared", g[c + sm.im_compared()]);
-    p = kv(t, p, " images-agreed", g[c + sm.im_agreed()]);
-    p = kv(t, p, " images-gone", g[c + sm.im_gone()]);
-    p = kv(t, p, " images-too-many", g[c + sm.im_too_many()]);
-    p = kv(t, p, " images-unknown", g[c + sm.im_unknown()]);
-    p = kv(t, p, " images-off", g[c + sm.im_off()]);
-    p = kv(t, p, " clocks", g[c + sm.im_clocks()]);
-    p = ps(t, p, "\n");
-    // at most ten fingerprints, the largest engine time first
-    region r {
-        let taken = alloc_slice[r](sm.fps(), false);
-        var n = 0;
-        while n < 10 {
-            var best = 0 - 1;
-            var j = 0;
-            while j < sm.fps() {
-                if fi[6 * j] == 1 && !taken[j] && (best < 0 || fi[6 * j + 2] > fi[6 * best + 2]) {
-                    best = j;
-                }
-                j = j + 1;
-            }
-            if best >= 0 {
-                taken[best] = true;
-                p = ps(t, p, "fp ");
-                p = ph(t, p, fb[8 * best..8 * best + 8]);
-                p = kv(t, p, " statements", fi[6 * best + 1]);
-                p = kv(t, p, " engine-ms", fi[6 * best + 2]);
-                p = kv(t, p, " pg-ms", fi[6 * best + 3]);
-                p = kv(t, p, " refused", fi[6 * best + 4]);
-                p = kv(t, p, " crossed-differed", fi[6 * best + 5]);
-                p = ps(t, p, "\n");
-            }
-            n = n + 1;
-        }
-    }
-    return p;
-}
-
-fn write_all[&f, &d](file: &!f File, data: &d [byte]) -> [file_write] bool {
-    var sent = 0;
-    while sent < len(data) {
-        match file_write(file, data[sent..len(data)]) {
-            Done::Ok(n) => {
-                if n <= 0 {
-                    return false;
-                }
-                sent = sent + n;
-            }
-            Done::Failed(e) => {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-// `shadow.counts`, written as `shadow.counts.new` and renamed over it. Answers the first line's length.
+// `shadow.counts` (src/shadowrep.cho): answers the first line's length.
 fn report[&s, &d, &c](sh: &!s Sh, rdir: &d Dir, clk: &c Clock) -> [dir_write, file_write, clock] int {
-    let g = contents(sh.g);
-    g[sm.g_dirty()] = 0;
-    g[sm.g_written()] = clock_ms(clk);
-    var first = 0;
-    region r {
-        let f = alloc_slice[r](1, 0);
-        let n = report_text(sh, f);
-        first = f[0];
-        match dir_remove(rdir, "shadow.counts.new") {
-            Done::Ok(x) => {
-            }
-            Done::Failed(e) => {
-            }
-        }
-        match dir_open_new(rdir, "shadow.counts.new") {
-            Opened::Ok(made) => {
-                var file = made;
-                var ok = false;
-                borrow mut file as &!w in {
-                    ok = write_all(w, contents(sh.txt)[0..n]);
-                }
-                file_close(file);
-                if ok {
-                    match dir_rename(rdir, "shadow.counts.new", "shadow.counts") {
-                        Done::Ok(x) => {
-                        }
-                        Done::Failed(e) => {
-                        }
-                    }
-                }
-            }
-            Opened::Failed(e) => {
-            }
-        }
-    }
-    return first;
+    return rep.report(contents(sh.txt), contents(sh.g), contents(sh.fpb), contents(sh.fpi), contents(sh.rtb), contents(sh.rti), contents(sh.hi), rdir, clk);
 }
 
 // ------------------------------------------------------------------------------------------------ the loop
@@ -1593,9 +1369,9 @@ fn pg_open[&h, &s, &n, &c, &w](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net
         let pw = contents(sh.pw);
         contents(sh.g)[sm.g_pgport()] = cut[0];
         pw[0] = byte_of(cut[2] - cut[1]);
-        pb(pw, 1, word[cut[1]..cut[2]]);
+        rep.pb(pw, 1, word[cut[1]..cut[2]]);
         pw[64] = byte_of(cut[4] - cut[3]);
-        pb(pw, 65, word[cut[3]..cut[4]]);
+        rep.pb(pw, 65, word[cut[3]..cut[4]]);
     }
     let deadline = clock_ms(clk) + 30000;
     var s = 0 - 1;
@@ -1699,15 +1475,15 @@ fn run_with[&h, &o, &n, &c, &x, &e, &d, &m, &r, &a, &b, &g, &w](heap: &!h Heap, 
     var status = 3;
     region r {
         let argv = alloc_slice[r](len(pagedir) + len(pname) + 48, byte_of(0));
-        var p = pb(argv, 0, pagedir);
-        p = ps(argv, p, "/");
-        p = pb(argv, p, pname);
+        var p = rep.pb(argv, 0, pagedir);
+        p = rep.ps(argv, p, "/");
+        p = rep.pb(argv, p, pname);
         argv[p] = byte_of(0);
-        p = pn(argv, p + 1, eport);
+        p = rep.pn(argv, p + 1, eport);
         argv[p] = byte_of(0);
-        p = ps(argv, p + 1, "places=64");
+        p = rep.ps(argv, p + 1, "places=64");
         argv[p] = byte_of(0);
-        p = ps(argv, p + 1, "shadow");
+        p = rep.ps(argv, p + 1, "shadow");
         argv[p] = byte_of(0);
         match exec_spawn_under(exec, edir, ename, argv[0..p + 1], "", Stdio::Null, Stdio::Null, Stdio::Null) {
             Spawned::Ok(c) => {
@@ -1855,24 +1631,24 @@ fn main(world: World) -> [] int {
                     let pagedir = alloc_slice[r](4096, byte_of(0));
                     var pl = 0;
                     if pa > 0 {
-                        pl = pb(pagedir, 0, arg(g, pa)[6..len(arg(g, pa))]);
+                        pl = rep.pb(pagedir, 0, arg(g, pa)[6..len(arg(g, pa))]);
                     } else {
-                        pl = ps(pagedir, 0, "/dev/shm");
+                        pl = rep.ps(pagedir, 0, "/dev/shm");
                     }
                     let pname = alloc_slice[r](32, byte_of(0));
-                    var nl = ps(pname, 0, "shadow-");
-                    nl = pn(pname, nl, number_of(arg(g, 3)));
-                    nl = ps(pname, nl, ".pages");
+                    var nl = rep.ps(pname, 0, "shadow-");
+                    nl = rep.pn(pname, nl, number_of(arg(g, 3)));
+                    nl = rep.ps(pname, nl, ".pages");
                     let engine = arg(g, 2);
                     let slash = last_slash(engine);
                     let edir = alloc_slice[r](len(engine) + 2, byte_of(0));
                     var el = 0;
                     if slash < 0 {
-                        el = ps(edir, 0, ".");
+                        el = rep.ps(edir, 0, ".");
                     } else if slash == 0 {
-                        el = ps(edir, 0, "/");
+                        el = rep.ps(edir, 0, "/");
                     } else {
-                        el = pb(edir, 0, engine[0..slash]);
+                        el = rep.pb(edir, 0, engine[0..slash]);
                     }
                     borrow fs as &f in {
                         match open_dir(f, pagedir[0..pl]) {

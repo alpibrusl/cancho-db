@@ -76,7 +76,7 @@ echo "keys tool authority ok: $got"
 # the shadow run's comparator (docs/m3-engine.md 6dy J5b): it dials the loopback alone (the proxy's tee and the engine it starts), starts that engine
 # beneath the directory it is named and signals it, writes its report beneath its directory and removes the engine's page file, has the clock and two
 # signals; it listens on nothing and runs no foreign code.
-out=$("$CANCHO" authority proxy/shadow.cho src/compare.cho src/held.cho src/lex.cho src/shadowmap.cho src/shadowimg.cho --std)
+out=$("$CANCHO" authority proxy/shadow.cho src/compare.cho src/held.cho src/lex.cho src/shadowmap.cho src/shadowimg.cho src/shadowrep.cho --std)
 got=$(performs_of "$out")
 want='args child_signal clock conn_read conn_write dir_write err_write exec_under file_write fs_read("") heap net_out("127.0.0.1") poll signals("INT,TERM") signals_read '
 [ "$got" = "$want" ] || { echo "comparator authority changed: performs [$got], expected [$want]" >&2; exit 1; }
