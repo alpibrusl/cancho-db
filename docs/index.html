@@ -216,8 +216,8 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; justify-conten
   <div class="nums">
     <div class="num"><b><span data-n="vectors">467</span></b><span>golden vectors, one tampered or refused case for each rule</span></div>
     <div class="num"><b>3</b><span>verifiers that agree on every one</span></div>
-    <div class="num"><b><span data-n="mutants">3,071</span></b><span>deliberate faults, each of which must make a test fail</span></div>
-    <div class="num"><b><span data-n="claims">289</span></b><span>claims, each with what it rests on and what it does not show</span></div>
+    <div class="num"><b><span data-n="mutants">3,082</span></b><span>deliberate faults, each of which must make a test fail</span></div>
+    <div class="num"><b><span data-n="claims">290</span></b><span>claims, each with what it rests on and what it does not show</span></div>
   </div>
   <p class="fine">These counts are written into this page by <code>scripts/site.py</code> from the repository, and <code>scripts/check.sh</code> fails if they are stale. The engine is held to PostgreSQL by random histories and fixed statements on every change, to crash and failing-<code>fsync</code> tests, and to a soak under kills. A count says how much is checked, not that nothing is missing; the next section says what is.</p>
 </div></section>
@@ -226,7 +226,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; justify-conten
   <h2>What it is not, yet</h2>
   <ul class="small">
     <li><strong>A SQL subset.</strong> Subqueries in <code>from</code>, within each other and with <code>distinct on</code>, but no <code>lateral</code>; CTEs, but no <code>with recursive</code> or two that write; no <code>intersect</code>, <code>except</code> or window functions; <code>on conflict do update</code> only by the key; no text over 64 KiB, no row over 64 KiB, no <code>bytea</code> column; no <code>interval</code> column, no time zone but UTC. A statement outside the subset is refused with a rule tag, never run some other way.</li>
-    <li><strong>Not a way to move a database off PostgreSQL yet.</strong> The engine serves a database it was given from the start; the shadow run that would take one over from PostgreSQL is designed and not built. A merge does not carry a schema change.</li>
+    <li><strong>Not a way to move a database off PostgreSQL yet.</strong> The engine serves a database it was given from the start; the shadow run that would take one over from PostgreSQL compares a run started from an empty database, several clients at once, and does not yet start from a database PostgreSQL holds. A merge does not carry a schema change.</li>
     <li><strong>Not fast.</strong> Every commit is signed and recorded: about 2.1 to 2.4 ms a commit on the test machine, against 1.4 to 1.5 ms without the log, and about 4 ms through the sidecar that attests it. Inserting a 50 kB text costs about 5.4 to 5.9 ms.</li>
     <li><strong>Values bound by a client are not recorded</strong> (L3b is not built), snapshots are not built, and reads are not recorded.</li>
     <li><strong>Erasure has edges.</strong> It is by table and key; a copy made outside the system, or a backup, is not wiped.</li>

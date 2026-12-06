@@ -5670,9 +5670,27 @@ SHADOW = [
     ("shadow-mode: the clock given is kept for every transaction after", "src/shadowmode.cho", "    contents(sub.si)[i_clock() + 2 * slot] = 0;\n    return contents(sub.si)[i_clock() + 2 * slot + 1];", "    return contents(sub.si)[i_clock() + 2 * slot + 1];"),
     ("shadow-mode: an implicit commit's notice is dropped", "src/serve.cho", "    if p > at && st[2] == 0 && shadowmode.noticed(sub, out, at) {", "    if p > at && st[2] == 0 && shadowmode.noticed(sub, out, at) && false {"),
     ("shadow-mode: shadow with a key file is served", "proxy/engine.cho", "                if !(shadow && words(g) >= 4) && (words(g) == 3", "                if (words(g) == 3"),
+    # (6dy J5d) several clients: crossed units counted beside the measure, a phantom ending the run, a commit the proxy failed, part of an exchange refused
+    ("shadow-crowd: every unit is alone", "proxy/shadow.cho", "        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_hold()] == 1 && st[q + sm.s_open()] == 1 {",
+     "        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_hold()] == 1 && st[q + sm.s_open()] == 1 && false {"),
+    ("shadow-crowd: a crossed unit's agreement is counted in the measure", "proxy/shadow.cho", "                            if crossed {\n                                g[sm.g_cagreed()]",
+     "                            if false {\n                                g[sm.g_cagreed()]"),
+    ("shadow-crowd: a crossed unit's engine refusal is in the measure", "src/shadowrep.cho", " + g[sm.g_refused()] - g[sm.g_crefused()] + ", " + g[sm.g_refused()] + "),
+    ("shadow-crowd: a difference in a crossed unit is a divergence", "proxy/shadow.cho", "                                if crossed {\n                                    g[sm.g_cdiff()]",
+     "                                if false {\n                                    g[sm.g_cdiff()]"),
+    ("shadow-crowd: a crossed unit's images that differ are a divergence", "proxy/shadow.cho", "        if st[p + sm.s_crossed()] == 1 {\n            end_run(con, tab, sh, child, pages, name, sm.e_crossed_images());",
+     "        if st[p + sm.s_crossed()] == 2 {\n            end_run(con, tab, sh, child, pages, name, sm.e_crossed_images());"),
+    ("shadow-crowd: a commit the proxy failed is not told", "src/compare.cho", "            return m >= 0 && (same(ans, m, \"commit-failed:\")", "            return m >= 0 && false && (same(ans, m, \"commit-failed:\")"),
+    ("shadow-crowd: a failed commit's exchange is given with no begin", "proxy/shadow.cho", "            let b = make_query(sh, \"begin\");\n            if give(",
+     "            let b = make_query(sh, \"select 1\");\n            if give("),
+    ("shadow-crowd: what PostgreSQL ran of a refused exchange is not given", "proxy/shadow.cho", "        if r > mp && r + 5 <= me {", "        if r > me {"),
+    ("shadow-crowd: the message refused is given with those before it", "src/compare.cho", "            if field_at(ans, q + 5, next(ans, q), 'R') < 0 {\n                return at;",
+     "            if field_at(ans, q + 5, next(ans, q), 'R') < 0 {\n                return ne;"),
+    ("shadow-crowd: a Describe of a statement is walked as one of a portal", "src/compare.cho", "            if at + 5 < ne && int_of(ms[at + 5]) == 'S' {", "            if at + 5 < ne && int_of(ms[at + 5]) == 'X' {"),
+    ("shadow-crowd: an Execute's rows are not walked", "src/compare.cho", "            while q >= 0 && (int_of(ans[q]) == 'D' || int_of(ans[q]) == 'd') {", "            while q >= 0 && int_of(ans[q]) == 'X' {"),
 ]
 
-SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho", "src/shadowmap.cho", "src/shadowimg.cho")
+SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho", "src/shadowmap.cho", "src/shadowimg.cho", "src/shadowrep.cho")
 
 
 def run_shadow(cancho):

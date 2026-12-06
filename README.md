@@ -137,8 +137,8 @@ private):
 - taking over a database PostgreSQL holds (the shadow run, M3j: its first part, the proxy's copy of every client's
   bytes to a comparator, `shadow=PORT`, is built, and so is the comparator, `build/shadow`, which replays a run from an empty
   database to an engine of its own and reports where they differ (J5b), holding each commit's images to PostgreSQL's and giving the
-  engine PostgreSQL's `now()` (J5c, the engine's `shadow` word and `cdb.image_root`); a run from a database not empty and several
-  clients at once are not).
+  engine PostgreSQL's `now()` (J5c, the engine's `shadow` word and `cdb.image_root`), with several clients at once, their crossed
+  units compared and counted apart and a commit PostgreSQL failed replayed as rolled back (J5d); a run from a database not empty is not).
 
 It is not a speed project: a commit costs about 2.1 to 2.4 ms with its log signed and recorded, 1.4 to 1.5 ms without, on the test
 machine, and about 4 ms through the sidecar (`scripts/measure_commit.py`, 6dg). A commit that inserts a 50 kB text costs

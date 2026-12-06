@@ -1,0 +1,236 @@
+edition 9;
+module cdb.shadowrep;
+
+import cdb.held;
+import cdb.shadowmap as sm;
+
+// The shadow run's comparator's report and the lines it writes (proxy/shadow.cho; docs/m3-engine.md "6dy J5b: the comparator, refined before its
+// code", "The report"), apart from it so that the comparator's file holds the replay (6dy J5d, "Where").
+
+pub fn ps[&t](t: &!t [byte], at: int, s: &static [byte]) -> [] int {
+    var i = 0;
+    while i < len(s) && at + i < len(t) {
+        t[at + i] = s[i];
+        i = i + 1;
+    }
+    return at + i;
+}
+
+pub fn pb[&t, &s](t: &!t [byte], at: int, s: &s [byte]) -> [] int {
+    var i = 0;
+    while i < len(s) && at + i < len(t) {
+        t[at + i] = s[i];
+        i = i + 1;
+    }
+    return at + i;
+}
+
+pub fn pn[&t](t: &!t [byte], at: int, n: int) -> [] int {
+    if n < 0 {
+        return pn(t, ps(t, at, "-"), 0 - n);
+    }
+    var d = 1;
+    while d * 10 <= n {
+        d = d * 10;
+    }
+    var p = at;
+    var v = n;
+    while d > 0 && p < len(t) {
+        t[p] = byte_of('0' + v / d);
+        v = v % d;
+        d = d / 10;
+        p = p + 1;
+    }
+    return p;
+}
+
+pub fn ph[&t, &s](t: &!t [byte], at: int, s: &s [byte]) -> [] int {
+    let digits = "0123456789abcdef";
+    var p = at;
+    var i = 0;
+    while i < len(s) && p + 1 < len(t) {
+        t[p] = digits[int_of(s[i]) / 16];
+        t[p + 1] = digits[int_of(s[i]) % 16];
+        p = p + 2;
+        i = i + 1;
+    }
+    return p;
+}
+
+pub fn kv[&t](t: &!t [byte], at: int, key: &static [byte], v: int) -> [] int {
+    var p = ps(t, at, key);
+    p = ps(t, p, "=");
+    return pn(t, p, v);
+}
+
+// The report (6dy J5b "The report") into `txt`: its length; the first line's in `first[0]`.
+pub fn report_text[&t, &g, &b, &i, &r, &q, &h, &f](t: &!t [byte], g: &g [int], fb: &b [byte], fi: &i [int], rtb: &r [byte], rti: &q [int], hi: &h [int], first: &!f [int]) -> [] int {
+    var p = kv(t, 0, "shadow run", 1);
+    p = kv(t, p, " since", g[sm.g_since()]);
+    p = kv(t, p, " units", g[sm.g_units()]);
+    p = kv(t, p, " alone", g[sm.g_alone()]);
+    p = kv(t, p, " crossed", g[sm.g_crossed()]);
+    p = kv(t, p, " statements", g[sm.g_statements()]);
+    p = kv(t, p, " compared", g[sm.g_agreed()] + g[sm.g_divergent()]);
+    p = kv(t, p, " agreed", g[sm.g_agreed()]);
+    p = kv(t, p, " divergent", g[sm.g_divergent()]);
+    p = ps(t, p, " measure=");
+    // over alone units (6dy J5d): a crossed unit's engine refusals are beside it
+    let den = g[sm.g_agreed()] + g[sm.g_refused()] - g[sm.g_crefused()] + g[sm.g_divergent()];
+    if den > 0 {
+        p = pn(t, p, g[sm.g_agreed()] * 1000 / den);
+    } else {
+        p = ps(t, p, "-");
+    }
+    first[0] = p;
+    p = ps(t, p, "\n");
+    p = kv(t, p, "engine-refused", g[sm.g_refused()]);
+    p = ps(t, p, " (");
+    var i = 0;
+    while i < g[sm.g_tags()] {
+        p = pb(t, p, rtb[sm.tag_len() * i..sm.tag_len() * i + rti[2 * i]]);
+        p = ps(t, p, ":");
+        p = pn(t, p, rti[2 * i + 1]);
+        p = ps(t, p, " ");
+        i = i + 1;
+    }
+    p = ps(t, p, "other:");
+    p = pn(t, p, g[sm.g_other()]);
+    p = ps(t, p, ")");
+    p = kv(t, p, " proxy-answered", g[sm.g_proxy()]);
+    p = kv(t, p, " proxy-own", g[sm.g_own()]);
+    p = kv(t, p, " commit-failed", g[sm.g_cfailed()]);
+    p = kv(t, p, " proxy-partial", g[sm.g_partial()]);
+    p = kv(t, p, " crossed-agreed", g[sm.g_cagreed()]);
+    p = kv(t, p, " crossed-refused", g[sm.g_crefused()]);
+    p = kv(t, p, " crossed-differed", g[sm.g_cdiff()]);
+    p = kv(t, p, " order-unchecked", g[sm.g_unchecked()]);
+    var nc = 0;
+    i = 0;
+    while i < sm.ncs() {
+        nc = nc + g[sm.g_nc() + i];
+        i = i + 1;
+    }
+    p = ps(t, p, "\n");
+    p = kv(t, p, "not-compared", nc);
+    p = kv(t, p, " (clock", g[sm.g_nc()]);
+    p = kv(t, p, " cut", g[sm.g_nc() + 1]);
+    p = kv(t, p, " as-of", g[sm.g_nc() + sm.nc_as_of()]);
+    p = kv(t, p, " limit", g[sm.g_nc() + 2]);
+    p = kv(t, p, " agg", g[sm.g_nc() + 3]);
+    p = kv(t, p, " text", g[sm.g_nc() + 4]);
+    p = kv(t, p, " after-refusal", g[sm.g_nc() + sm.nc_after()]);
+    p = kv(t, p, " branch", g[sm.g_nc() + sm.nc_branch()]);
+    p = kv(t, p, " too-large", g[sm.g_nc() + sm.nc_large()]);
+    p = ps(t, p, ")\n");
+    p = kv(t, p, "seen", g[sm.g_seen()]);
+    p = kv(t, p, " paired", g[sm.g_paired()]);
+    p = kv(t, p, " engine-ms", g[sm.g_ems()]);
+    p = kv(t, p, " pg-ms", g[sm.g_pms()]);
+    var hm = held.most(hi);
+    if g[sm.g_hmax()] > hm {
+        hm = g[sm.g_hmax()];
+    }
+    p = kv(t, p, " held-max", hm / 1024);
+    p = ps(t, p, " runs=1 runs-ended=");
+    if g[sm.g_end()] > 0 {
+        p = ps(t, p, sm.end_tag(g[sm.g_end()]));
+    } else {
+        p = ps(t, p, "-");
+    }
+    // the images and the clock (6dy J5c)
+    let c = sm.g_images();
+    p = kv(t, ps(t, p, "\n"), "images-compared", g[c + sm.im_compared()]);
+    p = kv(t, p, " images-agreed", g[c + sm.im_agreed()]);
+    p = kv(t, p, " images-gone", g[c + sm.im_gone()]);
+    p = kv(t, p, " images-too-many", g[c + sm.im_too_many()]);
+    p = kv(t, p, " images-unknown", g[c + sm.im_unknown()]);
+    p = kv(t, p, " images-off", g[c + sm.im_off()]);
+    p = kv(t, p, " clocks", g[c + sm.im_clocks()]);
+    p = ps(t, p, "\n");
+    // at most ten fingerprints, the largest engine time first
+    region r {
+        let taken = alloc_slice[r](sm.fps(), false);
+        var n = 0;
+        while n < 10 {
+            var best = 0 - 1;
+            var j = 0;
+            while j < sm.fps() {
+                if fi[6 * j] == 1 && !taken[j] && (best < 0 || fi[6 * j + 2] > fi[6 * best + 2]) {
+                    best = j;
+                }
+                j = j + 1;
+            }
+            if best >= 0 {
+                taken[best] = true;
+                p = ps(t, p, "fp ");
+                p = ph(t, p, fb[8 * best..8 * best + 8]);
+                p = kv(t, p, " statements", fi[6 * best + 1]);
+                p = kv(t, p, " engine-ms", fi[6 * best + 2]);
+                p = kv(t, p, " pg-ms", fi[6 * best + 3]);
+                p = kv(t, p, " refused", fi[6 * best + 4]);
+                p = kv(t, p, " crossed-differed", fi[6 * best + 5]);
+                p = ps(t, p, "\n");
+            }
+            n = n + 1;
+        }
+    }
+    return p;
+}
+
+pub fn write_all[&f, &d](file: &!f File, data: &d [byte]) -> [file_write] bool {
+    var sent = 0;
+    while sent < len(data) {
+        match file_write(file, data[sent..len(data)]) {
+            Done::Ok(n) => {
+                if n <= 0 {
+                    return false;
+                }
+                sent = sent + n;
+            }
+            Done::Failed(e) => {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// `shadow.counts`, written as `shadow.counts.new` and renamed over it. Answers the first line's length.
+pub fn report[&t, &g, &b, &i, &r, &q, &h, &d, &c](t: &!t [byte], g: &!g [int], fb: &b [byte], fi: &i [int], rtb: &r [byte], rti: &q [int], hi: &h [int], rdir: &d Dir, clk: &c Clock) -> [dir_write, file_write, clock] int {
+    g[sm.g_dirty()] = 0;
+    g[sm.g_written()] = clock_ms(clk);
+    var first = 0;
+    region r {
+        let f = alloc_slice[r](1, 0);
+        let n = report_text(t, g, fb, fi, rtb, rti, hi, f);
+        first = f[0];
+        match dir_remove(rdir, "shadow.counts.new") {
+            Done::Ok(x) => {
+            }
+            Done::Failed(e) => {
+            }
+        }
+        match dir_open_new(rdir, "shadow.counts.new") {
+            Opened::Ok(made) => {
+                var file = made;
+                var ok = false;
+                borrow mut file as &!w in {
+                    ok = write_all(w, t[0..n]);
+                }
+                file_close(file);
+                if ok {
+                    match dir_rename(rdir, "shadow.counts.new", "shadow.counts") {
+                        Done::Ok(x) => {
+                        }
+                        Done::Failed(e) => {
+                        }
+                    }
+                }
+            }
+            Opened::Failed(e) => {
+            }
+        }
+    }
+    return first;
+}

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""The gates of J5b and J5c, the shadow run's comparator (docs/m3-engine.md 6dy, "6dy J5b: the comparator, refined before its code", and "6dy J5c:
-the images and the clock, refined before its code"), against a real PostgreSQL.
+"""The gates of J5b, J5c and J5d, the shadow run's comparator (docs/m3-engine.md 6dy, "6dy J5b: the comparator, refined before its code", "6dy J5c:
+the images and the clock, refined before its code" and "6dy J5d: several clients, refined before its code"), against a real PostgreSQL.
 
     PG_E2E_PORT=5532 python3 tests/shadow_e2e.py PROXY SHADOW ENGINE ENGINECHECK [PART ...]
 
-PARTs: agree, images, clock, adversary, bytes, crash, quiet, refused (all of them without any). PostgreSQL must be on 127.0.0.1:$PG_E2E_PORT with trust login for
+PARTs: agree, images, clock, crossed, failed, adversary, bytes, crash, quiet, refused (all of them without any). PostgreSQL must be on 127.0.0.1:$PG_E2E_PORT with trust login for
 `postgres` and max_prepared_transactions > 0 (scripts/pg_throwaway.sh). Each run of the proxy gets a database of its own of the C collation, made empty
 here (`$E2E_DB` and `_shd` and a number) and dropped at the end, and a log directory of its own. The comparator (SHADOW) is started beside it, attached
 to its `shadow=` port and (but where a part says not) to the proxy's PostgreSQL by `pg=`, and starts the engine's server (ENGINE) itself; ENGINECHECK is the engine's test program, the oracle of tests/engine_check.py,
@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT_DIR / "tests"))
 from pgtee import ensure_database  # noqa: E402
 
 PROXY, SHADOW, ENGINE, HARNESS = sys.argv[1:5]
-PARTS = sys.argv[5:] or ["refused", "agree", "images", "clock", "adversary", "bytes", "crash", "quiet"]
+PARTS = sys.argv[5:] or ["refused", "agree", "images", "clock", "crossed", "failed", "adversary", "bytes", "crash", "quiet"]
 PG_PORT = int(os.environ.get("PG_E2E_PORT", "5532"))
 BASE = os.environ.get("E2E_DB", "cdb_e2e")
 SEEDS = [int(x) for x in os.environ.get("SHADOW_SEEDS", "1 2 3").split()]
@@ -788,6 +788,202 @@ def part_adversary():
           and sh.fields().get("runs-ended") == "engine-divergence", (lines[:2], sh.fields()))
 
 
+# ---------------------------------------------------------------------------------------------------- several clients (6dy J5d)
+def crowd_run(label, script, n):
+    """A proxy and a comparator, `script(clients)` through the proxy with `n` clients scripted step by step (each waits for its answer, so that the tee's
+    order is the script's), the proxy stopped once the comparator has seen every unit end. Answers (shadow, proxy)."""
+    px = Proxy()
+    sh = Shadow(px)
+    check("%s: the comparator connects and starts a run" % label, sh.wait_started() and b"run 1 started" in sh.stderr(), sh.stderr()[-300:])
+    cs = [Client(px.port) for _ in range(n)]
+    try:
+        script(cs)
+    finally:
+        for c in cs:
+            c.close()
+    units = sum(c.units for c in cs)
+    check("%s: the comparator sees every unit end (%d)" % (label, units), sh.wait_ended(units), sh.fields())
+    px.stop()
+    code = sh.finish()
+    check("%s: the comparator ends when the tee does, status 0, and its page file is gone" % label, code == 0 and not sh.pages.exists(), (code, sh.stderr()[-300:]))
+    print("     %s: %s" % (label, sh.counts().decode(errors="replace").splitlines()[:5]))
+    QUIET.append(sh)
+    return sh, px
+
+
+def measure_of(f):
+    """6dy J5d: the measure over alone units, from the report's own counts."""
+    den = int(f["agreed"]) + int(f["engine-refused"]) - int(f["crossed-refused"]) + int(f["divergent"])
+    return str(int(f["agreed"]) * 1000 // den) if den > 0 else "-"
+
+
+def own_rows(cs):
+    """(a) Four clients, each its own rows of one table: transactions interleaved, autocommit statements between them, the extended protocol, one
+    rolled back; every statement reads or writes the client's own rows only, so the serial order of the ends gives each the answers it was given."""
+    a = cs[0]
+    a.q("create table cr (k integer primary key, c integer, v text, n integer)")
+    a.q("insert into cr values " + ", ".join("(%d, %d, '%s', %d)" % (10 * i + j, i, "zq-marker-7341" if j == 2 else "v%d" % j, 918273645 if j == 3 else j)
+                                             for i in range(4) for j in range(5)))
+    for i, c in enumerate(cs):
+        c.q("begin")
+    for i, c in enumerate(cs):
+        c.q("update cr set n = n + 1 where c = %d" % i)
+    for i, c in enumerate(cs):
+        c.q("select k, v, n from cr where c = %d order by k" % i)
+    cs[0].q("commit")
+    cs[1].q("insert into cr values (%d, 1, 'x', 1)" % 15)
+    cs[1].q("commit")
+    cs[2].q("delete from cr where k = 21")
+    cs[2].q("rollback")
+    cs[0].q("insert into cr values (5, 0, 'zq-marker-7341', 918273645)")     # autocommit while 3's transaction is open: crossed
+    cs[0].q("select k, 1/0 from cr where c = 0")       # PostgreSQL's 22012, the engine's refusal (measured): crossed-refused, beside the measure
+    cs[0].ext("select k, n from cr where c = $1 order by k", ["0"])
+    cs[2].ext("update cr set v = $1 where k = $2", ["zq-marker-7341", "22"])
+    cs[3].q("delete from cr where k = 31")
+    cs[3].q("select k, n from cr where c = 3 order by k")
+    cs[3].q("commit")
+    cs[1].q("select count(*) from cr where c = 1")                             # alone
+    cs[0].q("select k, c, v, n from cr order by k")                            # alone
+
+
+def read_skew(cs):
+    """(b) A reads a row twice in a transaction; B updates it in autocommit between: A's first read is not what the serial order gives."""
+    a, b = cs
+    a.q("create table rs (k integer primary key, v integer)")
+    a.q("insert into rs values (1, 10), (2, 20)")
+    a.q("begin")
+    a.q("select v from rs where k = 1")
+    b.q("update rs set v = 11 where k = 1")
+    a.q("select v from rs where k = 1")
+    a.q("commit")
+    a.q("select k, v from rs order by k")
+
+
+def lost_update(cs):
+    """(c) Two clients read one row in transactions and write back a value each computed: the second's read differs, the images do not."""
+    a, b = cs
+    a.q("create table lu (k integer primary key, v integer)")
+    a.q("insert into lu values (1, 10)")
+    a.q("begin")
+    b.q("begin")
+    a.q("select v from lu where k = 1")
+    b.q("select v from lu where k = 1")
+    a.q("update lu set v = 11 where k = 1")
+    a.q("commit")
+    b.q("update lu set v = 11 where k = 1")
+    b.q("commit")
+    a.q("select k, v from lu order by k")
+
+
+def phantom(cs):
+    """(d) B deletes by a condition that does not see the row A inserted and had not committed; A commits before B: the serial order deletes it."""
+    a, b = cs
+    a.q("create table ph (k integer primary key, v integer)")
+    a.q("insert into ph values (1, 10), (2, 60)")
+    b.q("begin")
+    a.q("begin")
+    a.q("insert into ph values (3, 20)")
+    b.q("delete from ph where v < 50")
+    a.q("commit")
+    b.q("commit")
+    a.q("select k, v from ph order by k")
+
+
+def part_crossed():
+    sh, px = crowd_run("crossed, own rows", own_rows, 4)
+    f = sh.fields()
+    check("crossed, own rows: units crossed and agreeing (crossed=%s crossed-agreed=%s), none differed, divergent=0, the run not ended"
+          % (f.get("crossed"), f.get("crossed-agreed")), f.get("crossed") == "8" and f.get("alone") == "4" and int(f.get("crossed-agreed", "0")) >= 8
+          and f.get("crossed-refused") == "1" and f.get("engine-refused") == "1"
+          and f.get("crossed-differed") == "0" and f.get("divergent") == "0" and f.get("runs-ended") == "-", (f, sh.stderr()[-400:]))
+    images_agreed("crossed, own rows", f, len(marks(px.db)))
+    check("crossed, own rows: compared, agreed and the measure are over alone units (agreed=%s, measure=%s)" % (f.get("agreed"), f.get("measure")),
+          "crossed-refused" in f and int(f.get("agreed", "0")) > 0 and f.get("compared") == str(int(f.get("agreed", "0")) + int(f.get("divergent", "0")))
+          and f.get("measure") == measure_of(f) and int(f.get("agreed", "0")) + int(f.get("crossed-agreed", "0")) <= int(f.get("statements", "0")), f)
+    for label, script, end, differed in (("crossed, a read skew", read_skew, "-", "1"), ("crossed, a lost update", lost_update, "-", "1"),
+                                         ("crossed, a phantom", phantom, "shadow-crossed-images", None)):
+        sh, px = crowd_run(label, script, 2)
+        f = sh.fields()
+        said = sh.stderr()
+        if end == "-":
+            check("%s: shadow-crossed counted (crossed-differed=%s), divergent=0, the run not ended" % (label, f.get("crossed-differed")),
+                  f.get("crossed-differed") == differed and f.get("divergent") == "0" and f.get("runs-ended") == "-" and b"engine-divergence" not in said,
+                  (f, said[-400:]))
+            images_agreed(label, f, len(marks(px.db)))
+        else:
+            check("%s: the run ends shadow-crossed-images, said by its tag, divergent=0, no engine-divergence" % label,
+                  f.get("runs-ended") == end and b"run 1 ended shadow-crossed-images" in said and f.get("divergent") == "0"
+                  and b"engine-divergence" not in said and int(f.get("crossed-differed", "0")) >= 1, (f, said[-400:]))
+
+
+def failed_work(c):
+    """A commit the proxy failed (`transaction-too-large`: a statement of 4,200 rows' facts, past 4,096), in autocommit and in an exchange of the extended
+    protocol that prepares a statement by name, and in a transaction; part of an exchange refused by the guard; a statement prepared in a transaction
+    rolled back; and the proxy refusing each statement that would make a column draw from a sequence."""
+    c.q("create table fb (k integer primary key, v text, n integer)")
+    for i in range(0, 4200, 100):
+        c.q("insert into fb values " + ", ".join("(%d, '%s', %d)" % (k, "zq-marker-7341" if k == 7 else "r", 918273645 if k == 8 else k) for k in range(i, i + 100)))
+    out = {}
+    out["autocommit"] = c.q("update fb set v = 's'")
+    out["extended"] = c.run(Parse("keep", "select count(*) from fb where k < $1"), Parse("", "update fb set v = 't'"), Bind("", "", []), Execute(), Sync())
+    c.run(Bind("", "keep", ["100"]), Describe(b"P"), Execute(), Sync())
+    c.q("select v, count(*) from fb group by v order by v")
+    c.q("begin")
+    c.q("update fb set v = 'u'")
+    out["transaction"] = c.q("commit")
+    c.q("select v, count(*) from fb group by v order by v")
+    # part of an exchange refused: `keep2` was prepared by PostgreSQL, `gone` never was (the guard refused it)
+    out["partial"] = c.run(Parse("keep2", "select k, v from fb where k = $1"), Parse("gone", "insert into fb select k + 10000, v, n from fb"),
+                           Bind("", "keep2", ["5"]), Execute(), Sync())
+    c.run(Bind("", "keep2", ["7"]), Describe(b"P"), Execute(), Sync())
+    # the walk through a Describe of a statement, a Bind and an Execute before the message refused
+    out["partial2"] = c.run(Parse("keep3", "select k, n from fb where k = $1"), Describe(b"S", "keep3"), Bind("", "keep3", ["3"]), Execute(),
+                            Parse("", "insert into fb select k + 20000, v, n from fb"), Sync())
+    c.run(Bind("", "keep3", ["4"]), Execute(), Sync())
+    c.run(Parse("gone", "select k, n from fb where k = $1"), Bind("", "gone", ["8"]), Describe(b"P"), Execute(), Sync())
+    # a statement prepared in a transaction rolled back outlives it, on both sides
+    c.q("begin")
+    c.run(Parse("rbk", "select k, v from fb where k = $1"), Sync())
+    c.q("update fb set v = 'w' where k = 1")
+    c.q("rollback")
+    c.run(Bind("", "rbk", ["1"]), Describe(b"P"), Execute(), Sync())
+    c.q("select v, count(*) from fb group by v order by v")
+    # sequences (6dy J5d): the proxy makes no column that draws from one
+    for sql, tag in (("create table sq1 (id serial primary key, v text)", b"unsupported-statement"),
+                     ("create table sq2 (id bigserial primary key, v text)", b"unsupported-statement"),
+                     ("create table sq3 (id smallserial primary key, v text)", b"unsupported-statement"),
+                     ("create table sq4 (id bigint generated always as identity primary key, v text)", b"unsupported-statement"),
+                     ("create table sq5 (id bigint generated by default as identity primary key, v text)", b"syntax"),
+                     ("create sequence sq6", b"unsupported-statement"),
+                     ("create table sq7 (id bigint default nextval('sq6') primary key, v text)", b"unknown-construct")):
+        out[sql] = (tag, c.q(sql))
+    return out
+
+
+def part_failed():
+    got = {}
+    sh, px = crowd_run("failed", lambda cs: got.update(failed_work(cs[0])), 1)
+    f = sh.fields()
+
+    def message(ans):
+        for t, body in ans:
+            if t == "E":
+                return dict((x[:1], x[1:]) for x in body.split(b"\0") if x).get(b"M", b"")
+        return b""
+    check("failed: the proxy fails the three commits transaction-too-large and refuses part of an exchange (measured, 6dy J5d)",
+          all(message(got[k]).startswith(b"transaction-too-large: the ") and b"changed" in message(got[k]) for k in ("autocommit", "extended", "transaction"))
+          and message(got["partial"]).startswith(b"insert-select") and [t for t, _ in got["partial"]][0] == "1"
+          and [t for t, _ in got["partial2"]][:6] == ["1", "t", "T", "2", "D", "C"] and message(got["partial2"]).startswith(b"insert-select"),
+          [(k, message(got[k])[:60]) for k in ("autocommit", "extended", "transaction", "partial")])
+    check("failed: divergent=0, the run not ended, commit-failed=3, proxy-partial=2 (%s, %s)" % (f.get("commit-failed"), f.get("proxy-partial")),
+          f.get("divergent") == "0" and f.get("runs-ended") == "-" and f.get("commit-failed") == "3" and f.get("proxy-partial") == "2"
+          and int(f.get("agreed", "0")) >= 50, (f, sh.stderr()[-400:]))
+    images_agreed("failed", f, len(marks(px.db)))
+    seq = [(sql, tag, message(ans)) for sql, (tag, ans) in ((k, v) for k, v in got.items() if k.startswith("create"))]
+    check("failed: the proxy refuses each statement that would make a column draw from a sequence (%d)" % len(seq),
+          len(seq) == 7 and all(m.startswith(tag + b":") for _, tag, m in seq), [(s[:30], m[:40]) for s, _, m in seq])
+
+
 def bytes_workload(c):
     for sql in ("create table bt (k integer primary key, v text, n integer, t timestamptz)",
                 "insert into bt (k, v, n) values (1, 'zq-marker-7341', 918273645)",
@@ -845,10 +1041,12 @@ def part_bytes():
         check("bytes, with the adversary %s: the client's bytes are the same" % label, blanked(c.got) == blanked(base.got), (len(c.got), len(base.got)))
 
 
-def crash_workload(port, out, i, big):
+def crash_workload(port, out, i, big, progress=None):
     c = Client(port)
     c.q("create table cw%d (k integer primary key, v text, n integer)" % i)
     for j in range(40):
+        if progress is not None:
+            progress[i] = j
         c.q("insert into cw%d values (%d, 'zq-marker-7341', %d)" % (i, j, 918273645 if j == 3 else j))
         c.q("update cw%d set n = n + 1 where k = %d" % (i, j // 2))
         if big and j % 4 != 3:
@@ -858,8 +1056,24 @@ def crash_workload(port, out, i, big):
     out[i] = c
 
 
+def crossed_prelude(port):
+    """6dy J5d: two clients' transactions interleaved, so that the comparator has replayed crossed units before the four clients start."""
+    a, b = Client(port), Client(port)
+    a.q("create table cwx (k integer primary key, v text)")
+    a.q("begin")
+    b.q("begin")
+    a.q("insert into cwx values (1, 'a')")
+    b.q("insert into cwx values (2, 'zq-marker-7341')")
+    a.q("commit")
+    b.q("commit")
+    a.close()
+    b.close()
+    return a.units + b.units
+
+
 def crash_run(label, how):
-    """Four clients writing, each its own table, and 40 answers of 770 KB from a table made first: with no shadow (`how` None), or the shadow and (a) to (d)."""
+    """Four clients writing, each its own table, and 40 answers of 770 KB from a table made first: with no shadow (`how` None), or the shadow and (a) to (d);
+    for (a) and (d) `-midway` (6dy J5d), after two clients' crossed units, and once each of the four has run a third of its workload."""
     px = Proxy(shadow=how is not None)
     sh = Shadow(px) if how else None
     if sh:
@@ -872,8 +1086,15 @@ def crash_run(label, how):
     c.close()
     if sh and not sh.wait_ended(c.units, 60):
         check("%s: the comparator keeps up with the table's load" % label, False, sh.fields())
+    midway = how is not None and how.endswith("-midway")
+    if midway:
+        units = c.units + crossed_prelude(px.port)
+        check("%s: the comparator has replayed crossed units before the four clients start" % label,
+              wait_for(lambda: int(sh.fields().get("seen", "0")) >= units and int(sh.fields().get("crossed", "0")) >= 2, 60), sh.fields())
+        how = how[:-len("-midway")]
+    progress = {}
     stopped = None
-    if how == "engine-killed":
+    if how == "engine-killed" and not midway:
         pid = sh.engine_pid()
         os.kill(pid, signal.SIGKILL)
     elif how == "comparator-killed":
@@ -882,19 +1103,28 @@ def crash_run(label, how):
     elif how == "comparator-stopped":
         os.kill(sh.p.pid, signal.SIGSTOP)
         stopped = sh.p.pid
-    elif how == "engine-stopped":
+    elif how == "engine-stopped" and not midway:
         stopped = sh.engine_pid()
         os.kill(stopped, signal.SIGSTOP)
     out, errs = {}, []
 
     def one(i):
         try:
-            crash_workload(px.port, out, i, i == 0)
+            crash_workload(px.port, out, i, i == 0, progress)
         except Exception as e:  # noqa: BLE001
             errs.append("client %d: %r" % (i, e))
     th = [threading.Thread(target=one, args=(i,)) for i in range(4)]
     for t in th:
         t.start()
+    if midway:
+        # a third of each client's workload, then the engine killed or stopped while the four clients' units are replayed
+        wait_for(lambda: len(progress) == 4 and min(progress.values()) >= 13 or errs, 120)
+        pid = sh.engine_pid()
+        if how == "engine-killed":
+            os.kill(pid, signal.SIGKILL)
+        else:
+            stopped = pid
+            os.kill(stopped, signal.SIGSTOP)
     for t in th:
         t.join()
     check("%s: every client's workload runs to its end" % label, not errs, errs)
@@ -922,7 +1152,8 @@ def part_crash():
     base, _ = crash_run("crash, no shadow", None)
     slowest = max(max(c.lat) for c in base.values()) if len(base) == 4 else 0
     for how, tag in (("engine-killed", b"engine-divergence reason=crash"), ("comparator-killed", None), ("comparator-stopped", b"run 1 ended shadow-overflow"),
-                     ("engine-stopped", b"engine-divergence reason=crash")):
+                     ("engine-stopped", b"engine-divergence reason=crash"), ("engine-killed-midway", b"engine-divergence reason=crash"),
+                     ("engine-stopped-midway", b"engine-divergence reason=crash")):
         label = "crash, %s" % how
         out, sh = crash_run(label, how)
         same = len(out) == 4 and len(base) == 4 and all(blanked(out[i].got) == blanked(base[i].got) for i in range(4))
@@ -932,6 +1163,10 @@ def part_crash():
         if tag:
             check("%s: the comparator says the end it saw (%s)" % (label, tag.decode()), tag in sh.stderr(), sh.stderr()[-400:])
             QUIET.append(sh)
+        if how.endswith("-midway"):
+            f = sh.fields()
+            check("%s: the run ended engine-divergence with crossed units replayed (crossed=%s)" % (label, f.get("crossed")),
+                  f.get("runs-ended") == "engine-divergence" and int(f.get("crossed", "0")) >= 2, f)
 
 
 QUIET = []
@@ -1005,7 +1240,8 @@ def part_refused():
 
 for part in PARTS:
     try:
-        {"agree": part_agree, "images": part_images, "clock": part_clock, "adversary": part_adversary, "bytes": part_bytes, "crash": part_crash, "quiet": part_quiet, "refused": part_refused}[part]()
+        {"agree": part_agree, "images": part_images, "clock": part_clock, "crossed": part_crossed, "failed": part_failed, "adversary": part_adversary, "bytes": part_bytes,
+         "crash": part_crash, "quiet": part_quiet, "refused": part_refused}[part]()
     except Exception as e:  # noqa: BLE001
         check("%s: runs to its end" % part, False, repr(e))
 
