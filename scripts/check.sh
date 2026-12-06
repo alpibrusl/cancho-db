@@ -76,6 +76,8 @@ export PG_E2E_PORT=5593
 E2E_VERIFIERS="build/verify build/verify-go" quiet 3 python3 tests/proxy_e2e.py build/proxy
 echo "== cancho_erase through the proxy: the token checks, the erase commit, the erased record, a log that verifies"
 E2E_VERIFIERS="build/verify build/verify-go" quiet 3 python3 tests/erase_e2e.py build/proxy
+echo "== the tee: what the proxy copies to a comparator, and that a comparator that stalls, closes or dies changes nothing a client is sent (docs/m3-engine.md 6dy J5a)"
+quiet 3 python3 tests/tee_e2e.py build/proxy
 echo "== the capture install at start retries a deadlock (a CI run died on one)"
 quiet 3 python3 tests/install_retry_e2e.py build/proxy
 echo "== cancho_erase on a branch, and the extended protocol's refusal"

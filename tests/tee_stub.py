@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""A stub comparator for tests/tee_e2e.py only (docs/m3-engine.md 6dy J5a): it connects to the proxy's tee and keeps every byte it is sent.
+
+    python3 tests/tee_stub.py PORT OUT MODE [ARG]
+
+It connects to 127.0.0.1:PORT (trying for 10 s), appends every byte it receives to OUT as it comes, and when the proxy ends the stream writes
+`eof` to OUT.end and exits 0. It reads nothing of what it keeps: the test parses OUT. MODE says how it reads:
+
+  read          everything, as fast as it comes
+  pause FILE    nothing until FILE exists (a comparator that never reads, for as long as the test likes), then everything
+  slow          4 KiB every 2 ms
+  close N       N bytes, then it closes the connection itself (OUT.end says `closed`)
+  send          one byte TO the proxy (which a comparator never sends), then everything
+"""
+import os
+import socket
+import sys
+import time
+
+port, out, mode = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+arg = sys.argv[4] if len(sys.argv) > 4 else None
+s = None
+for _ in range(200):
+    try:
+        s = socket.create_connection(("127.0.0.1", port), timeout=5)
+        break
+    except OSError:
+        time.sleep(0.05)
+if s is None:
+    sys.exit("tee_stub: cannot connect")
+s.settimeout(None)
+f = open(out, "ab", buffering=0)
+Path_end = out + ".end"
+if mode == "pause":
+    while not os.path.exists(arg):
+        time.sleep(0.05)
+if mode == "send":
+    s.sendall(b"!")
+got = 0
+how = "eof"
+while True:
+    want = 65536
+    if mode == "slow":
+        want = 4096
+    if mode == "close":
+        want = min(65536, int(arg) - got)
+        if want <= 0:
+            how = "closed"
+            break
+    try:
+        d = s.recv(want)
+    except OSError:
+        d = b""
+    if not d:
+        break
+    f.write(d)
+    got += len(d)
+    if mode == "slow":
+        time.sleep(0.002)
+s.close()
+f.close()
+with open(Path_end, "w") as e:
+    e.write(how)
