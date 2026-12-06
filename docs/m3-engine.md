@@ -9993,7 +9993,9 @@ it is refused before anything is opened, `engine: refused shadow-keyed`, status 
 comparator only). Without the word nothing below runs: the state is allocated (in `subq.Sub`, which every connection's statement already has) and
 every function returns at its first test. The comparator starts its engine `ENGINE PAGEFILE PORT places=64 shadow`. All of it is in a new file,
 `src/shadowmode.cho` (`src/serve.cho` has 57 lines left): `serve.cho` gains a call where the clock is read, one after a statement's commit is
-decided, one before a statement's tag, one in `quiet`, and one before the fork's own statement; `proxy/engine.cho` the word.
+decided, one before a statement's tag, one in `quiet`, and one before the fork's own statement *(corrected as built: after the fork's own
+statement is looked for, since a fork's name cannot be the call's text; and a sixth, after the answer, that empties the list, 6dy J5c as built)*;
+`proxy/engine.cho` the word.
 
 **`cancho_shadow_clock(N)`.** Exactly the simple Query `select cancho_shadow_clock(N)`, N 1 to 18 decimal digits, on a server started `shadow`:
 N is a time in **microseconds since 1970**, the unit the **C** carries, so that the comparator passes it on as it came and the one conversion is the
@@ -10009,8 +10011,10 @@ function it does not know (`engine-unsupported`).
   facts (the proxy's own bound, `src/shared.cho` `facts_max`, *read*), each its table's name (at most 63 bytes, PostgreSQL's), SHA-256 of its plain
   key, and for its image before and its image after a byte that says whether there is one and SHA-256 of it; with a sorted index of the facts by
   the table's name and then the key's hash, searched by halving. 4,096 facts are about 690 KB, allocated with every `Sub`.
-- *Folded after each statement that ran* (not a refusal, an error or one in a failed transaction): each of its changes (`w.chg`, the records 6af
-  folds into its facts) is looked up; a new one is added with both images, one there keeps its image before and takes the new image after.
+- *Folded after each statement that ran* (not a refusal, an error or one in a failed transaction) *(corrected as built: and that is an INSERT, an
+  UPDATE, a DELETE or a SELECT; a definition's changes are not facts, measured: seed 3's `alter table tb add x10 bigint default 100000`, which
+  rewrites the rows on the engine and has no delta row in PostgreSQL, whose capture has triggers on INSERT, UPDATE and DELETE only, gave
+  `engine-divergence reason=images`)*: each of its changes (`w.chg`, the records 6af folds into its facts) is looked up; a new one is added with both images, one there keeps its image before and takes the new image after.
   So the net is `cdb.facts`'s (the first image before, the last after). A table name too long, or a fact past 4,096, marks the list `too-many`.
   A statement of another connection while the list holds facts of one marks it `unknown` (it cannot happen with one comparator, 2, and is not
   compared if it does).
@@ -10084,8 +10088,66 @@ given `pg=`):
    in its file.
 
 **Not in J5c.** Several clients (J5d); the load (J5e); a definition's effect on the catalogue (Q10, open as before); what the engine's facts are for a
-table dropped or a column added against PostgreSQL's (no delta rows for either: open, and the agreement runs show which); temporary tables'
+table dropped or a column added against PostgreSQL's (no delta rows for either: open, and the agreement runs show which) *(answered as built for
+the column added: a definition's changes are no facts, above; a table dropped in a transaction that wrote rows to it is still open)*; temporary tables'
 changes (the capture tracks `public` only: open).
+
+### 6dy J5c, as built
+
+**As built.** Commits: the refinement above (46c9882), the gate before the code (9eff036: against the binaries of d58fc5a, `refused agree
+images clock` gave 9 checks passed and 43 failed), the code (42003bf), and this page with the mutants (the commit after it). The engine:
+`src/shadowmode.cho` (448 lines: the clock call, the list of facts, the seal, the notice); `src/serve.cho` gains six calls (1,958 lines),
+`src/wire.cho` `notice`, `src/subq.cho` the two fields `sw` and `si` (about 690 KB with every `Sub`), `proxy/engine.cho` the word and
+`shadow-keyed`. PostgreSQL: `cdb.image_root` in `sql/capture.sql`, one statement of SQL (no PL/pgSQL), `src/capture_sql.cho` regenerated. The
+comparator: `src/shadowimg.cho` (236: the `pg=` word, the two queries it sends, the notice and PostgreSQL's answer read), `proxy/shadow.cho`
+(1,949), `src/shadowmap.cho` (414: a slot is 40 ints, the C's `now()` and id; the images' globals and counts; the ends `shadow-crossed-images` and
+`shadow-pg`), `src/compare.cho` the reason `images`. The comparator's authority is unchanged (`net_out("127.0.0.1")`: PostgreSQL is dialled on the
+loopback, as the refinement said), and the server's. What differs from the refinement, besides the two corrections in place above:
+
+- *A definition contributes no fact* (corrected in place above): only an INSERT, an UPDATE, a DELETE or a SELECT is folded. Found by gate 1, seed 3.
+- *The engine's root is read from every exchange's answer*, not only the last: the last notice of the unit is its root, as the refinement says, and
+  an answer the comparator could not hold whole (past `sm.answer_max()`) makes it `unknown`.
+- *An engine that refuses the clock call* (one not started `shadow`) is not counted `clocks`: the unit is then compared as J5b did, the clock's
+  rows by their count.
+- *`too-many` or `unknown` from the engine* is counted so whether or not the C wrote; only a root is held to the root of no fact.
+- *The two checks of the gate corrected* (in the code's commit): the refusal of a PostgreSQL that is not there was given 30 s and the comparator
+  waits 30 s for it, so it is given 60; and J5b's gate 3 looked for its `now()` unit counted `clock`, which it no longer is (it is given the clock,
+  `clocks`), so it looks for `clocks`.
+
+**Measured.** `PG_E2E_PORT=5598 SHADOW_ADVERSARIES=<dir> python3 tests/shadow_e2e.py build/proxy build/shadow build/engine build/enginecheck`
+on the code of 42003bf: 156 checks, all passed, in 8 minutes 12 seconds (the seven adversarial engines built first). Gate 1 again: seeds 1, 2 and 3
+and the gate's own workload agree as in J5b (111, 95, 218 and 150 statements compared, all agreed), with 28, 13, 73 and 130 commits' images compared
+and agreed. Before the definition was left out, seed 3 ended `engine-divergence reason=images` at its commit 95, `alter table tb add x10 bigint
+default 100000` (*measured*, a probe that sent the history through the proxy and read `cdb.mark` after each statement). Gate 2: the `images` workload
+gives 15 units, 14 commits that wrote (`cdb.mark`), 14 images compared and agreed; `cdb.image_root` of each equals the root the test computes from
+`cdb.delta` in Python; the root of a commit with no delta row is SHA-256 of the prefix alone
+(`7f5817b505b125d21ebbb52e91895d8a85442413bcf77b77e9c2324804fe4152`); a commit erased behind the comparator's back is `images-gone` 1, the other
+commit compared and agreed; with no `pg=` 14 `images-off`, none compared. Gate 3: the clock workload's three units that commit with `now()` are given
+the clock (`clocks=3`) and their 12 statements compared and agreed, the rolled-back one counted `clock`; on an engine of its own
+`select cancho_shadow_clock(1767323045678901)` then `insert ... now()` reads back `2026-01-02 03:04:05.678901+00`, PostgreSQL's text of
+`to_timestamp(1767323045678901 / 1000000.0)`, and the insert's notice is the root the test computes from PostgreSQL's `to_jsonb` of that row; the
+next transaction has the server's clock; an engine not `shadow` refuses the call `engine-unsupported` and sends no notice; `shadow` with a key file
+exits 2 `shadow-keyed`. Gate 4: the seventh adversarial engine gives `engine-divergence reason=images`, the only divergence line, `divergent=1`.
+Gate 5: `pg=5432/postgres` and two `pg=` words are `shadow-usage` (2), a port with no PostgreSQL `shadow-pg` (3). J5b's gates pass with every
+comparator given `pg=`: the client's 3,636,430 bytes the same with and without it.
+
+**Mutants.** `PG_E2E_PORT=5598 SHADOW_ADVERSARIES=<dir> MUTANT_ONLY='<label>' python3 tests/mutants.py shadow $(which cancho)`, one at a time
+(a mutant of a file of the engine's server built into the engine the test is given): 10 written, 10 killed, none retired, each in 3 to 4.5
+minutes. The comparator's: the engine's root not held to PostgreSQL's, by the images adversary (no `reason=images`); the `C`'s `now()` not given,
+by the `images` workload's insert of `now()` (a divergence); a commit whose rows were erased compared, by the erased commit (not `images-gone`); a
+unit's root the last unit's when it sent none, by seed 3 (a read after a commit held to the commit's root). The engine's: a fact already listed
+taking the new image before too, and a fact that changed nothing kept in the root, by the `images` workload (a divergence: the row inserted and
+deleted in one transaction, the update that changes nothing); the facts searched the wrong way, by seed 3; the clock given kept for every
+transaction after, by the transaction after it (the given date again); an implicit commit's notice dropped, by the Query of two statements; `shadow`
+with a key file served, by the refusal (the engine runs, the test's wait times out). Every mutant's original text occurs exactly once in its file
+(the table has 3,071, `scripts/site.py`; the 2,874 of them in `src/` and `proxy/` checked, none stale).
+
+**Open.** One client's units, replayed one at a time, never leave two transactions open on the engine, so `unknown` is not reached by any test, nor
+`too-many` (4,096 facts or a table name over 63 bytes), nor `shadow-crossed-images` (no crossed unit), nor a lost PostgreSQL connection in a run
+(`shadow-pg` is tested at the start only). No mutant makes the engine write facts where PostgreSQL wrote none, so the check of a unit that did not
+write against the root of no fact is not shown to bite. A table dropped in a transaction that wrote to it, temporary tables, and `current_date`,
+`current_timestamp` and `localtimestamp` (refused by the engine) are open. The connection's clock given and not used (the unit refused before a
+transaction began) waits for that connection's next transaction, or, if the connection ends, for the next connection given its place. One machine.
 
 ## 7. Taking over, safely
 
