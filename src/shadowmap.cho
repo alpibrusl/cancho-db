@@ -344,6 +344,24 @@ pub fn g_pgport() -> [] int {
     return 54;
 }
 
+// several clients (6dy J5d): a crossed unit's statements that agreed and its engine refusals, counted beside the measure; the commits the proxy
+// failed, and the exchanges the proxy refused part of, each given to the engine
+pub fn g_cagreed() -> [] int {
+    return 55;
+}
+
+pub fn g_crefused() -> [] int {
+    return 56;
+}
+
+pub fn g_cfailed() -> [] int {
+    return 57;
+}
+
+pub fn g_partial() -> [] int {
+    return 58;
+}
+
 pub fn globals() -> [] int {
     return 64;
 }

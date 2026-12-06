@@ -750,24 +750,7 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
                 if flags / 2 % 2 == 1 {
                     add_nc(sh, sm.nc_as_of(), nstat);
                 } else if compare.proxy_made(an[ap..ae]) {
-                    // the proxy answered: not compared; the engine given what leaves it where PostgreSQL is (6dy J5b)
-                    g[sm.g_proxy()] = g[sm.g_proxy()] + 1;
-                    let status = compare.last_status(an[ap..ae]);
-                    var q = 0;
-                    if status == 'T' {
-                        g[sm.g_own()] = g[sm.g_own()] + 1;
-                    } else if status == 'E' {
-                        q = make_query(sh, "select 1 from cdb_shadow_absent");
-                    } else if status == 'I' && st[p + sm.s_estat()] != 'I' {
-                        q = make_query(sh, "rollback");
-                    }
-                    if q > 0 {
-                        if round(tab, sh, clk, eslot, 1, 0, q) < 0 {
-                            crash(con, tab, sh, child, pages, name, k, mp, before + 1);
-                        } else {
-                            st[p + sm.s_estat()] = contents(sh.ef)[10];
-                        }
-                    }
+                    proxied(con, tab, sh, clk, child, pages, name, k, mp, me, ap, ae, before + 1);
                 } else {
                     let t0 = clock_ms(clk);
                     let rr = round(tab, sh, clk, eslot, 0, mp, me);
@@ -785,7 +768,12 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
                             add_nc(sh, sm.nc_large(), nstat);
                         } else {
                             let v = compare.exchange(an[ap..ae], contents(sh.en)[0..g[sm.g_elen()]], ms[ta..te], known, clock, tk, contents(sh.w), out);
-                            g[sm.g_agreed()] = g[sm.g_agreed()] + out[6];
+                            // a crossed unit's agreement is counted beside the measure (6dy J5d)
+                            if crossed {
+                                g[sm.g_cagreed()] = g[sm.g_cagreed()] + out[6];
+                            } else {
+                                g[sm.g_agreed()] = g[sm.g_agreed()] + out[6];
+                            }
                             var q = 0;
                             while q < compare.partials() {
                                 add_nc(sh, q, out[7 + q]);
@@ -796,6 +784,9 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
                                 add_nc(sh, sm.nc_large(), nstat);
                             } else if v == compare.v_refused() {
                                 g[sm.g_refused()] = g[sm.g_refused()] + 1;
+                                if crossed {
+                                    g[sm.g_crefused()] = g[sm.g_crefused()] + 1;
+                                }
                                 count_tag(sh, out[15], out[16]);
                                 if ns > 0 {
                                     compare.statements(ms[ta..te], tk);
@@ -839,6 +830,85 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
             fp_add(sh, unit_fp, 3, pms);
         }
         images(con, tab, sh, clk, child, pages, name, k, before);
+    }
+    return 0;
+}
+
+// Send the engine of slot `k` what `round` sends (`src`, `a`, `b`), not compared, and keep the status it ends in: false when the engine is dead (the
+// run then ended, in the exchange starting at `mp`, statement `at` of the unit) or the run had ended.
+fn give[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s Sh, clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, src: int, a: int, b: int, mp: int, at: int) -> [err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] bool {
+    let st = contents(sh.st);
+    let p = sm.stride() * k;
+    if contents(sh.g)[sm.g_run()] != sm.r_running() {
+        return false;
+    }
+    if round(tab, sh, clk, st[p + sm.s_eslot()], src, a, b) < 0 {
+        crash(con, tab, sh, child, pages, name, k, mp, at);
+        return false;
+    }
+    st[p + sm.s_estat()] = contents(sh.ef)[10];
+    return true;
+}
+
+// An exchange of slot `k` the proxy answered, `ms[mp..me]` and the client's `an[ap..ae]`, statement `at` of its unit: not compared (6dy J5b). The
+// engine is given what PostgreSQL ran of it, rolled back as PostgreSQL's was (6dy J5d: a commit the proxy failed, the messages before one it
+// refused), and then what leaves it where PostgreSQL is (6dy J5b).
+fn proxied[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s Sh, clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, mp: int, me: int, ap: int, ae: int, at: int) -> [err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] int {
+    let st = contents(sh.st);
+    let g = contents(sh.g);
+    let ms = contents(sh.ms);
+    let an = contents(sh.an);
+    let p = sm.stride() * k;
+    g[sm.g_proxy()] = g[sm.g_proxy()] + 1;
+    let status = compare.last_status(an[ap..ae]);
+    let idle = st[p + sm.s_estat()] == 'I';
+    if compare.commit_failed(an[ap..ae]) {
+        g[sm.g_cfailed()] = g[sm.g_cfailed()] + 1;
+        if idle {
+            // an autocommit exchange PostgreSQL ran and the proxy rolled back: the same on the engine, between a begin and a rollback of its own
+            let b = make_query(sh, "begin");
+            if give(con, tab, sh, clk, child, pages, name, k, 1, 0, b, mp, at) && give(con, tab, sh, clk, child, pages, name, k, 0, mp, me, mp, at) {
+                let r = make_query(sh, "rollback");
+                give(con, tab, sh, clk, child, pages, name, k, 1, 0, r, mp, at);
+            }
+            return 0;
+        }
+    } else {
+        let r = compare.refused_at(ms, mp, me, an[ap..ae]);
+        if r > mp && r + 5 <= me {
+            // the messages before the one refused, and a Sync in its place (its five bytes put back after)
+            g[sm.g_partial()] = g[sm.g_partial()] + 1;
+            region z {
+                let kept = alloc_slice[z](5, byte_of(0));
+                copy_into(kept, ms[r..r + 5]);
+                ms[r] = byte_of('S');
+                be_put(ms, r + 1, 4, 4);
+                var going = true;
+                if idle {
+                    let b = make_query(sh, "begin");
+                    going = give(con, tab, sh, clk, child, pages, name, k, 1, 0, b, mp, at);
+                }
+                if going {
+                    going = give(con, tab, sh, clk, child, pages, name, k, 0, mp, r + 5, mp, at);
+                }
+                if going && idle {
+                    let q = make_query(sh, "rollback");
+                    give(con, tab, sh, clk, child, pages, name, k, 1, 0, q, mp, at);
+                }
+                copy_into(ms[r..r + 5], kept);
+            }
+        }
+    }
+    var q = 0;
+    if status == 'T' {
+        g[sm.g_own()] = g[sm.g_own()] + 1;
+    } else if status == 'E' {
+        q = make_query(sh, "select 1 from cdb_shadow_absent");
+    } else if status == 'I' && st[p + sm.s_estat()] != 'I' {
+        q = make_query(sh, "rollback");
+    }
+    if q > 0 {
+        give(con, tab, sh, clk, child, pages, name, k, 1, 0, q, mp, at);
     }
     return 0;
 }

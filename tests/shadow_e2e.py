@@ -836,6 +836,7 @@ def own_rows(cs):
     cs[2].q("delete from cr where k = 21")
     cs[2].q("rollback")
     cs[0].q("insert into cr values (5, 0, 'zq-marker-7341', 918273645)")     # autocommit while 3's transaction is open: crossed
+    cs[0].q("select k, 1/0 from cr where c = 0")       # PostgreSQL's 22012, the engine's refusal (measured): crossed-refused, beside the measure
     cs[0].ext("select k, n from cr where c = $1 order by k", ["0"])
     cs[2].ext("update cr set v = $1 where k = $2", ["zq-marker-7341", "22"])
     cs[3].q("delete from cr where k = 31")
@@ -892,7 +893,8 @@ def part_crossed():
     sh, px = crowd_run("crossed, own rows", own_rows, 4)
     f = sh.fields()
     check("crossed, own rows: units crossed and agreeing (crossed=%s crossed-agreed=%s), none differed, divergent=0, the run not ended"
-          % (f.get("crossed"), f.get("crossed-agreed")), int(f.get("crossed", "0")) >= 8 and int(f.get("crossed-agreed", "0")) >= 8
+          % (f.get("crossed"), f.get("crossed-agreed")), f.get("crossed") == "8" and f.get("alone") == "4" and int(f.get("crossed-agreed", "0")) >= 8
+          and f.get("crossed-refused") == "1" and f.get("engine-refused") == "1"
           and f.get("crossed-differed") == "0" and f.get("divergent") == "0" and f.get("runs-ended") == "-", (f, sh.stderr()[-400:]))
     images_agreed("crossed, own rows", f, len(marks(px.db)))
     check("crossed, own rows: compared, agreed and the measure are over alone units (agreed=%s, measure=%s)" % (f.get("agreed"), f.get("measure")),
@@ -934,6 +936,10 @@ def failed_work(c):
     out["partial"] = c.run(Parse("keep2", "select k, v from fb where k = $1"), Parse("gone", "insert into fb select k + 10000, v, n from fb"),
                            Bind("", "keep2", ["5"]), Execute(), Sync())
     c.run(Bind("", "keep2", ["7"]), Describe(b"P"), Execute(), Sync())
+    # the walk through a Describe of a statement, a Bind and an Execute before the message refused
+    out["partial2"] = c.run(Parse("keep3", "select k, n from fb where k = $1"), Describe(b"S", "keep3"), Bind("", "keep3", ["3"]), Execute(),
+                            Parse("", "insert into fb select k + 20000, v, n from fb"), Sync())
+    c.run(Bind("", "keep3", ["4"]), Execute(), Sync())
     c.run(Parse("gone", "select k, n from fb where k = $1"), Bind("", "gone", ["8"]), Describe(b"P"), Execute(), Sync())
     # a statement prepared in a transaction rolled back outlives it, on both sides
     c.q("begin")
@@ -966,10 +972,11 @@ def part_failed():
         return b""
     check("failed: the proxy fails the three commits transaction-too-large and refuses part of an exchange (measured, 6dy J5d)",
           all(message(got[k]).startswith(b"transaction-too-large: the ") and b"changed" in message(got[k]) for k in ("autocommit", "extended", "transaction"))
-          and message(got["partial"]).startswith(b"insert-select") and [t for t, _ in got["partial"]][0] == "1",
+          and message(got["partial"]).startswith(b"insert-select") and [t for t, _ in got["partial"]][0] == "1"
+          and [t for t, _ in got["partial2"]][:6] == ["1", "t", "T", "2", "D", "C"] and message(got["partial2"]).startswith(b"insert-select"),
           [(k, message(got[k])[:60]) for k in ("autocommit", "extended", "transaction", "partial")])
-    check("failed: divergent=0, the run not ended, commit-failed=3, proxy-partial=1 (%s, %s)" % (f.get("commit-failed"), f.get("proxy-partial")),
-          f.get("divergent") == "0" and f.get("runs-ended") == "-" and f.get("commit-failed") == "3" and f.get("proxy-partial") == "1"
+    check("failed: divergent=0, the run not ended, commit-failed=3, proxy-partial=2 (%s, %s)" % (f.get("commit-failed"), f.get("proxy-partial")),
+          f.get("divergent") == "0" and f.get("runs-ended") == "-" and f.get("commit-failed") == "3" and f.get("proxy-partial") == "2"
           and int(f.get("agreed", "0")) >= 50, (f, sh.stderr()[-400:]))
     images_agreed("failed", f, len(marks(px.db)))
     seq = [(sql, tag, message(ans)) for sql, (tag, ans) in ((k, v) for k, v in got.items() if k.startswith("create"))]

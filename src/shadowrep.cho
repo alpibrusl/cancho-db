@@ -75,7 +75,8 @@ pub fn report_text[&t, &g, &b, &i, &r, &q, &h, &f](t: &!t [byte], g: &g [int], f
     p = kv(t, p, " agreed", g[sm.g_agreed()]);
     p = kv(t, p, " divergent", g[sm.g_divergent()]);
     p = ps(t, p, " measure=");
-    let den = g[sm.g_agreed()] + g[sm.g_refused()] + g[sm.g_divergent()];
+    // over alone units (6dy J5d): a crossed unit's engine refusals are beside it
+    let den = g[sm.g_agreed()] + g[sm.g_refused()] - g[sm.g_crefused()] + g[sm.g_divergent()];
     if den > 0 {
         p = pn(t, p, g[sm.g_agreed()] * 1000 / den);
     } else {
@@ -98,6 +99,10 @@ pub fn report_text[&t, &g, &b, &i, &r, &q, &h, &f](t: &!t [byte], g: &g [int], f
     p = ps(t, p, ")");
     p = kv(t, p, " proxy-answered", g[sm.g_proxy()]);
     p = kv(t, p, " proxy-own", g[sm.g_own()]);
+    p = kv(t, p, " commit-failed", g[sm.g_cfailed()]);
+    p = kv(t, p, " proxy-partial", g[sm.g_partial()]);
+    p = kv(t, p, " crossed-agreed", g[sm.g_cagreed()]);
+    p = kv(t, p, " crossed-refused", g[sm.g_crefused()]);
     p = kv(t, p, " crossed-differed", g[sm.g_cdiff()]);
     p = kv(t, p, " order-unchecked", g[sm.g_unchecked()]);
     var nc = 0;

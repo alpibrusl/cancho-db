@@ -211,6 +211,97 @@ pub fn proxy_made[&b](ans: &b [byte]) -> [] bool {
     return false;
 }
 
+// Is the answer's error the proxy's (no `R`) for a commit it failed, PostgreSQL rolled back (6dy J5d)? Read: `finish_autocommit` and
+// `transaction_control` in proxy/proxy.cho, `commitpath.conclude`'s ends 1, 2 and 3; the guard's `transaction-too-large: the transaction is larger`
+// is said before anything runs, and is not one. The `M` is the proxy's tag and fixed text, no payload.
+pub fn commit_failed[&b](ans: &b [byte]) -> [] bool {
+    var at = 0;
+    var e = next(ans, 0);
+    while e > 0 {
+        if field_at(ans, at + 5, e, 'R') < 0 && int_of(ans[at]) == 'E' {
+            let m = field_at(ans, at + 5, e, 'M');
+            return m >= 0 && (same(ans, m, "commit-failed:") || same(ans, m, "log-unavailable:") || same(ans, m, "transaction-too-large: the statement changed") || same(ans, m, "transaction-too-large: the transaction changed"));
+        }
+        at = e;
+        e = next(ans, at);
+    }
+    return false;
+}
+
+// The first message of `ans` at or after `q` that is not a notice or a parameter, or -1.
+fn answer_from[&b](ans: &b [byte], q: int) -> [] int {
+    var at = q;
+    var e = next(ans, at);
+    while e > 0 && ignored(int_of(ans[at])) {
+        at = e;
+        e = next(ans, at);
+    }
+    if e < 0 {
+        return 0 - 1;
+    }
+    return at;
+}
+
+// The answer `ans[q]` if it is of type `t`: where the next starts, else -1.
+fn expect[&b](ans: &b [byte], q: int, t: int) -> [] int {
+    if q < 0 || int_of(ans[q]) != t {
+        return 0 - 1;
+    }
+    return answer_from(ans, next(ans, q));
+}
+
+// The message of the exchange `ms[a..e]` that the proxy refused (6dy J5d): its messages walked beside the client's answer `ans`, each taking the
+// answers PostgreSQL gives it (`Parse` ParseComplete, `Bind` BindComplete, `Close` CloseComplete, `Describe` of a statement ParameterDescription and
+// then RowDescription or NoData, of a portal one of those two, `Execute` its DataRows and then CommandComplete, EmptyQueryResponse or
+// PortalSuspended, `Flush` none), until one whose answer is the proxy's error (no `R`). Where it starts, or -1: no such message, or an answer the
+// walk cannot follow.
+pub fn refused_at[&m, &b](ms: &m [byte], a: int, e: int, ans: &b [byte]) -> [] int {
+    var at = a;
+    var q = answer_from(ans, 0);
+    while at < e && q >= 0 {
+        let ne = next(ms[0..e], at);
+        if ne < 0 {
+            return 0 - 1;
+        }
+        if int_of(ans[q]) == 'E' {
+            if field_at(ans, q + 5, next(ans, q), 'R') < 0 {
+                return at;
+            }
+            return 0 - 1;
+        }
+        let t = int_of(ms[at]);
+        if t == 'P' {
+            q = expect(ans, q, '1');
+        } else if t == 'B' {
+            q = expect(ans, q, '2');
+        } else if t == 'C' {
+            q = expect(ans, q, '3');
+        } else if t == 'D' {
+            if at + 5 < ne && int_of(ms[at + 5]) == 'S' {
+                q = expect(ans, q, 't');
+            }
+            if q >= 0 && int_of(ans[q]) == 'n' {
+                q = expect(ans, q, 'n');
+            } else {
+                q = expect(ans, q, 'T');
+            }
+        } else if t == 'E' {
+            while q >= 0 && (int_of(ans[q]) == 'D' || int_of(ans[q]) == 'd') {
+                q = answer_from(ans, next(ans, q));
+            }
+            if q >= 0 && (int_of(ans[q]) == 'C' || int_of(ans[q]) == 'I' || int_of(ans[q]) == 's') {
+                q = answer_from(ans, next(ans, q));
+            } else {
+                q = 0 - 1;
+            }
+        } else if t != 'H' {
+            return 0 - 1;
+        }
+        at = ne;
+    }
+    return 0 - 1;
+}
+
 // The status of the answer's last ReadyForQuery (`I`, `T`, `E`), or 0.
 pub fn last_status[&b](ans: &b [byte]) -> [] int {
     var at = 0;
