@@ -158,7 +158,7 @@ echo "== the engine's server (docs/m3-engine.md 6al): PostgreSQL's protocol over
 # the keys tool (docs/m3-engine.md 6dv): roots, tokens and revocations from the system's randomness
 "$CANCHO" build --std proxy/keys.cho src/commit.cho src/build.cho src/token.cho src/login.cho src/revoke.cho -o build/keys
 for seed in 1 2 3; do quiet 2 python3 tests/engine_wire.py build/engine build/enginecheck 1500 $seed "python3 tools/l3a.py" build/l3averify "python3 tests/third/l3a_third.py"; done
-echo "== the shadow run's comparator (docs/m3-engine.md 6dy J5b, J5c): the engine given what the proxy's clients send, its answers and each commit's images compared, its clock set to PostgreSQL's now(); adversarial engines caught; the clients' bytes unchanged; a dead or stopped engine or comparator; nothing of a payload said"
+echo "== the shadow run's comparator (docs/m3-engine.md 6dy J5b, J5c, J5d): the engine given what the proxy's clients send, its answers and each commit's images compared, its clock set to PostgreSQL's now(); several clients' crossed units counted beside the measure, a phantom ending the run, a commit the proxy failed given to the engine and rolled back; adversarial engines caught; the clients' bytes unchanged; a dead or stopped engine or comparator, before and midway; nothing of a payload said"
 "$CANCHO" build --std proxy/shadow.cho src/compare.cho src/held.cho src/lex.cho src/shadowmap.cho src/shadowimg.cho -o build/shadow
 quiet 6 python3 tests/shadow_e2e.py build/proxy build/shadow build/engine build/enginecheck
 echo "== correlated subqueries through the engine's server (docs/m3-engine.md 6do): joins against the room by the extended protocol, against PostgreSQL; the bound and a token refused; the log verified"
