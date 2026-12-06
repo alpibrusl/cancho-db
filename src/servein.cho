@@ -1,0 +1,425 @@
+edition 9;
+module cdb.servein;
+
+import std.addr;
+import std.conns;
+import cdb.login;
+import cdb.commit;
+import cdb.pager;
+import cdb.pstore;
+import cdb.exec;
+import cdb.codes;
+import cdb.drive;
+import cdb.draw;
+import cdb.execd;
+import cdb.messages;
+import cdb.branches;
+import cdb.challenge;
+import cdb.attest;
+import cdb.layout;
+import cdb.subq;
+import cdb.session;
+import cdb.facts;
+import cdb.token;
+import cdb.build;
+import cdb.wire;
+import cdb.cut;
+import cdb.tables;
+import cdb.revoke;
+import cdb.tlsio;
+import cdb.tlsid;
+import cdb.merge;
+import cdb.temp;
+import cdb.cmsg;
+import cdb.wipe;
+import cdb.shadowmode;
+import std.io;
+import tls;
+
+// The engine's server's connection (docs/m3-engine.md 6al): writing to it, and the steps of its login, moved out of src/serve.cho unchanged (6dy J5e,
+// to keep that file under its ceiling).
+
+// Whether a connection that logged in with the token `tk` may go on now: its token is not revoked, and the list is one to go by.
+pub fn standing[&g, &t](gs: &g [int], tk: &t [byte]) -> [] bool {
+    if gs[layout.g_login()] != 1 || gs[layout.g_revoked()] == 0 {
+        return true;
+    }
+    return gs[layout.g_revoked()] > 0 && !revoke.hit(gs, layout.g_revoked_at(), gs[layout.g_revoked()], tk, gs[layout.g_now()]);
+}
+
+// Wait until the connection can be written to: false after `ms` of it taking nothing.
+pub fn writable[&t](tab: &!t conns.Table, slot: int, ms: int) -> [poll] bool {
+    var yes = false;
+    match poller_new() {
+        Polling::Ok(p) => {
+            var poller = p;
+            region r {
+                let ev = alloc_slice[r](8, 0);
+                borrow mut poller as &!pw in {
+                    if conns.watch(tab, pw, slot, 1, 2) == 0 {
+                        yes = poller_wait(pw, ev, ms) > 0;
+                    }
+                }
+            }
+            poller_close(poller);
+        }
+        Polling::Failed(e) => {
+        }
+    }
+    return yes;
+}
+
+// All of `data` to the client: false if the connection is gone, or the client takes nothing of it for the server's limit (it is then closed: one client that does not read
+// may not stop the others for longer).
+pub fn put[&t, &g, &d](tab: &!t conns.Table, slot: int, gs: &g [int], data: &d [byte]) -> [conn_write, poll] bool {
+    var sent = 0;
+    while sent < len(data) {
+        match conns.write(tab, slot, data[sent..len(data)]) {
+            Sent::Wrote(x) => {
+                sent = sent + x;
+            }
+            Sent::Again => {
+                if !writable(tab, slot, gs[layout.g_write_ms()]) {
+                    return false;
+                }
+            }
+            Sent::Failed(e) => {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// What the package wants written on a connection inside TLS (6bq), all of it: false as `put` is.
+pub fn flush[&t, &n, &g](tab: &!t conns.Table, eng: &!n tls.Engine, slot: int, gs: &g [int]) -> [conn_write, poll] bool {
+    var ok = true;
+    region r {
+        let rec = alloc_slice[r](tlsio.out_size(), byte_of(0));
+        var more = true;
+        while more {
+            let n = tls.take(eng, slot, rec);
+            if n <= 0 {
+                more = false;
+            } else if !put(tab, slot, gs, rec[0..n]) {
+                ok = false;
+                more = false;
+            }
+        }
+    }
+    return ok;
+}
+
+// All of `data` to the client, in clear or, for a connection inside TLS, through the package: false as `put` is, or if the package takes none of it.
+pub fn push[&t, &n, &g, &d](tab: &!t conns.Table, eng: &!n tls.Engine, slot: int, gs: &g [int], data: &d [byte]) -> [conn_write, poll] bool {
+    if gs[layout.g_tls_on() + slot] == 0 {
+        return put(tab, slot, gs, data);
+    }
+    var sent = 0;
+    var stalled = 0;
+    while sent < len(data) {
+        let k = tls.send(eng, slot, data[sent..len(data)]);
+        if k < 0 || !flush(tab, eng, slot, gs) {
+            return false;
+        }
+        if k == 0 {
+            // its queue was emptied: it takes some now, or the connection cannot be written to
+            stalled = stalled + 1;
+            if stalled > 1 {
+                return false;
+            }
+        } else {
+            stalled = 0;
+            sent = sent + k;
+        }
+    }
+    return true;
+}
+
+pub fn from_here[&t](tab: &!t conns.Table, slot: int) -> [] bool {
+    match conns.peer(tab, slot) {
+        conns.Peered::Known(who) => {
+            return login.is_loopback(who);
+        }
+        conns.Peered::Unavailable(e) => {
+            return false;
+        }
+    }
+}
+
+pub fn copy[&s, &d](src: &s [byte], sa: int, n: int, dst: &!d [byte], da: int) -> [] int {
+    return exec.copy(src, sa, n, dst, da);
+}
+
+// Drop the first `n` of the `fill` bytes `buf` holds: how many it holds then, from its start.
+pub fn shift[&b](buf: &!b [byte], n: int, fill: int) -> [] int {
+    var j = 0;
+    while n + j < fill {
+        buf[j] = buf[n + j];
+        j = j + 1;
+    }
+    return fill - n;
+}
+
+// The first packets of a connection, one at a time, until a startup is answered: 1 if one was read, 0 if it is not whole yet. A request for TLS is answered `S` by a
+// server that has a certificate (6bq), and `N` by one that has none (the client goes on in clear, or goes away); anything else that is no startup of protocol 3.0 ends the connection.
+pub fn startup_step[&t, &g, &b, &o, &s, &a, &x, &n, &q](tab: &!t conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], buf: &!b [byte], out: &!o [byte], st: &!s [int], ar: &!a [byte], xi: &!x [int], w: &!q exec.Work) -> [conn_write, poll] int {
+    if st[0] == 3 {
+        return password_step(tab, eng, slot, gs, buf, out, st, ar, xi);
+    }
+    if st[0] == 4 || st[0] == 5 {
+        return challenge_step(tab, eng, slot, gs, buf, out, st, ar, xi, w);
+    }
+    if st[1] < 4 {
+        return 0;
+    }
+    let n = login.startup_body_len(buf[0..4]);
+    if n < 0 {
+        st[3] = 1;
+        return 1;
+    }
+    if st[1] < 4 + n {
+        return 0;
+    }
+    var kind = 0;
+    // a login by challenge, if the client asks for one (6de)
+    let asks = challenge.asked(buf[4..4 + n]);
+    region r {
+        let at = alloc_slice[r](6, 0);
+        kind = login.parse_startup(buf[4..4 + n], at);
+        if kind == login.kind_startup() {
+            // its branch, by the database it names (6dc): with no login, a name no branch has is `main`, as it always was
+            st[28] = branches.find(gs, layout.g_names(), buf[4 + at[2]..4 + at[2] + at[3]]);
+            if st[28] < 0 && gs[layout.g_login()] == 0 {
+                st[28] = 0;
+            }
+        }
+        if kind == login.kind_startup() && gs[layout.g_login()] == 1 {
+            // the database it names is kept until its password comes: it must be the branch the token is for (6at)
+            xi[layout.token_len()] = 0;
+            if at[3] <= layout.max_token() {
+                xi[layout.token_len()] = copy(buf, 4 + at[2], at[3], ar, layout.token_at()) - layout.token_at();
+            }
+        }
+    }
+    // what a client sent after this packet without waiting for the answer is the start of what follows
+    st[1] = shift(buf, 4 + n, st[1]);
+    if kind == login.kind_ssl() && gs[layout.g_tls()] == 1 {
+        // TLS from the next byte (6bq). What came with the request was sent before the handshake and is not read as if it had come inside it; nor is TLS asked for twice
+        out[0] = byte_of('S');
+        if st[1] > 0 || gs[layout.g_tls_on() + slot] == 1 || !push(tab, eng, slot, gs, out[0..1]) || tls.serve(eng, slot, gs[layout.g_now()]) != 0 {
+            st[3] = 1;
+        } else {
+            gs[layout.g_tls_on() + slot] = 1;
+        }
+    } else if kind == login.kind_ssl() || kind == login.kind_gss() {
+        st[6] = st[6] + 1;
+        out[0] = byte_of('N');
+        if st[6] > 3 || !push(tab, eng, slot, gs, out[0..1]) {
+            st[3] = 1;
+        }
+    } else if kind == login.kind_startup() && st[18] == 1 && gs[layout.g_tls_on() + slot] == 0 {
+        // from another machine and in clear (6br): told so, before a password is asked for
+        push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, "28000", "cancho-db: refused ", "tls-required")]);
+        st[3] = 1;
+    } else if kind == login.kind_startup() && gs[layout.g_login()] == 1 && asks {
+        // a login by challenge (6de): the token is asked for, then a signature; the key never comes
+        if !push(tab, eng, slot, gs, out[0..challenge.offer(out)]) {
+            st[3] = 1;
+        }
+        st[0] = 4;
+    } else if kind == login.kind_startup() && gs[layout.g_login()] == 1 && gs[layout.g_challenge()] == 1 {
+        push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, "28000", "cancho-db: refused ", "login-challenge-required")]);
+        st[3] = 1;
+    } else if kind == login.kind_startup() && gs[layout.g_login()] == 1 {
+        // a login: the password is asked for, and nothing is served before it is right
+        let n9 = login.auth_cleartext(out);
+        if !push(tab, eng, slot, gs, out[0..n9]) {
+            st[3] = 1;
+        }
+        st[0] = 3;
+    } else if kind == login.kind_startup() {
+        var p = wire.auth_ok(out, 0);
+        p = welcome(out, p);
+        if p < 0 || !push(tab, eng, slot, gs, out[0..p]) {
+            st[3] = 1;
+        }
+        st[0] = 2;
+    } else {
+        st[3] = 1;
+    }
+    return 1;
+}
+
+// What follows AuthenticationOk: the parameters a client reads, a key, ReadyForQuery.
+pub fn welcome[&o](out: &!o [byte], at: int) -> [] int {
+    var p = wire.parameter(out, at, "server_version", "16.0 (cancho-db engine)");
+    p = wire.parameter(out, p, "server_encoding", "UTF8");
+    p = wire.parameter(out, p, "client_encoding", "UTF8");
+    p = wire.parameter(out, p, "DateStyle", "ISO, MDY");
+    p = wire.parameter(out, p, "integer_datetimes", "on");
+    p = wire.parameter(out, p, "standard_conforming_strings", "on");
+    p = wire.key_data(out, p);
+    return wire.ready(out, p, session.idle());
+}
+
+// The password of a login (6at): `base64url(token || seed of the token's last key)`, as for the proxy, judged by the proxy's `login.check` against the root's key, the
+// server's clock and the one branch there is. Right: the token stays with the connection, and it is served. Wrong: it is told why (the proxy's SQLSTATE and rule) and closed.
+pub fn password_step[&t, &g, &b, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n tls.Engine, slot: int, gs: &g [int], buf: &!b [byte], out: &!o [byte], st: &!s [int], ar: &!a [byte], xi: &!x [int]) -> [conn_write, poll] int {
+    if st[1] < 5 {
+        return 0;
+    }
+    let n = 1 + commit.be(buf, 1, 4);
+    if int_of(buf[0]) != 'p' || n < 6 || n > len(buf) {
+        push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, wire.violation_state(), "cancho-db: a password was asked for", "")]);
+        st[3] = 1;
+        return 1;
+    }
+    if st[1] < n {
+        return 0;
+    }
+    var rule = login.login_bad_token();
+    var tl = 0;
+    region r {
+        let blob = alloc_slice[r](n, byte_of(0));
+        let root = alloc_slice[r](32, byte_of(0));
+        var k = 0;
+        while k < 32 {
+            root[k] = byte_of(gs[layout.g_root() + k]);
+            k = k + 1;
+        }
+        var bn = 0 - 1;
+        if int_of(buf[n - 1]) == 0 {
+            bn = login.decode_b64url(buf[5..n - 1], blob);
+        }
+        if bn >= 0 {
+            let now = gs[layout.g_now()];
+            // the branch is the database it named, if there is one by that name (6dc)
+            rule = login.check(blob[0..bn], ar[layout.token_at()..layout.token_at() + xi[layout.token_len()]], ar[layout.token_at()..layout.token_at() + xi[layout.token_len()]], root, now / 4294967296, now % 4294967296);
+            if rule == login.login_ok() && bn - 32 > layout.max_token() {
+                rule = login.login_bad_token();
+            }
+            if rule == login.login_ok() {
+                tl = copy(blob, 0, bn - 32, ar, layout.token_at()) - layout.token_at();
+            }
+        }
+    }
+    st[1] = shift(buf, n, st[1]);
+    return admit(tab, eng, slot, gs, out, st, ar, xi, rule, tl, 0);
+}
+
+// The end of a login, either kind: `rule` its verdict and `tl` the length of the token now at `layout.token_at()`; `p` bytes already in `out` (a challenge's final message).
+// Right: the token stays with the connection, and it is served. Wrong: it is told why (the proxy's SQLSTATE and rule) and closed.
+pub fn admit[&t, &g, &o, &s, &a, &x, &n](tab: &!t conns.Table, eng: &!n tls.Engine, slot: int, gs: &g [int], out: &!o [byte], st: &!s [int], ar: &!a [byte], xi: &!x [int], rule: int, tl: int, p: int) -> [conn_write, poll] int {
+    if rule == login.login_ok() && !standing(gs, ar[layout.token_at()..layout.token_at() + tl]) {
+        // the root has revoked the token, or one it was made from (6bd)
+        xi[layout.token_len()] = 0;
+        if gs[layout.g_revoked()] < 0 {
+            push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, "28P01", "cancho-db: refused ", "login-revocations-unreadable")]);
+        } else {
+            push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, "28P01", "cancho-db: refused ", "login-revoked")]);
+        }
+        st[3] = 1;
+        return 1;
+    }
+    if rule == login.login_ok() && st[28] < 0 {
+        xi[layout.token_len()] = 0;
+        push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, "3D000", "cancho-db: refused ", "login-branch-unknown")]);
+        st[3] = 1;
+        return 1;
+    }
+    if rule != login.login_ok() {
+        xi[layout.token_len()] = 0;
+        push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, login.sqlstate(rule), "cancho-db: refused ", login.rule_name(rule))]);
+        st[3] = 1;
+        return 1;
+    }
+    xi[layout.token_len()] = tl;
+    let q = welcome(out, wire.auth_ok(out, p));
+    if q < 0 || !push(tab, eng, slot, gs, out[0..q]) {
+        st[3] = 1;
+    }
+    st[0] = 2;
+    return 1;
+}
+
+// A login by challenge (6de), its two messages. Until the signature has been judged, the arena's token place holds: the database asked for (`xi[layout.token_len()]` bytes,
+// at most a branch's name), the token's length (two bytes at 62) and the token (from 64), and at its end the nonce and the log's key the client is to sign.
+pub fn challenge_step[&t, &g, &b, &o, &s, &a, &x, &n, &q](tab: &!t conns.Table, eng: &!n tls.Engine, slot: int, gs: &g [int], buf: &!b [byte], out: &!o [byte], st: &!s [int], ar: &!a [byte], xi: &!x [int], w: &!q exec.Work) -> [conn_write, poll] int {
+    if st[1] < 5 {
+        return 0;
+    }
+    let n = 1 + commit.be(buf, 1, 4);
+    if int_of(buf[0]) != 'p' || n < 6 || n > len(buf) {
+        push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, wire.violation_state(), "cancho-db: a SASL response was asked for", "")]);
+        st[3] = 1;
+        return 1;
+    }
+    if st[1] < n {
+        return 0;
+    }
+    let dl = xi[layout.token_len()];
+    let tk = layout.token_at() + 64;
+    let ask = layout.token_at() + layout.max_token() - 64;
+    var rule = login.login_ok();
+    var tl = 0 - 1;
+    if st[0] == 4 {
+        region r {
+            let at = alloc_slice[r](1, 0);
+            let d0 = challenge.initial(buf[0..n], at);
+            if d0 < 0 || dl > branches.max_name() || at[0] > layout.max_token() - 160 || !exec.fresh(w, ar[ask..ask + 16]) || !exec.fresh(w, ar[ask + 16..ask + 32]) {
+                rule = login.login_bad_token();
+            } else {
+                copy(buf, d0, at[0], ar, tk);
+                build.put_be(ar, layout.token_at() + 62, at[0], 2);
+                var k = 0;
+                while k < 32 {
+                    ar[ask + 32 + k] = byte_of(gs[layout.g_pub() + k]);
+                    k = k + 1;
+                }
+                if !push(tab, eng, slot, gs, out[0..challenge.ask(out, ar[ask..ask + 64])]) {
+                    st[3] = 1;
+                }
+                st[0] = 5;
+            }
+        }
+    } else {
+        tl = commit.be(ar, layout.token_at() + 62, 2);
+        rule = login.login_bad_proof();
+        if n == 5 + 64 {
+            region r {
+                let root = alloc_slice[r](32, byte_of(0));
+                var k = 0;
+                while k < 32 {
+                    root[k] = byte_of(gs[layout.g_root() + k]);
+                    k = k + 1;
+                }
+                rule = challenge.judge(ar, layout.token_at(), layout.max_token(), dl, tl, buf[5..n], root, gs[layout.g_now()]);
+            }
+        }
+        challenge.settle(ar, layout.token_at(), tl);
+        // its commits' records are sent to it, and it may attest them (6de)
+        st[29] = 1;
+        build.put_be(ar, layout.pending_at(), 0, 4);
+    }
+    st[1] = shift(buf, n, st[1]);
+    if rule == login.login_ok() && tl < 0 {
+        return 1;
+    }
+    if tl < 0 {
+        tl = 0;
+    }
+    return admit(tab, eng, slot, gs, out, st, ar, xi, rule, tl, challenge.finish(out));
+}
+
+pub fn forget[&x](xi: &!x [int]) -> [] int {
+    xi[0] = 0 - 1;
+    xi[1] = 0;
+    xi[2] = messages.named_at();
+    xi[3] = 0 - 2;
+    xi[4] = 0;
+    xi[5] = 0;
+    xi[6] = 0;
+    xi[7] = 0;
+    return 0;
+}
