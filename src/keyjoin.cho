@@ -1,0 +1,501 @@
+edition 9;
+module cdb.keyjoin;
+
+import cdb.commit;
+import cdb.row;
+import cdb.eval;
+import cdb.exec;
+import cdb.vtab;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// A joined table searched by its key (docs/m3-engine.md 6dx). 6k's nested loop reads every table after the first into memory once (src/execs.cho
+// `join_load`) and then tries every one of its rows for each set of rows bound before it. Where that table's ON (or, for an inner join, a calm WHERE) has a
+// conjunct `column = expression` whose expression names only the tables before it, its rows are sorted once by those columns (a merge sort: rows of equal
+// keys keep the key order they were read in), and each time the loop comes to it the expression is computed and the rows whose columns hold that value are
+// found by halving. Only those are tried: every other row makes the conjunct not true, so the loop would have bound none of them, and the rows tried come in
+// the order the loop tried them before. Its mutants are in tests/mutants.py, labelled `keyjoin:`.
+
+// The work a join's nested loop may do before the statement is refused `engine-too-big` (docs/m3-engine.md 6dt 8): for each row it binds of a table after
+// the first, 2 and a quarter of the row's bytes, and for each set of rows its WHERE is computed over, half the statement's bytes; for each search by a key,
+// 2 and 2 a halving step (6dx); the limit a few seconds of the loop, measured (docs/m3-engine.md 6dt as built).
+pub fn max_work() -> [] int {
+    return 268435456;
+}
+
+// Where each table's plan is in `pos`, 16 ints a table from `p_key() + 16 * j`: how many key columns (0: the table is read whole); the columns (4); where the
+// expression each is equal to begins in the statement (4); where the table's rows begin in `jix` and how many there are, as `join_load` read them; the bytes
+// a key may take; the longest text each column holds (4).
+fn p_key() -> [] int {
+    return 3700;
+}
+
+fn max_keys() -> [] int {
+    return 4;
+}
+
+// The most bytes a key may take: a search holds it in a region (64 KiB in all), so a column whose texts are longer is read whole.
+fn max_key() -> [] int {
+    return 32768;
+}
+
+// Before the rows of a join (`via.lead_calm`): no table has a plan.
+pub fn reset[&q](w: &!q exec.Work) -> [] int {
+    var j = 0;
+    while j < exec.max_tables() {
+        contents(w.pos)[p_key() + 16 * j] = 0;
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Where the expression at `at` of `e` ends, or -1.
+fn end_of[&x](e: &x [byte], at: int) -> [] int {
+    var owed = 1;
+    var p = at;
+    while owed > 0 {
+        let (size, ops) = eval.node(e, p);
+        if size < 1 {
+            return 0 - 1;
+        }
+        owed = owed - 1 + ops;
+        p = p + size;
+    }
+    return p;
+}
+
+// The table and the column the column node at `at` of `e` names: (-1, 0) if it is no column of a bound table.
+fn column[&q, &x](w: &q exec.Work, e: &x [byte], at: int) -> [] (int, int) {
+    let (size, ops) = eval.node(e, at);
+    if size < 1 || ops != 0 || int_of(e[at]) != 0 {
+        return (0 - 1, 0);
+    }
+    let tn = commit.be(e, at + 1, 2);
+    let cn = commit.be(e, at + 3 + tn, 2);
+    return eval.find_col(e, at + 3, tn, at + 5 + tn, cn, contents(w.ctx), contents(w.cx), w.ntab);
+}
+
+// Whether every column the expression from `at` to `end` names is one of a table before table `j` (one that names none is a constant or a parameter).
+fn before[&q, &x](w: &q exec.Work, e: &x [byte], at: int, end: int, j: int) -> [] bool {
+    var p = at;
+    while p < end {
+        let (size, ops) = eval.node(e, p);
+        if size < 1 {
+            return false;
+        }
+        if int_of(e[p]) == 0 {
+            let (t, c) = column(w, e, p);
+            if t < 0 || t >= j {
+                return false;
+            }
+        }
+        p = p + size;
+    }
+    return true;
+}
+
+// Whether a column of type `ct` may be a key: an integer of any width (stored as one 64-bit value), a text (compared byte by byte: collation C, D-M3-5).
+fn keyable(ct: int) -> [] bool {
+    return ct == 1 || ct == 5 || ct == 6 || ct == 3;
+}
+
+// The conjunct at `a`, if it is `column of table j = expression of the tables before j`, either way round, and the column one that may be a key: added to
+// table j's plan, unless the column is in it already or it has `max_keys()`. 0.
+fn take[&q, &x](w: &!q exec.Work, e: &x [byte], a: int, j: int) -> [] int {
+    if a + 2 > len(e) || int_of(e[a]) != 5 || int_of(e[a + 1]) != 0 {
+        return 0;
+    }
+    let x = a + 2;
+    let xe = end_of(e, x);
+    if xe < 0 {
+        return 0;
+    }
+    let ye = end_of(e, xe);
+    if ye < 0 {
+        return 0;
+    }
+    let (t1, c1) = column(w, e, x);
+    var t = t1;
+    var c = c1;
+    var other = xe;
+    if t != j || !before(w, e, xe, ye, j) {
+        let (t2, c2) = column(w, e, xe);
+        t = t2;
+        c = c2;
+        other = x;
+        if t != j || !before(w, e, x, xe, j) {
+            return 0;
+        }
+    }
+    let da = contents(w.cx)[6 * j + 2];
+    if !keyable(row.col_type(contents(w.ctx)[da..da + contents(w.cx)[6 * j + 3]], c)) {
+        return 0;
+    }
+    let base = p_key() + 16 * j;
+    let n = contents(w.pos)[base];
+    if n >= max_keys() {
+        return 0;
+    }
+    var i = 0;
+    while i < n {
+        if contents(w.pos)[base + 1 + i] == c {
+            return 0;
+        }
+        i = i + 1;
+    }
+    contents(w.pos)[base + 1 + n] = c;
+    contents(w.pos)[base + 5 + n] = other;
+    contents(w.pos)[base] = n + 1;
+    return 0;
+}
+
+// Every conjunct of the expression at `at` (the operands of its top-level ANDs), each as `take` reads it for table `j`. 0.
+fn take_all[&q, &x](w: &!q exec.Work, e: &x [byte], at: int, j: int) -> [] int {
+    region g {
+        let st = alloc_slice[g](32, 0);
+        st[0] = at;
+        var sp = 1;
+        while sp > 0 {
+            sp = sp - 1;
+            let a = st[sp];
+            if a + 2 <= len(e) && int_of(e[a]) == 5 && int_of(e[a + 1]) == 6 {
+                let m = end_of(e, a + 2);
+                if m < 0 || sp + 2 > 32 {
+                    return 0;
+                }
+                st[sp] = m;
+                st[sp + 1] = a + 2;
+                sp = sp + 2;
+            } else {
+                take(w, e, a, j);
+            }
+        }
+    }
+    return 0;
+}
+
+// Where the value of column `c` is in `buf` for the row whose length is at `off` (the row after it), or -1.
+fn at_col[&b, &f](buf: &b [byte], def: &f [byte], off: int, c: int) -> [] int {
+    if off < 0 || off + 2 > len(buf) {
+        return 0 - 1;
+    }
+    let nv = int_of(buf[off]) * 256 + int_of(buf[off + 1]);
+    if off + 2 + nv > len(buf) {
+        return 0 - 1;
+    }
+    let a = row.value_at(def, buf[off + 2..off + 2 + nv], c);
+    if a < 0 {
+        return 0 - 1;
+    }
+    return off + 2 + a;
+}
+
+// How the stored value at `x` of `a` and the one at `y` of `b` compare: -1, 0, 1, a null after every value (a null is equal to nothing, and the halving
+// never stops on one). Two values of two kinds compare by their tags.
+fn cmp_val[&r, &s](a: &r [byte], x: int, b: &s [byte], y: int) -> [] int {
+    if x < 0 || y < 0 {
+        return 0;
+    }
+    let ta = int_of(a[x]);
+    let tb = int_of(b[y]);
+    if ta == 0 || tb == 0 || ta != tb {
+        if ta == tb {
+            return 0;
+        }
+        if ta == 0 || tb != 0 && ta > tb {
+            return 1;
+        }
+        return 0 - 1;
+    }
+    if ta == 1 {
+        let u = row.int_at(a, x + 1);
+        let v = row.int_at(b, y + 1);
+        if u < v {
+            return 0 - 1;
+        }
+        if u > v {
+            return 1;
+        }
+        return 0;
+    }
+    let xn = commit.be(a, x + 1, 2);
+    let yn = commit.be(b, y + 1, 2);
+    var i = 0;
+    while i < xn && i < yn {
+        let d = int_of(a[x + 3 + i]) - int_of(b[y + 3 + i]);
+        if d < 0 {
+            return 0 - 1;
+        }
+        if d > 0 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    if xn < yn {
+        return 0 - 1;
+    }
+    if xn > yn {
+        return 1;
+    }
+    return 0;
+}
+
+// How the rows at `x` and `y` of `buf` compare by the key columns of the plan at `pos[base..]`.
+fn cmp_rows[&b, &f, &p](buf: &b [byte], def: &f [byte], pos: &p [int], base: int, x: int, y: int) -> [] int {
+    var k = 0;
+    while k < pos[base] {
+        let c = pos[base + 1 + k];
+        let r = cmp_val(buf, at_col(buf, def, x, c), buf, at_col(buf, def, y, c));
+        if r != 0 {
+            return r;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn merge_pass[&s, &d, &b, &f, &p](src: &s [int], dst: &!d [int], buf: &b [byte], def: &f [byte], pos: &p [int], base: int, n: int, width: int) -> [] int {
+    var lo = 0;
+    while lo < n {
+        var mid = lo + width;
+        if mid > n {
+            mid = n;
+        }
+        var hi = lo + 2 * width;
+        if hi > n {
+            hi = n;
+        }
+        var i = lo;
+        var j = mid;
+        var k = lo;
+        while k < hi {
+            var left = i < mid;
+            if i < mid && j < hi {
+                left = cmp_rows(buf, def, pos, base, src[i], src[j]) <= 0;
+            }
+            if left {
+                dst[k] = src[i];
+                i = i + 1;
+            } else {
+                dst[k] = src[j];
+                j = j + 1;
+            }
+            k = k + 1;
+        }
+        lo = hi;
+    }
+    return 0;
+}
+
+// Table `j`'s rows in `jix` sorted by its plan's columns, rows of equal keys in the order they were read; the longest text of each column, and the
+// bytes a key may take, kept in the plan. False if a column holds a large value (a reference, 6dh: its bytes are not in the row), which leaves the table to
+// be read whole.
+fn order_rows[&q](w: &!q exec.Work, j: int) -> [] bool {
+    let base = p_key() + 16 * j;
+    let s = contents(w.pos)[base + 9];
+    let n = contents(w.pos)[base + 10];
+    let nk = contents(w.pos)[base];
+    let da = contents(w.cx)[6 * j + 2];
+    let dl = contents(w.cx)[6 * j + 3];
+    var k = 0;
+    while k < nk {
+        contents(w.pos)[base + 12 + k] = 0;
+        k = k + 1;
+    }
+    var sorted = true;
+    var i = 0;
+    while i < n {
+        let off = contents(w.jix)[s + i];
+        k = 0;
+        while k < nk {
+            let at = at_col(contents(w.jbuf), contents(w.ctx)[da..da + dl], off, contents(w.pos)[base + 1 + k]);
+            if at < 0 || row.is_ref(int_of(contents(w.jbuf)[at])) {
+                return false;
+            }
+            let tag = int_of(contents(w.jbuf)[at]);
+            if tag == 3 && commit.be(contents(w.jbuf), at + 1, 2) > contents(w.pos)[base + 12 + k] {
+                contents(w.pos)[base + 12 + k] = commit.be(contents(w.jbuf), at + 1, 2);
+            }
+            k = k + 1;
+        }
+        if i > 0 && cmp_rows(contents(w.jbuf), contents(w.ctx)[da..da + dl], contents(w.pos), base, contents(w.jix)[s + i - 1], off) > 0 {
+            sorted = false;
+        }
+        i = i + 1;
+    }
+    var bytes = 16;
+    k = 0;
+    while k < nk {
+        bytes = bytes + 9 + contents(w.pos)[base + 12 + k];
+        k = k + 1;
+    }
+    contents(w.pos)[base + 11] = bytes;
+    if bytes > max_key() || n > len(contents(w.idx2)) || n > len(contents(w.gix)) {
+        return false;
+    }
+    if sorted {
+        return true;
+    }
+    // (`idx2` and `gix` are free until the rows are read: a grouped query's records and a distinct aggregate's sort use them after, src/execs.cho `grouped`)
+    var i2 = 0;
+    while i2 < n {
+        contents(w.idx2)[i2] = contents(w.jix)[s + i2];
+        i2 = i2 + 1;
+    }
+    var width = 1;
+    var flip = false;
+    while width < n {
+        if flip {
+            merge_pass(contents(w.gix), contents(w.idx2), contents(w.jbuf), contents(w.ctx)[da..da + dl], contents(w.pos), base, n, width);
+        } else {
+            merge_pass(contents(w.idx2), contents(w.gix), contents(w.jbuf), contents(w.ctx)[da..da + dl], contents(w.pos), base, n, width);
+        }
+        flip = !flip;
+        width = width * 2;
+    }
+    i2 = 0;
+    while i2 < n {
+        if flip {
+            contents(w.jix)[s + i2] = contents(w.gix)[i2];
+        } else {
+            contents(w.jix)[s + i2] = contents(w.idx2)[i2];
+        }
+        i2 = i2 + 1;
+    }
+    return true;
+}
+
+// After a join's rows are read and its WHERE's conjuncts listed (`via.where_static`): for each stored table after the first, its keys from its ON, and,
+// when the WHERE is `calm` (6k: no row can raise an error) and the table is not left joined, from the WHERE's conjuncts; its rows sorted by them. 0.
+pub fn plan[&q, &x](w: &!q exec.Work, e: &x [byte], calm: bool) -> [] int {
+    reset(w);
+    var j = 1;
+    while j < w.ntab {
+        let t = exec.p_tab() + 8 * j;
+        let base = p_key() + 16 * j;
+        if !vtab.is_tid(contents(w.pos)[t]) {
+            if contents(w.pos)[t + 5] != 0 {
+                take_all(w, e, contents(w.pos)[t + 5], j);
+            }
+            if calm && contents(w.pos)[t + 4] != 2 {
+                var i = 0;
+                while i < w.nconj {
+                    take(w, e, contents(w.pos)[exec.p_conj() + i], j);
+                    i = i + 1;
+                }
+            }
+            if contents(w.pos)[base] > 0 {
+                contents(w.pos)[base + 9] = contents(w.pos)[t + 1];
+                contents(w.pos)[base + 10] = contents(w.pos)[t + 2];
+                if !order_rows(w, j) {
+                    contents(w.pos)[base] = 0;
+                }
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// How the row at `off` compares with the key in `key` (each column's value at `koff`), by the plan's columns.
+fn cmp_key[&b, &f, &p, &k, &o](buf: &b [byte], def: &f [byte], pos: &p [int], base: int, off: int, key: &k [byte], koff: &o [int]) -> [] int {
+    var k = 0;
+    while k < pos[base] {
+        let r = cmp_val(buf, at_col(buf, def, off, pos[base + 1 + k]), key, koff[k]);
+        if r != 0 {
+            return r;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Level `level` of the nested loop begins again, the rows before it bound (from src/probe.cho `enter`): for a table with a plan, its key computed and the
+// rows that hold it found by halving, into `pos` (where they begin in `jix`, how many). None if a value of the key is null or an error value (`=` is true for
+// no row then) or longer than the column's longest. 0, or a refusal: `engine-unsupported` where computing the key does not answer (the loop's ON would not
+// either, at its first row), `engine-too-big` past `max_work()`.
+pub fn enter[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], level: int) -> [] int {
+    let base = p_key() + 16 * level;
+    let nk = contents(w.pos)[base];
+    if nk <= 0 {
+        return 0;
+    }
+    let t = exec.p_tab() + 8 * level;
+    let s = contents(w.pos)[base + 9];
+    let n = contents(w.pos)[base + 10];
+    let da = contents(w.cx)[6 * level + 2];
+    let dl = contents(w.cx)[6 * level + 3];
+    let b = eval.max_nodes();
+    var lo = 0;
+    var hi = 0;
+    var steps = 0;
+    region g {
+        let key = alloc_slice[g](contents(w.pos)[base + 11], byte_of(0));
+        let koff = alloc_slice[g](max_keys(), 0);
+        var empty = false;
+        var f = 0;
+        var i = 0;
+        while i < nk && !empty {
+            let ct = row.col_type(contents(w.ctx)[da..da + dl], contents(w.pos)[base + 1 + i]);
+            var r = exec.ev_open(w, e, contents(w.pos)[base + 5 + i], kinds, 1);
+            if r >= 0 && contents(w.ws)[b] == 0 {
+                // a literal or a parameter of no type: it takes the column's, as `=` gives it (eval.unify)
+                r = eval.meet(contents(w.ws), b, ct, contents(w.ar), contents(w.info));
+            }
+            let ty = contents(w.ws)[b];
+            let bytes = ct == 3;
+            if r < 0 || bytes && ty != ct || !bytes && ty != 1 && ty != 5 && ty != 6 {
+                // no answer, or two types `=` does not compare (eval.unify: 42883, before a null is looked at)
+                if n > 0 {
+                    return exec.unsupported();
+                }
+                empty = true;
+            } else if contents(w.ws)[b + 1] != 0 {
+                empty = true;
+            } else if bytes && contents(w.ws)[b + 3] > contents(w.pos)[base + 12 + i] {
+                empty = true;
+            } else {
+                koff[i] = f;
+                f = exec.enc(key, f, contents(w.ws), b, contents(w.ar));
+                if f < 0 {
+                    empty = true;
+                }
+            }
+            i = i + 1;
+        }
+        if !empty {
+            // the first row whose key is not below it, then the first whose key is above it
+            var a = 0;
+            var z = n;
+            while a < z {
+                let m = (a + z) / 2;
+                if cmp_key(contents(w.jbuf), contents(w.ctx)[da..da + dl], contents(w.pos), base, contents(w.jix)[s + m], key, koff) < 0 {
+                    a = m + 1;
+                } else {
+                    z = m;
+                }
+                steps = steps + 1;
+            }
+            lo = a;
+            z = n;
+            while a < z {
+                let m = (a + z) / 2;
+                if cmp_key(contents(w.jbuf), contents(w.ctx)[da..da + dl], contents(w.pos), base, contents(w.jix)[s + m], key, koff) <= 0 {
+                    a = m + 1;
+                } else {
+                    z = m;
+                }
+                steps = steps + 1;
+            }
+            hi = a;
+        }
+    }
+    contents(w.pos)[t + 1] = s + lo;
+    contents(w.pos)[t + 2] = hi - lo;
+    let spent = contents(w.pos)[exec.p_tab() + 1] + 2 + 2 * steps;
+    if spent > max_work() {
+        return exec.too_big();
+    }
+    contents(w.pos)[exec.p_tab() + 1] = spent;
+    return 0;
+}

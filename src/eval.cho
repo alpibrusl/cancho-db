@@ -566,6 +566,11 @@ pub fn assign[&w, &a, &i](ws: &!w [int], v: int, to: int, ar: &!a [byte], info: 
     return r;
 }
 
+// Give the unknown at `v` (a literal or a parameter of no type) the type `to` of what `=` compares it with, as `unify` does: for src/keyjoin.cho (6dx).
+pub fn meet[&w, &a, &i](ws: &!w [int], v: int, to: int, ar: &!a [byte], info: &!i [int]) -> [] int {
+    return convert(ws, v, to, false, ar, info);
+}
+
 // Make the two values at `x` and `y` comparable: the type they are compared as, or a negative answer.
 fn unify[&w, &a, &i](ws: &!w [int], x: int, y: int, ar: &!a [byte], info: &!i [int]) -> [] int {
     var tx = ws[x];

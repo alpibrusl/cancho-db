@@ -4209,6 +4209,30 @@ ENGINE = [
     ('insub: a true condition drops the row', 'src/via.cho', 'contents(w.ws)[b + 1] == 0 && contents(w.ws)[b + 2] != 1) {\n            return false;', 'contents(w.ws)[b + 1] == 0 && contents(w.ws)[b + 2] != 0) {\n            return false;'),
     ("insub: the first table's conditions are not looked at", 'src/execs.cho', '            if via.lead_pass(w, e, kinds) {\n                level = 1;', '            if true {\n                level = 1;'),
     ("insub: a calm WHERE's conditions are listed whatever it is", 'src/via.cho', '    if contents(w.pos)[t + 2] != 0 - 1 {\n        return 0;\n    }\n    contents(w.pos)[t + 2] = 0;', '    if false {\n        return 0;\n    }\n    contents(w.pos)[t + 2] = 0;'),
+    # 6dx: a joined table searched by its key (src/keyjoin.cho, src/probe.cho enter, src/via.cho where_static), each judged by ENGINE_CHECK_ONLY=keyjoin
+    ("keyjoin: a stored table is read whole", 'src/probe.cho', '        return keyjoin.enter(w, e, kinds, level);', '        return 0;'),
+    ("keyjoin: no plan is made", 'src/via.cho', '        keyjoin.plan(w, e, calm);', '        keyjoin.reset(w);'),
+    ("keyjoin: an ON gives no key", 'src/keyjoin.cho', '                take_all(w, e, contents(w.pos)[t + 5], j);', '                end_of(e, 0);'),
+    ("keyjoin: the WHERE gives no key", 'src/keyjoin.cho', '            if calm && contents(w.pos)[t + 4] != 2 {', '            if false {'),
+    ("keyjoin: the column on the right is no key", 'src/keyjoin.cho', '        if t != j || !before(w, e, x, xe, j) {', '        if true {'),
+    ("keyjoin: a column of the table itself is a value", 'src/keyjoin.cho', '            if t < 0 || t >= j {', '            if t < 0 || t > j {'),
+    ("keyjoin: a key of one column", 'src/keyjoin.cho', '    return 4;', '    return 1;'),
+    ("keyjoin: the rows are not sorted", 'src/keyjoin.cho', '    if sorted {', '    if true {'),
+    ("keyjoin: a large value is searched", 'src/keyjoin.cho', '            if at < 0 || row.is_ref(int_of(contents(w.jbuf)[at])) {', '            if at < 0 {'),
+    ("keyjoin: halving finds the last below", 'src/keyjoin.cho', ' key, koff) < 0 {\n                    a = m + 1;', ' key, koff) <= 0 {\n                    a = m + 1;'),
+    ("keyjoin: halving stops at the first", 'src/keyjoin.cho', ' key, koff) <= 0 {\n                    a = m + 1;', ' key, koff) < 0 {\n                    a = m + 1;'),
+    ("keyjoin: an untyped value keeps no type", 'src/keyjoin.cho', '            if r >= 0 && contents(w.ws)[b] == 0 {', '            if false {'),
+    ("keyjoin: a text key is cut at the column's longest", 'src/keyjoin.cho', '            } else if bytes && contents(w.ws)[b + 3] > contents(w.pos)[base + 12 + i] {', '            } else if bytes && contents(w.ws)[b + 3] >= contents(w.pos)[base + 12 + i] {'),
+    # (equivalent, measured and retired, each run with every statement of 6dx agreeing:
+    # - 'a left join's WHERE gives a key' (`!= 2` dropped): a WHERE's conjunct `c = x` of a left-joined table is null for its row of nulls, so a row of
+    #   nulls made because the key's rows matched no ON is dropped by the WHERE as the rows the key left out would have been: the answer is the same;
+    # - 'a null key is looked for' (the `b + 1` test dropped): the halving then finds the rows whose column is null, which the ON (`null = null`) binds
+    #   none of, so only the cost differs;
+    # - 'the sort is not stable' (`<= 0` to `< 0` in `merge_pass`): rows of one key then come in another order, which changes only the order of rows
+    #   that tie under the statement's ORDER BY, or of a statement with none; PostgreSQL's order of those is its plan's, which the differential does not
+    #   compare (the rows of each statement were the same);
+    # - 'a search costs no work' (`2 + 2 * steps` to 0): a search counts at most 74 against 2^28 (two halvings of 18 steps); no statement of the gate is within that of the
+    #   bound, and a statement past it is refused when its next row is bound.)
 ]
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
@@ -5450,7 +5474,7 @@ def run_export(cancho):
     """Each mutant is an export tool of its own, held against what the test assembles from the test program's output (build/enginecheck, not mutated here)."""
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in EXPORT if not only or only in m[0]]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "codes.cho", "otype.cho", "aggd.cho", "oagg.cho",
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "codes.cho", "otype.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "facts.cho", "token.cho", "ir.cho")
     survivors = []
     for label, rel, old, new in table:
@@ -5509,7 +5533,7 @@ def run_wire(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
@@ -5575,7 +5599,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -5680,6 +5704,13 @@ def run_engine(cancho):
             if label.startswith("cat: "):
                 # the catalogue (docs/m3-engine.md 6dt) is judged by its part of the differential, which runs alone
                 r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=1500, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="catalog"))
+                if r.returncode != 0:
+                    first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                    return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("keyjoin: "):
+                # a joined table searched by its key (docs/m3-engine.md 6dx) is judged by its part of the differential, which runs alone
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=1500, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="keyjoin"))
                 if r.returncode != 0:
                     first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
                     return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False

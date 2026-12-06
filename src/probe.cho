@@ -6,6 +6,7 @@ import cdb.row;
 import cdb.eval;
 import cdb.exec;
 import cdb.vtab;
+import cdb.keyjoin;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -120,7 +121,8 @@ pub fn enter[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], level:
     let t = exec.p_tab() + 8 * level;
     let tid = contents(w.pos)[t];
     if !vtab.is_tid(tid) {
-        return 0;
+        // a stored table, searched by its key where it has one (docs/m3-engine.md 6dx)
+        return keyjoin.enter(w, e, kinds, level);
     }
     let k = vtab.table_of(tid);
     let fl = vtab.flags(contents(w.vti), k);
