@@ -539,6 +539,41 @@ PROXY = [
     ("ext: a statement is not counted at Execute", "src/extended.cho", "            if added != 0 {\n                fail(tw, core, k, \"54000\"", "            if added != 0 || true {\n                fail(tw, core, k, \"54000\""),
     ("ext: a refusal does not roll back the implicit transaction", "src/extended.cho", "    if st[q + 21] == 1 {\n        commitpath.upstream_exec(tab, core, up, \"ROLLBACK\");\n        st[q + 21] = 0;", "    if st[q + 21] == 9 {\n        commitpath.upstream_exec(tab, core, up, \"ROLLBACK\");\n        st[q + 21] = 0;"),
     ("ext: messages after an error are not discarded", "src/extended.cho", "    if contents(core.state)[shared.stride() * k + 15] != 0 && ty != 'S' {", "    if false && ty != 'S' {"),
+    # ---- the tee (docs/m3-engine.md 6dy J5a), judged by tests/tee_e2e.py
+    ('tee: the proxy waits for room in the tee', 'src/tee.cho', '            Sent::Again => {\n                going = false;\n            }', '            Sent::Again => {\n                going = true;\n            }'),
+    ('tee: a record that does not fit is queued over the oldest', 'src/tee.cho', '    if ti[3] + need > cap {\n        empty_ring(ti);', '    if false {\n        empty_ring(ti);'),
+    ('tee: the queue is 64 KiB', 'src/tee.cho', 'pub fn queue_size() -> [] int {\n    return 4194304;', 'pub fn queue_size() -> [] int {\n    return 65536;'),
+    ('tee: the queue is 8 MiB', 'src/tee.cho', 'pub fn queue_size() -> [] int {\n    return 4194304;', 'pub fn queue_size() -> [] int {\n    return 8388608;'),
+    ('tee: the ring wraps one byte late', 'src/tee.cho', '        tq[i - first] = data[i];', '        tq[i - first + 1] = data[i];'),
+    ("tee: a record's length is one short", 'src/tee.cho', '    put_be_at(tq, at + 11, len(data), 4);', '    put_be_at(tq, at + 11, len(data) - 1, 4);'),
+    ('tee: records are never stamped', 'src/tee.cho', '    if ti[3] > 0 {\n        stamp(tq, ti, now);\n    }', '    if false {\n        stamp(tq, ti, now);\n    }'),
+    ('tee: the stamp lands on the slot', 'src/tee.cho', '        put_be_at(tq, at + 3, now, 8);', '        put_be_at(tq, at + 1, now, 8);'),
+    ('tee: a second comparator replaces the first', 'src/tee.cho', '                                    } else if ti[1] > 0 {\n                                        conns.close(tw, a);\n                                        note(ti, 4);', '                                    } else if false {\n                                        conns.close(tw, a);\n                                        note(ti, 4);'),
+    ('tee: a comparator on any address is taken', 'src/tee.cho', '                                    if !peer_is_loopback(tw, a) {', '                                    if false {'),
+    ('tee: a byte from the comparator is let be', 'src/tee.cho', '            Received::Data(got) => {\n                note(ti, 3);\n                drop_conn(tab, ti);', '            Received::Data(got) => {\n                note(ti, 3);'),
+    ("tee: the comparator's end is not read", 'src/tee.cho', '            Received::End => {\n                note(ti, 2);\n                drop_conn(tab, ti);', '            Received::End => {'),
+    # retired as equivalent: a write to a TCP socket fails (EPIPE, ECONNRESET) only once the connection is reset or closed for writing, which makes the
+    # socket readable with End or Failed: `tee.event` then closes it with the same tag, `tee-gone`, in the same pass of the loop or the next, and the
+    # records queued meanwhile are dropped either way (they could not be written). Nothing a client or a comparator sees differs.
+    # ('tee: a failed write is not noticed', 'src/tee.cho', '            Sent::Failed(e) => {\n                note(ti, 2);\n                drop_conn(tab, ti);\n                return 0;', '            Sent::Failed(e) => {\n                going = false;'),
+    ('tee: an overflow leaves the comparator connected', 'src/tee.cho', '    if ti[6] == 1 {\n        drop_conn(tab, ti);', '    if false {\n        drop_conn(tab, ti);'),
+    ("tee: C's now() is never given", 'src/tee.cho', '        if now >= 0 {\n            b[41] = byte_of(1);', '        if false {\n            b[41] = byte_of(1);'),
+    ("tee: C's id is cut by a byte", 'src/tee.cho', '    while j < 32 {\n            b[8 + j] = ident[j];', '    while j < 31 {\n            b[8 + j] = ident[j];'),
+    ('tee: no tag is said', 'proxy/proxy.cho', '            io.error_all(io, tee.tag(i));', '            io.error_all(io, "tee-");'),
+    ("tee: a paired client's bytes are not copied", 'src/shared.cho', "        tee.put(contents(core.tq), contents(core.ti), 'A', k, data);", "        tee.put(contents(core.tq), contents(core.ti), 'A', k, data[0..len(data) - 1]);"),
+    ('tee: what PostgreSQL is sent is copied too', 'src/shared.cho', '    if st[q] == 3 && st[q + 12] > 0 {\n        // what a paired client is sent', '    if st[q] == 3 {\n        // what a paired client is sent'),
+    ('tee: a client gone is not said', 'src/shared.cho', "        tee.mark(contents(core.tq), contents(core.ti), 'X', k);", '        k + 0;'),
+    ('tee: a message is copied without its last byte', 'proxy/proxy.cho', "tee.put(contents(core.tq), contents(core.ti), 'M', k, mb[base..base + ln + 1]);", "tee.put(contents(core.tq), contents(core.ti), 'M', k, mb[base..base + ln]);"),
+    ('tee: a client paired now is said paired before', 'proxy/proxy.cho', 'tee.opened(contents(core.tq), contents(core.ti), k, 0, 0, st[p + 23]);', 'tee.opened(contents(core.tq), contents(core.ti), k, 1, 0, st[p + 23]);'),
+    ('tee: H says the log is empty', 'proxy/proxy.cho', 'tee.hello(contents(core.tq), ti, contents(core.store.chain)[2]);', 'tee.hello(contents(core.tq), ti, 0);'),
+    ('tee: no client is inside a unit', 'proxy/proxy.cho', '                flags = 1;\n            }', '                flags = 0;\n            }'),
+    ('tee: a client paired before is not said', 'proxy/proxy.cho', '            tee.opened(contents(core.tq), ti, k, 1, flags, st[p + 23]);', '            tee.opened(contents(core.tq), ti, k, 0, flags, st[p + 23]);'),
+    ('tee: the clients paired before get no O', 'proxy/proxy.cho', '        if st[p] == 3 && st[p + 12] > 0 {\n            var flags = 0;', '        if false {\n            var flags = 0;'),
+    ("tee: C has the log's count after it", 'src/commitpath.cho', 'tee.committed(contents(core.tq), contents(core.ti), k, gi, ident, wrote, nowv);', 'tee.committed(contents(core.tq), contents(core.ti), k, gi + 1, ident, wrote, nowv);'),
+    ('tee: C says every commit wrote', 'src/commitpath.cho', 'tee.committed(contents(core.tq), contents(core.ti), k, gi, ident, wrote, nowv);', 'tee.committed(contents(core.tq), contents(core.ti), k, gi, ident, true, nowv);'),
+    ('tee: shadow= may be the listen port', 'proxy/proxy.cho', ' || shadow_port == number_of(arg(g, 1));', ';'),
+    ('tee: shadow=0 is no shadow', 'proxy/proxy.cho', 'bad_shadow = shadow_port < 1 ||', 'bad_shadow = shadow_port < 0 ||'),
+    ('tee: a taken shadow port is let be', 'proxy/proxy.cho', '                missing = shadow_port > 0 && option.is_none(tr);', '                missing = false;'),
 ]
 
 def run_proxy(cancho):
@@ -575,7 +610,7 @@ def run_proxy(cancho):
                 exe = work / "proxy_mutant"
                 b = subprocess.run([cancho, "build", "--std", str(work / "proxy/proxy.cho"), str(work / "src/commit.cho"),
                                     str(work / "src/token.cho"), str(work / "src/login.cho")]
-                                   + [str(work / "src" / n) for n in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "ir.cho", "guard.cho", "snapshot.cho", "build.cho", "store.cho", "l1.cho", "upstream.cho", "shared.cho", "commitpath.cho", "catalog.cho", "extended.cho", "capture_sql.cho", "state.cho", "fork.cho", "forkpath.cho", "erase.cho", "asof.cho")]
+                                   + [str(work / "src" / n) for n in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "ir.cho", "guard.cho", "snapshot.cho", "build.cho", "store.cho", "l1.cho", "upstream.cho", "shared.cho", "commitpath.cho", "catalog.cho", "extended.cho", "capture_sql.cho", "state.cho", "fork.cho", "forkpath.cho", "erase.cho", "asof.cho", "tee.cho")]
                                    + ["-o", str(exe)], capture_output=True, text=True)
                 if b.returncode != 0:
                     return label, "BROKEN %-52s does not build: %s" % (label, b.stderr.strip()[:160]), False

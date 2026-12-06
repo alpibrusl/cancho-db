@@ -13,6 +13,7 @@ import cdb.upstream;
 import cdb.login;
 import cdb.state;
 import cdb.store;
+import cdb.tee;
 
 // The commit path (docs/m1-commit-path.md, P2d-3): what a transaction has done, and what happens when it ends. Statements are added as
 // the guard allows them; at the end of a transaction (the client's `COMMIT`, or the end of an autocommit statement) the commit is built,
@@ -649,6 +650,8 @@ pub fn conclude[&t, &c](tab: &!t conns.Table, core: &!c shared.Core, k: int) -> 
                     chain[4 + 3 * nb + 1] = chain[4 + 3 * nb + 1] + 1;
                     chain[4 + 3 * nb + 2] = 1;
                     ai[8 * k + 4] = 1;
+                    // the commit is in the log: the tee is told before PostgreSQL is (6dy J5a: C)
+                    tee.committed(contents(core.tq), contents(core.ti), k, gi, ident, wrote, nowv);
                     var fin = 0;
                     if wrote {
                         fin = upstream_exec(tab, core, b, q[0..gid_sql(q, "COMMIT PREPARED '", ident)]);

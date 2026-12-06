@@ -7,7 +7,7 @@ PostgreSQL must be on 127.0.0.1:$PG_E2E_PORT with trust login for `postgres` and
 of the proxy is given a database of its own, made empty here (`$E2E_DB` followed by `_tee` and a number) and dropped at the end, and a log directory
 of its own. A stub comparator (tests/tee_stub.py) connects to the tee and keeps every byte; this test parses them. The same workload, the same
 clients, is run with no shadow and then with a stub that reads, one that never reads, one stopped by SIGSTOP, one that reads slowly, one that closes
-after a few bytes and one killed by SIGKILL: what every client receives must be equal in every run (BackendKeyData blanked), and no statement may
+after a few bytes and one killed by SIGKILL: what every client receives must be equal in every run (BackendKeyData and the table oids of a RowDescription blanked), and no statement may
 wait more than 1 s longer than the slowest of the run with no shadow. With the stub that reads, the records must be exactly what each client sent
 and received and what the log committed. Exit status 1 if any check fails.
 """
@@ -202,12 +202,19 @@ class Client:
 
 
 def blanked(data):
-    """The bytes with BackendKeyData's process and secret zeroed: PostgreSQL's own, different in every run."""
+    """The bytes with BackendKeyData's process and secret zeroed, and each RowDescription's table oids: PostgreSQL's own, different in every run
+    (each run's database is a new one, and its tables have new oids)."""
     out, at = bytearray(data), 0
     while at + 5 <= len(data):
         n = struct.unpack(">I", data[at + 1:at + 5])[0]
         if data[at:at + 1] == b"K":
             out[at + 5:at + 1 + n] = bytes(n - 4)
+        elif data[at:at + 1] == b"T" and at + 1 + n <= len(data):
+            f, q = struct.unpack(">H", data[at + 5:at + 7])[0], at + 7
+            for _ in range(f):
+                q = data.index(b"\0", q) + 1
+                out[q:q + 4] = bytes(4)
+                q += 18
         at += 1 + n
     return bytes(out)
 
@@ -238,6 +245,8 @@ def run_clients(port, hook=None):
         hook("big")
     for _ in range(BIG):
         c.q("select k, v from tbig")
+        if hook:
+            hook("select", c)
     c.close()
     out[0] = c
     if hook:
@@ -366,7 +375,8 @@ def check_records(label, data, clients, ldir):
           recs[0][0] == "H" and recs[0][1] == 65535 and recs[0][3] == b"CHODBTE1" + struct.pack(">Q", 0), recs[0])
     check("%s: one H, and every other kind is O, M, A, C or X" % label,
           sum(1 for r in recs if r[0] == "H") == 1 and all(r[0] in "HOMACX" for r in recs), sorted(set(r[0] for r in recs)))
-    check("%s: the clocks never go back" % label, all(recs[i][2] <= recs[i + 1][2] for i in range(len(recs) - 1)))
+    check("%s: the clocks never go back, and they move (%d ms from the first record to the last)" % (label, recs[-1][2] - recs[0][2]),
+          all(recs[i][2] <= recs[i + 1][2] for i in range(len(recs) - 1)) and recs[-1][2] - recs[0][2] >= 100)
     check("%s: each M is one message, whole" % label,
           all(len(r[3]) >= 5 and len(r[3]) == 1 + struct.unpack(">I", r[3][1:5])[0] for r in recs if r[0] == "M"))
     segs, stray = segments(recs)
@@ -404,15 +414,21 @@ def check_records(label, data, clients, ldir):
     check("%s: ... among them writes, reads and a now()" % label,
           any(c[1] for c in commits) and any(not c[1] for c in commits) and any(c[2] for c in commits))
     # each C comes before the A that carries its unit's ReadyForQuery, which is I
-    zs, seen, before = {}, {}, []
+    nz, pend, before = {}, {}, []
     for i, (kind, slot, clk, body) in enumerate(recs):
         if kind == "O":
-            zs[slot], seen[slot] = [], b""
+            nz[slot], pend[slot] = 0, b""
         elif kind == "A":
-            seen[slot] += body
-            zs[slot] = [m[1] for m in messages(seen[slot]) if m[0] == b"Z"]
+            # the ReadyForQuery messages this slot's bytes have completed so far, counted as they come
+            buf = pend[slot] + body
+            at = 0
+            while at + 5 <= len(buf) and at + 1 + struct.unpack(">I", buf[at + 1:at + 5])[0] <= len(buf):
+                if buf[at:at + 1] == b"Z":
+                    nz[slot] += 1
+                at += 1 + struct.unpack(">I", buf[at + 1:at + 5])[0]
+            pend[slot] = buf[at:]
         elif kind == "C":
-            before.append((slot, len(zs.get(slot, [])), i))
+            before.append((slot, nz.get(slot, 0), i))
     order_ok = True
     for slot, nz, i in before:
         later = [s for s in segs if s[0] == slot and s[5] < i and (s[6] is None or s[6] > i)]
@@ -450,6 +466,7 @@ def tags(err):
 
 # ---------------------------------------------------------------------------------------------------- the runs
 RESULTS = {}
+CLOSED_AT = {}      # per run, how many bytes client 0 had received when the proxy was first seen to have closed the tee
 
 
 def session(label, mode=None, stop=False, kill_at=None):
@@ -464,11 +481,15 @@ def session(label, mode=None, stop=False, kill_at=None):
         argv = STUB + [str(sport), str(out)] + {"read": ["read"], "pause": ["pause", str(go)], "slow": ["slow"], "close": ["close", "5000"]}[mode]
         stub = subprocess.Popen(argv)
         PROCS.append(stub)
-        check("%s: the stub is connected and given H" % label, wait_for(lambda: len(stream(out)) >= 31 or ended(out) is not None, 15))
+        check("%s: the stub is connected (tee-connected)" % label, wait_for(lambda: b"tee-connected" in tags(err), 15), tags(err))
+        if mode != "pause":
+            check("%s: ... and given H" % label, wait_for(lambda: len(stream(out)) >= 31 or ended(out) is not None, 15))
         if stop:
             stub.send_signal(signal.SIGSTOP)
 
-    def hook(stage):
+    def hook(stage, c=None):
+        if stage == "select" and label not in CLOSED_AT and b"tee-overflow" in tags(err):
+            CLOSED_AT[label] = len(c.got)
         if kill_at == stage and stub is not None:
             stub.kill()
             stub.wait()
@@ -503,8 +524,16 @@ def same_bytes(label, clients, base):
         check("%s: every client receives what it did with no shadow" % label, False, "a run did not finish")
         return
     diff = [i for i in base if i not in clients or blanked(clients[i].got) != blanked(base[i].got)]
+    where = ""
+    if diff and diff[0] in clients:
+        a, b = messages(blanked(clients[diff[0]].got)), messages(blanked(base[diff[0]].got))
+        first = [j for j in range(min(len(a), len(b))) if a[j][:2] != b[j][:2]]
+        if first:
+            where = "client %d, message %d: %r against %r" % (diff[0], first[0], a[first[0]][:2], b[first[0]][:2])
+        else:
+            where = "client %d: %d messages against %d" % (diff[0], len(a), len(b))
     check("%s: every client receives, byte for byte, what it did with no shadow (%d clients, %d bytes)"
-          % (label, len(base), sum(len(c.got) for c in base.values())), not diff, diff)
+          % (label, len(base), sum(len(c.got) for c in base.values())), not diff, (diff, where))
 
 
 def latency(label, clients, base):
@@ -554,12 +583,43 @@ for label, mode, stop in (("never reads", "pause", False), ("stopped", "read", T
     got = stream(out)
     recs, rest = parse(got)
     check("%s: what it was given is records (%d bytes), H first" % (label, len(got)), len(recs) > 0 and recs[0][0] == "H", len(got))
+    # what it was given, cut where the proxy closed, is true as far as it goes: each slot's Ms and As begin a client's bytes
+    segs, stray = segments(recs)
+    if cl is not None:
+        true_ = all(any(c.sent.startswith(s[2]) and c.got.startswith(s[3]) for c in cl.values()) for s in segs)
+    else:
+        true_ = False
+    check("%s: ... whose every slot's Ms and As begin what a client sent and received" % label, true_ and not stray and segs, stray[:3])
+    if mode == "pause":
+        # the tee closes once 4 MiB of records wait beyond what the kernels hold (what the stub is then given): not before, and not long after
+        at = CLOSED_AT.get(label)
+        check("%s: the tee closes once its 4 MiB are full: client 0 had been sent %s bytes when it was seen closed (the stub held %d)" % (label, at, len(got)),
+              at is not None and 4194304 + len(got) - 131072 <= at <= 4194304 + len(got) + 2 * 800000, at)
     finish(p, stub)
 
 # 3. a stub that closes after 5,000 bytes, then one that sends a byte; a stub killed in the middle, then a new one given what is paired
 p, port, ldir, err, stub, out, cl, sport = session("closes", "close")
 same_bytes("closes", cl, base)
 check("closes: the proxy says tee-gone", wait_for(lambda: b"tee-gone" in tags(err), 10), tags(err))
+hosts = subprocess.run("hostname -I", shell=True, capture_output=True, text=True).stdout.split()
+outside = [h for h in hosts if not h.startswith("127.") and ":" not in h]
+if outside:
+    try:
+        s3 = socket.create_connection((outside[0], sport), timeout=3)
+        s3.settimeout(3)
+        try:
+            d3 = s3.recv(100)
+        except socket.timeout:
+            d3 = b"<open>"
+        except ConnectionResetError:
+            d3 = b""
+        s3.close()
+    except OSError as e:
+        d3 = repr(e).encode()
+    check("closes: a comparator on a non-loopback address (%s) is closed with no byte (tee-not-loopback)" % outside[0],
+          d3 == b"" and wait_for(lambda: b"tee-not-loopback" in tags(err), 5), (d3, tags(err)))
+else:
+    print("skip a non-loopback comparator: this host has no non-loopback IPv4 address")
 out2 = WORK / "stub_send"
 st2 = subprocess.Popen(STUB + [str(sport), str(out2), "send"])
 PROCS.append(st2)
@@ -597,7 +657,18 @@ if p.poll() is None:
     busy_slot = [r[1] for r in os_ if r[3][1] & 1]
     check("killed, then a new comparator: the commit of the transaction under way is a C of its slot, the log's next",
           len(cs_) == 1 and busy_slot and cs_[0][1] == busy_slot[0] and struct.unpack(">Q", cs_[0][3][:8])[0] == n_before, cs_)
-    finish(p, st3)
+    # a comparator that goes while no client is connected: nothing is written to it, so only its end, read, says it is gone
+    gone0 = tags(err).count(b"tee-gone")
+    st3.kill()
+    st3.wait()
+    check("killed, then a comparator killed while no client is connected: tee-gone, with nothing written to it",
+          wait_for(lambda: tags(err).count(b"tee-gone") > gone0, 10), tags(err))
+    out4 = WORK / "stub_third"
+    st4 = subprocess.Popen(STUB + [str(sport), str(out4), "read"])
+    PROCS.append(st4)
+    check("killed, then a third comparator is taken (not tee-busy) and given H",
+          wait_for(lambda: len(stream(out4)) >= 31, 10) and b"tee-busy" not in tags(err), (len(stream(out4)), tags(err)))
+    finish(p, st4)
 finish(p, stub)
 
 # 4. refused at the start: a malformed shadow=, the listen port as the shadow port, a port that is taken
@@ -607,9 +678,13 @@ for bad in ("shadow=0", "shadow=70000", "shadow=", "shadow=12x", "shadowx=5000",
     ldir = WORK / ("bad%d" % RUNS[0])
     ldir.mkdir()
     word = bad.replace("LISTEN", str(port))
-    r = subprocess.run([PROXY, str(port), "127.0.0.1", str(PG_PORT), "main", ROOT, "postgres", db, str(ldir), str(WORK / "key"), word],
-                       capture_output=True, timeout=30)
-    check("refused at the start: %r is shadow-port, status 2" % bad, r.returncode == 2 and b"shadow-port" in r.stderr, (r.returncode, r.stderr[-200:]))
+    try:
+        r = subprocess.run([PROXY, str(port), "127.0.0.1", str(PG_PORT), "main", ROOT, "postgres", db, str(ldir), str(WORK / "key"), word],
+                           capture_output=True, timeout=15)
+        verdict = (r.returncode, r.stderr)
+    except subprocess.TimeoutExpired:
+        verdict = ("still running after 15 s", b"")
+    check("refused at the start: %r is shadow-port, status 2" % bad, verdict[0] == 2 and b"shadow-port" in verdict[1], (verdict[0], verdict[1][:200]))
 taken = socket.socket()
 taken.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 taken.bind(("0.0.0.0", 0))
@@ -631,7 +706,8 @@ for e in sorted(WORK.glob("err*")):
     for m in MARKERS:
         if m in text:
             leaks.append((e.name, m))
-    for line in text.splitlines():
+    # (the proxy's line about its log ends with no newline on standard error: its newline goes to standard output)
+    for line in re.sub(rb"proxy: log has \d+ commits, next seq \d+(, cut \d+ bytes of torn tail)?", b"\n", text).splitlines():
         if b"tee" in line and not re.fullmatch(rb"proxy: tee tee-[a-z-]+|proxy: shadow listener: tee-listen", line):
             leaks.append((e.name, line[:80]))
 check("the proxy's standard error has the tee's tags and nothing else of it, and none of the invented values", not leaks, leaks)
