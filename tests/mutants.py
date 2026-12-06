@@ -5645,6 +5645,16 @@ def engine_sources():
 
 # The shadow run's comparator (docs/m3-engine.md 6dy J5b), judged by tests/shadow_e2e.py.
 SHADOW = [
+    ("shadow: rows: the hashes of two answers' rows are not compared", "src/compare.cho", "                        if sa[q] != sb[q] {", "                        if sa[q] != sb[q] && false {"),
+    ("shadow: an error with a routine field taken for the proxy's", "src/compare.cho", "        if int_of(ans[at]) == 'E' && field_at(ans, at + 5, e, 'R') < 0 {",
+     "        if int_of(ans[at]) == 'E' && field_at(ans, at + 5, e, 'R') >= 0 {"),
+    ("shadow: an engine is waited on for 300 s, not 30", "src/shadowmap.cho", "    return 30000;", "    return 300000;"),
+    ("shadow: DataRows are never cut", "src/compare.cho", "                if t == 'D' && fs[8] + n - 4 > cut {", "                if t == 'D' && fs[8] + n - 4 > cut * 1024 {"),
+    ("shadow: a tee that ends with a client paired does not end the run", "proxy/shadow.cho", "            if g[sm.g_paired()] > 0 {", "            if g[sm.g_paired()] > 1000 {"),
+    ("shadow: a refusal in a unit that wrote does not end the run", "proxy/shadow.cho", "                                if st[p + sm.s_cwrote()] == 1 {", "                                if st[p + sm.s_cwrote()] == 2 {"),
+    ("shadow: a log that is not empty starts a run", "proxy/shadow.cho", "                if compare.be(tb, a + 8, 8) == 0 {", "                if compare.be(tb, a + 8, 8) >= 0 {"),
+    ("shadow: a different SQLSTATE is said as outcome", "src/compare.cho", '        return "sqlstate";', '        return "outcome";'),
+    ("shadow: a stream's new chunk is not linked after its last", "src/held.cho", "                hi[nbase() + hi[b + 2]] = k;", "                hi[nbase() + hi[b + 2]] = 0 - 1;"),
 ]
 
 SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho", "src/shadowmap.cho")
@@ -5661,8 +5671,12 @@ def run_shadow(cancho):
     dbs = queue.Queue()
     for w in range(workers):
         dbs.put("cdb_shadowmut_%d" % w)
-    adv = Path(tempfile.mkdtemp())
+    # $SHADOW_ADVERSARIES, a directory where they were built before (as tests/shadow_e2e.py takes it), saves their builds
+    have = os.environ.get("SHADOW_ADVERSARIES")
+    adv = Path(have) if have else Path(tempfile.mkdtemp())
     for i, (label, rel, old, new) in enumerate(SHADOW_ENGINE):
+        if have and (adv / ("engine_adv%d" % i)).exists() and (ROOT / rel).read_text().count(old) == 1:
+            continue
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             shutil.copytree(ROOT / "src", work / "src")
@@ -5715,7 +5729,8 @@ def run_shadow(cancho):
             print(line, flush=True)
             if alive:
                 survivors.append(label)
-    shutil.rmtree(adv, ignore_errors=True)
+    if not have:
+        shutil.rmtree(adv, ignore_errors=True)
     print("%d mutants, %d not killed" % (len(table), len(survivors)))
     return 1 if survivors else 0
 

@@ -137,7 +137,9 @@ class Proxy:
 
     def verified(self):
         outs = []
-        for v in ["%s %s" % (sys.executable, ROOT_DIR / "tools" / "verify.py"), str(ROOT_DIR / "build" / "verify"), str(ROOT_DIR / "build" / "verify-go")]:
+        # the two built verifiers beside the proxy given, so that a copy of the tests (tests/mutants.py's) finds them
+        built = Path(PROXY).resolve().parent
+        for v in ["%s %s" % (sys.executable, ROOT_DIR / "tools" / "verify.py"), str(built / "verify"), str(built / "verify-go")]:
             if not Path(v.split()[-1]).exists():
                 outs.append("missing %s" % v)
                 continue
