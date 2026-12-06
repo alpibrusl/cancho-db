@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""The gates of J5b, J5c and J5d, the shadow run's comparator (docs/m3-engine.md 6dy, "6dy J5b: the comparator, refined before its code", "6dy J5c:
-the images and the clock, refined before its code" and "6dy J5d: several clients, refined before its code"), against a real PostgreSQL.
+"""The gates of J5b to J5e, the shadow run's comparator (docs/m3-engine.md 6dy, "6dy J5b: the comparator, refined before its code", "6dy J5c:
+the images and the clock, refined before its code", "6dy J5d: several clients, refined before its code" and "6dy J5e: the load, and a new run after
+an end, refined before its code"), against a real PostgreSQL. $SHADOW_LOAD_ROWS (default 100000) sizes the table the load parts load.
 
     PG_E2E_PORT=5532 python3 tests/shadow_e2e.py PROXY SHADOW ENGINE ENGINECHECK [PART ...]
 
-PARTs: agree, images, clock, crossed, failed, adversary, bytes, crash, quiet, refused (all of them without any). PostgreSQL must be on 127.0.0.1:$PG_E2E_PORT with trust login for
-`postgres` and max_prepared_transactions > 0 (scripts/pg_throwaway.sh). Each run of the proxy gets a database of its own of the C collation, made empty
+PARTs: agree, images, clock, crossed, failed, adversary, bytes, crash, load, sequence, unloadable, again, quiet, refused (all of them
+without any). PostgreSQL must be on 127.0.0.1:$PG_E2E_PORT with trust login for `postgres` and max_prepared_transactions > 0 (scripts/pg_throwaway.sh). Each run of the proxy gets a database of its own of the C collation, made empty
 here (`$E2E_DB` and `_shd` and a number) and dropped at the end, and a log directory of its own. The comparator (SHADOW) is started beside it, attached
 to its `shadow=` port and (but where a part says not) to the proxy's PostgreSQL by `pg=`, and starts the engine's server (ENGINE) itself; ENGINECHECK is the engine's test program, the oracle of tests/engine_check.py,
 used to take out of a random history the writes the engine refuses. The adversarial engines (the mutants labelled `shadow-engine:` in
@@ -34,7 +35,8 @@ sys.path.insert(0, str(ROOT_DIR / "tests"))
 from pgtee import ensure_database  # noqa: E402
 
 PROXY, SHADOW, ENGINE, HARNESS = sys.argv[1:5]
-PARTS = sys.argv[5:] or ["refused", "agree", "images", "clock", "crossed", "failed", "adversary", "bytes", "crash", "quiet"]
+PARTS = sys.argv[5:] or ["refused", "agree", "images", "clock", "crossed", "failed", "adversary", "bytes", "crash", "load", "sequence", "unloadable", "again",
+                         "quiet"]
 PG_PORT = int(os.environ.get("PG_E2E_PORT", "5532"))
 BASE = os.environ.get("E2E_DB", "cdb_e2e")
 SEEDS = [int(x) for x in os.environ.get("SHADOW_SEEDS", "1 2 3").split()]
@@ -104,8 +106,11 @@ def fresh_db():
 
 
 class Proxy:
-    def __init__(self, shadow=True):
+    def __init__(self, shadow=True, setup=None):
         self.db = fresh_db()
+        if setup:
+            # (6dy J5e) what PostgreSQL holds before the proxy starts: made in it directly, as a database that is not empty is
+            setup(self.db)
         self.ldir = WORK / ("log%d" % RUNS[0])
         self.ldir.mkdir()
         self.port = free_port()
@@ -153,7 +158,7 @@ class Proxy:
 class Shadow:
     """The comparator, attached to a proxy's tee; its engine on a port of its own, its report in a directory of its own."""
 
-    def __init__(self, proxy, engine=ENGINE, argv=None, pg=True):
+    def __init__(self, proxy, engine=ENGINE, argv=None, pg=True, words=()):
         RUNS[0] += 1
         self.rdir = WORK / ("report%d" % RUNS[0])
         self.rdir.mkdir()
@@ -166,6 +171,8 @@ class Shadow:
             if pg:
                 # the images (6dy J5c): the comparator's own connection to the proxy's PostgreSQL
                 argv.append("pg=%d/postgres/%s" % (PG_PORT, proxy.db))
+            # (6dy J5e) `every=` and `resync=`
+            argv += list(words)
         self.p = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=open(self.err, "wb"))
         PROCS.append(self.p)
 
@@ -192,6 +199,13 @@ class Shadow:
 
     def wait_started(self, secs=20):
         return wait_for(lambda: b"run 1 started" in self.stderr() or b"shadow-not-empty" in self.stderr() or self.p.poll() is not None, secs)
+
+    def wait_run(self, n, secs=120):
+        """(6dy J5e) Until the comparator says run `n` started (or ends)."""
+        return wait_for(lambda: (b"run %d started" % n) in self.stderr() or self.p.poll() is not None, secs) and (b"run %d started" % n) in self.stderr()
+
+    def wait_fields(self, cond, secs=60):
+        return wait_for(lambda: cond(self.fields()), secs)
 
     def wait_ended(self, units, secs=180):
         """Until the report says the comparator has seen `units` units end and no client is paired."""
@@ -1186,7 +1200,7 @@ def part_quiet():
         check("quiet: after the comparator, its page file is gone", not sh.pages.exists())
         lines = [l for l in sh.stderr().split(b"\n") if l]
         check("quiet: every line the comparator says is a tag, a run's start or end, a divergence or the report",
-              all(re.match(rb"^(shadow: (run 1 (started|ended [a-z-]+)|tee ended|shadow-[a-z-]+)|engine-divergence reason=[a-z]+ run=1 unit=[-0-9]+ slot=\d+ at=\d+ fp=[0-9a-f]{16} msg=. .*|shadow run=1 .*)$", l)
+              all(re.match(rb"^(shadow: (run \d+ (started|ended [a-z-]+|not started shadow-unloadable [a-z0-9-]+)|tee ended|shadow-[a-z-]+)|engine-divergence reason=[a-z]+ run=\d+ unit=[-0-9]+ slot=\d+ at=\d+ fp=[0-9a-f]{16} msg=. .*|shadow run=\d+ .*)$", l)
                   for l in lines), [l for l in lines][:6])
 
 
@@ -1212,6 +1226,12 @@ def part_refused():
     refused("refused: no tee to connect to", [SHADOW, str(free_port()), ENGINE, str(free_port()), str(d)], 3, "shadow-tee")
     refused("refused: a pg= that is not PORT/ROLE/DATABASE", [SHADOW, "5000", ENGINE, "5001", str(d), "pg=5432/postgres"], 2, "shadow-usage")
     refused("refused: two pg= words", [SHADOW, "5000", ENGINE, "5001", str(d), "pg=5432/a/b", "pg=5432/a/b"], 2, "shadow-usage")
+    # (6dy J5e) every= and resync=
+    refused("refused: an every= that is no number of seconds", [SHADOW, "5000", ENGINE, "5001", str(d), "every=x"], 2, "shadow-usage")
+    refused("refused: an every= past a day", [SHADOW, "5000", ENGINE, "5001", str(d), "every=86401"], 2, "shadow-usage")
+    refused("refused: two every= words", [SHADOW, "5000", ENGINE, "5001", str(d), "every=1", "every=2"], 2, "shadow-usage")
+    refused("refused: a resync= that is none of none, ends, all", [SHADOW, "5000", ENGINE, "5001", str(d), "resync=maybe"], 2, "shadow-usage")
+    refused("refused: two resync= words", [SHADOW, "5000", ENGINE, "5001", str(d), "resync=all", "resync=none"], 2, "shadow-usage")
     refused("refused: no PostgreSQL at pg=", [SHADOW, str(free_port()), ENGINE, str(free_port()), str(d), "pg=%d/postgres/postgres" % free_port()], 3, "shadow-pg", secs=60)
     # a stream that is not a tee: a listener that sends something else
     ls = socket.socket()
@@ -1230,18 +1250,409 @@ def part_refused():
     c = Client(px.port)
     c.q("create table nt (k integer primary key)")
     c.close()
-    sh = Shadow(px)
-    check("refused: a tee whose log is not empty starts no run (shadow-not-empty)", sh.wait_started() and b"shadow-not-empty" in sh.stderr()
+    sh = Shadow(px, pg=False)
+    check("refused: with no pg=, a tee whose log is not empty starts no run (shadow-not-empty)", sh.wait_started() and b"shadow-not-empty" in sh.stderr()
           and b"run 1 started" not in sh.stderr(), sh.stderr()[-300:])
     px.stop()
     sh.finish()
     check("refused: ... and the comparator ends with the tee, status 0", sh.p.returncode == 0, sh.p.returncode)
 
 
+# ---------------------------------------------------------------------------------------------------- the load, and a new run after an end (6dy J5e)
+LOAD_ROWS = int(os.environ.get("SHADOW_LOAD_ROWS", "100000"))
+
+
+def load_setup(db):
+    """What PostgreSQL holds before the proxy starts, made in it directly (6dy J5e gate 1): a table of LOAD_ROWS rows and an index on it, a table of
+    each type the engine stores with defaults, a check, a unique column and a generated column, a table that references it, a serial column and an
+    identity column whose sequences have been drawn past their rows (a row deleted, a draw rolled back), the markers in stored rows."""
+    sql = """
+create table ld_big (k integer primary key, v text, n bigint);
+insert into ld_big select g, 'v' || g, g * 7 from generate_series(1, %d) g;
+update ld_big set v = 'zq-marker-7341', n = 918273645 where k = 4;
+create index ld_big_n on ld_big (n);
+create table ld_typed (k integer primary key, b boolean not null default false, t timestamptz default now(), ts timestamp, s text default 'none',
+                       sm smallint, big bigint, u integer unique, c integer check (c > 0), g integer generated always as (k * 2) stored);
+insert into ld_typed (k, b, t, ts, s, sm, big, u, c) values
+    (1, true, '2026-01-02 03:04:05.678901+00', '2026-01-02 03:04:05', 'a', 1, 9000000000, 10, 1),
+    (2, false, '2025-12-31 23:59:59+00', null, null, -2, -9000000000, 20, 2),
+    (3, true, null, '1999-01-01 00:00:00', 'zq-marker-7341', 3, 918273645, null, 3);
+insert into ld_typed (k, u, c) values (4, 40, 4);
+create table ld_ref (k integer primary key, p integer references ld_typed(k) on delete cascade, note text);
+insert into ld_ref values (1, 1, 'one'), (2, 2, 'two'), (3, 2, 'also two'), (4, null, 'none');
+create table ld_ticket (id serial primary key, note text);
+insert into ld_ticket (note) select 'n' || g from generate_series(1, 30) g;
+delete from ld_ticket where id in (7, 30);
+create table ld_ident (id bigint generated always as identity primary key, v text);
+insert into ld_ident (v) values ('i1'), ('i2'), ('zq-marker-7341');
+""" % LOAD_ROWS
+    r = pg(sql, db)
+    check("load: the database made in PostgreSQL directly", r.returncode == 0 and "ERROR" not in r.stderr, r.stderr[-300:])
+    # a draw rolled back: the sequence moves past the rows
+    pg("begin; insert into ld_ticket (note) values ('rolled back'); rollback;", db)
+
+
+def bind_named(c, stmt, params):
+    return c.run(Bind("", stmt, params), Execute(), Sync())
+
+
+def part_load():
+    px = Proxy(setup=load_setup)
+    # through the proxy before the comparator: the log is not empty; three clients stay paired, one idle, one that prepared a statement by name, one
+    # inside a transaction
+    c0 = Client(px.port)
+    c0.q("create table ld_pre (k integer primary key, v text)")
+    c0.q("insert into ld_pre values (1, 'a')")
+    c0.close()
+    idle = Client(px.port)
+    named = Client(px.port)
+    named.run(Parse("pre_named", "select k, v from ld_pre where k = $1"), Sync())
+    inside = Client(px.port)
+    inside.q("begin")
+    inside.q("insert into ld_pre values (2, 'b')")
+    t0 = time.time()
+    sh = Shadow(px, words=["every=0"])
+    started = sh.wait_run(1, 300)
+    took = time.time() - t0
+    f = {}
+    sh.wait_fields(lambda x: x.get("loads") == "1", 30)
+    f = sh.fields()
+    print("     load: run 1 started %.1f s after the comparator (%d rows in ld_big): %s" % (took, LOAD_ROWS, sh.counts().decode(errors="replace").splitlines()[-2:]))
+    check("load: the comparator loads a database that is not empty and starts run 1 (loads=1, load-tables=6, load-ms=%s)" % f.get("load-ms"),
+          started and f.get("loads") == "1" and f.get("load-tables") == "6" and f.get("in-load") == "0" and b"shadow-not-empty" not in sh.stderr(),
+          (f, sh.stderr()[-400:]))
+    check("load: a client paired inside a unit does not make the comparator end (no shadow-protocol)", b"shadow-protocol" not in sh.stderr(), sh.stderr()[-300:])
+    # gate 1 from there: the loaded tables read and written, the history of seed 1, the gate's own workload, on the idle client (followed)
+    for sql in ("select k, v, n from ld_big where k in (1, 4, %d) order by k" % (LOAD_ROWS // 2),
+                "select count(*) from ld_big",
+                "select k, v, n from ld_big where n = 918273645",
+                "update ld_big set n = n + 1 where k <= 10",
+                "select k, n from ld_big where k <= 12 order by k",
+                "select k, b, t, ts, s, sm, big, u, c, g from ld_typed order by k",
+                "insert into ld_ticket (note) values ('after-1')",
+                "insert into ld_ticket (note) values ('after-2')",
+                "select id, note from ld_ticket order by id",
+                "insert into ld_ident (v) values ('i-after')",
+                "select id, v from ld_ident order by id",
+                "insert into ld_typed (k, u, c) values (5, 50, 5)",
+                "select k, b, s, g from ld_typed where k = 5",
+                "delete from ld_typed where k = 2",
+                "select k, p, note from ld_ref order by k",
+                "select k, v from ld_pre order by k"):
+        idle.q(sql)
+    send_history(idle, history(SEEDS[0]))
+    own_workload(idle)
+    check("load: the comparator sees the followed client's units end", sh.wait_fields(lambda x: int(x.get("seen", "0")) >= idle.units, 120), sh.fields())
+    f = sh.fields()
+    print("     load, gate 1 from there: %s" % sh.counts().decode(errors="replace").splitlines()[:4])
+    check("load: gate 1 from the load: divergent=0, the run not ended, every unit alone, statements agreed (%s)" % f.get("agreed"),
+          f.get("divergent") == "0" and f.get("runs-ended") == "-" and f.get("crossed") == "0" and int(f.get("agreed", "0")) > 100, (f, sh.stderr()[-400:]))
+    images_agreed("load", f)
+    # the client that prepared by name before the comparator: unseen, its unit not compared
+    a1 = int(f.get("agreed", "0"))
+    bind_named(named, "pre_named", ["1"])
+    check("load: a client that prepared by name before the comparator is unseen: its unit counted unseen, not compared",
+          sh.wait_fields(lambda x: int(x.get("unseen", "0")) >= 1) and sh.fields().get("agreed") == str(a1) and sh.fields().get("divergent") == "0", sh.fields())
+    # the client inside a transaction commits its write: the run ends shadow-unseen-write, and a new one starts by a load
+    inside.q("commit")
+    check("load: an unseen client's write ends the run shadow-unseen-write", wait_for(lambda: b"run 1 ended shadow-unseen-write" in sh.stderr(), 30), sh.stderr()[-300:])
+    check("load: with every=0 a new run starts by a second load", sh.wait_run(2, 300) and sh.wait_fields(lambda x: x.get("loads") == "2"), (sh.fields(), sh.stderr()[-300:]))
+    a2 = int(sh.fields().get("agreed", "0"))
+    idle.q("select k, v from ld_pre order by k")
+    idle.q("select id, note from ld_ticket order by id")
+    check("load: run 2 compares the followed client's statements, and agrees",
+          sh.wait_fields(lambda x: int(x.get("agreed", "0")) >= a2 + 2) and sh.fields().get("divergent") == "0", sh.fields())
+    named.q("insert into ld_pre values (3, 'c')")
+    check("load: the unseen client's write ends run 2 too, and run 3 starts", wait_for(lambda: b"run 2 ended shadow-unseen-write" in sh.stderr(), 30)
+          and sh.wait_run(3, 300), sh.stderr()[-300:])
+    # a unit across a run's start: the idle client's transaction is open when a refused write of another client ends run 3
+    late = Client(px.port)
+    idle.q("begin")
+    idle.q("insert into ld_pre values (10, 'x')")
+    late.q("update ld_pre set v = initcap(v) where k = 1")
+    check("load: a write the engine refuses ends run 3", wait_for(lambda: b"run 3 ended engine-refused-write" in sh.stderr(), 30), sh.stderr()[-300:])
+    time.sleep(1.5)
+    check("load: the new run waits for the unit open across its start (no run 4 before it ends)", b"run 4 started" not in sh.stderr(), sh.stderr()[-300:])
+    idle.q("commit")
+    check("load: run 4 starts once it ended, the unit counted in the load", sh.wait_run(4, 300)
+          and sh.wait_fields(lambda x: int(x.get("in-load", "0")) >= 1), (sh.fields(), sh.stderr()[-300:]))
+    a4 = int(sh.fields().get("agreed", "0"))
+    idle.q("select k, v from ld_pre order by k")
+    late.q("select k, v from ld_pre where k >= 2 order by k")
+    check("load: run 4 agrees", sh.wait_fields(lambda x: int(x.get("agreed", "0")) >= a4 + 2) and sh.fields().get("divergent") == "0", sh.fields())
+    for c in (idle, named, inside, late):
+        c.close()
+    sh.wait_ended(0, 60)
+    px.stop()
+    code = sh.finish()
+    f = sh.fields()
+    print("     load, the end: %s" % sh.counts().decode(errors="replace").splitlines())
+    check("load: the comparator ends with the tee, status 0, its page file gone; runs=4, loads=4, nothing divergent",
+          code == 0 and not sh.pages.exists() and f.get("runs") == "4" and f.get("loads") == "4" and f.get("divergent") == "0", (code, f))
+    QUIET.append(sh)
+
+
+SEQ_SQL = """
+create table sq_ticket (id serial primary key, note text);
+insert into sq_ticket (note) select 'n' || g from generate_series(1, 20) g;
+delete from sq_ticket where id = 20;
+"""
+
+
+def seq_setup(db):
+    r = pg(SEQ_SQL + "create table ld_big (k integer primary key, v text, n bigint); insert into ld_big select g, 'v' || g, g from generate_series(1, %d) g;"
+           % LOAD_ROWS, db)
+    check("sequence: the database made in PostgreSQL directly", r.returncode == 0 and "ERROR" not in r.stderr, r.stderr[-300:])
+
+
+def comparator_query(db, like):
+    """The comparator's PostgreSQL connection (its role `postgres`, its database): the text of its query if it is like `like`, and its wait."""
+    out = pg("select coalesce(wait_event_type, '-') || '|' || left(query, 60) from pg_stat_activity where datname = '%s' and pid <> pg_backend_pid() "
+             "and query like '%s' and state <> 'idle'" % (db, like)).stdout.split("\n")
+    return [x for x in out if x]
+
+
+def part_sequence():
+    # (a) drawn during the load: while the comparator copies ld_big, a client draws through the proxy
+    px = Proxy(setup=seq_setup)
+    sh = Shadow(px)
+    c = Client(px.port)
+    seen = wait_for(lambda: comparator_query(px.db, "fetch%") or b"run 1 started" in sh.stderr(), 120)
+    during = b"run 1 started" not in sh.stderr() and bool(comparator_query(px.db, "fetch%"))
+    before_start = False
+    for i in range(20):
+        c.q("insert into sq_ticket (note) values ('during-%d')" % i)
+        if i == 0:
+            before_start = b"run 1 started" not in sh.stderr()
+    check("sequence, during the load: the client drew while the comparator copied rows (the first draw before the run started)",
+          seen and during and before_start, (during, before_start, sh.stderr()[-200:]))
+    check("sequence, during the load: the run starts", sh.wait_run(1, 300), sh.stderr()[-300:])
+    for i in range(5):
+        c.q("insert into sq_ticket (note) values ('after-%d')" % i)
+    c.q("select id, note from sq_ticket order by id")
+    c.close()
+    sh.wait_ended(c.units)
+    px.stop()
+    sh.finish()
+    f = sh.fields()
+    print("     sequence, during the load: %s" % sh.counts().decode(errors="replace").splitlines()[:4])
+    check("sequence, during the load: divergent=0, the run not ended, the draws compared (agreed=%s)" % f.get("agreed"),
+          f.get("divergent") == "0" and f.get("runs-ended") == "-" and int(f.get("agreed", "0")) >= 25, (f, sh.stderr()[-300:]))
+    images_agreed("sequence, during the load", f)
+    QUIET.append(sh)
+    # (b) drawn while the snapshot is taken: the comparator waits on a lock the test holds on cdb.mark, its snapshot taken; a value is drawn in
+    # PostgreSQL directly; the lock let go
+    px = Proxy(setup=lambda db: pg(SEQ_SQL, db))
+    lock = subprocess.Popen(["psql", "-q", "-At", "-h", "127.0.0.1", "-p", str(PG_PORT), "-U", "postgres", "-d", px.db], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, text=True)
+    PROCS.append(lock)
+    lock.stdin.write("begin; lock table cdb.mark in access exclusive mode; select 'locked';\n")
+    lock.stdin.flush()
+    check("sequence, while the snapshot is taken: the test holds cdb.mark", lock.stdout.readline().strip() == "locked")
+    sh = Shadow(px)
+    waiting = wait_for(lambda: any(x.startswith("Lock|") for x in comparator_query(px.db, "%cdb.mark%")), 60)
+    drawn = pg("select nextval('sq_ticket_id_seq')", px.db).stdout.strip()
+    lock.stdin.write("commit;\n")
+    lock.stdin.flush()
+    lock.stdin.close()
+    lock.wait()
+    check("sequence, while the snapshot is taken: the comparator waited on the lock, a value drawn meanwhile (%s)" % drawn, waiting and drawn == "21",
+          (waiting, drawn))
+    check("sequence, while the snapshot is taken: the run starts, its load tried again (load-retries=1)", sh.wait_run(1, 120)
+          and sh.wait_fields(lambda x: x.get("load-retries") == "1", 30), (sh.fields(), sh.stderr()[-300:]))
+    c = Client(px.port)
+    c.q("insert into sq_ticket (note) values ('after-the-draw')")
+    got = c.q("select id, note from sq_ticket where note = 'after-the-draw'")
+    c.close()
+    sh.wait_ended(c.units)
+    px.stop()
+    sh.finish()
+    f = sh.fields()
+    rows = [b for t, b in got if t == "D"]
+    check("sequence, while the snapshot is taken: the insert drew one past the value drawn (22), on both sides: divergent=0, images agreed",
+          rows and rows[0][6:8] == b"22" and f.get("divergent") == "0" and f.get("runs-ended") == "-", (rows, f, sh.stderr()[-300:]))
+    images_agreed("sequence, while the snapshot is taken", f)
+
+
+def part_unloadable():
+    # a table the engine refuses: the run does not start; dropped in PostgreSQL directly, the next try starts it
+    px = Proxy(setup=lambda db: pg("create table ul_dp (k integer primary key, d double precision); insert into ul_dp values (1, 1.5);", db))
+    sh = Shadow(px, words=["every=0"])
+    said = wait_for(lambda: b"run 1 not started shadow-unloadable unknown-type" in sh.stderr(), 60)
+    check("unloadable: a table of a type the engine refuses: run 1 not started shadow-unloadable unknown-type", said and b"run 1 started" not in sh.stderr(),
+          sh.stderr()[-300:])
+    check("unloadable: counted, no run started", sh.wait_fields(lambda x: int(x.get("unloadable", "0")) >= 1 and x.get("runs") == "0", 30), sh.fields())
+    pg("drop table ul_dp", px.db)
+    check("unloadable: the table dropped in PostgreSQL, the next try starts run 1", sh.wait_run(1, 60), sh.stderr()[-300:])
+    c = Client(px.port)
+    c.q("create table ul_ok (k integer primary key, v text)")
+    c.q("insert into ul_ok values (1, 'zq-marker-7341')")
+    c.q("select k, v from ul_ok")
+    c.close()
+    sh.wait_ended(c.units)
+    px.stop()
+    code = sh.finish()
+    f = sh.fields()
+    check("unloadable: run 1 then agrees, and the comparator ends with its page file gone", code == 0 and not sh.pages.exists() and f.get("divergent") == "0"
+          and int(f.get("agreed", "0")) >= 3, (code, f))
+    QUIET.append(sh)
+    # a table of 65 columns (past the 64 values of a Bind, and the engine's own 64 columns, measured): load-too-wide; with the default every=, no
+    # second try within seconds
+    cols = ", ".join("c%d integer" % i for i in range(64))
+    px = Proxy(setup=lambda db: pg("create table ul_wide (k integer primary key, %s)" % cols, db))
+    sh = Shadow(px)
+    said = wait_for(lambda: b"run 1 not started shadow-unloadable load-too-wide" in sh.stderr(), 60)
+    time.sleep(3)
+    check("unloadable: a table of 65 columns: shadow-unloadable load-too-wide, tried once in the default every=", said
+          and sh.stderr().count(b"not started") == 1, sh.stderr()[-300:])
+    px.stop()
+    sh.finish()
+    QUIET.append(sh)
+    # the engine's call, on an engine's server of its own
+    port = free_port()
+    page = WORK / ("load%d.pages" % port)
+    p = subprocess.Popen([ENGINE, str(page), str(port), "places=4", "shadow"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    PROCS.append(p)
+    try:
+        check("unloadable: an engine started shadow listens", wait_for(lambda: _open(port), 20))
+        e = EngineClient(port)
+        e.q("create table lt (id serial primary key, v text)")
+        a = e.q("select cancho_shadow_load(42)")
+        check("unloadable: cancho_shadow_load is answered, one row, SELECT 1", [t for t, _ in a] == ["T", "D", "C", "Z"], a)
+        ins = e.q("insert into lt (id, v) values (7, 'a'), (3, 'b')")
+        zero = e.q("insert into lt (id) select 1 where false")
+        check("unloadable: in a load, values given to a serial column are stored as given", [b for t, b in ins if t == "C"] == [b"INSERT 0 2\0"]
+              and [b for t, b in zero if t == "C"] == [b"INSERT 0 0\0"], (ins, zero))
+        e.q("select cancho_shadow_load(0)")
+        refused = e.q("insert into lt (id, v) values (8, 'c')")
+        check("unloadable: after the load a value given is refused as before", any(t == "E" and b"engine-unsupported" in b for t, b in refused), refused)
+        e.q("insert into lt (v) values ('d')")
+        rows = [b for t, b in e.q("select id, v from lt order by id") if t == "D"]
+        check("unloadable: the next insert draws the counter the load set (42)", len(rows) == 3 and rows[0].startswith(b"\0\2\0\0\0\x013")
+              and rows[1].startswith(b"\0\2\0\0\0\x017") and rows[2].startswith(b"\0\2\0\0\0\x0242"), rows)
+        e.close()
+    finally:
+        p.kill()
+        p.wait()
+        if page.exists():
+            page.unlink()
+    port = free_port()
+    page = WORK / ("loadn%d.pages" % port)
+    p = subprocess.Popen([ENGINE, str(page), str(port), "places=4"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    PROCS.append(p)
+    try:
+        wait_for(lambda: _open(port), 20)
+        e = EngineClient(port)
+        a = e.q("select cancho_shadow_load(1)")
+        e.close()
+        check("unloadable: an engine not started shadow refuses the call engine-unsupported",
+              any(t == "E" and b"C0A000" in b and b"engine-unsupported" in b for t, b in a), a)
+    finally:
+        p.kill()
+        p.wait()
+        if page.exists():
+            page.unlink()
+
+
+def again_workload(c, c2, wait_run):
+    """3 with runs that end and start again (6dy J5e gate 4): three writes the engine refuses (`initcap`), each the end of a run; a second client's
+    transaction open across the first end; now(); the markers."""
+    for sql in ("create table ag (k integer primary key, v text, n integer, t timestamptz)",
+                "insert into ag (k, v, n) values (1, 'zq-marker-7341', 918273645)",
+                "insert into ag (k, v, n, t) values (2, 'clock', 2, now())",
+                "select k, t <= now() from ag where k = 2"):
+        c.q(sql)
+    c2.q("begin")
+    c2.q("insert into ag (k, v, n) values (100, 'open', 100)")
+    c.q("update ag set v = initcap(v) where k = 1")
+    c.q("select k, v, n from ag order by k")
+    c2.q("commit")
+    wait_run(2)
+    c.q("select k, v, n from ag order by k")
+    c.ext("insert into ag (k, v, n) values ($1, $2, 3)", ["3", "zq-marker-7341"])
+    c.q("update ag set v = initcap(v) where k = 3")
+    wait_run(3)
+    c.q("select k, v, n from ag order by k")
+    c.q("insert into ag (k, v, n, t) values (4, 'four', 4, now())")
+    c.q("update ag set v = initcap(v) where k = 4")
+    wait_run(4)
+    c.q("select k, v, n from ag order by k")
+    c.q("insert into ag (k, v, n) values (5, 'five', 5)")
+    c.q("select k, v, n from ag where k >= 4 order by k")
+
+
+def part_again():
+    def once(words=None, engine=ENGINE, runs=0):
+        if words is None:
+            px = Proxy(shadow=False)
+            sh = None
+        else:
+            px = Proxy()
+            sh = Shadow(px, engine, words=words)
+            sh.wait_started()
+        c, c2 = Client(px.port), Client(px.port)
+
+        def wait_run(n):
+            if sh is not None and n <= runs:
+                check("again %s: run %d starts" % (" ".join(words), n), sh.wait_run(n, 120), sh.stderr()[-300:])
+        again_workload(c, c2, wait_run)
+        c.close()
+        c2.close()
+        if sh is not None:
+            sh.wait_ended(c.units + c2.units, 120)
+            time.sleep(1.5)
+        px.stop()
+        if sh is not None:
+            sh.finish()
+        return c, c2, sh
+    b1, b2, _ = once()
+    c, c2, sh = once(["every=0"], runs=4)
+    check("again: what both clients receive is the same with runs that end and start again (%d, %d bytes)" % (len(b1.got), len(b2.got)),
+          blanked(c.got) == blanked(b1.got) and blanked(c2.got) == blanked(b2.got), (len(c.got), len(b1.got)))
+    f = sh.fields()
+    print("     again: %s" % sh.counts().decode(errors="replace").splitlines())
+    check("again: four runs, four loads, three ended engine-refused-write, nothing divergent, statements agreed after the ends (agreed=%s)" % f.get("agreed"),
+          f.get("runs") == "4" and f.get("loads") == "4" and sh.stderr().count(b"ended engine-refused-write") == 3 and f.get("divergent") == "0"
+          and int(f.get("agreed", "0")) >= 8 and int(f.get("in-load", "0")) >= 1, (f, sh.stderr()[-500:]))
+    QUIET.append(sh)
+    c, c2, sh = once(["every=0", "resync=none"])
+    check("again, resync=none: one run, ended", sh.fields().get("runs") == "1" and b"run 2 started" not in sh.stderr(), (sh.fields(), sh.stderr()[-300:]))
+    c, c2, sh = once([])
+    check("again, the default every=: one run in the test's time", sh.fields().get("runs") == "1" and b"run 2 started" not in sh.stderr(),
+          (sh.fields(), sh.stderr()[-300:]))
+    # a divergence: no new run by default (Q1), one with resync=all
+    adv = [a for a in adversaries() if a[1] == "rows"][0]
+
+    def diverge(words):
+        px = Proxy()
+        sh = Shadow(px, adv[2], words=words)
+        sh.wait_started()
+        c = Client(px.port)
+        c.q("create table av (k integer primary key, n integer)")
+        c.q("insert into av values (1, 7)")
+        c.q("select k, n from av")
+        wait_for(lambda: b"run 1 ended engine-divergence" in sh.stderr(), 30)
+        return px, sh, c
+    px, sh, c = diverge(["every=0"])
+    time.sleep(2)
+    check("again, a divergence: the run ends and no new run starts (Q1)", b"run 1 ended engine-divergence" in sh.stderr() and b"run 2 started" not in sh.stderr(),
+          sh.stderr()[-300:])
+    c.close()
+    px.stop()
+    sh.finish()
+    px, sh, c = diverge(["every=0", "resync=all"])
+    check("again, a divergence with resync=all: run 2 starts", sh.wait_run(2, 60), sh.stderr()[-300:])
+    c.close()
+    px.stop()
+    sh.finish()
+
+
+
 for part in PARTS:
     try:
         {"agree": part_agree, "images": part_images, "clock": part_clock, "crossed": part_crossed, "failed": part_failed, "adversary": part_adversary, "bytes": part_bytes,
-         "crash": part_crash, "quiet": part_quiet, "refused": part_refused}[part]()
+         "crash": part_crash, "quiet": part_quiet, "refused": part_refused, "load": part_load, "sequence": part_sequence, "unloadable": part_unloadable,
+         "again": part_again}[part]()
     except Exception as e:  # noqa: BLE001
         check("%s: runs to its end" % part, False, repr(e))
 
