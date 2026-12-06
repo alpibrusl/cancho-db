@@ -1,0 +1,459 @@
+edition 9;
+module cdb.tee;
+
+import std.conns;
+import std.option;
+import cdb.login;
+
+// The proxy's tee (docs/m3-engine.md 6dy, and "6dy J5a: the tee, refined before its code"): with `shadow=PORT` the proxy listens on PORT for one
+// comparator and copies to it, as records, what each paired client sends (M) and is sent (A), each commit it puts in the log (C), and each client paired
+// (O) and gone (X), after a first record (H). The proxy never waits on it: records go into a ring of `queue_size()` bytes, written to the comparator's
+// socket only with what the kernel takes at once, and a record that does not fit closes the tee. Nothing here parses or keeps anything of a record
+// beyond the ring, and nothing here writes a byte of one anywhere but that socket.
+//
+// It takes the ring (`tq`) and its ints (`ti`), not the proxy's `Core`, so that `src/shared.cho` can call it without a cycle. `ti`:
+//
+//     0   1 while the tee is open: a comparator is connected and nothing has been dropped since
+//     1   the comparator's slot in the tee's own table, plus one (0: none)
+//     2   where the oldest byte not yet written is in the ring
+//     3   how many bytes the ring holds
+//     4   where the first record not yet stamped with the clock starts
+//     5   what the comparator's socket is watched for (1 to read, 3 to read and write)
+//     6   1 once the comparator must be closed at the next flush (a record did not fit)
+//     7   1 once a comparator has connected and has not yet been given H and the Os
+//     8 + i  how many times tag `i` happened since it was last said (`tag`)
+
+// The ring: 4 MiB (6dy 4).
+pub fn queue_size() -> [] int {
+    return 4194304;
+}
+
+pub fn ints() -> [] int {
+    return 16;
+}
+
+// A record's header: its kind, the client's slot (2 bytes), the clock (8) and the payload's length (4).
+pub fn header() -> [] int {
+    return 15;
+}
+
+// The slot of a record that is no client's (H).
+pub fn no_slot() -> [] int {
+    return 65535;
+}
+
+// The poller's tokens for the tee's listener and its one connection: far from the clients' (a slot plus one) and the listener's (0).
+pub fn token_listener() -> [] int {
+    return 900001;
+}
+
+pub fn token_conn() -> [] int {
+    return 900002;
+}
+
+// What the proxy says of the tee, one line each, and nothing else (6dy J5a "What is logged").
+pub fn tags() -> [] int {
+    return 6;
+}
+
+pub fn tag(i: int) -> [] &static [byte] {
+    if i == 0 {
+        return "tee-connected";
+    }
+    if i == 1 {
+        return "tee-overflow";
+    }
+    if i == 2 {
+        return "tee-gone";
+    }
+    if i == 3 {
+        return "tee-protocol";
+    }
+    if i == 4 {
+        return "tee-busy";
+    }
+    return "tee-not-loopback";
+}
+
+fn note[&i](ti: &!i [int], t: int) -> [] int {
+    ti[8 + t] = ti[8 + t] + 1;
+    return 0;
+}
+
+// ------------------------------------------------------------------------------------------------ the ring
+
+// Copy `data` into the ring at the byte `at` positions after its head's end, wrapping.
+fn copy_at[&q, &d](tq: &!q [byte], at: int, data: &d [byte]) -> [] int {
+    let cap = len(tq);
+    let first = cap - at;
+    var i = 0;
+    if first >= len(data) {
+        while i < len(data) {
+            tq[at + i] = data[i];
+            i = i + 1;
+        }
+        return 0;
+    }
+    while i < first {
+        tq[at + i] = data[i];
+        i = i + 1;
+    }
+    while i < len(data) {
+        tq[i - first] = data[i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn put_be_at[&q](tq: &!q [byte], at: int, v: int, n: int) -> [] int {
+    let cap = len(tq);
+    var i = n;
+    var rest = v;
+    while i > 0 {
+        i = i - 1;
+        tq[(at + i) % cap] = byte_of(rest % 256);
+        rest = rest / 256;
+    }
+    return 0;
+}
+
+fn be_at[&q](tq: &q [byte], at: int, n: int) -> [] int {
+    let cap = len(tq);
+    var v = 0;
+    var i = 0;
+    while i < n {
+        v = v * 256 + int_of(tq[(at + i) % cap]);
+        i = i + 1;
+    }
+    return v;
+}
+
+// Empty the ring and close the tee to records (the socket itself is closed by `flush` or `drop_conn`).
+fn empty_ring[&i](ti: &!i [int]) -> [] int {
+    ti[0] = 0;
+    ti[2] = 0;
+    ti[3] = 0;
+    ti[4] = 0;
+    return 0;
+}
+
+// Queue a record of `kind` for client `slot` with the payload `data`, unstamped, or none at all: answers 0, or -1 when the tee is not open or the
+// record does not fit (the tee is then closed: `tee-overflow`, 6dy 4: closed rather than waited on).
+pub fn put[&q, &i, &d](tq: &!q [byte], ti: &!i [int], kind: int, slot: int, data: &d [byte]) -> [] int {
+    if ti[0] != 1 {
+        return 0 - 1;
+    }
+    let cap = len(tq);
+    let need = header() + len(data);
+    if ti[3] + need > cap {
+        empty_ring(ti);
+        ti[6] = 1;
+        note(ti, 1);
+        return 0 - 1;
+    }
+    let at = (ti[2] + ti[3]) % cap;
+    tq[at] = byte_of(kind);
+    put_be_at(tq, at + 1, slot, 2);
+    put_be_at(tq, at + 3, 0, 8);
+    put_be_at(tq, at + 11, len(data), 4);
+    copy_at(tq, (at + header()) % cap, data);
+    ti[3] = ti[3] + need;
+    return 0;
+}
+
+// A record with no payload (X).
+pub fn mark[&q, &i](tq: &!q [byte], ti: &!i [int], kind: int, slot: int) -> [] int {
+    if ti[0] != 1 {
+        return 0 - 1;
+    }
+    region r {
+        let none = alloc_slice[r](1, byte_of(0));
+        put(tq, ti, kind, slot, none[0..0]);
+    }
+    return 0;
+}
+
+// H: `CHODBTE1` and the commits the log holds.
+pub fn hello[&q, &i](tq: &!q [byte], ti: &!i [int], commits: int) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        let magic = "CHODBTE1";
+        var j = 0;
+        while j < 8 {
+            b[j] = magic[j];
+            j = j + 1;
+        }
+        put_be_at(b, 8, commits, 8);
+        put(tq, ti, 'H', no_slot(), b);
+    }
+    return 0;
+}
+
+// O: client `slot` paired, `before` 1 if it was paired before the tee connected, `flags` (1 inside a unit, 2 holds prepared statements or
+// portals), the index of its branch.
+pub fn opened[&q, &i](tq: &!q [byte], ti: &!i [int], slot: int, before: int, flags: int, branch: int) -> [] int {
+    if ti[0] != 1 {
+        return 0 - 1;
+    }
+    region r {
+        let b = alloc_slice[r](3, byte_of(0));
+        b[0] = byte_of(before);
+        b[1] = byte_of(flags);
+        b[2] = byte_of(branch);
+        put(tq, ti, 'O', slot, b);
+    }
+    return 0;
+}
+
+// C: the commit at `index` in the log, its id, whether it wrote, and `now()` in microseconds (negative: none recorded).
+pub fn committed[&q, &i, &d](tq: &!q [byte], ti: &!i [int], slot: int, index: int, ident: &d [byte], wrote: bool, now: int) -> [] int {
+    if ti[0] != 1 {
+        return 0 - 1;
+    }
+    region r {
+        let b = alloc_slice[r](50, byte_of(0));
+        put_be_at(b, 0, index, 8);
+        var j = 0;
+        while j < 32 {
+            b[8 + j] = ident[j];
+            j = j + 1;
+        }
+        if wrote {
+            b[40] = byte_of(1);
+        }
+        if now >= 0 {
+            b[41] = byte_of(1);
+            put_be_at(b, 42, now, 8);
+        }
+        put(tq, ti, 'C', slot, b);
+    }
+    return 0;
+}
+
+// Stamp every record queued since the last stamp with the clock `now` (6dy J5a "The clock": the end of the step that queued it).
+fn stamp[&q, &i](tq: &!q [byte], ti: &!i [int], now: int) -> [] int {
+    let cap = len(tq);
+    let tail = (ti[2] + ti[3]) % cap;
+    var at = ti[4];
+    var guard = 0;
+    while at != tail && guard < cap {
+        put_be_at(tq, at + 3, now, 8);
+        at = (at + header() + be_at(tq, at + 11, 4)) % cap;
+        guard = guard + 1;
+    }
+    ti[4] = tail;
+    return 0;
+}
+
+// ------------------------------------------------------------------------------------------------ the socket
+
+// Close the comparator's connection, if there is one, and empty the ring.
+pub fn drop_conn[&t, &i](tab: &!t conns.Table, ti: &!i [int]) -> [] int {
+    if ti[1] > 0 {
+        conns.close(tab, ti[1] - 1);
+    }
+    ti[1] = 0;
+    ti[5] = 0;
+    ti[6] = 0;
+    ti[7] = 0;
+    empty_ring(ti);
+    return 0;
+}
+
+// Whether the ring holds a quarter of its size or more: the loop then flushes in the middle of a pass, not only at its end (6dy J5a, as built).
+pub fn pressing[&q, &i](tq: &q [byte], ti: &i [int]) -> [] bool {
+    return ti[1] > 0 && ti[3] * 4 >= len(tq);
+}
+
+// Stamp what was queued with `now`, and hand the comparator what the kernel takes at once; never wait. A tee closed by an overflow is closed here.
+pub fn flush[&t, &p, &q, &i](tab: &!t conns.Table, poller: &!p Poller, tq: &!q [byte], ti: &!i [int], now: int) -> [conn_write, poll] int {
+    if ti[1] == 0 {
+        return 0;
+    }
+    if ti[6] == 1 {
+        drop_conn(tab, ti);
+        return 0;
+    }
+    if ti[0] != 1 {
+        return 0;
+    }
+    let cap = len(tq);
+    if ti[3] > 0 {
+        stamp(tq, ti, now);
+    }
+    var going = ti[3] > 0;
+    while going {
+        var seg = cap - ti[2];
+        if seg > ti[3] {
+            seg = ti[3];
+        }
+        match conns.write(tab, ti[1] - 1, tq[ti[2]..ti[2] + seg]) {
+            Sent::Wrote(n) => {
+                ti[2] = (ti[2] + n) % cap;
+                ti[3] = ti[3] - n;
+                going = n == seg && ti[3] > 0;
+            }
+            Sent::Again => {
+                going = false;
+            }
+            Sent::Failed(e) => {
+                note(ti, 2);
+                drop_conn(tab, ti);
+                return 0;
+            }
+        }
+    }
+    var want = 1;
+    if ti[3] > 0 {
+        want = 3;
+    }
+    if want != ti[5] {
+        conns.rewatch(tab, poller, ti[1] - 1, token_conn(), want);
+        ti[5] = want;
+    }
+    return 0;
+}
+
+// The comparator's socket is ready to read (it sends nothing, so a byte is a violation and the end is its going), or to write (`flush` writes).
+pub fn event[&t, &i](tab: &!t conns.Table, ti: &!i [int], readiness: int) -> [conn_read] int {
+    if ti[1] == 0 || readiness % 2 != 1 {
+        return 0;
+    }
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        match conns.read(tab, ti[1] - 1, b) {
+            Received::Data(got) => {
+                note(ti, 3);
+                drop_conn(tab, ti);
+            }
+            Received::End => {
+                note(ti, 2);
+                drop_conn(tab, ti);
+            }
+            Received::Again => {
+            }
+            Received::Failed(e) => {
+                note(ti, 2);
+                drop_conn(tab, ti);
+            }
+        }
+    }
+    return 0;
+}
+
+// ------------------------------------------------------------------------------------------------ the listener
+
+// The tee's listener on `port`; none for a port of 0 (no `shadow=`), or when it cannot be opened (the proxy then does not start, 6dy J5a "The command line").
+pub fn listen_if[&n](net: &n Net(""), port: int) -> [net_in("")] option.Option[Listener] {
+    if port <= 0 {
+        return option.Option::None;
+    }
+    match tcp_listen(net, port, 16, 0) {
+        Listening::Ok(l) => {
+            var lv = l;
+            borrow mut lv as &!lw in {
+                listener_nonblocking(lw);
+            }
+            return option.Option::Some(lv);
+        }
+        Listening::Failed(e) => {
+            return option.Option::None;
+        }
+    }
+}
+
+// Watch the listener, if there is one.
+pub fn watch_listener[&p](ol: option.Option[Listener], poller: &!p Poller) -> [poll] option.Option[Listener] {
+    match ol {
+        option.Option::None => {
+            return option.Option::None;
+        }
+        option.Option::Some(l) => {
+            var lv = l;
+            borrow lv as &lr in {
+                poller_add_listener(poller, lr, token_listener());
+            }
+            return option.Option::Some(lv);
+        }
+    }
+}
+
+pub fn close_listener(ol: option.Option[Listener]) -> [] int {
+    match ol {
+        option.Option::None => {
+            return 0;
+        }
+        option.Option::Some(l) => {
+            listener_close(l);
+            return 0;
+        }
+    }
+}
+
+fn peer_is_loopback[&t](tab: &!t conns.Table, slot: int) -> [] bool {
+    match conns.peer(tab, slot) {
+        conns.Peered::Known(who) => {
+            return login.is_loopback(who);
+        }
+        conns.Peered::Unavailable(e) => {
+            return false;
+        }
+    }
+}
+
+// Take every comparator waiting on the listener: the first loopback one while none is connected becomes the tee (it is greeted by the proxy,
+// `ti[7]`); any other is closed unread (`tee-busy`, `tee-not-loopback`).
+pub fn take[&h, &p, &i](heap: &!h Heap, ol: option.Option[Listener], tab: conns.Table, poller: &!p Poller, ti: &!i [int]) -> [heap, conn_accept, poll] (option.Option[Listener], conns.Table) {
+    var table = tab;
+    match ol {
+        option.Option::None => {
+            return (option.Option::None, table);
+        }
+        option.Option::Some(l) => {
+            var lv = l;
+            var more = true;
+            while more {
+                var took = false;
+                borrow mut lv as &!lw in {
+                    match tcp_accept(lw) {
+                        Accepted::Ok(c) => {
+                            let (t1, a) = conns.put(heap, table, c);
+                            table = t1;
+                            if a >= 0 {
+                                borrow mut table as &!tw in {
+                                    if !peer_is_loopback(tw, a) {
+                                        conns.close(tw, a);
+                                        note(ti, 5);
+                                    } else if ti[1] > 0 {
+                                        conns.close(tw, a);
+                                        note(ti, 4);
+                                    } else if conns.nonblocking(tw, a) != 0 || conns.nodelay(tw, a) != 0 || conns.watch(tw, poller, a, token_conn(), 1) != 0 {
+                                        conns.close(tw, a);
+                                        note(ti, 2);
+                                    } else {
+                                        ti[1] = a + 1;
+                                        ti[0] = 1;
+                                        ti[2] = 0;
+                                        ti[3] = 0;
+                                        ti[4] = 0;
+                                        ti[5] = 1;
+                                        ti[6] = 0;
+                                        ti[7] = 1;
+                                        note(ti, 0);
+                                    }
+                                }
+                            }
+                            took = true;
+                        }
+                        Accepted::Again => {
+                        }
+                        Accepted::Failed(e) => {
+                        }
+                    }
+                }
+                more = took;
+            }
+            return (option.Option::Some(lv), table);
+        }
+    }
+}

@@ -18,6 +18,8 @@ import cdb.commitpath;
 import cdb.forkpath;
 import cdb.catalog;
 import cdb.extended;
+import cdb.tee;
+import std.option;
 
 // `proxy` -- slice P0 of the cancho-db proxy (`docs/m1-proxy.md`): the front door in front of PostgreSQL.
 //
@@ -219,6 +221,8 @@ fn frame_client[&t, &c](tab: &!t conns.Table, core: &!c shared.Core, k: int) -> 
             if ln < 4 || ln + 1 > shared.msg_max() {
                 shared.refuse(tab, core, k, "FATAL", "08P01", "message-too-long", "a message is longer than the proxy will hold");
             } else if st[p + 13] >= ln + 1 {
+                // every message taken whole, whatever is done with it, is copied to the tee (6dy J5a: M)
+                tee.put(contents(core.tq), contents(core.ti), 'M', k, mb[base..base + ln + 1]);
                 if ty == 'Q' {
                     st[p + 14] = 1;
                 } else if ty == 'X' {
@@ -490,6 +494,8 @@ fn pair_one[&h, &c, &n](heap: &!h Heap, tab: conns.Table, core: &!c shared.Core,
                     st[p + 17] = 0;
                     st[p + 18] = 0;
                     extended.reset(core, k);
+                    // paired while the tee is open: between units, nothing prepared (6dy J5a: O)
+                    tee.opened(contents(core.tq), contents(core.ti), k, 0, 0, st[p + 23]);
                     borrow mut table as &!ct in {
                         if conns.nonblocking(ct, b) != 0 || conns.nodelay(ct, b) != 0 || conns.watch(ct, core.poller, b, b + 1, 1) != 0 {
                             shared.shut(ct, core, b);
@@ -1163,16 +1169,83 @@ fn sweep[&t, &c, &k](tab: &!t conns.Table, core: &!c shared.Core, clk: &k Clock)
     return 0;
 }
 
-fn run[&h, &l, &n, &k, &o](heap: &!h Heap, io: &!o Io, listener: &!l Listener, net: &n Net(""), clk: &k Clock, host: &n [byte], port: int, cfg: Box[[byte]], cfgi: Box[[int]], kept: shared.Store) -> [heap, err_write, conn_accept, conn_read, conn_write, net_out(""), poll, clock, dir_read, dir_write, file_read, file_write] int {
+// ------------------------------------------------------------------------------------------------ the tee (docs/m3-engine.md 6dy J5a, src/tee.cho)
+
+// A comparator has just connected: H, then an O for every client already paired, in slot order, saying whether it is inside a unit.
+fn tee_greet[&c](core: &!c shared.Core) -> [] int {
+    let ti = contents(core.ti);
+    if ti[7] != 1 {
+        return 0;
+    }
+    ti[7] = 0;
+    tee.hello(contents(core.tq), ti, contents(core.store.chain)[2]);
+    let st = contents(core.state);
+    let xi = contents(core.xi);
+    let xs = contents(core.xstm);
+    let xp = contents(core.xprt);
+    var k = 0;
+    while k < 2 * shared.max_clients() {
+        let p = shared.stride() * k;
+        if st[p] == 3 && st[p + 12] > 0 {
+            var flags = 0;
+            if st[p + 16] != 0 || st[p + 17] != 0 || st[p + 14] != 0 || st[p + 15] != 0 || xi[8 * k] != 0 || contents(core.acci)[8 * k] > 0 {
+                flags = 1;
+            }
+            var j = 0;
+            while j < shared.x_stmts() {
+                if int_of(xs[k * shared.x_stmts() * shared.x_stmt_rec() + j * shared.x_stmt_rec()]) != 0 {
+                    flags = flags % 2 + 2;
+                }
+                j = j + 1;
+            }
+            j = 0;
+            while j < shared.x_ports() {
+                if int_of(xp[k * shared.x_ports() * shared.x_port_rec() + j * shared.x_port_rec()]) != 0 {
+                    flags = flags % 2 + 2;
+                }
+                j = j + 1;
+            }
+            tee.opened(contents(core.tq), ti, k, 1, flags, st[p + 23]);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// At the end of each pass of the loop (and in the middle of one when the ring holds a quarter of its size, `tee.pressing`): hand the comparator what
+// was queued, stamped with the time of the flush, and say whatever befalls the tee by its tag alone (6dy J5a "What is logged"). Not after each step:
+// a client's query would then wait for the tee's write before it is sent on (6dy J5a, as built).
+fn tee_after[&t, &c, &k, &o](io: &!o Io, tt: &!t conns.Table, core: &!c shared.Core, clk: &k Clock) -> [err_write, conn_write, poll, clock] int {
+    let ti = contents(core.ti);
+    if ti[1] > 0 {
+        tee.flush(tt, core.poller, contents(core.tq), ti, clock_ms(clk));
+    }
+    var i = 0;
+    while i < tee.tags() {
+        while ti[8 + i] > 0 {
+            io.error_all(io, "proxy: tee ");
+            io.error_all(io, tee.tag(i));
+            io.error_all(io, "\n");
+            ti[8 + i] = ti[8 + i] - 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn run[&h, &l, &n, &k, &o](heap: &!h Heap, io: &!o Io, listener: &!l Listener, teel0: option.Option[Listener], net: &n Net(""), clk: &k Clock, host: &n [byte], port: int, cfg: Box[[byte]], cfgi: Box[[int]], kept: shared.Store, tee_size: int) -> [heap, err_write, conn_accept, conn_read, conn_write, net_out(""), poll, clock, dir_read, dir_write, file_read, file_write] int {
     match poller_new() {
         Polling::Ok(p) => {
             var poller = p;
+            var teel = teel0;
             borrow mut poller as &!pw in {
                 poller_add_listener(pw, listener, 0);
+                teel = tee.watch_listener(teel, pw);
             }
             let slots = 2 * shared.max_clients();
-            var core = shared.new_core(heap, poller, cfg, cfgi, kept, slots);
+            var core = shared.new_core(heap, poller, cfg, cfgi, kept, slots, tee_size);
             var tab = conns.empty(heap, 64);
+            var teet = conns.empty(heap, 2);
             // settle what a crash left before anything is served (P2-D11)
             var recovered = 0 - 1;
             borrow mut core as &!cw in {
@@ -1256,12 +1329,32 @@ fn run[&h, &l, &n, &k, &o](heap: &!h Heap, io: &!o Io, listener: &!l Listener, n
                         borrow mut core as &!cw in {
                             tab = accept_all(heap, tab, listener, cw, clk);
                         }
+                    } else if token == tee.token_listener() {
+                        borrow mut core as &!cw in {
+                            let (o1, t1) = tee.take(heap, teel, teet, cw.poller, contents(cw.ti));
+                            teel = o1;
+                            teet = t1;
+                            tee_greet(cw);
+                        }
+                    } else if token == tee.token_conn() {
+                        borrow mut teet as &!tt in {
+                            borrow mut core as &!cw in {
+                                tee.event(tt, contents(cw.ti), readiness);
+                            }
+                        }
                     } else {
                         borrow mut tab as &!tw in {
                             borrow mut core as &!cw in {
                                 if contents(cw.state)[shared.stride() * (token - 1)] != 0 {
                                     step(tw, cw, clk, token - 1, readiness);
                                 }
+                            }
+                        }
+                    }
+                    borrow mut teet as &!tt in {
+                        borrow mut core as &!cw in {
+                            if tee.pressing(contents(cw.tq), contents(cw.ti)) {
+                                tee_after(io, tt, cw, clk);
                             }
                         }
                     }
@@ -1276,9 +1369,15 @@ fn run[&h, &l, &n, &k, &o](heap: &!h Heap, io: &!o Io, listener: &!l Listener, n
                     borrow mut tab as &!tw in {
                         sweep(tw, cw, clk);
                     }
+                    // the tee is written once a pass, after every client's bytes of the pass have been sent on (6dy J5a, as built: the clock)
+                    borrow mut teet as &!tt in {
+                        tee_after(io, tt, cw, clk);
+                    }
                 }
             }
             conns.drop(heap, tab);
+            conns.drop(heap, teet);
+            tee.close_listener(teel);
             shared.drop_core(heap, core);
             if recovered == 1 {
                 return 5;
@@ -1295,6 +1394,7 @@ fn run[&h, &l, &n, &k, &o](heap: &!h Heap, io: &!o Io, listener: &!l Listener, n
             unbox_slice(heap, cfg);
             unbox_slice(heap, cfgi);
             shared.drop_store(heap, kept);
+            tee.close_listener(teel0);
             return 4;
         }
     }
@@ -1343,15 +1443,34 @@ fn copy_in[&d, &s](dst: &!d [byte], at: int, text: &s [byte]) -> [] int {
 }
 
 // Listen on `listen_port` and serve until the loop ends.
-fn serve_port[&h, &n, &k, &o](heap: &!h Heap, io: &!o Io, net: &n Net(""), clock: &k Clock, host: &n [byte], listen_port: int, server_port: int, cfg: Box[[byte]], cfgi: Box[[int]], kept: shared.Store) -> [heap, io_write, err_write, conn_accept, conn_read, conn_write, net_out(""), net_in(""), poll, clock, dir_read, dir_write, file_read, file_write] int {
+fn serve_port[&h, &n, &k, &o](heap: &!h Heap, io: &!o Io, net: &n Net(""), clock: &k Clock, host: &n [byte], listen_port: int, server_port: int, cfg: Box[[byte]], cfgi: Box[[int]], kept: shared.Store, shadow_port: int) -> [heap, io_write, err_write, conn_accept, conn_read, conn_write, net_out(""), net_in(""), poll, clock, dir_read, dir_write, file_read, file_write] int {
     var status = 3;
     match tcp_listen(net, listen_port, 1024, 0) {
         Listening::Ok(l) => {
             var listener = l;
-            borrow mut listener as &!lh in {
-                listener_nonblocking(lh);
-                io.write_all(io, "listening\n");
-                status = run(heap, io, lh, net, clock, host, server_port, cfg, cfgi, kept);
+            // the tee's listener (docs/m3-engine.md 6dy J5a), only with `shadow=`; one that cannot be opened stops the start
+            let teel = tee.listen_if(net, shadow_port);
+            var missing = false;
+            borrow teel as &tr in {
+                missing = shadow_port > 0 && option.is_none(tr);
+            }
+            var tee_size = 1;
+            if shadow_port > 0 {
+                tee_size = tee.queue_size();
+            }
+            if missing {
+                io.error_all(io, "proxy: shadow listener: tee-listen\n");
+                tee.close_listener(teel);
+                unbox_slice(heap, cfg);
+                unbox_slice(heap, cfgi);
+                shared.drop_store(heap, kept);
+                status = 3;
+            } else {
+                borrow mut listener as &!lh in {
+                    listener_nonblocking(lh);
+                    io.write_all(io, "listening\n");
+                    status = run(heap, io, lh, teel, net, clock, host, server_port, cfg, cfgi, kept, tee_size);
+                }
             }
             listener_close(listener);
         }
@@ -1400,7 +1519,7 @@ fn refuse_start[&o, &a](io: &!o Io, what: &a [byte], code: int) -> [err_write] i
 
 // Open the log directory (P2c): the key, the three files, the lock, the scan; say what was found; serve; close. The listener is
 // opened only after all of that (docs/m1-commit-path.md P2-D11). Nothing appends to the log until P2d.
-fn with_log[&h, &n, &k, &o, &f, &d, &b](heap: &!h Heap, io: &!o Io, fs: &f Fs(""), net: &n Net(""), clock: &k Clock, host: &n [byte], listen_port: int, server_port: int, cfg: Box[[byte]], cfgi: Box[[int]], logdir: &d [byte], keyfile: &b [byte], branch: &b [byte]) -> [heap, io_write, err_write, fs_read(""), dir_read, dir_write, file_read, file_write, conn_accept, conn_read, conn_write, net_out(""), net_in(""), poll, clock] int {
+fn with_log[&h, &n, &k, &o, &f, &d, &b](heap: &!h Heap, io: &!o Io, fs: &f Fs(""), net: &n Net(""), clock: &k Clock, host: &n [byte], listen_port: int, server_port: int, cfg: Box[[byte]], cfgi: Box[[int]], logdir: &d [byte], keyfile: &b [byte], branch: &b [byte], shadow_port: int) -> [heap, io_write, err_write, fs_read(""), dir_read, dir_write, file_read, file_write, conn_accept, conn_read, conn_write, net_out(""), net_in(""), poll, clock] int {
     var status = 3;
     var seed = box_slice(heap, 32, byte_of(0));
     var pk = box_slice(heap, 32, byte_of(0));
@@ -1522,7 +1641,7 @@ fn with_log[&h, &n, &k, &o, &f, &d, &b](heap: &!h Heap, io: &!o Io, fs: &f Fs(""
                                                                                     DirOpened::Ok(d2) => {
                                                                                         borrow seed as &sd2 in {
                                                                                             let kept = shared.new_store(heap, logfile, tokens, stmts, d2, contents(sd2), contents(tw), contents(nw), contents(bw), contents(iw)[6], contents(xw), contents(iw)[0], contents(gw), contents(rw), contents(yw));
-                                                                                            status = serve_port(heap, io, net, clock, host, listen_port, server_port, cfg, cfgi, kept);
+                                                                                            status = serve_port(heap, io, net, clock, host, listen_port, server_port, cfg, cfgi, kept, shadow_port);
                                                                                         }
                                                                                     }
                                                                                 }
@@ -1568,10 +1687,21 @@ fn main(world: World) -> [] int {
     var status = 2;
     var listen_port = 0 - 1;
     var server_port = 0 - 1;
+    var shadow_port = 0;
     var good = false;
+    var bad_shadow = false;
     borrow args as &g in {
         let n = arg_count(g);
-        if n == 10 {
+        if n == 11 {
+            // `shadow=PORT` (docs/m3-engine.md 6dy J5a): a port that is not the listen port
+            let w = arg(g, 10);
+            shadow_port = 0 - 1;
+            if len(w) > 7 && bytes.equal(w[0..7], "shadow=") {
+                shadow_port = number_of(w[7..len(w)]);
+            }
+            bad_shadow = shadow_port < 1 || shadow_port > 65535 || shadow_port == number_of(arg(g, 1));
+        }
+        if n == 10 || n == 11 && !bad_shadow {
             listen_port = number_of(arg(g, 1));
             server_port = number_of(arg(g, 3));
             good = listen_port > 0 && listen_port < 65536 && server_port > 0 && server_port < 65536 && len(arg(g, 4)) > 0 && len(arg(g, 5)) == 64 && len(arg(g, 6)) > 0 && len(arg(g, 7)) > 0;
@@ -1587,7 +1717,10 @@ fn main(world: World) -> [] int {
     }
     if !good {
         borrow mut io as &!e in {
-            io.error_all(e, "usage: proxy <listen port> <upstream host> <upstream port> <branch> <root key, 64 hex digits> <upstream user> <upstream database> <log directory> <signing key file, 32 bytes>\n");
+            if bad_shadow {
+                io.error_all(e, "proxy: shadow-port: shadow=PORT names a port from 1 to 65535 other than the listen port\n");
+            }
+            io.error_all(e, "usage: proxy <listen port> <upstream host> <upstream port> <branch> <root key, 64 hex digits> <upstream user> <upstream database> <log directory> <signing key file, 32 bytes> [shadow=PORT]\n");
         }
     } else {
         status = 3;
@@ -1623,7 +1756,7 @@ fn main(world: World) -> [] int {
                     borrow clock as &ck in {
                         borrow mut io as &!o in {
                             borrow fs as &fr in {
-                                status = with_log(h, o, fr, nn, ck, arg(g, 2), listen_port, server_port, cfg, cfgi, arg(g, 8), arg(g, 9), branch);
+                                status = with_log(h, o, fr, nn, ck, arg(g, 2), listen_port, server_port, cfg, cfgi, arg(g, 8), arg(g, 9), branch, shadow_port);
                             }
                         }
                     }

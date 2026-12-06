@@ -134,7 +134,8 @@ private):
   `cancho-tz`, an IANA zone library in cancho), `extract` and `date_trunc`, `date` and `time`;
 - a text longer than 65,535 bytes, a row whose values are more than 64 KiB together, a row of several texts of 500 bytes
   (each is refused `engine-too-big`), and `bytea` columns;
-- taking over a database PostgreSQL holds (the shadow run, M3j).
+- taking over a database PostgreSQL holds (the shadow run, M3j: its first part, the proxy's copy of every client's
+  bytes to a comparator, `shadow=PORT`, is built; the comparator is not).
 
 It is not a speed project: a commit costs about 2.1 to 2.4 ms with its log signed and recorded, 1.4 to 1.5 ms without, on the test
 machine, and about 4 ms through the sidecar (`scripts/measure_commit.py`, 6dg). A commit that inserts a 50 kB text costs

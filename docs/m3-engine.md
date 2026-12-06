@@ -9259,7 +9259,8 @@ by about a second a statement, whatever the queue: past its bound the run ends (
                    +--> PostgreSQL, a connection of its own: the images of each commit (3), and the load (1)
 
 - *The proxy only copies.* With an eleventh word on its command line, `shadow=PORT` (the proxy takes exactly ten today, `main`), it listens on that
-  loopback port for one comparator. While one is connected it sends it four kinds of record, each a byte, the client's slot, the proxy's `clock_ms` and a
+  loopback port for one comparator. While one is connected it sends it ~~four~~ five kinds of record *(corrected at J5a: five, and a sixth, `H`, the first; their bytes are
+  in 6dy J5a below)*, each a byte, the client's slot, the proxy's `clock_ms` and a
   length: **M**, a client message as `frame_client` takes it whole (a Query, or Parse, Bind, Describe, Execute, Close, Sync); **A**, bytes `shared.send`
   queued for that client, after its pairing; **C**, a commit `conclude` put in the log (its index in the log, its id, whether it wrote, its `now()` or
   none); **O** and **X**, the client paired and gone. Nothing else of the proxy changes: not what it sends PostgreSQL, not what it sends the client, not
@@ -9367,8 +9368,9 @@ proxy):
 - *`LIMIT` or `OFFSET` without `ORDER BY`* chooses rows PostgreSQL's plan chooses: only the columns and the count are compared (`shadow-limit-unordered`).
   So for an aggregate whose value depends on the order of its rows (`string_agg`, `array_agg`, `json_agg`, `jsonb_agg` with no `order by` of their own):
   only the columns and the count (`shadow-agg-unordered`).
-- *An answer larger than 1 MiB* (choice) is not kept: the tee sends the client's `DataRow`s of a unit up to 1 MiB and after that only the other messages,
-  and the answer is compared by its columns, its tag and its status (`shadow-answer-cut`). The unit is still replayed.
+- *An answer larger than 1 MiB* (choice) is not kept: ~~the tee sends the client's `DataRow`s of a unit up to 1 MiB and after that only the other messages,~~
+  *(refined at J5a, 6dy J5a below: the tee sends every byte, as 1 says the proxy parses nothing for the shadow; the comparator keeps the `DataRow`s of a
+  unit up to 1 MiB and drops the rest)* and the answer is compared by its columns, its tag and its status (`shadow-answer-cut`). The unit is still replayed.
 
 **At each commit, the images** (choice: the root of the images, not the `changes` root, which salts make different on each side, read above).
 
@@ -9429,7 +9431,9 @@ the comparator's memory and the engine's notice on a loopback socket, and are ne
 - *A client a unit of which is too large to keep* (more than 4 MiB of messages, choice): its unit cannot be replayed; if it made a commit that wrote,
   the run ends `shadow-unit-too-large`; if not, it is skipped and counted.
 
-What the tee costs the proxy is not measured (it is not built); the first slice's gate measures it (7).
+~~What the tee costs the proxy is not measured (it is not built); the first slice's gate measures it (7).~~ *(Corrected at J5a: measured, 6dy J5a as
+built: with a comparator attached, the medians of a point select, an insert, an update and a transaction moved by less than 0.1 ms in each of three
+runs; a count over the table's rows moved by 0.08 to 0.19 ms, as much as the method's own control moved it, and is open.)*
 
 **5. A refusal, a divergence, and what is logged.**
 
@@ -9557,6 +9561,165 @@ All in Python where the tests already are, against a PostgreSQL of `scripts/pg_t
 savepoints and isolation levels the proxy lets through (if it does: read at J5b) are compared as any statement; a fork or a merge through the proxy is
 replayed and compared as any unit, and the engine's answer to `cancho_fork` and `cancho_merge` against the proxy's has not been read side by side;
 `COPY` and the function call are refused by the proxy (`frame_client`), so never in a unit.
+
+### 6dy J5a: the tee, refined before its code
+
+*Written before the code: what 1 and 4 leave to the build, decided. Each is a choice unless it says read.*
+
+**The command line.** `shadow=PORT` is the eleventh word, after the signing key file; PORT is 1 to 65535 and not the listen port. Anything else in
+that place is refused with the usage line and the tag `shadow-port`, status 2, before anything is opened. The listener is opened beside the clients'
+one, before `listening` is printed; one that cannot be opened stops the start (`proxy: shadow listener: tee-listen`, status 3). Without the word
+nothing of this section exists in the running proxy: no port, no queue (it is allocated only with `shadow=`), and every function below returns at its
+first test.
+
+**The connection.** `tcp_listen` binds every address (read: the proxy's header comment), so loopback is enforced at accept, as for clients: another
+peer is closed unread (`tee-not-loopback`). One comparator at a time: a second is closed as it is accepted (`tee-busy`). The comparator sends nothing;
+a byte from it closes the tee (`tee-protocol`), as its end does (`tee-gone`). The tee's socket is non-blocking, in a `conns.Table` of its own (not the
+clients' table, whose slots index `Core.state`), watched with a token of its own.
+
+**The framing.** Every record is a header of 15 bytes and a payload: the kind (one byte, its letter), the client's slot (2 bytes, big-endian; 65535 for
+none), the proxy's `clock_ms` (8 bytes, big-endian) and the payload's length (4 bytes, big-endian).
+
+| kind | slot | payload | made where |
+|---|---|---|---|
+| `H` | none | 16 bytes: `CHODBTE1`, then the commits the log holds (8 bytes): 1's "first record" | first on every connection of the tee |
+| `O` | the client | 3 bytes: [0] 0 if paired while the tee was connected, 1 if already paired when it connected; [1] bit 1: *inside a unit*, bit 2: *holds prepared statements or portals*; [2] its branch's index in the log's table (0 the first) | `pair_one`, as the pair is made; and right after `H`, for every paired client, in slot order |
+| `M` | the client | the message whole, as the client sent it (type, length, body) | `frame_client`, for every message it takes whole, whatever is done with it: served, refused, discarded up to a `Sync`, a `Terminate` |
+| `A` | the client | the bytes `shared.send` queued, as one call queued them (not cut at messages): from the pairing's relay of PostgreSQL's login (`AuthenticationOk` to `ReadyForQuery`) on, PostgreSQL's bytes and the proxy's own answers alike | `shared.send`, for a paired client only, once its queue took them |
+| `C` | the client whose transaction made it | 50 bytes: the index in the log (8; 0 for the first commit, `cdb.mark`'s `ord`), the id (32), 1 if it wrote (1), 1 if `now()` is recorded (1), `now()` in microseconds or 0 (8) | `commitpath.conclude`, once the commit is in the log (`store_append` answered 0), before `COMMIT PREPARED` or `COMMIT` is sent: a commit in the log is a commit even if PostgreSQL's answer then fails (recovery commits it, P2-D11) |
+| `X` | the client | none | `shared.shut` of a paired client |
+
+*Inside a unit* (for `O` after `H`): the proxy's record of the client says a transaction is open or failed (slot 16), a statement is in flight (17), a
+whole message waits for the guard (14), messages are being discarded up to a `Sync` (15), an extended-protocol message is in flight (`xi`), or
+statements are accumulated for a commit (`acci`). Otherwise the client is between units and the comparator has missed nothing of the next one, but for
+the extended protocol's statements and portals, which outlive a unit: bit 2 says some exist, made before the tee saw them (J5e's to handle).
+
+**The clock: ~~the end of the step~~ the end of the pass (choice)** *(corrected at J5a, as built: flushed after each step, a client's query waited
+for the tee's write before it was sent on, about 0.1 ms on a point select; the loop now flushes once a pass, and in the middle of one when the ring
+holds a quarter of its size)*. cancho's clock is read through a `Clock`, which `shared.send` and the commit path do not hold (read: their
+effects). So records are queued unstamped, and stamped when the queue is flushed, which the loop (`run`, which holds the clock) does ~~after each step: an
+accept, what one connection is ready for, the pass that serves waiting queries. Every record of one step carries the time that step ended.~~ at the end of
+each pass (what one wait returned, then the pass that serves waiting queries). Every record of one pass carries the time that pass ended. A commit's waits
+(`PREPARE`, the log's `fsync`, `COMMIT PREPARED`) are inside the step that makes it, so the `A` that ends its unit carries a time after them: 6's `pg-ms`
+is what the client waited, at the resolution of a step.
+
+**The queue: a ring of 4 MiB (4,194,304 bytes), closed rather than waited on.** A record is copied in whole or not at all; one that does not fit
+closes the tee (`tee-overflow`): the socket is closed, the queue emptied, and nothing more is queued until a comparator connects again (it then begins
+with `H` and the `O`s, 1). The socket is written only at a flush, with what the kernel takes at once (`Sent::Again` ends the flush); while bytes wait the
+socket is watched for writing, and drained when it may be. A write that fails closes the tee (`tee-gone`). The proxy never waits, never refuses or tells
+a client anything for the tee, and its answers to clients are the same bytes in the same order, which 3 checks.
+
+**What is logged.** One line on standard error per event, `proxy: tee <tag>`, the tag one of `tee-connected`, `tee-overflow`, `tee-gone`,
+`tee-protocol`, `tee-busy`, `tee-not-loopback`: no slot, no count, no byte of a record.
+
+**The 1 MiB cut of 3 is the comparator's**, not the tee's: the tee would have to parse the bytes it is given, which the proxy relays in pieces as they
+come (`relay_server`), and 1 says the proxy parses nothing for the shadow. 3 is corrected in place.
+
+**Where (choice).** `src/tee.cho` takes the queue and its ints, not `Core`, so that `src/shared.cho` can import it without a cycle: `Core` gains the
+queue (`tq`) and its ints (`ti`); `shared.send` makes `A`, `shared.shut` `X`, `commitpath.conclude` `C`, `frame_client` `M`, `pair_one` `O`; `run` holds
+the listener (an `Option`, `None` without `shadow=`) and the tee's table, accepts, and flushes ~~after each step~~ at the end of each pass *(corrected at
+J5a: the clock, above)*.
+
+**Its gate (J5a: 3, 4 (b) and (c), 7 of section 7, without the engine), written before the code** (`tests/tee_e2e.py`, with a stub comparator
+`tests/tee_stub.py` that connects, keeps every byte, and reads, never reads, reads slowly, or closes after a number of bytes):
+
+1. *Records* (one client, raw messages): the stream parses as records; `H` first with the log's count; the `M`s of the client's slot are, end to end,
+   every byte it sent after its password message; its `A`s every byte it received after the password request; its `O` before them and its `X` after;
+   one `C` for each commit of the log, in the log's order, its index and id the log's, `wrote` 1 exactly for a write, `now()` where the commit's `nondet`
+   has it and equal to it; each `C` before the `A` that carries its unit's `ReadyForQuery`; the clocks never go back. A simple query, a transaction, an
+   error, a refusal of the guard, the extended protocol, a `now()`.
+2. *Several clients*: four at once, each its own rows and transactions: per slot as in 1, records of different slots interleaved, every `C`'s slot that of
+   the client that committed, a slot used again after its `X` given a new `O`.
+3. *The client's bytes*: one workload, from an empty database each time, with no shadow, with a stub that reads, one that never reads, one stopped
+   (`SIGSTOP`), one that reads slowly, one that closes, one killed (`SIGKILL`): every byte each client receives equal, `BackendKeyData` blanked.
+4. *Stalled* (never reads, stopped, slow): more than 4 MiB of records; the proxy says `tee-overflow`; the stub then sees the end of its stream; no
+   statement waits more than 1 s longer than the slowest of the run with no shadow. *Gone* (closes, killed): `tee-gone`, the clients unaffected; a new stub
+   then connects and is given `H` and an `O` for each client still paired, bit 1 set for the one inside a transaction and not for the idle one.
+5. *Refused*: a second comparator (`tee-busy`, closed with no byte), a comparator that sends a byte (`tee-protocol`), a malformed `shadow=` and the
+   listen port as the shadow port (`shadow-port`, status 2), a port that is taken (`tee-listen`, status 3); the proxy's standard error has the tags only,
+   none of the workload's invented marker values (`zq-marker-7341`, `918273645`).
+6. *The cost* (`scripts/measure_shadow.py`, a side added: ~~the proxy with the stub attached, run in alternation with the proxy without one against two
+   databases, so that the disk's drift falls on both~~ *(corrected at J5a, as built: two proxies side by side differ by more than 0.1 ms with no
+   comparator on either; one proxy started with `shadow=`, a stub attached for half the rounds of each statement's repetitions and gone for the others,
+   with a control of the same rounds and no stub, the disk taken out)*): each statement's median through the proxy moves by less than 0.1 ms.
+7. *Mutants* `tee:` judged by `tests/tee_e2e.py`, among them a proxy that waits for room in the tee (fails 4), each killed or retired as equivalent
+   with its reason; the older mutants of the functions touched run again; every mutant's original text once in its file.
+
+### 6dy J5a, as built
+
+**As built.** Commits: the refinement above (2a8c57b), the gate before the code (0b7a593: against the proxy of 8e722a5, which takes no `shadow=`, it
+fails 30 of the 32 checks it reached before it was stopped), the code (4802c02), the tee written once a pass and the cost's side of
+`scripts/measure_shadow.py` (dee1d45). `src/tee.cho` (459 lines): the ring (`put`, `mark`, `hello`, `opened`, `committed`, `stamp`, `pressing`),
+the socket (`flush`, `event`, `drop_conn`) and the listener (`listen_if`, `watch_listener`, `take`, `close_listener`); `src/shared.cho` `Core` gains
+`tq` and `ti`, `send` makes `A` and `shut` `X`; `src/commitpath.cho` `conclude` makes `C`; `proxy/proxy.cho` `frame_client` makes `M`, `pair_one` `O`,
+`tee_greet` the `H` and the `O`s of a comparator just connected, `tee_after` the flush at the end of each pass (and in its middle when `tee.pressing`) and the tags, and `run`, `serve_port`, `with_log`
+and `main` the listener and `shadow=`. Sizes: `proxy/proxy.cho` 1,774 lines, `src/shared.cho` 678, `src/commitpath.cho` 670; no source file over 2,000.
+`src/tee.cho` is in every line that builds the proxy (`scripts/check.sh`, `tests/authority.sh`, `tests/mutants.py`); the proxy's authority is unchanged
+(`tests/authority.sh`). Four things differ from the refinement:
+
+- *The ring is never rewound.* The first build moved its head back to 0 whenever it emptied; then a comparator that keeps up never wraps it, and in the
+  gate a record across its end was only ever made by a stalled comparator, whose overflow dropped it unsent, so a mutant that wrapped one byte late
+  survived. Its head now only moves on, so the 23,657,255 bytes of the gate's run that reads wrap it five times, each record checked byte for byte.
+- *A comparator's end is read*, not only a failed write: one that goes while no client is connected is seen gone at once (`tee-gone`) and the next
+  is taken, where a failed write would have waited for the next record (a mutant that does not read the end showed it: the third comparator was refused
+  `tee-busy`). The gate checks both.
+- *The ring is written once a pass, not after each step* (the clock, above, corrected in place). Flushed after each step, a client's query waited for
+  the tee's write to the comparator before the pass that serves waiting queries sent it on: a point select took 0.078 to 0.111 ms longer with a stub
+  attached in five of six measurements by the three methods tried (+0.003 in the sixth), 0.103 ms against a control of -0.003 in the one below. Flushed at the end of the pass, the client's
+  bytes and PostgreSQL's have been sent on before the tee is written. So that a pass cannot fill the ring by itself, it is also written in the middle
+  of a pass once it holds a quarter of its size (`tee.pressing`); a pass's reads are at most 64 reads of 32 KiB (2 MiB).
+- *The cost is measured on one proxy* (gate 6, corrected in place). Two proxies side by side, neither with a comparator, differed by up to 1.635 ms in
+  a median (one on the long-used `$E2E_DB`, one on a new database; 0.674 ms with two new ones; the disk out), and with the disk in, the side with the
+  tee was the faster on a transaction by 0.78 to 0.94 ms in each of three runs: neither tells 0.1 ms. So one proxy is started with `shadow=`, and
+  each statement's repetitions run in rounds of 100, a stub attached for half of them, A B B A, after a control of the same rounds with no stub.
+
+**Measured.** `PG_E2E_PORT=5596 python3 tests/tee_e2e.py build/proxy`: 69 checks, all passed, about 38 s (on the final code). The workload: seven clients (one, then four at
+once, then two), simple and extended queries, transactions, an error, a refusal of the guard, a `now()`, 30 selects of a table of 23 MB; 23,267,701
+bytes received by the clients, the same in every run once `BackendKeyData` and the table oids of each `RowDescription` (which differ from one new
+database to the next) are blanked. With a comparator that reads: 25,400 records, 23,657,255 bytes, 77 `C` for the log's 77 commits, the clocks moving
+748 ms (the number of `A`s differs by a few between runs, as PostgreSQL's bytes come in different pieces). Stalled: a comparator that never reads (its receive buffer 4 KiB asked) is closed `tee-overflow` when client 0 has been sent 6,978,812 bytes, the
+stub holding 2,821,021 (the kernels' buffers, the rest of the 4 MiB dropped with the ring); one stopped (`SIGSTOP`) holds 4,166,297, one that reads
+slowly 4,368,624; the slowest statement of each run 0.026 to 0.028 s, against 0.177 s with no shadow (the gate allows 1 s more).
+
+The cost (`PG_PORT=5596 TEE_ONLY=1 python3 scripts/measure_shadow.py build/proxy build/engine`, the side added: one proxy started with
+`shadow=`, one client, 8,000 of each statement in rounds of 100, A B B A; a stub that reads everything and keeps nothing, `tests/tee_stub.py` mode
+`drain`, attached for the A rounds; the disk out, `fsync` and `synchronous_commit` off and the log in `/dev/shm`, since the tee touches no disk; at
+the code of this slice; three runs, about 5 minutes each; ms, how far each median moved with the stub attached, and in the control, the same rounds
+with no stub, in brackets):
+
+| run | point | insert | update | txn (5 statements) | scan |
+|---|---|---|---|---|---|
+| 1 | +0.015 (-0.007) | +0.082 (+0.035) | -0.007 (+0.069) | -0.056 (-0.002) | **+0.190** (-0.036) |
+| 2 | +0.001 (-0.016) | +0.099 (+0.035) | +0.009 (+0.091) | -0.052 (-0.223) | **+0.118** (-0.054) |
+| 3 | -0.007 (+0.033) | -0.013 (+0.028) | +0.048 (+0.133) | -0.055 (-0.113) | +0.078 (-0.178) |
+
+The medians themselves: a point select 1.14 to 1.21 ms, an insert 2.41 to 2.89, an update 2.85 to 3.09, a transaction 6.44 to 7.45, the scan (a
+count over the 17,000 to 33,000 rows the runs leave) 3.26 to 3.78; the stubs were given 6,287,660 bytes of records a run. **Four of the five
+statements meet the gate in every run; the scan does not in two of three.** The control moved medians by up to 0.223 ms itself (a transaction), so
+the method's own noise is of the size looked for. What the scan's move is: with a comparator attached that never reads (mode `pause`, `TEE_STUB=pause
+TEE_KINDS=scan`: the tee does all its work and no reader is woken), it moved +0.123, +0.037 and -0.032 (controls -0.046, +0.046, -0.022); with the stub
+that writes what it reads to a file (mode `read`), +0.114, +0.129 and +0.047. Part of it at least is the reader's own work on a machine of four
+processors (the proxy, PostgreSQL's backend, the client and the reader); the rest is not told apart from the noise here.
+
+**Mutants.** `PG_E2E_PORT=5596 MUTANT_ONLY='tee:' python3 tests/mutants.py proxy $(which cancho)`, judged by `tests/tee_e2e.py`: 33 written, 31
+killed. Among them: a proxy that waits for room in the tee, killed by the comparator that never reads (the workload timed out); a ring that wraps a byte
+late and a comparator's end not read, killed once the first two changes above were made (they had survived); the ring not written at the end of a
+pass. Two retired as equivalent, each with its reason in `tests/mutants.py`: a failed write not noticed (a write to a TCP socket fails only once the
+connection is reset or closed for writing, which makes it readable with its end, and `event` closes it with the same tag), and the ring written only
+at the end of a pass (the flush in its middle only bounds what one pass queues, below the ring at every load a test can make: open, below). A first
+run reported five more killed by a check of the gate that was itself wrong (it searched only the last 200 bytes of the proxy's standard error for
+`shadow-port`, and the usage line is longer): the check was corrected and the five run again, two killed by the checks they meant, three as above.
+The whole `proxy` group run again on the final code (`PG_E2E_PORT=5596 python3 tests/mutants.py proxy $(which cancho)`): 146, of which 145 killed,
+the one left the retired one above; the 114 older ones, every older mutant of the proxy, among them those of the functions this touches (`send`,
+`shut`, `new_core`, `conclude`, `frame_client`, `pair_one`, `run`, `serve_port`, `with_log`, `main`), all killed. Every mutant's original text occurs
+exactly once in its file (3,045 checked, none stale).
+
+**Open.** The scan's 0.08 to 0.19 ms (gate 6 not met for it in two runs of three): whether it is the tee's or the reader's, on a machine with more
+processors than the processes of the run, or with a comparator that is not Python. The comparator itself (J5b on): the tee's records are made and
+checked here against a stub only. What a comparator does with the extended protocol's statements and portals made before it connected (`O`'s bit 2)
+is J5e's. A pass that queues more than the ring holds (the pass that serves waiting queries is bounded by 64 KiB a client, not by the ring) closes the
+tee even if the comparator keeps up: not seen at the gate's load, and no gate makes one. The cost with several clients at once and with a comparator
+that falls behind is not measured; one machine.
 
 ## 7. Taking over, safely
 
