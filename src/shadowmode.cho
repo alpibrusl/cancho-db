@@ -1,0 +1,448 @@
+edition 9;
+module cdb.shadowmode;
+
+import std.crypto;
+import cdb.answer;
+import cdb.commit;
+import cdb.exec;
+import cdb.subq;
+import cdb.wire;
+
+// The engine's server started `shadow` (docs/m3-engine.md "6dy J5c: the images and the clock, refined before its code"): the clock a shadow run gives a
+// connection's next transaction (`select cancho_shadow_clock(N)`), and the root of the images of what each commit changed, said to the client in a notice. The
+// state is the server's, in its `subq.Sub` (`sw` its bytes, `si` its ints), apart from src/serve.cho, which only calls in here.
+
+// The facts one list holds, and the bytes of a table's name a fact holds.
+pub fn max_facts() -> [] int {
+    return 4096;
+}
+
+pub fn max_name() -> [] int {
+    return 63;
+}
+
+// A fact's bytes: the name's length and the name (64), H(plain key) (32), and for the image before and after a byte that says whether there is one and its hash (33 each).
+fn fact_size() -> [] int {
+    return 168;
+}
+
+// `sw`: the root sealed last (32 bytes), a zero byte, room for a line of the root and the notice's 64 hexadecimal digits, then the facts.
+fn w_root() -> [] int {
+    return 0;
+}
+
+fn w_nul() -> [] int {
+    return 32;
+}
+
+fn w_line() -> [] int {
+    return 40;
+}
+
+fn w_hex() -> [] int {
+    return 440;
+}
+
+fn w_facts() -> [] int {
+    return 512;
+}
+
+pub fn bytes_size() -> [] int {
+    return w_facts() + (max_facts() + 1) * fact_size();
+}
+
+// `si`: [0] whether the server is `shadow`, [1] the list's state (0 its facts, 1 too many, 2 unknown), [2] how many facts, [3] the slot (and 1) whose they are,
+// [4] what the last commit sealed (0 nothing, 1 a root, 2 too many, 3 unknown); from 8 a connection's clock, given (1) or not, then its value; then the index.
+fn i_clock() -> [] int {
+    return 8;
+}
+
+fn i_index() -> [] int {
+    return 8 + 2 * 128;
+}
+
+pub fn ints_size() -> [] int {
+    return i_index() + max_facts();
+}
+
+// The server is started `shadow`.
+pub fn start[&b](sub: &!b subq.Sub) -> [] int {
+    contents(sub.si)[0] = 1;
+    return 0;
+}
+
+pub fn on[&b](sub: &b subq.Sub) -> [] bool {
+    return contents(sub.si)[0] == 1;
+}
+
+fn word_at[&s](sql: &s [byte], at: int, lit: &static [byte]) -> [] bool {
+    if at + len(lit) > len(sql) {
+        return false;
+    }
+    var i = 0;
+    while i < len(lit) {
+        if int_of(sql[at + i]) != int_of(lit[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// `N` of the exact text `select cancho_shadow_clock(N)`, 1 to 18 digits, or -1.
+pub fn clock_value[&s](sql: &s [byte]) -> [] int {
+    let lead = "select cancho_shadow_clock(";
+    if !word_at(sql, 0, lead) || len(sql) < len(lead) + 2 || int_of(sql[len(sql) - 1]) != ')' {
+        return 0 - 1;
+    }
+    let n = len(sql) - 1 - len(lead);
+    if n < 1 || n > 18 {
+        return 0 - 1;
+    }
+    var v = 0;
+    var i = len(lead);
+    while i < len(sql) - 1 {
+        let c = int_of(sql[i]);
+        if c < '0' || c > '9' {
+            return 0 - 1;
+        }
+        v = v * 10 + c - '0';
+        i = i + 1;
+    }
+    return v;
+}
+
+// The call on a server started `shadow`, a simple Query's whole text: answered as one text column with an empty value, `SELECT 1` and ReadyForQuery (`state`),
+// and the connection's next transaction is given the time (µs since 1970; the engine's clock is µs since 2000). Where the answer ends, or -2: not the call.
+pub fn clock_call[&b, &s, &o](sub: &!b subq.Sub, slot: int, sql: &s [byte], out: &!o [byte], at: int, state: int) -> [] int {
+    let v = clock_value(sql);
+    if !on(sub) || v < 0 || slot < 0 || slot >= 128 {
+        return 0 - 2;
+    }
+    contents(sub.si)[i_clock() + 2 * slot] = 1;
+    contents(sub.si)[i_clock() + 2 * slot + 1] = v - 946684800000000;
+    return wire.ready(out, wire.one_text(out, at, "cancho_shadow_clock", "", true), state);
+}
+
+// The clock of a transaction that begins: the one given, once, or `now`.
+pub fn clock[&b](sub: &!b subq.Sub, slot: int, now: int) -> [] int {
+    if slot < 0 || slot >= 128 || contents(sub.si)[i_clock() + 2 * slot] != 1 {
+        return now;
+    }
+    contents(sub.si)[i_clock() + 2 * slot] = 0;
+    return contents(sub.si)[i_clock() + 2 * slot + 1];
+}
+
+// Fact `f`'s bytes start here in `sw`.
+fn fact_at(f: int) -> [] int {
+    return w_facts() + f * fact_size();
+}
+
+// Fact `a` against fact `b`: by the table's name (a byte at a time, the shorter first), then H(plain key). Below 0, 0, above 0.
+fn order[&b](sub: &b subq.Sub, a: int, b: int) -> [] int {
+    let sw = contents(sub.sw);
+    let pa = fact_at(a);
+    let pb = fact_at(b);
+    let la = int_of(sw[pa]);
+    let lb = int_of(sw[pb]);
+    var i = 0;
+    while i < la && i < lb {
+        let d = int_of(sw[pa + 1 + i]) - int_of(sw[pb + 1 + i]);
+        if d != 0 {
+            return d;
+        }
+        i = i + 1;
+    }
+    if la != lb {
+        return la - lb;
+    }
+    i = 0;
+    while i < 32 {
+        let d = int_of(sw[pa + 64 + i]) - int_of(sw[pb + 64 + i]);
+        if d != 0 {
+            return d;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// An image's flag and hash into fact `f` at `off` (97 the before, 130 the after): none if `il` is all ones.
+fn put_image[&b, &d](sub: &!b subq.Sub, f: int, off: int, data: &d [byte], at: int, il: int) -> [] int {
+    let p = fact_at(f) + off;
+    if il == 4294967295 {
+        contents(sub.sw)[p - 1] = byte_of(0);
+        return at + 4;
+    }
+    contents(sub.sw)[p - 1] = byte_of(1);
+    crypto.sha256(data[at + 4..at + 4 + il], contents(sub.sw)[p..p + 32]);
+    return at + 4 + il;
+}
+
+// The connection `slot` has run a statement of `kind` (`answer.k_*`): another's while the list holds facts makes it unknown. With `ran` (it ran, did not fail,
+// and wrote), what an INSERT, an UPDATE, a DELETE or a SELECT (a `with` that writes) changed is folded into the list: a fact new to it takes both images;
+// one there keeps its image before and takes the one after. A definition's changes (a column added with a default rewrites the rows) are not facts:
+// PostgreSQL's capture has triggers on INSERT, UPDATE and DELETE only (sql/capture.sql), so `cdb.delta` has no row for them.
+pub fn fold[&b, &q](sub: &!b subq.Sub, w: &q exec.Work, slot: int, ran: bool, kind: int) -> [] int {
+    if !on(sub) {
+        return 0;
+    }
+    let owner = contents(sub.si)[3];
+    if owner != 0 && owner != slot + 1 && (contents(sub.si)[2] > 0 || contents(sub.si)[1] != 0) {
+        contents(sub.si)[1] = 2;
+    }
+    let rows = kind == answer.k_insert() || kind == answer.k_update() || kind == answer.k_delete() || kind == answer.k_select();
+    if !ran || !rows || exec.changes_of(w) == 0 {
+        return 0;
+    }
+    contents(sub.si)[3] = slot + 1;
+    let chg = contents(w.chg);
+    var at = 0;
+    var c = 0;
+    while c < exec.changes_of(w) {
+        let nl = commit.be(chg, at, 2);
+        let ka = at + 4 + nl;
+        let kl = commit.be(chg, at + 2 + nl, 2);
+        let n = contents(sub.si)[2];
+        var next = ka + kl;
+        if nl > max_name() || n >= max_facts() {
+            contents(sub.si)[1] = 1;
+            var side = 0;
+            while side < 2 {
+                let il = commit.be(chg, next, 4);
+                next = next + 4;
+                if il != 4294967295 {
+                    next = next + il;
+                }
+                side = side + 1;
+            }
+        } else {
+            // the candidate is written where the next fact would go
+            let p = fact_at(n);
+            contents(sub.sw)[p] = byte_of(nl);
+            var i = 0;
+            while i < nl {
+                contents(sub.sw)[p + 1 + i] = chg[at + 2 + i];
+                i = i + 1;
+            }
+            crypto.sha256(chg[ka..ka + kl], contents(sub.sw)[p + 64..p + 96]);
+            next = put_image(sub, n, 97, chg, next, commit.be(chg, next, 4));
+            next = put_image(sub, n, 130, chg, next, commit.be(chg, next, 4));
+            // halving, over the index
+            var lo = 0;
+            var hi = n;
+            var found = 0 - 1;
+            while lo < hi && found < 0 {
+                let mid = (lo + hi) / 2;
+                let d = order(sub, contents(sub.si)[i_index() + mid], n);
+                if d == 0 {
+                    found = contents(sub.si)[i_index() + mid];
+                } else if d < 0 {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            if found >= 0 {
+                let q = fact_at(found);
+                i = 129;
+                while i < 162 {
+                    contents(sub.sw)[q + i] = contents(sub.sw)[p + i];
+                    i = i + 1;
+                }
+            } else {
+                i = n;
+                while i > lo {
+                    contents(sub.si)[i_index() + i] = contents(sub.si)[i_index() + i - 1];
+                    i = i - 1;
+                }
+                contents(sub.si)[i_index() + lo] = n;
+                contents(sub.si)[2] = n + 1;
+            }
+        }
+        at = next + 50;
+        c = c + 1;
+    }
+    return 0;
+}
+
+fn hex_into[&b, &d](sub: &!b subq.Sub, at: int, data: &d [byte]) -> [] int {
+    let digits = "0123456789abcdef";
+    var i = 0;
+    while i < len(data) {
+        contents(sub.sw)[at + 2 * i] = digits[int_of(data[i]) / 16];
+        contents(sub.sw)[at + 2 * i + 1] = digits[int_of(data[i]) % 16];
+        i = i + 1;
+    }
+    return at + 2 * len(data);
+}
+
+fn put_char[&b](sub: &!b subq.Sub, at: int, c: int) -> [] int {
+    contents(sub.sw)[at] = byte_of(c);
+    return at + 1;
+}
+
+// An image of fact `f` into its line at `at`: `-`, or its hash's hexadecimal digits.
+fn line_image[&b](sub: &!b subq.Sub, f: int, off: int, at: int) -> [] int {
+    let p = fact_at(f) + off;
+    if int_of(contents(sub.sw)[p - 1]) == 0 {
+        return put_char(sub, at, '-');
+    }
+    var e = at;
+    region r {
+        let h = alloc_slice[r](32, byte_of(0));
+        var i = 0;
+        while i < 32 {
+            h[i] = contents(sub.sw)[p + i];
+            i = i + 1;
+        }
+        e = hex_into(sub, at, h);
+    }
+    return e;
+}
+
+// Whether fact `f` changed nothing: no image either side, or the same hash.
+fn unchanged[&b](sub: &b subq.Sub, f: int) -> [] bool {
+    let sw = contents(sub.sw);
+    let p = fact_at(f);
+    if int_of(sw[p + 96]) != int_of(sw[p + 129]) {
+        return false;
+    }
+    if int_of(sw[p + 96]) == 0 {
+        return true;
+    }
+    var i = 0;
+    while i < 32 {
+        if int_of(sw[p + 97 + i]) != int_of(sw[p + 130 + i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The root of the list: SHA-256 of `cancho-db/shadow/images/v1`, a zero byte, and the lines of the facts that changed something in their order, a space between two,
+// each `kind:hex(table):hex(H(pk)):hex(H(before))|-:hex(H(after))|-` (kind 0 no image before, 2 none after, 1 both). Into `sw[0..32]`.
+fn root[&b](sub: &!b subq.Sub) -> [] int {
+    region r {
+        let sha = alloc_slice[r](crypto.sha256_state_len(), 0);
+        let nul = alloc_slice[r](1, byte_of(0));
+        let line = alloc_slice[r](400, byte_of(0));
+        let digest = alloc_slice[r](32, byte_of(0));
+        crypto.sha256_init(sha);
+        crypto.sha256_update(sha, "cancho-db/shadow/images/v1");
+        crypto.sha256_update(sha, nul);
+        var first = true;
+        var k = 0;
+        while k < contents(sub.si)[2] {
+            let f = contents(sub.si)[i_index() + k];
+            if !unchanged(sub, f) {
+                let p = fact_at(f);
+                var kind = '1';
+                if int_of(contents(sub.sw)[p + 96]) == 0 {
+                    kind = '0';
+                } else if int_of(contents(sub.sw)[p + 129]) == 0 {
+                    kind = '2';
+                }
+                var at = w_line();
+                if !first {
+                    at = put_char(sub, at, ' ');
+                }
+                first = false;
+                at = put_char(sub, put_char(sub, at, kind), ':');
+                let nl = int_of(contents(sub.sw)[p]);
+                var i = 0;
+                while i < nl {
+                    line[i] = contents(sub.sw)[p + 1 + i];
+                    i = i + 1;
+                }
+                at = put_char(sub, hex_into(sub, at, line[0..nl]), ':');
+                i = 0;
+                while i < 32 {
+                    line[i] = contents(sub.sw)[p + 64 + i];
+                    i = i + 1;
+                }
+                at = put_char(sub, hex_into(sub, at, line[0..32]), ':');
+                at = put_char(sub, line_image(sub, f, 97, at), ':');
+                at = line_image(sub, f, 130, at);
+                i = w_line();
+                while i < at {
+                    line[i - w_line()] = contents(sub.sw)[i];
+                    i = i + 1;
+                }
+                crypto.sha256_update(sha, line[0..at - w_line()]);
+            }
+            k = k + 1;
+        }
+        crypto.sha256_final(sha, digest);
+        var i = 0;
+        while i < 32 {
+            contents(sub.sw)[w_root() + i] = digest[i];
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+// A commit of connection `slot` was made (`made`: a statement of its own, or a COMMIT): what its list says is sealed, for its notice.
+pub fn seal[&b](sub: &!b subq.Sub, slot: int, made: bool) -> [] int {
+    if !on(sub) || !made {
+        return 0;
+    }
+    let owner = contents(sub.si)[3];
+    if owner != 0 && owner != slot + 1 {
+        contents(sub.si)[1] = 2;
+    }
+    if contents(sub.si)[1] == 1 {
+        contents(sub.si)[4] = 2;
+    } else if contents(sub.si)[1] == 2 {
+        contents(sub.si)[4] = 3;
+    } else {
+        root(sub);
+        contents(sub.si)[4] = 1;
+    }
+    return 0;
+}
+
+// The notice of what was sealed, at `at` in `out` (NoticeResponse, 01000, `cancho-shadow images <64 hexadecimal digits>`, or `too-many`, or `unknown`); nothing if
+// nothing was. Where the answer goes on.
+pub fn notice[&b, &o](sub: &!b subq.Sub, out: &!o [byte], at: int) -> [] int {
+    let k = contents(sub.si)[4];
+    if !on(sub) || k == 0 || at < 0 {
+        return at;
+    }
+    contents(sub.si)[4] = 0;
+    if k == 2 {
+        return wire.notice(out, at, "cancho-shadow images ", "too-many");
+    }
+    if k == 3 {
+        return wire.notice(out, at, "cancho-shadow images ", "unknown");
+    }
+    region r {
+        let h = alloc_slice[r](32, byte_of(0));
+        var i = 0;
+        while i < 32 {
+            h[i] = contents(sub.sw)[w_root() + i];
+            i = i + 1;
+        }
+        hex_into(sub, w_hex(), h);
+    }
+    return wire.notice(out, at, "cancho-shadow images ", contents(sub.sw)[w_hex()..w_hex() + 64]);
+}
+
+// Whether the answer at `at` begins with the notice (an implicit commit's answer keeps it, src/serve.cho `quiet`).
+pub fn noticed[&b, &o](sub: &b subq.Sub, out: &o [byte], at: int) -> [] bool {
+    return on(sub) && at >= 0 && at + 5 <= len(out) && int_of(out[at]) == 'N';
+}
+
+// A statement of connection `slot` is answered: nothing sealed is kept, and when the connection is idle the list it holds is emptied.
+pub fn after[&b](sub: &!b subq.Sub, slot: int, idle: bool) -> [] int {
+    contents(sub.si)[4] = 0;
+    let owner = contents(sub.si)[3];
+    if idle && (owner == 0 || owner == slot + 1) {
+        contents(sub.si)[1] = 0;
+        contents(sub.si)[2] = 0;
+        contents(sub.si)[3] = 0;
+    }
+    return 0;
+}

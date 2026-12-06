@@ -835,8 +835,9 @@ def part_bytes():
     check("bytes: what the client receives is the same with the shadow attached (%d bytes)" % len(base.got), blanked(c.got) == blanked(base.got),
           (len(c.got), len(base.got)))
     f = sh.fields()
-    check("bytes: the run ended engine-refused-write, a now() unit counted clock", f.get("runs-ended") == "engine-refused-write"
-          and int(f.get("clock", "0")) >= 1, (f, sh.stderr()[-300:]))
+    # (6dy J5c: the now() unit, whose C has now(), is given the clock and compared in full: counted `clocks`, no longer `clock`)
+    check("bytes: the run ended engine-refused-write, a now() unit given the clock", f.get("runs-ended") == "engine-refused-write"
+          and int(f.get("clocks", "0")) >= 1, (f, sh.stderr()[-300:]))
     check("bytes: the comparator says the run's end by its tag alone", b"run 1 ended engine-refused-write" in sh.stderr(), sh.stderr()[-300:])
     QUIET.append(sh)
     for label, reason, exe in adversaries():
@@ -976,7 +977,7 @@ def part_refused():
     refused("refused: no tee to connect to", [SHADOW, str(free_port()), ENGINE, str(free_port()), str(d)], 3, "shadow-tee")
     refused("refused: a pg= that is not PORT/ROLE/DATABASE", [SHADOW, "5000", ENGINE, "5001", str(d), "pg=5432/postgres"], 2, "shadow-usage")
     refused("refused: two pg= words", [SHADOW, "5000", ENGINE, "5001", str(d), "pg=5432/a/b", "pg=5432/a/b"], 2, "shadow-usage")
-    refused("refused: no PostgreSQL at pg=", [SHADOW, str(free_port()), ENGINE, str(free_port()), str(d), "pg=%d/postgres/postgres" % free_port()], 3, "shadow-pg")
+    refused("refused: no PostgreSQL at pg=", [SHADOW, str(free_port()), ENGINE, str(free_port()), str(d), "pg=%d/postgres/postgres" % free_port()], 3, "shadow-pg", secs=60)
     # a stream that is not a tee: a listener that sends something else
     ls = socket.socket()
     ls.bind(("127.0.0.1", 0))

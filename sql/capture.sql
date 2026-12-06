@@ -471,6 +471,20 @@ begin
     return format('erased: %s row(s) deleted, %s delta row(s) scrubbed%s', n, m, coalesce('; still held in ' || others, ''));
 end $$;
 
+-- The root of the images a commit changed (docs/m3-engine.md 6dy J5c), as the engine's server started `shadow` says it: for each row the commit touched, its image
+-- before (the first delta row's) and after (the last's), a row whose two are the same dropped; a line `kind:hex(table):hex(H(pk)):hex(H(before))|-:hex(H(after))|-`
+-- for each in the order of the table's name and then H(pk), joined by spaces after `cancho-db/shadow/images/v1` and a zero byte; SHA-256 of it, in hexadecimal.
+-- Null when a row of the commit was erased (its plain key is gone); a commit with no delta rows has the root of none.
+create or replace function cdb.image_root(p_commit bytea) returns text language sql stable as $$
+    with d as (select sch, tbl, pk, seq, old_row, new_row from cdb.delta where commit_id = p_commit),
+    n as (select tbl, pk, (array_agg(old_row::text order by seq))[1] as o, (array_agg(new_row::text order by seq desc))[1] as nw from d group by sch, tbl, pk),
+    f as (select convert_to(tbl, 'UTF8') as t, sha256(pk) as h, o, nw from n where not (o is null and nw is null) and o is distinct from nw)
+    select case when exists (select 1 from d where d.pk is null) then null else encode(sha256(convert_to('cancho-db/shadow/images/v1', 'UTF8') || decode('00', 'hex')
+        || convert_to(coalesce((select string_agg(case when o is null then '0' when nw is null then '2' else '1' end || ':' || encode(t, 'hex') || ':' || encode(h, 'hex')
+        || ':' || coalesce(encode(sha256(convert_to(o, 'UTF8')), 'hex'), '-') || ':' || coalesce(encode(sha256(convert_to(nw, 'UTF8')), 'hex'), '-'), ' ' order by t, h) from f), ''),
+        'UTF8')), 'hex') end
+$$;
+
 -- A dropped table (or schema, with its tables) takes its entries in cdb.cur with it: a table made again under the name must not inherit the salts of the one before.
 create or replace function cdb.on_drop() returns event_trigger language plpgsql as $$
 begin

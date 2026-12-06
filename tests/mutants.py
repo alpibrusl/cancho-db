@@ -5577,7 +5577,7 @@ def run_wire(cancho):
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
-    served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
+    served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -5639,7 +5639,7 @@ SHADOW_ENGINE = [
 ENGINE_SRCS = ("lex", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "aggd", "oagg", "checks", "refs", "gencol",
                "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch",
-               "front", "temp", "wipe", "drive", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "login", "token", "revoke", "ir",
+               "front", "temp", "wipe", "drive", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "shadowmode", "login", "token", "revoke", "ir",
                "merge", "tlsio", "tlsid")
 
 
@@ -5659,9 +5659,20 @@ SHADOW = [
     ("shadow: a log that is not empty starts a run", "proxy/shadow.cho", "                if compare.be(tb, a + 8, 8) == 0 {", "                if compare.be(tb, a + 8, 8) >= 0 {"),
     ("shadow: a different SQLSTATE is said as outcome", "src/compare.cho", '        return "sqlstate";', '        return "outcome";'),
     ("shadow: a stream's new chunk is not linked after its last", "src/held.cho", "                hi[nbase() + hi[b + 2]] = k;", "                hi[nbase() + hi[b + 2]] = 0 - 1;"),
+    # (6dy J5c) the images and the clock: the comparator's, and the engine's shadow mode (built into the engine the test is given)
+    ("shadow-mode: the engine's root is not held to PostgreSQL's", "proxy/shadow.cho", "            same = same && same32(pw, 128, 192);", "            same = same && same32(pw, 128, 128);"),
+    ("shadow-mode: the C's now() is not given to the engine", "proxy/shadow.cho", "        if st[p + sm.s_cnow()] >= 0 {", "        if st[p + sm.s_cnow()] >= 0 && false {"),
+    ("shadow-mode: a commit whose rows were erased is compared", "proxy/shadow.cho", "        if r == 2 {\n            g[c + sm.im_gone()]", "        if r == 3 {\n            g[c + sm.im_gone()]"),
+    ("shadow-mode: a unit's root is the last unit's when it sent none", "proxy/shadow.cho", "        g[sm.g_eimg()] = im.i_none();\n", ""),
+    ("shadow-mode: a fact already listed takes the new image before too", "src/shadowmode.cho", "                i = 129;\n                while i < 162 {", "                i = 96;\n                while i < 162 {"),
+    ("shadow-mode: a fact that changed nothing is kept in the root", "src/shadowmode.cho", "            if !unchanged(sub, f) {", "            if true {"),
+    ("shadow-mode: the facts are searched the wrong way", "src/shadowmode.cho", "                } else if d < 0 {\n                    lo = mid + 1;", "                } else if d > 0 {\n                    lo = mid + 1;"),
+    ("shadow-mode: the clock given is kept for every transaction after", "src/shadowmode.cho", "    contents(sub.si)[i_clock() + 2 * slot] = 0;\n    return contents(sub.si)[i_clock() + 2 * slot + 1];", "    return contents(sub.si)[i_clock() + 2 * slot + 1];"),
+    ("shadow-mode: an implicit commit's notice is dropped", "src/serve.cho", "    if p > at && st[2] == 0 && shadowmode.noticed(sub, out, at) {", "    if p > at && st[2] == 0 && shadowmode.noticed(sub, out, at) && false {"),
+    ("shadow-mode: shadow with a key file is served", "proxy/engine.cho", "                if !(shadow && words(g) >= 4) && (words(g) == 3", "                if (words(g) == 3"),
 ]
 
-SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho", "src/shadowmap.cho")
+SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho", "src/shadowmap.cho", "src/shadowimg.cho")
 
 
 def run_shadow(cancho):
