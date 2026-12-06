@@ -766,15 +766,15 @@ pub fn exchange[&c, &e, &x, &t, &w, &o](cl: &c [byte], en: &e [byte], text: &x [
             return v_too_large();
         }
         // the client's statements, for the counts
-        var groups = 0;
+        var nstat = 0;
         var k = 0;
         while k < na {
             if ends_group(ia[6 * k]) {
-                groups = groups + 1;
+                nstat = nstat + 1;
             }
             k = k + 1;
         }
-        out[5] = groups;
+        out[5] = nstat;
         var g = 0;
         var mode = 0 - 1;
         var unchecked = false;

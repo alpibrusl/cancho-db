@@ -731,11 +731,11 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
                         ns = compare.statements(ms[ta..te], tk);
                     }
                 }
-                let groups = compare.statements_in(an[ap..ae]);
-                g[sm.g_statements()] = g[sm.g_statements()] + groups;
+                let nstat = compare.statements_in(an[ap..ae]);
+                g[sm.g_statements()] = g[sm.g_statements()] + nstat;
                 var f0 = 0 - 1;
                 var gi = 0;
-                while gi < groups || gi == 0 {
+                while gi < nstat || gi == 0 {
                     var s = 0 - 1;
                     if ns > 0 {
                         s = gi;
@@ -745,7 +745,7 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
                     }
                     fp_of(sh, ta, te, s);
                     let f = fp_slot(sh);
-                    if gi < groups {
+                    if gi < nstat {
                         fp_add(sh, f, 1, 1);
                     }
                     if gi == 0 {
@@ -757,7 +757,7 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
                     unit_fp = f0;
                 }
                 if flags / 2 % 2 == 1 {
-                    add_nc(sh, sm.nc_as_of(), groups);
+                    add_nc(sh, sm.nc_as_of(), nstat);
                 } else if compare.proxy_made(an[ap..ae]) {
                     // the proxy answered: not compared; the engine given what leaves it where PostgreSQL is (6dy J5b)
                     g[sm.g_proxy()] = g[sm.g_proxy()] + 1;
@@ -788,9 +788,9 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
                     } else {
                         st[p + sm.s_estat()] = contents(sh.ef)[10];
                         if skip > 0 {
-                            add_nc(sh, sm.nc_after(), groups);
+                            add_nc(sh, sm.nc_after(), nstat);
                         } else if g[sm.g_eover()] == 1 {
-                            add_nc(sh, sm.nc_large(), groups);
+                            add_nc(sh, sm.nc_large(), nstat);
                         } else {
                             let v = compare.exchange(an[ap..ae], contents(sh.en)[0..g[sm.g_elen()]], ms[ta..te], known, clock, tk, contents(sh.w), out);
                             g[sm.g_agreed()] = g[sm.g_agreed()] + out[6];
@@ -801,7 +801,7 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
                             }
                             g[sm.g_unchecked()] = g[sm.g_unchecked()] + out[12];
                             if v == compare.v_too_large() {
-                                add_nc(sh, sm.nc_large(), groups);
+                                add_nc(sh, sm.nc_large(), nstat);
                             } else if v == compare.v_refused() {
                                 g[sm.g_refused()] = g[sm.g_refused()] + 1;
                                 count_tag(sh, out[15], out[16]);
@@ -810,7 +810,7 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
                                     fp_of(sh, ta, te, out[17]);
                                 }
                                 fp_add(sh, fp_slot(sh), 4, 1);
-                                add_nc(sh, sm.nc_after(), groups - out[4] - 1);
+                                add_nc(sh, sm.nc_after(), nstat - out[4] - 1);
                                 skip = 1;
                                 if st[p + sm.s_cwrote()] == 1 {
                                     end_run(con, tab, sh, child, pages, name, sm.e_refused_write());
@@ -835,7 +835,7 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
                         }
                     }
                 }
-                before = before + groups;
+                before = before + nstat;
                 mp = me;
                 ap = ae;
                 i = i + 1;
