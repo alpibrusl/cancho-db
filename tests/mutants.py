@@ -5615,6 +5615,111 @@ def run_wire(cancho):
     return 1 if survivors else 0
 
 
+# The adversarial engines of the shadow run's gate 2 (docs/m3-engine.md 6dy J5b): each is built into a server of its own by tests/shadow_e2e.py
+# (`adversary`, and `bytes` with each), not judged here; the second field of the label is the reason the comparator must give
+# (`engine-divergence reason=...`). Their original texts are checked once in their files by tests/shadow_e2e.py and by `shadow-engine` below.
+SHADOW_ENGINE = [
+    ("shadow-engine: rows: an integer's text is one more when it is 7", "src/answer.cho", "        let v = row.int_at(rows, at + 1);\n        if oat + 20 > len(out) {",
+     "        var v = row.int_at(rows, at + 1);\n        if v == 7 {\n            v = 8;\n        }\n        if oat + 20 > len(out) {"),
+    ("shadow-engine: sqlstate: 23505 is answered 23514", "src/codes.cho", '    if code == 8 {\n        return "23505";', '    if code == 8 {\n        return "23514";'),
+    ("shadow-engine: tag: an UPDATE's tag is one row short when it changed more than one", "src/wire.cho", "    let tn = answer.tag(kind, n, out[b..b + 40]);",
+     "    var nn = n;\n    if kind == answer.k_update() && n > 1 {\n        nn = n - 1;\n    }\n    let tn = answer.tag(kind, nn, out[b..b + 40]);"),
+    ("shadow-engine: rows: the last row of an answer of more than ten is dropped", "src/serve.cho", "                            while k < exec.count_of(w) && p >= 0 {",
+     "                            while (k < exec.count_of(w) - 1 || k < exec.count_of(w) && exec.count_of(w) <= 10) && p >= 0 {"),
+    ("shadow-engine: columns: text's type oid is given as varchar's", "src/wire.cho", "        let oid = answer.oid(exec.type_of(w, c));\n        p = be(out, be(out, p, 0, 4), 0, 2);",
+     "        var oid = answer.oid(exec.type_of(w, c));\n        if oid == 25 {\n            oid = 1043;\n        }\n        p = be(out, be(out, p, 0, 4), 0, 2);"),
+    ("shadow-engine: status: the status after a failed statement is T", "src/wire.cho", "    } else if state == session.failed() {\n        c = 'E';", "    } else if state == session.failed() {\n        c = 'T';"),
+]
+
+# What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
+ENGINE_SRCS = ("lex", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
+               "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "aggd", "oagg", "checks", "refs", "gencol",
+               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch",
+               "front", "temp", "wipe", "drive", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "login", "token", "revoke", "ir",
+               "merge", "tlsio", "tlsid")
+
+
+def engine_sources():
+    return ["proxy/engine.cho"] + ["src/%s.cho" % n for n in ENGINE_SRCS]
+
+
+# The shadow run's comparator (docs/m3-engine.md 6dy J5b), judged by tests/shadow_e2e.py.
+SHADOW = [
+]
+
+SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho")
+
+
+def run_shadow(cancho):
+    """Each mutant is a comparator of its own, held to the whole of tests/shadow_e2e.py; the adversarial engines it needs are built once, before the first."""
+    import concurrent.futures
+    import queue
+    only = os.environ.get("MUTANT_ONLY")
+    table = [m for m in SHADOW if not only or only in m[0]]
+    port = os.environ.get("PG_E2E_PORT", "5532")
+    workers = int(os.environ.get("MUTANT_JOBS", "3"))
+    dbs = queue.Queue()
+    for w in range(workers):
+        dbs.put("cdb_shadowmut_%d" % w)
+    adv = Path(tempfile.mkdtemp())
+    for i, (label, rel, old, new) in enumerate(SHADOW_ENGINE):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            shutil.copytree(ROOT / "src", work / "src")
+            shutil.copytree(ROOT / "proxy", work / "proxy")
+            f = work / rel
+            text = f.read_text()
+            if text.count(old) != 1:
+                print("STALE  %-48s original text occurs %d times" % (label, text.count(old)))
+                return 1
+            f.write_text(text.replace(old, new))
+            b = subprocess.run([cancho, "build", "--std"] + [str(work / s) for s in engine_sources()] + tls_package(cancho) + ["-o", str(adv / ("engine_adv%d" % i))],
+                               capture_output=True, text=True)
+            if b.returncode != 0:
+                print("BROKEN %-48s does not build: %s" % (label, b.stderr.strip()[:160]))
+                return 1
+
+    def one(mutant):
+        label, rel, old, new = mutant
+        db = dbs.get()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                for d in ("src", "proxy", "tools", "tests"):
+                    shutil.copytree(ROOT / d, work / d, ignore=shutil.ignore_patterns("__pycache__"))
+                f = work / rel
+                text = f.read_text()
+                if text.count(old) != 1:
+                    return label, "STALE  %-48s original text occurs %d times" % (label, text.count(old)), True
+                f.write_text(text.replace(old, new))
+                exe = work / "shadow_mutant"
+                b = subprocess.run([cancho, "build", "--std"] + [str(work / s) for s in SHADOW_SRCS] + ["-o", str(exe)], capture_output=True, text=True)
+                if b.returncode != 0:
+                    return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
+                try:
+                    r = subprocess.run([sys.executable, str(work / "tests/shadow_e2e.py"), str(ROOT / "build/proxy"), str(exe), str(ROOT / "build/engine"), str(ROOT / "build/enginecheck")],
+                                       capture_output=True, text=True, timeout=3600, env=dict(os.environ, E2E_DB=db, SHADOW_ADVERSARIES=str(adv), PG_E2E_PORT=port))
+                    rc, out = r.returncode, r.stdout + r.stderr
+                except subprocess.TimeoutExpired:
+                    rc, out = 1, "FAIL timed out"
+                if rc != 0:
+                    first = [l for l in out.splitlines() if l.startswith("FAIL")] or [l for l in out.splitlines() if l.strip()][-1:]
+                    return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every check of tests/shadow_e2e.py passes" % label, True
+        finally:
+            dbs.put(db)
+
+    survivors = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        for label, line, alive in pool.map(one, table):
+            print(line, flush=True)
+            if alive:
+                survivors.append(label)
+    shutil.rmtree(adv, ignore_errors=True)
+    print("%d mutants, %d not killed" % (len(table), len(survivors)))
+    return 1 if survivors else 0
+
+
 def tls_package(cancho):
     """The files of the compiler's TLS package (docs/m3-engine.md 6bq): in the compiler's repository, which the compiler was built in."""
     root = Path(shutil.which(cancho) or cancho).resolve().parents[2]
@@ -5847,6 +5952,8 @@ def run(kind, cancho):
         return run_export(cancho)
     if kind == "sidecar":
         return run_sidecar(cancho)
+    if kind == "shadow":
+        return run_shadow(cancho)
     if kind == "keys":
         return run_keys(cancho)
     if kind == "guard":

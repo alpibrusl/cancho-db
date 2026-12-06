@@ -158,6 +158,9 @@ echo "== the engine's server (docs/m3-engine.md 6al): PostgreSQL's protocol over
 # the keys tool (docs/m3-engine.md 6dv): roots, tokens and revocations from the system's randomness
 "$CANCHO" build --std proxy/keys.cho src/commit.cho src/build.cho src/token.cho src/login.cho src/revoke.cho -o build/keys
 for seed in 1 2 3; do quiet 2 python3 tests/engine_wire.py build/engine build/enginecheck 1500 $seed "python3 tools/l3a.py" build/l3averify "python3 tests/third/l3a_third.py"; done
+echo "== the shadow run's comparator (docs/m3-engine.md 6dy J5b): the engine given what the proxy's clients send, its answers compared; adversarial engines caught; the clients' bytes unchanged; a dead or stopped engine or comparator; nothing of a payload said"
+"$CANCHO" build --std proxy/shadow.cho src/compare.cho src/held.cho src/lex.cho -o build/shadow
+quiet 6 python3 tests/shadow_e2e.py build/proxy build/shadow build/engine build/enginecheck
 echo "== correlated subqueries through the engine's server (docs/m3-engine.md 6do): joins against the room by the extended protocol, against PostgreSQL; the bound and a token refused; the log verified"
 quiet 2 python3 tests/engine_corr.py build/engine build/enginecheck
 echo "== a Query message of several statements (docs/m3-engine.md 6cm): the engine's server against PostgreSQL, message by message, and an implicit transaction"
@@ -272,6 +275,7 @@ echo "== mutants, the engine's server, the third third"; MUTANT_SLICE=2/3 mutant
 echo "== mutants, the export tool";  mutants k export "$CANCHO"
 echo "== mutants, the sidecar";  mutants k sidecar "$CANCHO"
 echo "== mutants, the keys tool";  mutants k keys "$CANCHO"
+echo "== mutants, the shadow run's comparator";  mutants k shadow "$CANCHO"
 echo "== mutants, capture SQL and cdb.fork";  mutants e sql "$CANCHO"
 echo "== mutants, L3a verifier";  mutants e l3a "$CANCHO"
 echo "== mutants, L3a verifier in cancho";  mutants e l3a-cho "$CANCHO"

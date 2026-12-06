@@ -9777,8 +9777,8 @@ A unit whose messages pass 4 MiB is *too large*: it is not replayed, and the run
 counted. A `DataRow` past the first 1 MiB of a unit's `DataRow`s is not held: in its place a marker is held that counts it, so the answer is still
 compared by its columns, its count, its tag and its status (`shadow-answer-cut`, 3). The engine's answers are cut at the same 1 MiB of each
 exchange. A store that is full ends the run (`shadow-overflow`), as a tee that ends without the proxy's going does: the comparator cannot tell an
-overflow of the proxy's ring from a proxy that stopped, so when the tee ends it ends the run `shadow-overflow` only if a unit was held unfinished, and
-says `shadow: tee ended` either way.
+overflow of the proxy's ring from a proxy that stopped, so when the tee ends it ends the run `shadow-overflow` if a client is still paired (no `X` came) or a
+unit is held unfinished, and says `shadow: tee ended` either way.
 
 **Replaying an exchange.** Each slot that has a unit to replay is given an engine connection of its own (a startup message for database `main` and
 user `shadow`, which the engine with no root key takes, read: `src/serve.cho`, 6dc), closed at the slot's `X`. The exchange's messages are sent as the
@@ -9841,12 +9841,14 @@ the report is written, status 0.
 error:
 
     shadow run=1 since=<unix s> units=… alone=… crossed=… statements=… compared=… agreed=… divergent=… measure=<agreed/(agreed+engine-refused+divergent), per mille>
-    engine-refused=… (<tag> n, …) proxy-answered=… proxy-own=… crossed-differed=… order-unchecked=…
-    not-compared=… (clock n, cut n, as-of n, limit n, agg n, text n, after-refusal n, branch n, too-large n)
-    engine-ms=… pg-ms=… held-max=<KiB> runs=1 ended=<tag or ->
+    engine-refused=… (<tag>=n …) proxy-answered=… proxy-own=… crossed-differed=… order-unchecked=…
+    not-compared=… (clock=n cut=n as-of=n limit=n agg=n text=n after-refusal=n branch=n too-large=n)
+    seen=… paired=… engine-ms=… pg-ms=… held-max=<KiB> runs=1 runs-ended=<tag or ->
     fp <16 hex> statements=… engine-ms=… pg-ms=… refused=… crossed-differed=…      (at most 10 lines: the largest engine time)
 
-`compared` is `agreed + divergent`; `units`, `alone` and `crossed` count the units replayed. The engine-refused tags are the engine's rule tags (a
+`compared` is `agreed + divergent`; `units`, `alone` and `crossed` count the units replayed, `seen` every unit that ended (replayed or not, the run
+ended or not), and `paired` the clients paired now: a test waits for `seen` to reach what its clients were sent and `paired=0`. Besides every 10 s and
+at the end, the report is written when the tee has been quiet for a second after records came, so that a test does not wait 10 s for it. The engine-refused tags are the engine's rule tags (a
 closed list of names, not payload), at most 32 kept, the rest counted under `other`. `pg-ms` sums, over the units replayed, the clock of the
 unit's last record less that of its first `M`; `engine-ms` the comparator's `clock_ms` around each exchange's replay.
 
