@@ -8,6 +8,7 @@ import cdb.held;
 import cdb.shadowmap as sm;
 import cdb.shadowimg as im;
 import cdb.shadowrep as rep;
+import cdb.shadowio as sio;
 
 // The shadow run's comparator (docs/m3-engine.md 6dy, and "6dy J5b: the comparator, refined before its code"): it reads the proxy's tee, starts an
 // engine of its own from an empty page file, replays each client's units to it as they end, compares its answers with what the client was sent, and
@@ -16,75 +17,6 @@ import cdb.shadowrep as rep;
 //     shadow TEE_PORT ENGINE ENGINE_PORT REPORT_DIR [pages=DIR] [pg=PORT/ROLE/DATABASE]
 //
 // With `pg=` (6dy J5c) it asks the proxy's PostgreSQL for the root of the images of each commit that wrote, and holds the engine's (its notice) to it.
-
-res struct Sh {
-    // what has come from the tee and is not yet a whole record
-    tb: Box[[byte]],
-    // what is held of units not ended (src/held.cho)
-    hb: Box[[byte]],
-    hi: Box[[int]],
-    st: Box[[int]],
-    g: Box[[int]],
-    // a unit's messages, its answers, the engine's answer to one exchange, what is read from the engine, a piece fed, a message made here
-    ms: Box[[byte]],
-    an: Box[[byte]],
-    en: Box[[byte]],
-    rb: Box[[byte]],
-    sp: Box[[byte]],
-    sq: Box[[byte]],
-    // `compare.exchange`'s scratch, tokens and answer
-    w: Box[[int]],
-    tk: Box[[int]],
-    out: Box[[int]],
-    // fingerprints: 8 bytes each; 6 ints each (used, statements, engine ms, pg ms, refused, crossed and differed)
-    fpb: Box[[byte]],
-    fpi: Box[[int]],
-    // the engine's refusal tags kept: `sm.tag_len()` bytes each; their lengths and counts
-    rtb: Box[[byte]],
-    rti: Box[[int]],
-    // a line or the report being made
-    txt: Box[[byte]],
-    // `compare.feed`'s state for the engine's answers
-    ef: Box[[int]],
-    ev: Box[[int]],
-    // `pg=` (6dy J5c): the role's length and bytes (0..64), the database's (64..128); PostgreSQL's root, the root of no fact, the engine's, the C's id
-    pw: Box[[byte]],
-    tp: Poller,
-    ep: Poller,
-}
-
-fn new_sh[&h](heap: &!h Heap, tp: Poller, ep: Poller) -> [heap] Sh {
-    return Sh { tb: box_slice(heap, sm.tee_buf(), byte_of(0)), hb: box_slice(heap, held.bytes(), byte_of(0)), hi: box_slice(heap, held.ints(), 0), st: box_slice(heap, sm.stride() * sm.slots(), 0), g: box_slice(heap, sm.globals(), 0), ms: box_slice(heap, sm.unit_max() + 2 * 65536, byte_of(0)), an: box_slice(heap, sm.answer_max(), byte_of(0)), en: box_slice(heap, sm.answer_max(), byte_of(0)), rb: box_slice(heap, sm.piece(), byte_of(0)), sp: box_slice(heap, sm.piece() + 16, byte_of(0)), sq: box_slice(heap, 256, byte_of(0)), w: box_slice(heap, compare.scratch_ints(), 0), tk: box_slice(heap, compare.toks_size(65536), 0), out: box_slice(heap, compare.out_ints(), 0), fpb: box_slice(heap, 8 * sm.fps(), byte_of(0)), fpi: box_slice(heap, 6 * sm.fps(), 0), rtb: box_slice(heap, sm.tag_len() * sm.tags_kept(), byte_of(0)), rti: box_slice(heap, 2 * sm.tags_kept(), 0), txt: box_slice(heap, 32768, byte_of(0)), ef: box_slice(heap, compare.feed_ints(), 0), ev: box_slice(heap, 32, 0), pw: box_slice(heap, 256, byte_of(0)), tp: tp, ep: ep };
-}
-
-fn drop_sh[&h](heap: &!h Heap, sh: Sh) -> [heap] int {
-    let Sh { tb, hb, hi, st, g, ms, an, en, rb, sp, sq, w, tk, out, fpb, fpi, rtb, rti, txt, ef, ev, pw, tp, ep } = sh;
-    unbox_slice(heap, pw);
-    unbox_slice(heap, tb);
-    unbox_slice(heap, hb);
-    unbox_slice(heap, hi);
-    unbox_slice(heap, st);
-    unbox_slice(heap, g);
-    unbox_slice(heap, ms);
-    unbox_slice(heap, an);
-    unbox_slice(heap, en);
-    unbox_slice(heap, rb);
-    unbox_slice(heap, sp);
-    unbox_slice(heap, sq);
-    unbox_slice(heap, w);
-    unbox_slice(heap, tk);
-    unbox_slice(heap, out);
-    unbox_slice(heap, fpb);
-    unbox_slice(heap, fpi);
-    unbox_slice(heap, rtb);
-    unbox_slice(heap, rti);
-    unbox_slice(heap, txt);
-    unbox_slice(heap, ef);
-    unbox_slice(heap, ev);
-    poller_close(tp);
-    poller_close(ep);
-    return 0;
-}
 
 // ------------------------------------------------------------------------------------------------ lines
 
@@ -97,234 +29,10 @@ fn say[&o](con: &!o Io, what: &static [byte]) -> [err_write] int {
 
 // ------------------------------------------------------------------------------------------------ the engine
 
-fn send_some[&t, &d](tab: &!t conns.Table, slot: int, data: &d [byte]) -> [conn_write] int {
-    match conns.write(tab, slot, data) {
-        Sent::Wrote(n) => {
-            return n;
-        }
-        Sent::Again => {
-            return 0;
-        }
-        Sent::Failed(e) => {
-            return 0 - 1;
-        }
-    }
-}
-
-fn read_some[&t, &b](tab: &!t conns.Table, slot: int, into: &!b [byte]) -> [conn_read] int {
-    match conns.read(tab, slot, into) {
-        Received::Data(n) => {
-            return n;
-        }
-        Received::End => {
-            return 0 - 1;
-        }
-        Received::Again => {
-            return 0;
-        }
-        Received::Failed(e) => {
-            return 0 - 1;
-        }
-    }
-}
-
-// Feed `n` bytes read from the engine into its answer: true once its ReadyForQuery has come, and -1 in `g_elen`'s place is not used: a stream that
-// is no messages' answers 2.
-fn take_engine[&s](sh: &!s Sh, n: int) -> [] int {
-    let g = contents(sh.g);
-    let en = contents(sh.en);
-    let rb = contents(sh.rb);
-    let ef = contents(sh.ef);
-    var at = 0;
-    while at < n {
-        var took = 0;
-        if g[sm.g_eover()] == 0 && g[sm.g_elen()] + n - at + 8 <= len(en) {
-            took = compare.feed(rb[at..n], ef, en[g[sm.g_elen()]..len(en)], sm.cut());
-            if took >= 0 {
-                g[sm.g_elen()] = g[sm.g_elen()] + ef[11];
-            }
-        } else {
-            g[sm.g_eover()] = 1;
-            took = compare.feed(rb[at..n], ef, contents(sh.sp), sm.cut());
-        }
-        if took < 0 {
-            return 2;
-        }
-        at = at + took;
-        if ef[9] == 'Z' {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-// Send the engine `src` (0: the unit's messages `ms[a..b]`; 1: the message made in `sq[a..b]`) and read its answer to its ReadyForQuery into
-// `en[0..g_elen]`. 0, or -1 when the engine is dead: its connection ended or failed, or no ReadyForQuery within `sm.engine_ms()`.
-fn round[&t, &s, &c](tab: &!t conns.Table, sh: &!s Sh, clk: &c Clock, eslot: int, src: int, a: int, b: int) -> [conn_read, conn_write, poll, clock] int {
-    let g = contents(sh.g);
-    compare.feed_reset(contents(sh.ef));
-    g[sm.g_elen()] = 0;
-    g[sm.g_eover()] = 0;
-    let deadline = clock_ms(clk) + sm.engine_ms();
-    var sent = a;
-    while true {
-        if clock_ms(clk) > deadline {
-            return 0 - 1;
-        }
-        var wrote = 0;
-        if sent < b {
-            if src == 0 {
-                wrote = send_some(tab, eslot, contents(sh.ms)[sent..b]);
-            } else {
-                wrote = send_some(tab, eslot, contents(sh.sq)[sent..b]);
-            }
-            if wrote < 0 {
-                return 0 - 1;
-            }
-            sent = sent + wrote;
-        }
-        let got = read_some(tab, eslot, contents(sh.rb));
-        if got < 0 {
-            return 0 - 1;
-        }
-        if got > 0 {
-            let r = take_engine(sh, got);
-            if r == 2 {
-                return 0 - 1;
-            }
-            if r == 1 {
-                if sent < b {
-                    return 0 - 1;
-                }
-                return 0;
-            }
-        } else if wrote == 0 {
-            poller_wait(sh.ep, contents(sh.ev), 20);
-        }
-    }
-    return 0 - 1;
-}
-
-fn be_put[&b](b: &!b [byte], at: int, v: int, n: int) -> [] int {
-    var i = n - 1;
-    var x = v;
-    while i >= 0 {
-        b[at + i] = byte_of(x % 256);
-        x = x / 256;
-        i = i - 1;
-    }
-    return at + n;
-}
-
-// A simple Query of `text` in `sq`: its length.
-fn make_query[&s](sh: &!s Sh, text: &static [byte]) -> [] int {
-    let q = contents(sh.sq);
-    q[0] = byte_of('Q');
-    be_put(q, 1, len(text) + 5, 4);
-    let e = rep.ps(q, 5, text);
-    q[e] = byte_of(0);
-    return e + 1;
-}
-
-// A connection to the engine, logged in (a startup for database `main`, user `shadow`): its slot, or -1.
-fn engine_open[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock) -> [heap, net_out("127.0.0.1"), conn_read, conn_write, poll, clock] (conns.Table, int) {
-    return dial(heap, tab, sh, net, clk, false);
-}
-
-// A connection logged in: the engine's, or with `pg` PostgreSQL's (6dy J5c: `pg=`'s port, role and database, a login that asks no password).
-fn dial[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, pg: bool) -> [heap, net_out("127.0.0.1"), conn_read, conn_write, poll, clock] (conns.Table, int) {
-    var table = tab;
-    var port = contents(sh.g)[sm.g_port()];
-    if pg {
-        port = contents(sh.g)[sm.g_pgport()];
-    }
-    match tcp_connect(net, "127.0.0.1", port) {
-        Dialed::Ok(conn) => {
-            let (t1, s) = conns.put(heap, table, conn);
-            table = t1;
-            if s < 0 {
-                return (table, 0 - 1);
-            }
-            var ok = false;
-            borrow mut table as &!tw in {
-                if conns.nonblocking(tw, s) == 0 && conns.nodelay(tw, s) == 0 && conns.watch(tw, sh.ep, s, s + 1, 1) == 0 {
-                    let q = contents(sh.sq);
-                    let pw = contents(sh.pw);
-                    be_put(q, 4, 196608, 4);
-                    var e = rep.ps(q, 8, "user");
-                    q[e] = byte_of(0);
-                    if pg {
-                        e = rep.pb(q, e + 1, pw[1..1 + int_of(pw[0])]);
-                    } else {
-                        e = rep.ps(q, e + 1, "shadow");
-                    }
-                    q[e] = byte_of(0);
-                    e = rep.ps(q, e + 1, "database");
-                    q[e] = byte_of(0);
-                    if pg {
-                        e = rep.pb(q, e + 1, pw[65..65 + int_of(pw[64])]);
-                    } else {
-                        e = rep.ps(q, e + 1, "main");
-                    }
-                    q[e] = byte_of(0);
-                    q[e + 1] = byte_of(0);
-                    be_put(q, 0, e + 2, 4);
-                    ok = round(tw, sh, clk, s, 1, 0, e + 2) == 0;
-                    let en = contents(sh.en);
-                    if ok && pg {
-                        // AuthenticationOk, and no error after it
-                        ok = int_of(en[0]) == 'R' && compare.be(en, 5, 4) == 0 && compare.last_status(en[0..contents(sh.g)[sm.g_elen()]]) == 'I';
-                    }
-                }
-                if !ok {
-                    conns.close(tw, s);
-                }
-            }
-            if ok {
-                return (table, s);
-            }
-            return (table, 0 - 1);
-        }
-        Dialed::Failed(e) => {
-            return (table, 0 - 1);
-        }
-    }
-}
-
-// The engine started and answering: a connection within 10 s, on which `select 1 from cdb_shadow_absent` is refused (the table the comparator sends
-// in place of what the proxy refused in a transaction must not be there). True if so.
-fn engine_probe[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock) -> [heap, net_out("127.0.0.1"), conn_read, conn_write, poll, clock] (conns.Table, bool) {
-    var table = tab;
-    let deadline = clock_ms(clk) + 10000;
-    var s = 0 - 1;
-    while s < 0 && clock_ms(clk) < deadline {
-        let (t1, s1) = engine_open(heap, table, sh, net, clk);
-        table = t1;
-        s = s1;
-        if s < 0 {
-            poller_wait(sh.ep, contents(sh.ev), 100);
-        }
-    }
-    if s < 0 {
-        return (table, false);
-    }
-    var ok = false;
-    borrow mut table as &!tw in {
-        let n = make_query(sh, "select 1 from cdb_shadow_absent");
-        if round(tw, sh, clk, s, 1, 0, n) == 0 {
-            let en = contents(sh.en);
-            let e = compare.next(en, 0);
-            ok = e > 0 && int_of(en[0]) == 'E';
-        }
-        conns.close(tw, s);
-    }
-    return (table, ok);
-}
-
 // ------------------------------------------------------------------------------------------------ the run's end
 
 // Stop the engine (SIGKILL; it is reaped when the comparator ends), close its connections, remove its page file, drop what is held.
-fn stop_engine[&t, &s, &k, &d, &m](tab: &!t conns.Table, sh: &!s Sh, child: &k Child, pages: &d Dir, name: &m [byte]) -> [child_signal, dir_write] int {
+fn stop_engine[&t, &s, &k, &d, &m](tab: &!t conns.Table, sh: &!s sio.Sh, child: &k Child, pages: &d Dir, name: &m [byte]) -> [child_signal, dir_write] int {
     child_kill(child, 256);
     match dir_remove(pages, name) {
         Done::Ok(r) => {
@@ -351,7 +59,7 @@ fn stop_engine[&t, &s, &k, &d, &m](tab: &!t conns.Table, sh: &!s Sh, child: &k C
     return 0;
 }
 
-fn end_run[&o, &t, &s, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s Sh, child: &k Child, pages: &d Dir, name: &m [byte], why: int) -> [err_write, child_signal, dir_write] int {
+fn end_run[&o, &t, &s, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s sio.Sh, child: &k Child, pages: &d Dir, name: &m [byte], why: int) -> [err_write, child_signal, dir_write] int {
     let g = contents(sh.g);
     if g[sm.g_run()] != sm.r_running() {
         return 0;
@@ -372,14 +80,14 @@ fn fp_at() -> [] int {
 }
 
 // The fingerprint of statement `s` of `text` (-1: of no token), into `sq[fp_at()..]`; `toks` as `compare.statements` filled it.
-fn fp_of[&s](sh: &!s Sh, a: int, e: int, s: int) -> [] int {
+fn fp_of[&s](sh: &!s sio.Sh, a: int, e: int, s: int) -> [] int {
     let q = contents(sh.sq);
     compare.fingerprint(contents(sh.ms)[a..e], contents(sh.tk), s, q[fp_at()..fp_at() + 8]);
     return 0;
 }
 
 // The fingerprint in `sq[fp_at()..]`'s place in the table, added if it is not there; -1 when the table is full.
-fn fp_slot[&s](sh: &!s Sh) -> [] int {
+fn fp_slot[&s](sh: &!s sio.Sh) -> [] int {
     let q = contents(sh.sq);
     let fb = contents(sh.fpb);
     let fi = contents(sh.fpi);
@@ -404,7 +112,7 @@ fn fp_slot[&s](sh: &!s Sh) -> [] int {
     return 0 - 1;
 }
 
-fn fp_add[&s](sh: &!s Sh, f: int, field: int, n: int) -> [] int {
+fn fp_add[&s](sh: &!s sio.Sh, f: int, field: int, n: int) -> [] int {
     if f >= 0 {
         let fi = contents(sh.fpi);
         fi[6 * f + field] = fi[6 * f + field] + n;
@@ -417,7 +125,7 @@ fn tag_char(c: int) -> [] bool {
 }
 
 // Count the engine's refusal whose tag is `en[at..at + n]`: a tag of other characters, or past `sm.tags_kept()`, is `other`.
-fn count_tag[&s](sh: &!s Sh, at: int, n: int) -> [] int {
+fn count_tag[&s](sh: &!s sio.Sh, at: int, n: int) -> [] int {
     let g = contents(sh.g);
     let en = contents(sh.en);
     let tb = contents(sh.rtb);
@@ -462,7 +170,7 @@ fn count_tag[&s](sh: &!s Sh, at: int, n: int) -> [] int {
 
 // One divergence's line (6dy 5): its reason, the unit's commit, the client's slot, the statement's place in the unit, its fingerprint (in
 // `sq[fp_at()..]`), the message type, and from `out` the column and the two SQLSTATEs.
-fn say_divergence[&o, &s](con: &!o Io, sh: &!s Sh, reason: int, k: int, at: int, crossed: bool) -> [err_write] int {
+fn say_divergence[&o, &s](con: &!o Io, sh: &!s sio.Sh, reason: int, k: int, at: int, crossed: bool) -> [err_write] int {
     let t = contents(sh.txt);
     let out = contents(sh.out);
     let st = contents(sh.st);
@@ -521,7 +229,7 @@ fn is_ender(t: int) -> [] bool {
 }
 
 // Where the `n`th Query or Sync of `ms[0..nm]` ends (0 for none), or -1 if there are fewer.
-fn enders_end[&s](sh: &!s Sh, nm: int, n: int) -> [] int {
+fn enders_end[&s](sh: &!s sio.Sh, nm: int, n: int) -> [] int {
     let ms = contents(sh.ms);
     var seen = 0;
     var at = 0;
@@ -539,7 +247,7 @@ fn enders_end[&s](sh: &!s Sh, nm: int, n: int) -> [] int {
 }
 
 // Is there a Query or an Execute in `ms[a..nm]`?
-fn opens_in[&s](sh: &!s Sh, a: int, nm: int) -> [] bool {
+fn opens_in[&s](sh: &!s sio.Sh, a: int, nm: int) -> [] bool {
     let ms = contents(sh.ms);
     var at = a;
     var e = compare.next(ms[0..nm], at);
@@ -562,7 +270,7 @@ fn zlen_at[&b](b: &b [byte], at: int, end: int) -> [] int {
 }
 
 // The text of the exchange `ms[a..e]`: a Query's, or its one Parse's, into `x[0]` and `x[1]` (where it starts and ends); false if it has none.
-fn text_of[&s, &x](sh: &!s Sh, a: int, e: int, x: &!x [int]) -> [] bool {
+fn text_of[&s, &x](sh: &!s sio.Sh, a: int, e: int, x: &!x [int]) -> [] bool {
     let ms = contents(sh.ms);
     var parses = 0;
     var found = false;
@@ -590,7 +298,7 @@ fn text_of[&s, &x](sh: &!s Sh, a: int, e: int, x: &!x [int]) -> [] bool {
 }
 
 // A unit opens on slot `k`: it and every unit open now are crossed (6dy 2).
-fn open_unit[&s](sh: &!s Sh, k: int) -> [] int {
+fn open_unit[&s](sh: &!s sio.Sh, k: int) -> [] int {
     let st = contents(sh.st);
     let p = sm.stride() * k;
     st[p + sm.s_open()] = 1;
@@ -607,7 +315,7 @@ fn open_unit[&s](sh: &!s Sh, k: int) -> [] int {
 }
 
 // Where the first Query or Sync of `ms[0..nm]` at or after `from` ends, or -1.
-fn ender_from[&s](sh: &!s Sh, nm: int, from: int) -> [] int {
+fn ender_from[&s](sh: &!s sio.Sh, nm: int, from: int) -> [] int {
     let ms = contents(sh.ms);
     var at = from;
     var e = compare.next(ms[0..nm], at);
@@ -622,7 +330,7 @@ fn ender_from[&s](sh: &!s Sh, nm: int, from: int) -> [] int {
 }
 
 // Where the first ReadyForQuery of `an[0..na]` at or after `from` ends, or -1.
-fn z_from[&s](sh: &!s Sh, na: int, from: int) -> [] int {
+fn z_from[&s](sh: &!s sio.Sh, na: int, from: int) -> [] int {
     let an = contents(sh.an);
     var at = from;
     var e = compare.next(an[0..na], at);
@@ -636,7 +344,7 @@ fn z_from[&s](sh: &!s Sh, na: int, from: int) -> [] int {
     return 0 - 1;
 }
 
-fn add_nc[&s](sh: &!s Sh, which: int, n: int) -> [] int {
+fn add_nc[&s](sh: &!s sio.Sh, which: int, n: int) -> [] int {
     let g = contents(sh.g);
     if n > 0 {
         g[sm.g_nc() + which] = g[sm.g_nc() + which] + n;
@@ -645,7 +353,7 @@ fn add_nc[&s](sh: &!s Sh, which: int, n: int) -> [] int {
 }
 
 // The engine is dead in the exchange whose messages start at `mp`, statement `at` of the unit: its line, and the run's end.
-fn crash[&o, &t, &s, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s Sh, child: &k Child, pages: &d Dir, name: &m [byte], k: int, mp: int, at: int) -> [err_write, child_signal, dir_write] int {
+fn crash[&o, &t, &s, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s sio.Sh, child: &k Child, pages: &d Dir, name: &m [byte], k: int, mp: int, at: int) -> [err_write, child_signal, dir_write] int {
     let out = contents(sh.out);
     var i = 0;
     while i < compare.out_ints() {
@@ -662,7 +370,7 @@ fn crash[&o, &t, &s, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s Sh, 
 }
 
 // Replay the unit of slot `k` that has just ended: its messages in `ms[0..nm]`, its answers in `an[0..na]`, `z` exchanges (6dy 2, 3).
-fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s Sh, clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, nm: int, na: int, z: int, rclock: int) -> [err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] int {
+fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s sio.Sh, clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, nm: int, na: int, z: int, rclock: int) -> [err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] int {
     let st = contents(sh.st);
     let g = contents(sh.g);
     let out = contents(sh.out);
@@ -690,7 +398,7 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
         g[sm.g_eimg()] = im.i_none();
         if st[p + sm.s_cnow()] >= 0 {
             let q = im.clock_query(contents(sh.sq), st[p + sm.s_cnow()]);
-            if round(tab, sh, clk, eslot, 1, 0, q) < 0 {
+            if sio.round(tab, sh, clk, eslot, 1, 0, q) < 0 {
                 crash(con, tab, sh, child, pages, name, k, 0, 1);
             } else if int_of(contents(sh.en)[0]) == 'T' {
                 clock = false;
@@ -753,7 +461,7 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
                     proxied(con, tab, sh, clk, child, pages, name, k, mp, me, ap, ae, before + 1);
                 } else {
                     let t0 = clock_ms(clk);
-                    let rr = round(tab, sh, clk, eslot, 0, mp, me);
+                    let rr = sio.round(tab, sh, clk, eslot, 0, mp, me);
                     let dt = clock_ms(clk) - t0;
                     g[sm.g_ems()] = g[sm.g_ems()] + dt;
                     fp_add(sh, f0, 2, dt);
@@ -836,13 +544,13 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
 
 // Send the engine of slot `k` what `round` sends (`src`, `a`, `b`), not compared, and keep the status it ends in: false when the engine is dead (the
 // run then ended, in the exchange starting at `mp`, statement `at` of the unit) or the run had ended.
-fn give[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s Sh, clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, src: int, a: int, b: int, mp: int, at: int) -> [err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] bool {
+fn give[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s sio.Sh, clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, src: int, a: int, b: int, mp: int, at: int) -> [err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] bool {
     let st = contents(sh.st);
     let p = sm.stride() * k;
     if contents(sh.g)[sm.g_run()] != sm.r_running() {
         return false;
     }
-    if round(tab, sh, clk, st[p + sm.s_eslot()], src, a, b) < 0 {
+    if sio.round(tab, sh, clk, st[p + sm.s_eslot()], src, a, b) < 0 {
         crash(con, tab, sh, child, pages, name, k, mp, at);
         return false;
     }
@@ -853,7 +561,7 @@ fn give[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s S
 // An exchange of slot `k` the proxy answered, `ms[mp..me]` and the client's `an[ap..ae]`, statement `at` of its unit: not compared (6dy J5b). The
 // engine is given what PostgreSQL ran of it, rolled back as PostgreSQL's was (6dy J5d: a commit the proxy failed, the messages before one it
 // refused), and then what leaves it where PostgreSQL is (6dy J5b).
-fn proxied[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s Sh, clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, mp: int, me: int, ap: int, ae: int, at: int) -> [err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] int {
+fn proxied[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s sio.Sh, clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, mp: int, me: int, ap: int, ae: int, at: int) -> [err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] int {
     let st = contents(sh.st);
     let g = contents(sh.g);
     let ms = contents(sh.ms);
@@ -866,9 +574,9 @@ fn proxied[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!
         g[sm.g_cfailed()] = g[sm.g_cfailed()] + 1;
         if idle {
             // an autocommit exchange PostgreSQL ran and the proxy rolled back: the same on the engine, between a begin and a rollback of its own
-            let b = make_query(sh, "begin");
+            let b = sio.make_query(sh, "begin");
             if give(con, tab, sh, clk, child, pages, name, k, 1, 0, b, mp, at) && give(con, tab, sh, clk, child, pages, name, k, 0, mp, me, mp, at) {
-                let r = make_query(sh, "rollback");
+                let r = sio.make_query(sh, "rollback");
                 give(con, tab, sh, clk, child, pages, name, k, 1, 0, r, mp, at);
             }
             return 0;
@@ -882,17 +590,17 @@ fn proxied[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!
                 let kept = alloc_slice[z](5, byte_of(0));
                 copy_into(kept, ms[r..r + 5]);
                 ms[r] = byte_of('S');
-                be_put(ms, r + 1, 4, 4);
+                sio.be_put(ms, r + 1, 4, 4);
                 var going = true;
                 if idle {
-                    let b = make_query(sh, "begin");
+                    let b = sio.make_query(sh, "begin");
                     going = give(con, tab, sh, clk, child, pages, name, k, 1, 0, b, mp, at);
                 }
                 if going {
                     going = give(con, tab, sh, clk, child, pages, name, k, 0, mp, r + 5, mp, at);
                 }
                 if going && idle {
-                    let q = make_query(sh, "rollback");
+                    let q = sio.make_query(sh, "rollback");
                     give(con, tab, sh, clk, child, pages, name, k, 1, 0, q, mp, at);
                 }
                 copy_into(ms[r..r + 5], kept);
@@ -903,9 +611,9 @@ fn proxied[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!
     if status == 'T' {
         g[sm.g_own()] = g[sm.g_own()] + 1;
     } else if status == 'E' {
-        q = make_query(sh, "select 1 from cdb_shadow_absent");
+        q = sio.make_query(sh, "select 1 from cdb_shadow_absent");
     } else if status == 'I' && st[p + sm.s_estat()] != 'I' {
-        q = make_query(sh, "rollback");
+        q = sio.make_query(sh, "rollback");
     }
     if q > 0 {
         give(con, tab, sh, clk, child, pages, name, k, 1, 0, q, mp, at);
@@ -914,7 +622,7 @@ fn proxied[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!
 }
 
 // What the engine's notices said in the answer just read (6dy J5c): the last of the unit's is its commit's. An answer too large to hold is unknown.
-fn note_images[&s](sh: &!s Sh) -> [] int {
+fn note_images[&s](sh: &!s sio.Sh) -> [] int {
     let g = contents(sh.g);
     let en = contents(sh.en)[0..g[sm.g_elen()]];
     let pw = contents(sh.pw);
@@ -950,7 +658,7 @@ fn same32[&b](b: &b [byte], x: int, y: int) -> [] bool {
 
 // The images of slot `k`'s unit, replayed and its `at` statements answered (6dy J5c): the engine's root (its last notice, or the root of no fact) held to
 // PostgreSQL's for a C that wrote, and to the root of no fact otherwise. Counted; a difference is a divergence (the run's end), and so is PostgreSQL lost.
-fn images[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s Sh, clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, at: int) -> [err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] int {
+fn images[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s sio.Sh, clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, at: int) -> [err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] int {
     let st = contents(sh.st);
     let g = contents(sh.g);
     let pw = contents(sh.pw);
@@ -964,7 +672,7 @@ fn images[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
     copy_into(pw[192..224], pw[160..192]);
     var j = 0;
     while j < 8 && kind == im.i_root() {
-        be_put(pw, 192 + 4 * j, g[sm.g_eroot() + j], 4);
+        sio.be_put(pw, 192 + 4 * j, g[sm.g_eroot() + j], 4);
         j = j + 1;
     }
     var same = kind != im.i_malformed();
@@ -980,12 +688,12 @@ fn images[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
     } else {
         j = 0;
         while j < 8 {
-            be_put(pw, 224 + 4 * j, st[p + sm.s_cid() + j], 4);
+            sio.be_put(pw, 224 + 4 * j, st[p + sm.s_cid() + j], 4);
             j = j + 1;
         }
         let q = im.root_query(contents(sh.sq), pw[224..256]);
         var r = 0;
-        if round(tab, sh, clk, g[sm.g_pg()], 1, 0, q) == 0 {
+        if sio.round(tab, sh, clk, g[sm.g_pg()], 1, 0, q) == 0 {
             r = im.root_answer(contents(sh.en), g[sm.g_elen()], pw[128..160]);
         }
         if r == 0 {
@@ -1025,7 +733,7 @@ fn images[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
 
 // The end of slot `k`'s unit (its last ReadyForQuery said `I`), at the clock `rclock`: replayed if the slot's units are, and its state made ready
 // for the next.
-fn unit_end[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, rclock: int) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] conns.Table {
+fn unit_end[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s sio.Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, rclock: int) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] conns.Table {
     var table = tab;
     let st = contents(sh.st);
     let g = contents(sh.g);
@@ -1056,7 +764,7 @@ fn unit_end[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, co
                 held.copy(contents(sh.hb), hi, 2 * k + 1, contents(sh.an)[0..na]);
                 held.clear(hi, 2 * k + 1);
                 if st[p + sm.s_eslot()] < 0 {
-                    let (t1, s) = engine_open(heap, table, sh, net, clk);
+                    let (t1, s) = sio.engine_open(heap, table, sh, net, clk);
                     table = t1;
                     st[p + sm.s_eslot()] = s;
                     st[p + sm.s_estat()] = 'I';
@@ -1102,7 +810,7 @@ fn unit_end[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, co
 
 // ------------------------------------------------------------------------------------------------ records
 
-fn start_run[&o, &s](con: &!o Io, sh: &!s Sh) -> [err_write] int {
+fn start_run[&o, &s](con: &!o Io, sh: &!s sio.Sh) -> [err_write] int {
     let g = contents(sh.g);
     if g[sm.g_run()] == sm.r_waiting() {
         g[sm.g_run()] = sm.r_running();
@@ -1113,7 +821,7 @@ fn start_run[&o, &s](con: &!o Io, sh: &!s Sh) -> [err_write] int {
 
 // The tee's record `A` of slot `k`, `tb[a..e]`: fed, a piece at a time; a ReadyForQuery acted on as it comes. Answers 0, or 4 for a stream of
 // answers that is no messages.
-fn answers[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, a: int, e: int, rclock: int) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] (conns.Table, int) {
+fn answers[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s sio.Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], k: int, a: int, e: int, rclock: int) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] (conns.Table, int) {
     var table = tab;
     let st = contents(sh.st);
     let g = contents(sh.g);
@@ -1167,7 +875,7 @@ fn answers[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con
     return (table, 0);
 }
 
-fn paired[&s](sh: &!s Sh, k: int, before: int, branch: int) -> [] int {
+fn paired[&s](sh: &!s sio.Sh, k: int, before: int, branch: int) -> [] int {
     let st = contents(sh.st);
     let g = contents(sh.g);
     let p = sm.stride() * k;
@@ -1197,7 +905,7 @@ fn paired[&s](sh: &!s Sh, k: int, before: int, branch: int) -> [] int {
 
 // The whole records at the start of `tb[0..g_fill]`, each acted on; what is left of one not whole is moved to the start. Answers 0, or 4 when the
 // stream is not a tee's (`shadow-protocol`).
-fn records[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte]) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] (conns.Table, int) {
+fn records[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s sio.Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte]) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write] (conns.Table, int) {
     var table = tab;
     let st = contents(sh.st);
     let g = contents(sh.g);
@@ -1351,7 +1059,7 @@ fn same8[&b](b: &b [byte], at: int, w: &static [byte]) -> [] bool {
 // ------------------------------------------------------------------------------------------------ the report
 
 // `shadow.counts` (src/shadowrep.cho): answers the first line's length.
-fn report[&s, &d, &c](sh: &!s Sh, rdir: &d Dir, clk: &c Clock) -> [dir_write, file_write, clock] int {
+fn report[&s, &d, &c](sh: &!s sio.Sh, rdir: &d Dir, clk: &c Clock) -> [dir_write, file_write, clock] int {
     return rep.report(contents(sh.txt), contents(sh.g), contents(sh.fpb), contents(sh.fpi), contents(sh.rtb), contents(sh.rti), contents(sh.hi), rdir, clk);
 }
 
@@ -1366,7 +1074,7 @@ fn token_signals() -> [] int {
 }
 
 // Read the tee to its end, or to a stop signal: the status to exit with.
-fn serve[&h, &o, &s, &n, &c, &k, &d, &m, &r, &w](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], rdir: &r Dir, watch: &!w SignalWatch) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write, file_write, signals_read] (conns.Table, int) {
+fn serve[&h, &o, &s, &n, &c, &k, &d, &m, &r, &w](heap: &!h Heap, tab: conns.Table, con: &!o Io, sh: &!s sio.Sh, net: &n Net("127.0.0.1"), clk: &c Clock, child: &k Child, pages: &d Dir, name: &m [byte], rdir: &r Dir, watch: &!w SignalWatch) -> [heap, net_out("127.0.0.1"), err_write, conn_read, conn_write, poll, clock, child_signal, dir_write, file_write, signals_read] (conns.Table, int) {
     var table = tab;
     let g = contents(sh.g);
     var status = 0;
@@ -1389,7 +1097,7 @@ fn serve[&h, &o, &s, &n, &c, &k, &d, &m, &r, &w](heap: &!h Heap, tab: conns.Tabl
             } else if tok == token_tee() {
                 var got = 0;
                 borrow mut table as &!tw in {
-                    got = read_some(tw, g[sm.g_tee()], contents(sh.tb)[g[sm.g_fill()]..sm.tee_buf()]);
+                    got = sio.read_some(tw, g[sm.g_tee()], contents(sh.tb)[g[sm.g_fill()]..sm.tee_buf()]);
                 }
                 if got < 0 {
                     why = sm.e_overflow();
@@ -1430,34 +1138,8 @@ fn serve[&h, &o, &s, &n, &c, &k, &d, &m, &r, &w](heap: &!h Heap, tab: conns.Tabl
     return (table, status);
 }
 
-// PostgreSQL, `pg=PORT/ROLE/DATABASE` (6dy J5c), connected to and logged in within 30 s: its slot in the table, or -1.
-fn pg_open[&h, &s, &n, &c, &w](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, word: &w [byte]) -> [heap, net_out("127.0.0.1"), conn_read, conn_write, poll, clock] (conns.Table, int) {
-    var table = tab;
-    region r {
-        let cut = alloc_slice[r](5, 0);
-        im.pg_word(word, cut);
-        let pw = contents(sh.pw);
-        contents(sh.g)[sm.g_pgport()] = cut[0];
-        pw[0] = byte_of(cut[2] - cut[1]);
-        rep.pb(pw, 1, word[cut[1]..cut[2]]);
-        pw[64] = byte_of(cut[4] - cut[3]);
-        rep.pb(pw, 65, word[cut[3]..cut[4]]);
-    }
-    let deadline = clock_ms(clk) + 30000;
-    var s = 0 - 1;
-    while s < 0 && clock_ms(clk) < deadline {
-        let (t1, s1) = dial(heap, table, sh, net, clk, true);
-        table = t1;
-        s = s1;
-        if s < 0 {
-            poller_wait(sh.ep, contents(sh.ev), 200);
-        }
-    }
-    return (table, s);
-}
-
 // The tee, connected to within 10 s: its slot in the table, or -1.
-fn tee_open[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, port: int) -> [heap, net_out("127.0.0.1"), poll, clock] (conns.Table, int) {
+fn tee_open[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s sio.Sh, net: &n Net("127.0.0.1"), clk: &c Clock, port: int) -> [heap, net_out("127.0.0.1"), poll, clock] (conns.Table, int) {
     var table = tab;
     let deadline = clock_ms(clk) + 10000;
     while clock_ms(clk) < deadline {
@@ -1562,7 +1244,7 @@ fn run_with[&h, &o, &n, &c, &x, &e, &d, &m, &r, &a, &b, &g, &w](heap: &!h Heap, 
                     Polling::Ok(tp) => {
                         match poller_new() {
                             Polling::Ok(ep) => {
-                                var sh = new_sh(heap, tp, ep);
+                                var sh = sio.new_sh(heap, tp, ep);
                                 var table = conns.empty(heap, 256);
                                 borrow child as &kc in {
                                     borrow mut sh as &!s in {
@@ -1576,13 +1258,13 @@ fn run_with[&h, &o, &n, &c, &x, &e, &d, &m, &r, &a, &b, &g, &w](heap: &!h Heap, 
                                             st[sm.stride() * k + sm.s_eslot()] = 0 - 1;
                                             k = k + 1;
                                         }
-                                        let (t1, up) = engine_probe(heap, table, s, net, clk);
+                                        let (t1, up) = sio.engine_probe(heap, table, s, net, clk);
                                         table = t1;
                                         // PostgreSQL (6dy J5c): within 30 s, before the tee
                                         g[sm.g_pg()] = 0 - 1;
                                         var pgup = true;
                                         if up && len(pgw) > 0 {
-                                            let (t4, ps4) = pg_open(heap, table, s, net, clk, pgw);
+                                            let (t4, ps4) = sio.pg_open(heap, table, s, net, clk, pgw);
                                             table = t4;
                                             g[sm.g_pg()] = ps4;
                                             pgup = ps4 >= 0;
@@ -1627,7 +1309,7 @@ fn run_with[&h, &o, &n, &c, &x, &e, &d, &m, &r, &a, &b, &g, &w](heap: &!h Heap, 
                                     }
                                 }
                                 conns.drop(heap, table);
-                                drop_sh(heap, sh);
+                                sio.drop_sh(heap, sh);
                             }
                             Polling::Failed(e) => {
                                 poller_close(tp);

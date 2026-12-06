@@ -1,0 +1,332 @@
+edition 9;
+module cdb.shadowio;
+
+import std.io;
+import std.conns;
+import cdb.compare;
+import cdb.held;
+import cdb.shadowmap as sm;
+import cdb.shadowimg as im;
+import cdb.shadowrep as rep;
+
+// The shadow run's comparator's connections (docs/m3-engine.md 6dy J5b, J5c): its state, and its reading and writing of the engine and of PostgreSQL,
+// moved out of proxy/shadow.cho unchanged (6dy J5e, to make room for the load beside it).
+
+pub res struct Sh {
+    // what has come from the tee and is not yet a whole record
+    tb: Box[[byte]],
+    // what is held of units not ended (src/held.cho)
+    hb: Box[[byte]],
+    hi: Box[[int]],
+    st: Box[[int]],
+    g: Box[[int]],
+    // a unit's messages, its answers, the engine's answer to one exchange, what is read from the engine, a piece fed, a message made here
+    ms: Box[[byte]],
+    an: Box[[byte]],
+    en: Box[[byte]],
+    rb: Box[[byte]],
+    sp: Box[[byte]],
+    sq: Box[[byte]],
+    // `compare.exchange`'s scratch, tokens and answer
+    w: Box[[int]],
+    tk: Box[[int]],
+    out: Box[[int]],
+    // fingerprints: 8 bytes each; 6 ints each (used, statements, engine ms, pg ms, refused, crossed and differed)
+    fpb: Box[[byte]],
+    fpi: Box[[int]],
+    // the engine's refusal tags kept: `sm.tag_len()` bytes each; their lengths and counts
+    rtb: Box[[byte]],
+    rti: Box[[int]],
+    // a line or the report being made
+    txt: Box[[byte]],
+    // `compare.feed`'s state for the engine's answers
+    ef: Box[[int]],
+    ev: Box[[int]],
+    // `pg=` (6dy J5c): the role's length and bytes (0..64), the database's (64..128); PostgreSQL's root, the root of no fact, the engine's, the C's id
+    pw: Box[[byte]],
+    tp: Poller,
+    ep: Poller,
+}
+
+pub fn new_sh[&h](heap: &!h Heap, tp: Poller, ep: Poller) -> [heap] Sh {
+    return Sh { tb: box_slice(heap, sm.tee_buf(), byte_of(0)), hb: box_slice(heap, held.bytes(), byte_of(0)), hi: box_slice(heap, held.ints(), 0), st: box_slice(heap, sm.stride() * sm.slots(), 0), g: box_slice(heap, sm.globals(), 0), ms: box_slice(heap, sm.unit_max() + 2 * 65536, byte_of(0)), an: box_slice(heap, sm.answer_max(), byte_of(0)), en: box_slice(heap, sm.answer_max(), byte_of(0)), rb: box_slice(heap, sm.piece(), byte_of(0)), sp: box_slice(heap, sm.piece() + 16, byte_of(0)), sq: box_slice(heap, 256, byte_of(0)), w: box_slice(heap, compare.scratch_ints(), 0), tk: box_slice(heap, compare.toks_size(65536), 0), out: box_slice(heap, compare.out_ints(), 0), fpb: box_slice(heap, 8 * sm.fps(), byte_of(0)), fpi: box_slice(heap, 6 * sm.fps(), 0), rtb: box_slice(heap, sm.tag_len() * sm.tags_kept(), byte_of(0)), rti: box_slice(heap, 2 * sm.tags_kept(), 0), txt: box_slice(heap, 32768, byte_of(0)), ef: box_slice(heap, compare.feed_ints(), 0), ev: box_slice(heap, 32, 0), pw: box_slice(heap, 256, byte_of(0)), tp: tp, ep: ep };
+}
+
+pub fn drop_sh[&h](heap: &!h Heap, sh: Sh) -> [heap] int {
+    let Sh { tb, hb, hi, st, g, ms, an, en, rb, sp, sq, w, tk, out, fpb, fpi, rtb, rti, txt, ef, ev, pw, tp, ep } = sh;
+    unbox_slice(heap, pw);
+    unbox_slice(heap, tb);
+    unbox_slice(heap, hb);
+    unbox_slice(heap, hi);
+    unbox_slice(heap, st);
+    unbox_slice(heap, g);
+    unbox_slice(heap, ms);
+    unbox_slice(heap, an);
+    unbox_slice(heap, en);
+    unbox_slice(heap, rb);
+    unbox_slice(heap, sp);
+    unbox_slice(heap, sq);
+    unbox_slice(heap, w);
+    unbox_slice(heap, tk);
+    unbox_slice(heap, out);
+    unbox_slice(heap, fpb);
+    unbox_slice(heap, fpi);
+    unbox_slice(heap, rtb);
+    unbox_slice(heap, rti);
+    unbox_slice(heap, txt);
+    unbox_slice(heap, ef);
+    unbox_slice(heap, ev);
+    poller_close(tp);
+    poller_close(ep);
+    return 0;
+}
+
+pub fn send_some[&t, &d](tab: &!t conns.Table, slot: int, data: &d [byte]) -> [conn_write] int {
+    match conns.write(tab, slot, data) {
+        Sent::Wrote(n) => {
+            return n;
+        }
+        Sent::Again => {
+            return 0;
+        }
+        Sent::Failed(e) => {
+            return 0 - 1;
+        }
+    }
+}
+
+pub fn read_some[&t, &b](tab: &!t conns.Table, slot: int, into: &!b [byte]) -> [conn_read] int {
+    match conns.read(tab, slot, into) {
+        Received::Data(n) => {
+            return n;
+        }
+        Received::End => {
+            return 0 - 1;
+        }
+        Received::Again => {
+            return 0;
+        }
+        Received::Failed(e) => {
+            return 0 - 1;
+        }
+    }
+}
+
+// Feed `n` bytes read from the engine into its answer: true once its ReadyForQuery has come, and -1 in `g_elen`'s place is not used: a stream that
+// is no messages' answers 2.
+pub fn take_engine[&s](sh: &!s Sh, n: int) -> [] int {
+    let g = contents(sh.g);
+    let en = contents(sh.en);
+    let rb = contents(sh.rb);
+    let ef = contents(sh.ef);
+    var at = 0;
+    while at < n {
+        var took = 0;
+        if g[sm.g_eover()] == 0 && g[sm.g_elen()] + n - at + 8 <= len(en) {
+            took = compare.feed(rb[at..n], ef, en[g[sm.g_elen()]..len(en)], sm.cut());
+            if took >= 0 {
+                g[sm.g_elen()] = g[sm.g_elen()] + ef[11];
+            }
+        } else {
+            g[sm.g_eover()] = 1;
+            took = compare.feed(rb[at..n], ef, contents(sh.sp), sm.cut());
+        }
+        if took < 0 {
+            return 2;
+        }
+        at = at + took;
+        if ef[9] == 'Z' {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Send the engine `src` (0: the unit's messages `ms[a..b]`; 1: the message made in `sq[a..b]`) and read its answer to its ReadyForQuery into
+// `en[0..g_elen]`. 0, or -1 when the engine is dead: its connection ended or failed, or no ReadyForQuery within `sm.engine_ms()`.
+pub fn round[&t, &s, &c](tab: &!t conns.Table, sh: &!s Sh, clk: &c Clock, eslot: int, src: int, a: int, b: int) -> [conn_read, conn_write, poll, clock] int {
+    let g = contents(sh.g);
+    compare.feed_reset(contents(sh.ef));
+    g[sm.g_elen()] = 0;
+    g[sm.g_eover()] = 0;
+    let deadline = clock_ms(clk) + sm.engine_ms();
+    var sent = a;
+    while true {
+        if clock_ms(clk) > deadline {
+            return 0 - 1;
+        }
+        var wrote = 0;
+        if sent < b {
+            if src == 0 {
+                wrote = send_some(tab, eslot, contents(sh.ms)[sent..b]);
+            } else {
+                wrote = send_some(tab, eslot, contents(sh.sq)[sent..b]);
+            }
+            if wrote < 0 {
+                return 0 - 1;
+            }
+            sent = sent + wrote;
+        }
+        let got = read_some(tab, eslot, contents(sh.rb));
+        if got < 0 {
+            return 0 - 1;
+        }
+        if got > 0 {
+            let r = take_engine(sh, got);
+            if r == 2 {
+                return 0 - 1;
+            }
+            if r == 1 {
+                if sent < b {
+                    return 0 - 1;
+                }
+                return 0;
+            }
+        } else if wrote == 0 {
+            poller_wait(sh.ep, contents(sh.ev), 20);
+        }
+    }
+    return 0 - 1;
+}
+
+pub fn be_put[&b](b: &!b [byte], at: int, v: int, n: int) -> [] int {
+    var i = n - 1;
+    var x = v;
+    while i >= 0 {
+        b[at + i] = byte_of(x % 256);
+        x = x / 256;
+        i = i - 1;
+    }
+    return at + n;
+}
+
+// A simple Query of `text` in `sq`: its length.
+pub fn make_query[&s](sh: &!s Sh, text: &static [byte]) -> [] int {
+    let q = contents(sh.sq);
+    q[0] = byte_of('Q');
+    be_put(q, 1, len(text) + 5, 4);
+    let e = rep.ps(q, 5, text);
+    q[e] = byte_of(0);
+    return e + 1;
+}
+
+// A connection to the engine, logged in (a startup for database `main`, user `shadow`): its slot, or -1.
+pub fn engine_open[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock) -> [heap, net_out("127.0.0.1"), conn_read, conn_write, poll, clock] (conns.Table, int) {
+    return dial(heap, tab, sh, net, clk, false);
+}
+
+// A connection logged in: the engine's, or with `pg` PostgreSQL's (6dy J5c: `pg=`'s port, role and database, a login that asks no password).
+pub fn dial[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, pg: bool) -> [heap, net_out("127.0.0.1"), conn_read, conn_write, poll, clock] (conns.Table, int) {
+    var table = tab;
+    var port = contents(sh.g)[sm.g_port()];
+    if pg {
+        port = contents(sh.g)[sm.g_pgport()];
+    }
+    match tcp_connect(net, "127.0.0.1", port) {
+        Dialed::Ok(conn) => {
+            let (t1, s) = conns.put(heap, table, conn);
+            table = t1;
+            if s < 0 {
+                return (table, 0 - 1);
+            }
+            var ok = false;
+            borrow mut table as &!tw in {
+                if conns.nonblocking(tw, s) == 0 && conns.nodelay(tw, s) == 0 && conns.watch(tw, sh.ep, s, s + 1, 1) == 0 {
+                    let q = contents(sh.sq);
+                    let pw = contents(sh.pw);
+                    be_put(q, 4, 196608, 4);
+                    var e = rep.ps(q, 8, "user");
+                    q[e] = byte_of(0);
+                    if pg {
+                        e = rep.pb(q, e + 1, pw[1..1 + int_of(pw[0])]);
+                    } else {
+                        e = rep.ps(q, e + 1, "shadow");
+                    }
+                    q[e] = byte_of(0);
+                    e = rep.ps(q, e + 1, "database");
+                    q[e] = byte_of(0);
+                    if pg {
+                        e = rep.pb(q, e + 1, pw[65..65 + int_of(pw[64])]);
+                    } else {
+                        e = rep.ps(q, e + 1, "main");
+                    }
+                    q[e] = byte_of(0);
+                    q[e + 1] = byte_of(0);
+                    be_put(q, 0, e + 2, 4);
+                    ok = round(tw, sh, clk, s, 1, 0, e + 2) == 0;
+                    let en = contents(sh.en);
+                    if ok && pg {
+                        // AuthenticationOk, and no error after it
+                        ok = int_of(en[0]) == 'R' && compare.be(en, 5, 4) == 0 && compare.last_status(en[0..contents(sh.g)[sm.g_elen()]]) == 'I';
+                    }
+                }
+                if !ok {
+                    conns.close(tw, s);
+                }
+            }
+            if ok {
+                return (table, s);
+            }
+            return (table, 0 - 1);
+        }
+        Dialed::Failed(e) => {
+            return (table, 0 - 1);
+        }
+    }
+}
+
+// The engine started and answering: a connection within 10 s, on which `select 1 from cdb_shadow_absent` is refused (the table the comparator sends
+// in place of what the proxy refused in a transaction must not be there). True if so.
+pub fn engine_probe[&h, &s, &n, &c](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock) -> [heap, net_out("127.0.0.1"), conn_read, conn_write, poll, clock] (conns.Table, bool) {
+    var table = tab;
+    let deadline = clock_ms(clk) + 10000;
+    var s = 0 - 1;
+    while s < 0 && clock_ms(clk) < deadline {
+        let (t1, s1) = engine_open(heap, table, sh, net, clk);
+        table = t1;
+        s = s1;
+        if s < 0 {
+            poller_wait(sh.ep, contents(sh.ev), 100);
+        }
+    }
+    if s < 0 {
+        return (table, false);
+    }
+    var ok = false;
+    borrow mut table as &!tw in {
+        let n = make_query(sh, "select 1 from cdb_shadow_absent");
+        if round(tw, sh, clk, s, 1, 0, n) == 0 {
+            let en = contents(sh.en);
+            let e = compare.next(en, 0);
+            ok = e > 0 && int_of(en[0]) == 'E';
+        }
+        conns.close(tw, s);
+    }
+    return (table, ok);
+}
+
+// PostgreSQL, `pg=PORT/ROLE/DATABASE` (6dy J5c), connected to and logged in within 30 s: its slot in the table, or -1.
+pub fn pg_open[&h, &s, &n, &c, &w](heap: &!h Heap, tab: conns.Table, sh: &!s Sh, net: &n Net("127.0.0.1"), clk: &c Clock, word: &w [byte]) -> [heap, net_out("127.0.0.1"), conn_read, conn_write, poll, clock] (conns.Table, int) {
+    var table = tab;
+    region r {
+        let cut = alloc_slice[r](5, 0);
+        im.pg_word(word, cut);
+        let pw = contents(sh.pw);
+        contents(sh.g)[sm.g_pgport()] = cut[0];
+        pw[0] = byte_of(cut[2] - cut[1]);
+        rep.pb(pw, 1, word[cut[1]..cut[2]]);
+        pw[64] = byte_of(cut[4] - cut[3]);
+        rep.pb(pw, 65, word[cut[3]..cut[4]]);
+    }
+    let deadline = clock_ms(clk) + 30000;
+    var s = 0 - 1;
+    while s < 0 && clock_ms(clk) < deadline {
+        let (t1, s1) = dial(heap, table, sh, net, clk, true);
+        table = t1;
+        s = s1;
+        if s < 0 {
+            poller_wait(sh.ep, contents(sh.ev), 200);
+        }
+    }
+    return (table, s);
+}

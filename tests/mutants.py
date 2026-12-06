@@ -5681,8 +5681,8 @@ SHADOW = [
     ("shadow-crowd: a crossed unit's images that differ are a divergence", "proxy/shadow.cho", "        if st[p + sm.s_crossed()] == 1 {\n            end_run(con, tab, sh, child, pages, name, sm.e_crossed_images());",
      "        if st[p + sm.s_crossed()] == 2 {\n            end_run(con, tab, sh, child, pages, name, sm.e_crossed_images());"),
     ("shadow-crowd: a commit the proxy failed is not told", "src/compare.cho", "            return m >= 0 && (same(ans, m, \"commit-failed:\")", "            return m >= 0 && false && (same(ans, m, \"commit-failed:\")"),
-    ("shadow-crowd: a failed commit's exchange is given with no begin", "proxy/shadow.cho", "            let b = make_query(sh, \"begin\");\n            if give(",
-     "            let b = make_query(sh, \"select 1\");\n            if give("),
+    ("shadow-crowd: a failed commit's exchange is given with no begin", "proxy/shadow.cho", "            let b = sio.make_query(sh, \"begin\");\n            if give(",
+     "            let b = sio.make_query(sh, \"select 1\");\n            if give("),
     ("shadow-crowd: what PostgreSQL ran of a refused exchange is not given", "proxy/shadow.cho", "        if r > mp && r + 5 <= me {", "        if r > me {"),
     ("shadow-crowd: the message refused is given with those before it", "src/compare.cho", "            if field_at(ans, q + 5, next(ans, q), 'R') < 0 {\n                return at;",
      "            if field_at(ans, q + 5, next(ans, q), 'R') < 0 {\n                return ne;"),
@@ -5690,7 +5690,7 @@ SHADOW = [
     ("shadow-crowd: an Execute's rows are not walked", "src/compare.cho", "            while q >= 0 && (int_of(ans[q]) == 'D' || int_of(ans[q]) == 'd') {", "            while q >= 0 && int_of(ans[q]) == 'X' {"),
 ]
 
-SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho", "src/shadowmap.cho", "src/shadowimg.cho", "src/shadowrep.cho")
+SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho", "src/shadowmap.cho", "src/shadowimg.cho", "src/shadowrep.cho", "src/shadowio.cho")
 
 
 def run_shadow(cancho):
