@@ -337,6 +337,41 @@ pub fn empty_last[&i](vi: &!i [int]) -> [] int {
     return 0;
 }
 
+// Take out of the last derived table the rows whose first column is null (docs/m3-engine.md 6eb 2), the others kept in their order: how many it took.
+pub fn drop_nulls[&i, &v](vi: &!i [int], vt: &!v [byte]) -> [] int {
+    let k = vi[0] - 1;
+    if k < 0 || vi[8 + 8 * k + 1] == 0 {
+        return 0;
+    }
+    let f = vi[8 + 8 * k];
+    let nr = vi[8 + 8 * k + 1];
+    var to = vi[head() + f];
+    var kept = 0;
+    var r = f;
+    while r < f + nr {
+        let a = vi[head() + r];
+        var z = vi[1];
+        if r + 1 < vi[2] {
+            z = vi[head() + r + 1];
+        }
+        if int_of(vt[a]) != 0 {
+            vi[head() + f + kept] = to;
+            var i = a;
+            while i < z {
+                vt[to] = vt[i];
+                to = to + 1;
+                i = i + 1;
+            }
+            kept = kept + 1;
+        }
+        r = r + 1;
+    }
+    vi[2] = f + kept;
+    vi[1] = to;
+    vi[8 + 8 * k + 1] = kept;
+    return nr - kept;
+}
+
 // The rows of derived table `k` into a join's buffers as `execs.join_load` puts a table's (a `u16` length and the row; where each starts in `jix` from `n`, the bytes
 // from `fill`): the new fill and count, or (-1, 0) if they do not fit.
 pub fn load[&i, &v, &b, &x](vi: &i [int], vt: &v [byte], k: int, jbuf: &!b [byte], jix: &!x [int], fill: int, n: int) -> [] (int, int) {

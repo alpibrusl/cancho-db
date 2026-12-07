@@ -835,8 +835,20 @@ fn shape[&z, &q, &b, &s, &t, &d, &e, &u, &f, &m](pg: &!z pager.Pager, w: &!q exe
                 put(et, st, "(case when ");
                 put_name(et, st, w, rooms[p] % 64);
                 put(et, st, ".\"#m\" is not null then true when ");
-                put_name(et, st, w, rooms[p] / 64 % 64);
-                put(et, st, ".\"#m\" is not null then null::boolean else false end)");
+                let db = rooms[p] / 64 % 64;
+                if db == 63 {
+                    put(et, st, "true");
+                } else if db == 62 {
+                    put(et, st, "(");
+                    put_raw(et, st, sql, toks, n, x0, x1);
+                    put(et, st, ") is null");
+                } else if db == 61 {
+                    put(et, st, "false");
+                } else {
+                    put_name(et, st, w, db);
+                    put(et, st, ".\"#m\" is not null");
+                }
+                put(et, st, " then null::boolean else false end)");
                 p = p + 1;
             }
             if nr > 1 {
@@ -1549,96 +1561,75 @@ fn in_union[&z, &q, &b, &s, &t, &d, &e, &u, &m](pg: &!z pager.Pager, w: &!q exec
                 pa = pa + 1;
             }
         }
-        var two = 0;
-        while two < 2 {
-            let num = vtab.count(contents(w.vti));
-            let t0 = st[1];
-            put(et, st, " left join ");
-            put_name(et, st, w, num);
-            put(et, st, " on ");
-            if two == 0 {
-                put_name(et, st, w, num);
-                put(et, st, ".\"#k\" = (");
-                put_raw(et, st, sql, toks, n, x0, x1);
-                put(et, st, ") ");
-            } else {
-                put(et, st, "(");
-                put_name(et, st, w, num);
-                put(et, st, ".\"#n\" or (");
-                put_raw(et, st, sql, toks, n, x0, x1);
-                put(et, st, ") is null) ");
+        // one room of the parts' values, nulls among them, computed once; then the nulls taken out, and whether there was one kept in the place (6eb 2)
+        let num = vtab.count(contents(w.vti));
+        let t0 = st[1];
+        put(et, st, " left join ");
+        put_name(et, st, w, num);
+        put(et, st, " on ");
+        put_name(et, st, w, num);
+        put(et, st, ".\"#k\" = (");
+        put_raw(et, st, sql, toks, n, x0, x1);
+        put(et, st, ") ");
+        if st[1] < 0 {
+            return 0 - 1;
+        }
+        let t1 = st[1];
+        // the room's SELECT, after the ON in `et` (it is not kept there)
+        let qs = alloc_q(et, st);
+        var p = 0;
+        while p < np {
+            if p > 0 {
+                put(et, st, " union ");
             }
-            if st[1] < 0 {
-                return 0 - 1;
+            put(et, st, "select distinct (");
+            put_raw(et, st, sql, toks, n, pt[7 * p + 1], pt[7 * p + 2]);
+            put(et, st, ") as \"#k\", true as \"#m\" from ");
+            put_raw(et, st, sql, toks, n, pt[7 * p + 2] + 1, pt[7 * p + 3]);
+            if pt[7 * p + 4] >= 0 {
+                put(et, st, " where (");
+                put_raw(et, st, sql, toks, n, pt[7 * p + 4] + 1, pt[7 * p + 5]);
+                put(et, st, ")");
             }
-            let t1 = st[1];
-            // the rooms' SELECT, after the ON in `et` (it is not kept there)
-            let qs = alloc_q(et, st);
-            var p = 0;
-            while p < np {
-                if p > 0 {
-                    put(et, st, " union ");
-                }
-                if two == 0 {
-                    put(et, st, "select distinct (");
-                    put_raw(et, st, sql, toks, n, pt[7 * p + 1], pt[7 * p + 2]);
-                    put(et, st, ") as \"#k\", true as \"#m\" from ");
-                } else {
-                    put(et, st, "select distinct ((");
-                    put_raw(et, st, sql, toks, n, pt[7 * p + 1], pt[7 * p + 2]);
-                    put(et, st, ") is null) as \"#n\", true as \"#m\" from ");
-                }
-                put_raw(et, st, sql, toks, n, pt[7 * p + 2] + 1, pt[7 * p + 3]);
-                if pt[7 * p + 4] >= 0 {
-                    put(et, st, " where (");
-                    put_raw(et, st, sql, toks, n, pt[7 * p + 4] + 1, pt[7 * p + 5]);
-                    put(et, st, ")");
-                    if two == 0 {
-                        put(et, st, " and (");
-                    }
-                } else if two == 0 {
-                    put(et, st, " where (");
-                }
-                if two == 0 {
-                    put_raw(et, st, sql, toks, n, pt[7 * p + 1], pt[7 * p + 2]);
-                    put(et, st, ") is not null");
-                }
-                p = p + 1;
-            }
-            if st[1] < 0 {
-                return 0 - 1;
-            }
-            let rc = derived.compute(pg, w, b, et[qs..st[1]], root, et[qs..st[1]], toks, 0, 0 - 1, 0 - 1);
-            st[1] = t1;
-            if rc == exec.too_big() {
-                return rc;
-            }
-            if rc > 0 {
-                // an error of a row: whether PostgreSQL meets that row is its plan's (6do 5)
-                return exec.order_dependent();
-            }
-            if rc != 0 || vtab.count(contents(w.vti)) != num + 1 {
-                return 0 - 1;
-            }
-            // the first sorted by its key, as UNION's one of each leaves it, and so keyed
-            let ck = check(w, num, two == 0, false, false);
-            if ck < 0 {
-                return ck;
-            }
-            var fl = vtab.semi();
-            if ck == 1 {
-                fl = fl + vtab.keyed();
-            }
-            vtab.set_flags(contents(w.vti), num, fl);
-            if !edit(ed, st, at, at, t0) {
-                return 0 - 1;
-            }
-            if two == 0 {
-                out = num;
-            } else {
-                out = out + 64 * num;
-            }
-            two = two + 1;
+            p = p + 1;
+        }
+        if st[1] < 0 {
+            return 0 - 1;
+        }
+        let rc = derived.compute(pg, w, b, et[qs..st[1]], root, et[qs..st[1]], toks, 0, 0 - 1, 0 - 1);
+        st[1] = t1;
+        if rc == exec.too_big() {
+            return rc;
+        }
+        if rc > 0 {
+            // an error of a row: whether PostgreSQL meets that row is its plan's (6do 5)
+            return exec.order_dependent();
+        }
+        if rc != 0 || vtab.count(contents(w.vti)) != num + 1 {
+            return 0 - 1;
+        }
+        let all = vtab.rows(contents(w.vti), num);
+        let nulls = vtab.drop_nulls(contents(w.vti), contents(w.vt));
+        // the room sorted by its key, as UNION's one of each leaves it, and so keyed
+        let ck = check(w, num, true, false, false);
+        if ck < 0 {
+            return ck;
+        }
+        var fl = vtab.semi();
+        if ck == 1 {
+            fl = fl + vtab.keyed();
+        }
+        vtab.set_flags(contents(w.vti), num, fl);
+        if !edit(ed, st, at, at, t0) {
+            return 0 - 1;
+        }
+        // what the place says of a row the room does not match: null if a null is among the values (63), or if any value is and its left side is null
+        // (62), else false (61)
+        out = num + 64 * 61;
+        if nulls > 0 {
+            out = num + 64 * 63;
+        } else if all > 0 {
+            out = num + 64 * 62;
         }
     }
     return out;

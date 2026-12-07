@@ -8894,7 +8894,8 @@ IN. Each room is computed from **one** SELECT that is the parts written again an
 - `DA`: `select distinct (y1) as "#k", true as "#m" from <F1> where (<W1>) and (y1) is not null union select distinct (y2) as "#k", ... from <F2> ...`
 - `DB`: `select distinct ((y1) is null) as "#n", true as "#m" from <F1> where (<W1>) union select distinct ((y2) is null) ... from <F2> ...`
 
-Exact for the same reason as 6cy (b): `in` asks only whether a value is among the parts' values, and whether a null is; UNION and UNION ALL give the
+*(Since 6eb 2: one room, `DA`'s SELECT without its `is not null`, computed once, its null taken out; `DB` is a constant of the statement in the
+place.)* Exact for the same reason as 6cy (b): `in` asks only whether a value is among the parts' values, and whether a null is; UNION and UNION ALL give the
 same answer to both, so the rooms always use UNION. The room's UNION is `derived.compute`'s (6dj): each part run as any SELECT, integers of two widths
 widened, and after each part one row of each (`one_of_each`), which sorts the rows; so `DA` comes out sorted by `"#k"` and is keyed (`check`), searched
 by halving for each row of the frame. A part is taken only in the form 6do takes one SELECT of an `in`: one item, DISTINCT or not, no aggregate, a FROM
@@ -10808,7 +10809,8 @@ in parts; a later EXISTS of a UNION of four parts needs its 4 tables reserved, n
    (**refused** is `engine-too-big`.) An EXISTS or a NOT EXISTS of the OR now costs about 1.2 microseconds a row of `pal`, linear, two searches a row,
    where it read the 100 rows of its room for each; PostgreSQL 16 plans it as a subplan for each row and is slower here. `left` is answered at 100,000
    rows; its cost is not the NOT EXISTS's: the same statement without it, measured the same way, is 672.0 ms at 20,000 rows and 4,372.7 at 100,000
-   (6dw's `in` of a UNION and the LEFT JOIN; its growth past linear between 20,000 and 100,000 is open).
+   (6dw's `in` of a UNION and the LEFT JOIN; its growth past linear between 20,000 and 100,000 is open). *(Found in 6eb: a joined table was read
+   from the root for each of its rows, and the UNION's parts were computed three times; both built there.)*
 3. Mutants (`PG_E2E_PORT=5602 MUTANT_FILES=src/corr.cho python3 tests/mutants.py engine $(which cancho)`): the 71 mutants of `src/corr.cho`, all killed:
    19 labelled `anti:`, judged by `orkey` and then `correlated` (each change of 1 and 2: the split, each branch's room, the conjuncts beside the OR, the
    cut at ANDs, a BETWEEN, a CASE, the parentheses, a branch's key either way round and at its first conjunct, no keyed branch, five branches, the
@@ -10822,7 +10824,8 @@ in parts; a later EXISTS of a UNION of four parts needs its 4 tables reserved, n
 an expression of the outer row; a key inside a CASE's condition that `eq_at` does not see (`case ... end = p.id` is no key; `p.id = case ... end`
 is); an OR in a correlated scalar subquery, or in an UPDATE's or DELETE's WHERE; the reserve counts every subquery after it in the text, so a
 statement with many may keep an OR whole that it could have cut; a split whose rooms together pass the room's 262,144 rows or 16 MiB; one
-parameter cast to two types in one statement (`src/ptype.cho`, refused before and after); `left`'s cost past 20,000 rows, which is not this section's.
+parameter cast to two types in one statement (`src/ptype.cho`, refused before and after); `left`'s cost past 20,000 rows, which is not this section's *(built since, 6eb: a
+joined table read along its leaves, and the UNION's parts computed once)*.
 
 ## 6eb. An `in` of a UNION beside a LEFT JOIN in about linear time: a joined table read along its leaves, and the UNION's parts computed once (design, written before the code)
 
@@ -10860,7 +10863,9 @@ run's; PostgreSQL 16.15 over one connection; every answer PostgreSQL's; ms, engi
    rooms (UNION's one of each, 6dj). These grow as N log N at worst.
 
 **1. A joined table read along its leaves (choice).** `join_load` reads each table after the first by `btree.scan_step` with a leaf and a state of its
-own (a region of 4 KiB and 5 ints for each table), as the first table's scan does, not by `next_after`. The rows are the same and in the same order: a
+own (a region of 4 KiB and 5 ints for each table), as the first table's scan does, not by `next_after`. *(Corrected as built: the scan's own leaf and
+state, `w.leaf` and `w.lst`, free until the first table is read; the state is emptied before each table, and `exec.scan_start` empties it again before
+the first table's scan, `via.start` after `join_load`. A reset after the loop was written and found redundant by its mutant.)* The rows are the same and in the same order: a
 tree is never changed while it is read (a write makes another, `src/btree.cho`), `scan_step` answers what `next_after` answers for the key it last
 answered, and a table's own leaf state starts empty, so no table reads another's leaf. Nothing else changes: the rows still go through `row.row_ok`,
 the bounds (`exec.max_rows`, `exec.rows_size`) are the same. Every join of the engine takes it, not only this shape.
@@ -10923,6 +10928,62 @@ statements, of which 5 are refused `engine-unsupported`, so the gate fails: the 
 and 20,000 rows (four `in`s of a UNION, two rooms each and the frame: 9 tables, past the join's 8), the four `in`s at 3,000, and the shape beside two
 more (9 tables). The other 105 are answered as PostgreSQL 16.15 answers them (rows 84, the tables' DDL 8, writes 13 with their facts 5 and 8 `F -`,
 which this list allows as the others do), the shape at 100,000 among them, in about 4 s each. The one refused on purpose is refused `engine-too-big`.
+
+**As built.** Commits: the design (6af7e8d), the gate before the code (72882ec), the code with this part. `src/execs.cho` `join_load` (1: `scan_step`
+with the scan's own leaf, corrected in 1 above); `src/corr.cho` `in_union` (2: one room, its nulls taken out, what the place says of a row the room does
+not match returned beside the room's number) and the place of an `in` in `shape` (2: the second WHEN `true`, `((x) is null)` or `false`, or a room's
+`"#m"` as before for 6do's and 6dz's rooms); `src/vtab.cho` `drop_nulls` (2). `src/corr.cho` is 1,990 lines (it was 1,999), `src/execs.cho` 1,981,
+`src/vtab.cho` 732. What differs from the design is corrected where the design said it (1: the leaf).
+
+**Measured.**
+
+1. `ENGINE_CHECK_ONLY=left PG_E2E_PORT=5605 python3 tests/engine_check.py build/enginecheck`: 110 statements as PostgreSQL 16.15 answers them, none
+   refused (rows 89, the tables' DDL 8, writes 13 with their facts 5 and 8 `F -`); 1 refused on purpose (`engine-too-big`) beside PostgreSQL's answer.
+   At edb4fc0 the same list: 5 refused `engine-unsupported` (the gate before the code). The other parts of the differential that this change reaches,
+   with this build, each `ok`: `insub` (200 statements, as before), `keyjoin` (194), `orkey` (148), `correlated` (119).
+2. The cost (`PG_E2E_PORT=5605 MEASURE_ONLY=left,leftnx,inunion,upart,union,uload,uscan python3 scripts/measure_keyjoin.py build/enginecheck 5000
+   20000 100000 200000`, as before the code; ms, engine / PostgreSQL 16.15; every answer PostgreSQL's; the build of edb4fc0 measured the same way in the
+   same hour, the table at the head of this section, and at 200,000 rows for the first three):
+
+   | N | left, edb4fc0 | left | leftnx, edb4fc0 | leftnx | inunion, edb4fc0 | inunion |
+   |---|---|---|---|---|---|---|
+   | 5,000 | 166.6 / 3.3 | 39.7 / 3.3 | 163.1 / 3.0 | 37.6 / 4.7 | 147.4 / 3.7 | 29.2 / 3.0 |
+   | 20,000 | 716.6 / 11.8 | 155.7 / 12.3 | 677.6 / 13.4 | 149.8 / 12.2 | 606.6 / 15.3 | 114.2 / 13.3 |
+   | 100,000 | 4,320.4 / 65.3 | 868.0 / 72.7 | 4,638.6 / 78.0 | 862.5 / 64.8 | 3,936.8 / 100.0 | 643.4 / 90.3 |
+   | 200,000 | **refused** / 570.2 | **refused** / 533.4 | **refused** / 546.3 | **refused** / 507.1 | **refused** / 235.8 | **refused** / 253.9 |
+
+   | N | upart | union | uload | uscan |
+   |---|---|---|---|---|
+   | 5,000 | 6.8 / 0.8 | 14.9 / 2.3 | 7.1 / 0.1 | 3.6 / 0.2 |
+   | 20,000 | 24.5 / 2.6 | 57.5 / 9.0 | 28.0 / 0.1 | 13.9 / 0.7 |
+   | 100,000 | 142.3 / 13.2 | 327.3 / 62.5 | 145.1 / 0.1 | 71.3 / 3.2 |
+   | 200,000 | 308.7 / 24.1 | **refused** / 108.2 | 286.2 / 0.1 | 139.8 / 5.1 |
+
+   (**refused** is `engine-too-big`, before and after: the room's 262,144 rows, which the UNION's two parts pass together, 200,000 and 100,000 rows,
+   before its one of each.) `left` is 5.0 times faster at 100,000 rows and 4.2 at 5,000; from 20,000 to 100,000 it grows 5.6 times (it grew 6.0), `uload`
+   5.2 (6.3), so a joined table now costs about what its rows cost. `uload` is twice `uscan` (a row read and copied into the join's buffer), where it was
+   ten times. Against PostgreSQL, `left` is 11.9 times at 100,000 rows, 12.7 at 20,000, 12.0 at 5,000: about constant, where it was 50 to 66 times and
+   growing. *The 10 times aimed at (4) is not reached*, and the gap is the engine's own cost of a row, measured: reading `crew` whole (`uscan`) is 22
+   times PostgreSQL's at 100,000 rows, and `left` reads many tables' rows (read, from the rewritten statement: `pal` scanned; `look` read and searched;
+   `crew` and `seat2` each read twice for the room, `crew` twice more for the pass's run of the first part, 3 above; the room sorted). Of the 868.0 ms, the pass's run of the first
+   part is about `upart`'s 142.3, the room `union`'s 327.3, and the rest `pal`'s scan with a halving a row and `look`'s LEFT JOIN (`lplain`, 6dx).
+3. Mutants (`PG_E2E_PORT=5605 MUTANT_FILES=src/corr.cho,src/execs.cho,src/vtab.cho python3 tests/mutants.py engine $(which cancho)`, in four slices): the
+   231 mutants of the three files, all killed: 14 labelled `left:`, judged by `left` and then `insub` (the walk taking its key again, a table's walk
+   beginning on the leaf left before, the nulls left in the room or not taken out, a row kept found where it was, the room's count, no null said, a
+   value always there, a null among the values read as a null left side, no value read as a value, each of the three constants written otherwise, the
+   constants read as rooms), and the 217 older ones (`corr:`, `shape:`, `sib:`, `nest:`, `insub:`, `anti:`, `quiet:`, `join:`, `grouped:`, ...). One
+   `left:` mutant lived at first, `the first table's scan begins on the last joined table's leaf`: the reset after `join_load`'s loop was redundant
+   (`exec.scan_start` empties the state before the scan) and was taken out with its mutant. Retired with the code they changed, gone: 6dw's
+   `insub: a null among the values is met only by a null`, `insub: the first room keeps the nulls` (`left: the nulls stay in the room` is its successor)
+   and `insub: the second room says whether a value is there`. Anchored again, the same change on the moved text: `insub: the first room is not met by
+   equality`, `the parts are joined by UNION ALL`, `a part's WHERE is dropped`, `the first room is never keyed`, `anti: an \`in\`'s null room is its
+   first branch's`, `corr: an \`in\`'s null is false`, and `corr: a room is not marked semi` (its text now occurs twice, so anchored on `room`'s own
+   lines). Every mutant's original text occurs exactly once in its file (3,129 checked, none stale).
+
+**Open.** `left` within 10 times PostgreSQL: the cost of a row read (a page read, its salts and the row's check, then a copy) is the gap, a matter for
+the scan, not for this shape; the pass's run of the first part, wasted where the values pass the text forms (3); 6do's room of an `in` of one SELECT
+still computes `DA` and `DB` (`p.id in (select id from crew)`: not measured here); the room's 262,144 rows, which the shape passes at 200,000 rows
+(a UNION's parts held whole before its one of each); 6dz's reserve still counting two tables an `in (select` of a UNION.
 
 ## 7. Taking over, safely
 
