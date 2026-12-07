@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "tools"))
-from pgtee import Tee, ensure_database  # noqa: E402
+from pgtee import Tee, ensure_database, proxy_popen  # noqa: E402
 import state as ref  # noqa: E402
 
 PG_PORT = int(os.environ.get("PG_E2E_PORT", "5532"))
@@ -70,7 +70,7 @@ def new_log():
 
 def start(ldir, upstream=None):
     port = free_port()
-    p = subprocess.Popen([PROXY, str(port), "127.0.0.1", str(upstream or PG_PORT), "main", ROOT, "postgres", DB, str(ldir), str(work / "key")], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    p = proxy_popen([PROXY, str(port), "127.0.0.1", str(upstream or PG_PORT), "main", ROOT, "postgres", DB, str(ldir), str(work / "key")], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     for _ in range(200):
         if p.poll() is not None:
             break

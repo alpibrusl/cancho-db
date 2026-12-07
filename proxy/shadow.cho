@@ -174,6 +174,7 @@ fn begin_run[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, c
     var k = 0;
     while k < sm.slots() {
         let p = sm.stride() * k;
+        st[p + sm.s_fresh()] = 1;
         if st[p + sm.s_act()] == 1 && st[p + sm.s_named()] == 1 && st[p + sm.s_unseen()] == 0 {
             st[p + sm.s_unseen()] = 1;
             st[p + sm.s_hold()] = 0;
@@ -228,6 +229,34 @@ fn step[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con: &
         }
     }
     return (table, 0, false);
+}
+
+// What a unit's messages in `ms[0..mend]` do first with the unnamed statement (6dy J5f): 1 parse one, 2 bind or describe it, 0 neither.
+fn unnamed_first[&s](sh: &s sio.Sh, mend: int) -> [] int {
+    let ms = contents(sh.ms);
+    var at = 0;
+    while at >= 0 && at + 5 < mend {
+        let n = compare.next(ms[0..mend], at);
+        let t = int_of(ms[at]);
+        if n > at + 5 && t == 'P' && int_of(ms[at + 5]) == 0 {
+            return 1;
+        }
+        if n > at + 6 && t == 'D' && int_of(ms[at + 5]) == 'S' && int_of(ms[at + 6]) == 0 {
+            return 2;
+        }
+        if n > at + 5 && t == 'B' {
+            // the portal's name, then the statement's
+            var i = at + 5;
+            while i < n && int_of(ms[i]) != 0 {
+                i = i + 1;
+            }
+            if i + 1 < n && int_of(ms[i + 1]) == 0 {
+                return 2;
+            }
+        }
+        at = n;
+    }
+    return 0;
 }
 
 // ------------------------------------------------------------------------------------------------ counts
@@ -615,8 +644,21 @@ fn replay[&o, &t, &s, &c, &k, &d, &m](con: &!o Io, tab: &!t conns.Table, sh: &!s
                 }
                 if flags / 2 % 2 == 1 {
                     add_nc(sh, sm.nc_as_of(), nstat);
+                } else if flags / 32 % 2 == 1 && st[p + sm.s_cidx()] >= 0 {
+                    // an erase PostgreSQL committed, whatever the proxy then answered (`erase-store-failed`): the engine erases the same row (6dy J5f)
+                    g[sm.g_calls()] = g[sm.g_calls()] + nstat;
+                    if give(con, tab, sh, clk, child, pages, name, k, 0, mp, me, mp, before + 1) {
+                        note_images(sh);
+                    }
                 } else if compare.proxy_made(an[ap..ae]) {
                     proxied(con, tab, sh, clk, child, pages, name, k, mp, me, ap, ae, before + 1);
+                } else if flags >= 8 {
+                    // a fork or a merge PostgreSQL answered, or an erase it did not commit: not given (6dy J5f); a merge that committed brought rows
+                    // of a branch the engine was not given
+                    g[sm.g_calls()] = g[sm.g_calls()] + nstat;
+                    if flags / 16 % 2 == 1 && st[p + sm.s_cidx()] >= 0 {
+                        end_run(con, tab, sh, child, pages, name, sm.e_merge());
+                    }
                 } else {
                     let t0 = clock_ms(clk);
                     let rr = sio.round(tab, sh, clk, eslot, 0, mp, me);
@@ -914,7 +956,7 @@ fn unit_end[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, co
             held.clear(hi, 2 * k + 1);
         }
     }
-    if was == 1 && (g[sm.g_run()] == sm.r_asked() || g[sm.g_run()] == sm.r_running() && st[p + sm.s_cidx()] >= 0 && st[p + sm.s_cidx()] <= g[sm.g_ord()]) {
+    if was == 1 && (g[sm.g_run()] == sm.r_asked() || g[sm.g_run()] == sm.r_running() && ld.in_load(sh, p)) {
         // in the load (6dy J5e, steps 2 and 4): it ended before the snapshot, or its commit is one the snapshot saw; not replayed
         g[sm.g_inload()] = g[sm.g_inload()] + 1;
         let nm = held.size(hi, 2 * k);
@@ -955,14 +997,25 @@ fn unit_end[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, co
             } else {
                 held.copy(contents(sh.hb), hi, 2 * k + 1, contents(sh.an)[0..na]);
                 held.clear(hi, 2 * k + 1);
-                if st[p + sm.s_eslot()] < 0 {
+                let un = unnamed_first(sh, mend);
+                let skip = un == 2 && st[p + sm.s_fresh()] == 1;
+                if un == 1 {
+                    st[p + sm.s_fresh()] = 0;
+                }
+                if !skip && st[p + sm.s_eslot()] < 0 {
                     let (t1, s) = sio.engine_open(heap, table, sh, net, clk);
                     table = t1;
                     st[p + sm.s_eslot()] = s;
                     st[p + sm.s_estat()] = 'I';
                 }
                 borrow mut table as &!tw in {
-                    if st[p + sm.s_eslot()] < 0 {
+                    if skip {
+                        // it binds or describes the unnamed statement a unit before the run parsed (6dy J5f): not given, as an unseen client's
+                        g[sm.g_unseen()] = g[sm.g_unseen()] + 1;
+                        if st[p + sm.s_cwrote()] == 1 {
+                            end_run(con, tw, sh, child, pages, name, sm.e_unseen_write());
+                        }
+                    } else if st[p + sm.s_eslot()] < 0 {
                         crash(con, tw, sh, child, pages, name, k, 0, 1);
                     } else {
                         g[sm.g_units()] = g[sm.g_units()] + 1;
@@ -1146,6 +1199,8 @@ fn records[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con
                 if g[sm.g_run()] != 0 || k != 65535 || plen != 16 || !same8(tb, a, "CHODBTE1") {
                     return (table, 4);
                 }
+                // the commits the log holds: the largest index read so far (6dy J5f)
+                g[sm.g_lastc()] = compare.be(tb, a + 8, 8) - 1;
                 if g[sm.g_pg()] >= 0 {
                     // with `pg=` the first run is a load too, asked for once the clients paired before are known (6dy J5e)
                     g[sm.g_run()] = sm.r_idle();
@@ -1228,6 +1283,9 @@ fn records[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con
                 }
                 start_run(con, sh);
                 st[p + sm.s_cidx()] = compare.be(tb, a, 8);
+                if st[p + sm.s_cidx()] > g[sm.g_lastc()] {
+                    g[sm.g_lastc()] = st[p + sm.s_cidx()];
+                }
                 st[p + sm.s_cwrote()] = int_of(tb[a + 40]);
                 // its id and its now() (6dy J5c)
                 var j = 0;
@@ -1248,7 +1306,7 @@ fn records[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con
                         }
                         q = q + 1;
                     }
-                    if st[p + sm.s_cidx()] > g[sm.g_ord()] {
+                    if !ld.in_load(sh, p) {
                         borrow mut table as &!tw in {
                             end_run(con, tw, sh, child, pages, name, sm.e_unseen_write());
                         }
@@ -1516,6 +1574,7 @@ fn run_with[&h, &o, &n, &c, &x, &e, &d, &m, &r, &a, &b, &g, &w](heap: &!h Heap, 
                             g[sm.g_resync()] = resync;
                             g[sm.g_every()] = every;
                             g[sm.g_ord()] = 0 - 1;
+                            g[sm.g_lastc()] = 0 - 1;
                             g[sm.g_pg()] = 0 - 1;
                             held.init(contents(s.hi));
                             let st = contents(s.st);

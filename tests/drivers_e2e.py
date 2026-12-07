@@ -26,7 +26,7 @@ import verify as pyverify  # noqa: E402
 PG_PORT = int(os.environ.get("PG_E2E_PORT", "5532"))
 DB = os.environ.get("E2E_DB", "cdb_e2e")
 sys.path.insert(0, str(ROOT_DIR / "tools"))
-from pgtee import ensure_database  # noqa: E402
+from pgtee import ensure_database, proxy_popen  # noqa: E402
 ensure_database(PG_PORT, DB)
 PROXY = sys.argv[1]
 VERIFIERS = os.environ.get("E2E_VERIFIERS", "").split()
@@ -80,7 +80,7 @@ psql("create table xe(a int primary key, b text, c numeric)")
 psql("insert into xe values (1, 'one', 1.5), (2, 'two', 2.5)")
 psql("create table xo(a int primary key, b text)")
 port = free_port()
-proc = subprocess.Popen([PROXY, str(port), "127.0.0.1", str(PG_PORT), "main", ROOT, "postgres", DB, str(ldir), str(work / "key")], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+proc = proxy_popen([PROXY, str(port), "127.0.0.1", str(PG_PORT), "main", ROOT, "postgres", DB, str(ldir), str(work / "key")], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
 for _ in range(200):
     try:
         socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
