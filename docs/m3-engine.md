@@ -11778,6 +11778,47 @@ and the bytes of each first flight.
 (6bq). That a recorded connection made before this pin is safe. Any post-quantum signature. Clients other than those above (psql here is
 classical: its libpq is on OpenSSL 3.0).
 
+**As built.** *Each statement measured with its command, on one machine shared with other work (four processors), client and server on it.*
+
+- *The pin:* `cancho.toml` and `CANCHO_REV` name d826520a. The compiler was built from 1506cec8's with `sh scripts/build-standalone.sh
+  --cancho0 <the 1506cec8 compiler> --rev d826520ab7410d81fc7cf15e69e3036fb9f1b7cc --out <dir>` (3 min 19 s; stage 2 equal to stage 3). Nothing
+  here needed a change for it: every source built, `cancho fmt --check` passed, and `TLS_PKG` needed no new file (as read above). The server's
+  binary is 2,228,920 bytes at 1506cec8, 2,256,256 at d826520a with no change here, and 2,256,360 with this section's code.
+- *The code:* `proxy/engine.cho` only, about forty lines: `pq=` among the options, `pq_mode`, the two refusals said before anything is opened,
+  and `tls.set_post_quantum` right after `tls.open_server`. Nothing in `src/`.
+- *The tests* (`python3 tests/engine_pq.py build/engine build/enginecheck 10 1`, in the gate after `tests/engine_tls.py`): **26 checks here**,
+  Python's `ssl` on OpenSSL 3.5.9 and Go 1.24.7 as the clients with the group, Python held to X25519 and to P-256 and psql 16 (libpq on
+  OpenSSL 3.0.13) as the classical ones. Run with this machine's other Python (`/usr/bin/python3`, OpenSSL 3.0.13), as CI's is, the Python
+  rows with the group say why they did not run and Go's carry the case: 22 checks. Run with neither (`PATH=/usr/bin:/bin`) it fails: "a client
+  with X25519MLKEM768 is here". *Measured too:* psql with `sslmode=prefer` under `require` is sent alert 71 and connects again in clear (the
+  relay sees a second connection with no `SSLRequest`), and is served, as the design said of a client of this machine.
+- *Shown to fail before the code:* against the server built at 1506cec8, 6 failed (Python's and Go's hybrid agreed on X25519, and every `pq=`
+  word was a usage error with no tag); against the one built at d826520a with no code, 4 failed (the hybrid was agreed under no word, as read:
+  the package's default; every `pq=` word still refused unnamed).
+- *Mutants:* **10, all killed** (`MUTANT_ONLY=pq: python3 tests/mutants.py wire`): the word not an option; no word meaning off; the value read
+  from its fourth byte; `require` and `off` each taken as `offer`; a bad value taken as `offer`; a bad value not said; a bad value refused only
+  after the page file is opened; `pq=` without `tls=` served in clear; the mode never given to the package. To mutate `proxy/engine.cho` the
+  server's runner (`run_wire`) now copies `proxy/` beside `src/` and builds from the copy. One line has no mutant: the package's refusal of the
+  mode at `set_post_quantum`, which only one of the three values can reach, and none does. The 40 older mutants of TLS (`MUTANT_ONLY=tls`) were
+  run again at the new pin with the new runner: **40 of 40 killed**.
+- *Cost* (`python3 scripts/measure_pq.py build/engine build/enginecheck 2000`, two runs; Python's `ssl` on OpenSSL 3.5.9; medians of 2,000
+  connections a row, the rows in turn):
+
+  | | run 1 | run 2 |
+  |---|---|---|
+  | connect and startup to `ReadyForQuery`, X25519MLKEM768 | 1.14 ms | 1.40 ms |
+  | the same, X25519 | 0.94 ms | 1.17 ms |
+  | the same, in clear | 0.10 ms | 0.13 ms |
+  | the server's CPU a connection, hybrid against X25519 | 0.48 against 0.44 ms | 0.48 against 0.37 ms |
+
+  The hybrid adds about 0.2 ms to a connection, of which the client's own ML-KEM is part (its key and its decapsulation are in the time); the
+  server's CPU is 0.05 to 0.1 ms more, the compiler's 0.13 ms within the noise of a shared machine. A statement on an open connection is not
+  touched: the ciphers are the same. The ClientHello is 1,469 bytes against 235, the ServerHello 1,215 against 127.
+- *Gate:* not yet run on this commit: `scripts/check.sh checks` was queued behind other gates for the shared lock for more than three hours and had not started when this was written. **Open until it ends "all green".**
+
+*Open.* Two `pq=` words (the last counts, as for the other options). A word that refuses clear connections from this machine too. Saying the
+group agreed to the client or in a log (the package's `tls.group`; nothing reads it yet). A post-quantum certificate.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
