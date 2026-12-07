@@ -1,0 +1,397 @@
+edition 9;
+module cdb.seal;
+
+import std.aes;
+import std.gcm;
+import std.bytes;
+
+// Sealed pages (docs/m3-engine.md 6ed, slice X1): XAES-256-GCM over `std.aes` and `std.gcm`, a page sealed and opened, a data key wrapped and
+// unwrapped under the operator's key (the KEK). Pure: no capability, no randomness of its own (every nonce is the caller's, 24 random bytes).
+//
+// XAES-256-GCM (C2SP, https://c2sp.org/XAES-256-GCM, "Detailed key derivation algorithm"): from a 256-bit key K and a 192-bit nonce N,
+//     L = AES-256(K, 0^128); K1 = L doubled in GF(2^128) (L << 1, and 0x87 XORed into its last byte when L's first bit is 1);
+//     Kx = AES-256(K, (0x00 0x01 'X' 0x00 || N[0..12]) XOR K1) || AES-256(K, (0x00 0x02 'X' 0x00 || N[0..12]) XOR K1);
+//     then AES-256-GCM under Kx with the nonce N[12..24].
+// L and K1 depend on K alone and are made once, by `prepare`. Each seal and open costs two AES blocks and a GCM key's preparation more than AES-GCM.
+//
+// A sealed page (6ed 3.2) is 4,096 bytes: the data key's id (u32, big-endian), the nonce (24), the ciphertext of the tree's page (4,052), the tag
+// (16). Its additional data (6ed 3.4) is "cancho-db/page/v1" || 0x00 || file id (16) || page number (u64, big-endian) || data key id (u32,
+// big-endian). A wrapped data key (6ed 3.6) is its nonce (24), the ciphertext of its 32 bytes and the tag (16), with the additional data
+// "cancho-db/key/v1" || 0x00 || data key id (u32, big-endian) || the caller's context (in X2, the rest of the header's slot).
+//
+// Constant time: nothing branches on, or indexes by, a key, a derived key or a text. The doubling's 0x87 is selected by a mask made through
+// `value_barrier` (compiler docs/value-barrier.md section 4); the tag is compared by `std.gcm` over all 16 bytes, OR-accumulated in its software
+// path and inside the `gcm_tag_diff` builtin in its hardware one, and on a mismatch nothing is written. The branches are on lengths, on
+// `hw_aes_gcm()` (public: the CPU) and on whether a tag matched (public: the answer). Every key and derived key this module makes in a region of
+// its own is overwritten before the region ends; `forget` overwrites a prepared key.
+
+pub fn ok() -> [] int {
+    return 0;
+}
+
+// A slice of the wrong length, a key id past 2^32 - 1 or a page number below 0: the caller's mistake, never a page's.
+pub fn refused_shape() -> [] int {
+    return 0 - 1;
+}
+
+// The tag does not match: the bytes are not what was sealed for this key, nonce, page number, file id and key id.
+pub fn refused_unauthentic() -> [] int {
+    return 0 - 2;
+}
+
+pub fn refusal_tag(code: int) -> [] &static [byte] {
+    if code == 0 {
+        return "ok";
+    }
+    if code == 0 - 2 {
+        return "seal-unauthentic";
+    }
+    return "seal-shape";
+}
+
+pub fn key_len() -> [] int {
+    return 32;
+}
+
+pub fn nonce_len() -> [] int {
+    return 24;
+}
+
+pub fn tag_len() -> [] int {
+    return 16;
+}
+
+pub fn file_id_len() -> [] int {
+    return 16;
+}
+
+pub fn page_len() -> [] int {
+    return 4096;
+}
+
+// The tree's page inside a sealed one: 4,096 less the key id, the nonce and the tag.
+pub fn text_len() -> [] int {
+    return 4052;
+}
+
+fn at_nonce() -> [] int {
+    return 4;
+}
+
+fn at_text() -> [] int {
+    return 28;
+}
+
+pub fn wrapped_len() -> [] int {
+    return 72;
+}
+
+// ---- A prepared key: `kw` holds `std.aes`'s bitsliced schedule (the software path), `kb` FIPS 197's round keys (the hardware path, 240
+// bytes) and then K1 (16 bytes).
+
+pub fn words_len() -> [] int {
+    return aes.skey_len();
+}
+
+pub fn bytes_len() -> [] int {
+    return 256;
+}
+
+fn at_k1() -> [] int {
+    return 240;
+}
+
+// K1: `l` doubled in GF(2^128) as NIST SP 800-38B 6.1 doubles it, into `k1`. The carry out of the first bit chooses 0x87 under a mask, not a branch.
+fn double[&l, &o](l: &l [byte], k1: &!o [byte]) -> [] int {
+    let carry = value_barrier(0 - (int_of(l[0]) >> 7));
+    var i = 0;
+    while i < 15 {
+        k1[i] = byte_of((int_of(l[i]) << 1 | int_of(l[i + 1]) >> 7) & 255);
+        i = i + 1;
+    }
+    k1[15] = byte_of(int_of(l[15]) << 1 & 255 ^ 0x87 & carry);
+    return 0;
+}
+
+// Prepares a 32-byte key: `ok()`, or `refused_shape()` (and nothing written) for any other length or too little room.
+pub fn prepare[&k, &w, &b](key: &k [byte], kw: &!w [int], kb: &!b [byte]) -> [] int {
+    if len(key) != key_len() || len(kw) < words_len() || len(kb) < bytes_len() {
+        return refused_shape();
+    }
+    aes.expand(key, kw);
+    aes.round_keys(key, kb[0..at_k1()]);
+    region t {
+        let zero = alloc_slice[t](16, byte_of(0));
+        let l = alloc_slice[t](16, byte_of(0));
+        aes.encrypt_block(14, kw, zero, l);
+        double(l, kb[at_k1()..at_k1() + 16]);
+        bytes.zero(l);
+    }
+    return ok();
+}
+
+// Overwrites a prepared key.
+pub fn forget[&w, &b](kw: &!w [int], kb: &!b [byte]) -> [] int {
+    var i = 0;
+    while i < len(kw) {
+        kw[i] = 0;
+        i = i + 1;
+    }
+    bytes.zero(kb);
+    return 0;
+}
+
+// K1 of a prepared key, for the test of C2SP's intermediate values.
+pub fn subkey[&b, &o](kb: &b [byte], out: &!o [byte]) -> [] int {
+    if len(kb) < bytes_len() || len(out) != 16 {
+        return refused_shape();
+    }
+    var i = 0;
+    while i < 16 {
+        out[i] = kb[at_k1() + i];
+        i = i + 1;
+    }
+    return ok();
+}
+
+// Kx, from a prepared key and the nonce's first 12 bytes, into `kx` (32 bytes): the AES instructions where `hardware`, else `std.aes`'s software
+// block. Lengths are the caller's to have checked.
+fn derive[&w, &b, &n, &o](kw: &w [int], kb: &b [byte], nonce: &n [byte], kx: &!o [byte], hardware: bool) -> [] int {
+    region t {
+        let m = alloc_slice[t](16, byte_of(0));
+        let q = alloc_slice[t](aes.scratch_len(), 0);
+        var c = 1;
+        while c <= 2 {
+            m[0] = byte_of(0);
+            m[1] = byte_of(c);
+            m[2] = byte_of('X');
+            m[3] = byte_of(0);
+            var i = 0;
+            while i < 12 {
+                m[4 + i] = nonce[i];
+                i = i + 1;
+            }
+            i = 0;
+            while i < 16 {
+                m[i] = byte_of(int_of(m[i]) ^ int_of(kb[at_k1() + i]));
+                i = i + 1;
+            }
+            if hardware {
+                aes_encrypt_block(kb[0..at_k1()], 14, m, kx[16 * (c - 1)..16 * c]);
+            } else {
+                aes.encrypt_block_with(14, kw, m, kx[16 * (c - 1)..16 * c], q);
+            }
+            c = c + 1;
+        }
+        bytes.zero(m);
+    }
+    return ok();
+}
+
+fn shape_ok[&w, &b, &n](kw: &w [int], kb: &b [byte], nonce: &n [byte]) -> [] bool {
+    return len(kw) >= words_len() && len(kb) >= bytes_len() && len(nonce) == nonce_len();
+}
+
+// Kx into `out` (32 bytes), the path the CPU takes.
+pub fn derive_key[&w, &b, &n, &o](kw: &w [int], kb: &b [byte], nonce: &n [byte], out: &!o [byte]) -> [] int {
+    if !shape_ok(kw, kb, nonce) || len(out) != 32 {
+        return refused_shape();
+    }
+    return derive(kw, kb, nonce, out, hw_aes_gcm());
+}
+
+// Kx into `out` by the software block whatever the CPU, so that a test compares the two paths on a CPU that has the instructions.
+pub fn derive_key_software[&w, &b, &n, &o](kw: &w [int], kb: &b [byte], nonce: &n [byte], out: &!o [byte]) -> [] int {
+    if !shape_ok(kw, kb, nonce) || len(out) != 32 {
+        return refused_shape();
+    }
+    return derive(kw, kb, nonce, out, false);
+}
+
+fn from_gcm(code: int) -> [] int {
+    if code == gcm.ok() {
+        return ok();
+    }
+    if code == gcm.refused_tag_mismatch() {
+        return refused_unauthentic();
+    }
+    return refused_shape();
+}
+
+// XAES-256-GCM: `plaintext` sealed into `out` (its length and 16), the ciphertext then the tag.
+pub fn xaes_seal[&w, &b, &n, &a, &p, &o](kw: &w [int], kb: &b [byte], nonce: &n [byte], aad: &a [byte], plaintext: &p [byte], out: &!o [byte]) -> [] int {
+    // `out` of another length than the text's and 16 is refused by `gcm.seal` (`gcm-output-length`)
+    if !shape_ok(kw, kb, nonce) {
+        return refused_shape();
+    }
+    var code = 0;
+    region t {
+        let kx = alloc_slice[t](32, byte_of(0));
+        derive(kw, kb, nonce, kx, hw_aes_gcm());
+        code = gcm.seal(kx, nonce[12..24], aad, plaintext, out);
+        bytes.zero(kx);
+    }
+    return from_gcm(code);
+}
+
+// XAES-256-GCM: `sealed` (ciphertext then tag) opened into `out` (16 bytes shorter), or `refused_unauthentic()` with `out` not written.
+pub fn xaes_open[&w, &b, &n, &a, &s, &o](kw: &w [int], kb: &b [byte], nonce: &n [byte], aad: &a [byte], sealed: &s [byte], out: &!o [byte]) -> [] int {
+    // `sealed` shorter than a tag, or `out` of another length than its text, is refused by `gcm.open`
+    if !shape_ok(kw, kb, nonce) {
+        return refused_shape();
+    }
+    var code = 0;
+    region t {
+        let kx = alloc_slice[t](32, byte_of(0));
+        derive(kw, kb, nonce, kx, hw_aes_gcm());
+        code = gcm.open(kx, nonce[12..24], aad, sealed, out);
+        bytes.zero(kx);
+    }
+    return from_gcm(code);
+}
+
+fn put_be[&o](out: &!o [byte], at: int, v: int, n: int) -> [] int {
+    var i = 0;
+    while i < n {
+        out[at + i] = byte_of(v >> 8 * (n - 1 - i) & 255);
+        i = i + 1;
+    }
+    return at + n;
+}
+
+fn put_text[&o](out: &!o [byte], at: int, text: &static [byte]) -> [] int {
+    var i = 0;
+    while i < len(text) {
+        out[at + i] = text[i];
+        i = i + 1;
+    }
+    return at + len(text);
+}
+
+fn page_domain() -> [] &static [byte] {
+    return "cancho-db/page/v1";
+}
+
+fn key_domain() -> [] &static [byte] {
+    return "cancho-db/key/v1";
+}
+
+// A page's additional data (6ed 3.4) into `out`, which is `page_aad_len()` bytes.
+fn page_aad_len() -> [] int {
+    return len(page_domain()) + 1 + 16 + 8 + 4;
+}
+
+fn page_aad[&f, &o](file_id: &f [byte], page_no: int, key_id: int, out: &!o [byte]) -> [] int {
+    var at = put_text(out, 0, page_domain());
+    out[at] = byte_of(0);
+    at = at + 1;
+    var i = 0;
+    while i < 16 {
+        out[at + i] = file_id[i];
+        i = i + 1;
+    }
+    at = put_be(out, at + 16, page_no, 8);
+    return put_be(out, at, key_id, 4);
+}
+
+fn key_id_ok(key_id: int) -> [] bool {
+    return key_id >= 0 && key_id <= 0xffffffff;
+}
+
+// The data key id a sealed page names, from its first four bytes: the caller chooses the data key by it. -1 for a slice that is not a page.
+pub fn page_key_id[&p](page: &p [byte]) -> [] int {
+    if len(page) != page_len() {
+        return 0 - 1;
+    }
+    return int_of(page[0]) << 24 | int_of(page[1]) << 16 | int_of(page[2]) << 8 | int_of(page[3]);
+}
+
+// Seals the tree's page `text` (4,052 bytes) as page `page_no` of the file `file_id`, under the data key `kw`/`kb` whose id is `key_id`, with the
+// caller's 24 random bytes `nonce`, into `page` (4,096 bytes).
+pub fn seal_page[&w, &b, &n, &f, &t, &o](kw: &w [int], kb: &b [byte], key_id: int, nonce: &n [byte], file_id: &f [byte], page_no: int, text: &t [byte], page: &!o [byte]) -> [] int {
+    if !shape_ok(kw, kb, nonce) || !key_id_ok(key_id) || page_no < 0 || len(file_id) != file_id_len() || len(page) != page_len() {
+        return refused_shape();
+    }
+    // a text of another length than 4,052 is refused by `gcm.seal`, the `out` it is given being 4,068 bytes
+    put_be(page, 0, key_id, 4);
+    var i = 0;
+    while i < nonce_len() {
+        page[at_nonce() + i] = nonce[i];
+        i = i + 1;
+    }
+    var code = 0;
+    region t {
+        let aad = alloc_slice[t](page_aad_len(), byte_of(0));
+        page_aad(file_id, page_no, key_id, aad);
+        code = xaes_seal(kw, kb, nonce, aad, text, page[at_text()..page_len()]);
+    }
+    return code;
+}
+
+// Opens the sealed `page` as page `page_no` of the file `file_id` under the data key `kw`/`kb` (the one its key id names) into `text` (4,052
+// bytes): `ok()`, or `refused_unauthentic()` with `text` not written.
+pub fn open_page[&w, &b, &f, &p, &o](kw: &w [int], kb: &b [byte], file_id: &f [byte], page_no: int, page: &p [byte], text: &!o [byte]) -> [] int {
+    if len(kw) < words_len() || len(kb) < bytes_len() || page_no < 0 || len(file_id) != file_id_len() || len(page) != page_len() {
+        return refused_shape();
+    }
+    // a text of another length than 4,052 is refused by `gcm.open`
+    var code = 0;
+    region t {
+        let aad = alloc_slice[t](page_aad_len(), byte_of(0));
+        page_aad(file_id, page_no, page_key_id(page), aad);
+        code = xaes_open(kw, kb, page[at_nonce()..at_text()], aad, page[at_text()..page_len()], text);
+    }
+    return code;
+}
+
+fn wrap_aad[&c, &o](key_id: int, context: &c [byte], out: &!o [byte]) -> [] int {
+    var at = put_text(out, 0, key_domain());
+    out[at] = byte_of(0);
+    at = put_be(out, at + 1, key_id, 4);
+    var i = 0;
+    while i < len(context) {
+        out[at + i] = context[i];
+        i = i + 1;
+    }
+    return at + len(context);
+}
+
+fn wrap_aad_len[&c](context: &c [byte]) -> [] int {
+    return len(key_domain()) + 1 + 4 + len(context);
+}
+
+// Wraps the data key `dek` (32 bytes) whose id is `key_id` under the KEK `kw`/`kb`, with the caller's 24 random bytes `nonce` and the caller's
+// `context` authenticated beside it, into `out` (72 bytes: the nonce, the ciphertext, the tag).
+pub fn wrap_key[&w, &b, &n, &c, &d, &o](kw: &w [int], kb: &b [byte], key_id: int, nonce: &n [byte], context: &c [byte], dek: &d [byte], out: &!o [byte]) -> [] int {
+    if !shape_ok(kw, kb, nonce) || !key_id_ok(key_id) || len(out) != wrapped_len() {
+        return refused_shape();
+    }
+    // a data key of another length than 32 is refused by `gcm.seal`, the `out` it is given being 48 bytes
+    var i = 0;
+    while i < nonce_len() {
+        out[i] = nonce[i];
+        i = i + 1;
+    }
+    var code = 0;
+    region t {
+        let aad = alloc_slice[t](wrap_aad_len(context), byte_of(0));
+        wrap_aad(key_id, context, aad);
+        code = xaes_seal(kw, kb, nonce, aad, dek, out[nonce_len()..wrapped_len()]);
+    }
+    return code;
+}
+
+// Unwraps `wrapped` (72 bytes) into `dek` (32 bytes): `ok()`, or `refused_unauthentic()` with `dek` not written.
+pub fn unwrap_key[&w, &b, &c, &s, &o](kw: &w [int], kb: &b [byte], key_id: int, context: &c [byte], wrapped: &s [byte], dek: &!o [byte]) -> [] int {
+    if len(kw) < words_len() || len(kb) < bytes_len() || !key_id_ok(key_id) || len(wrapped) != wrapped_len() {
+        return refused_shape();
+    }
+    // a `dek` of another length than 32 is refused by `gcm.open`
+    var code = 0;
+    region t {
+        let aad = alloc_slice[t](wrap_aad_len(context), byte_of(0));
+        wrap_aad(key_id, context, aad);
+        code = xaes_open(kw, kb, wrapped[0..nonce_len()], aad, wrapped[nonce_len()..wrapped_len()], dek);
+    }
+    return code;
+}

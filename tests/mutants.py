@@ -3,6 +3,7 @@
 
     mutants.py py                       # mutate tools/verify.py
     mutants.py cho [PATH_TO_CANCHO]     # mutate src/*.cho, rebuild with the compiler, run
+    mutants.py seal [PATH_TO_CANCHO]    # mutate src/seal.cho, judged by tests/seal_check.py (and the other groups, by name: see `run`)
 
 A mutant is a one-line change that makes the verifier accept something the spec refuses (or refuse something it
 accepts). It is *killed* when at least one vector fails against it. A mutant that survives means a rule no vector
@@ -6196,6 +6197,80 @@ def run_engine(cancho):
     return 1 if survivors else 0
 
 
+# ---- sealed pages (src/seal.cho, docs/m3-engine.md 6ed X1), judged by tests/seal_check.py: C2SP's vectors, tools/seal.py, what must be refused.
+# The tag is compared by std.gcm (16 bytes, OR-accumulated, or inside gcm_tag_diff), not here: "a tag compared on 8 bytes" has no line of this file to
+# reach; the check's cases that flip each of the tag's last 8 bytes are what would kill it where it is (6ed, "X1, as built").
+SEAL = [
+    ("seal: the nonce's first half not in the key", "src/seal.cho", "                m[4 + i] = nonce[i];", "                m[4 + i] = byte_of(0);"),
+    ("seal: the key derived from the nonce's second half", "src/seal.cho", "                m[4 + i] = nonce[i];", "                m[4 + i] = nonce[12 + i];"),
+    ("seal: the doubling without its 0x87", "src/seal.cho", "int_of(l[15]) << 1 & 255 ^ 0x87 & carry", "int_of(l[15]) << 1 & 255"),
+    ("seal: the doubling carries no bit between bytes", "src/seal.cho", "(int_of(l[i]) << 1 | int_of(l[i + 1]) >> 7) & 255", "int_of(l[i]) << 1 & 255"),
+    ("seal: the doubling's carry from the last bit", "src/seal.cho", "0 - (int_of(l[0]) >> 7)", "0 - (int_of(l[0]) & 1)"),
+    ("seal: K1 not XORed into the blocks", "src/seal.cho", "m[i] = byte_of(int_of(m[i]) ^ int_of(kb[at_k1() + i]));", "m[i] = byte_of(int_of(m[i]));"),
+    ("seal: one counter for both halves of the key", "src/seal.cho", "            m[1] = byte_of(c);", "            m[1] = byte_of(1);"),
+    ("seal: another label than X", "src/seal.cho", "            m[2] = byte_of('X');", "            m[2] = byte_of('Y');"),
+    ("seal: the label's zero byte is one", "src/seal.cho", "            m[3] = byte_of(0);", "            m[3] = byte_of(1);"),
+    ("seal: the hardware path's round keys are AES-128's", "src/seal.cho", "aes_encrypt_block(kb[0..at_k1()], 14, m,", "aes_encrypt_block(kb[0..176], 10, m,"),
+    ("seal: GCM sealed under the nonce's first half", "src/seal.cho", "code = gcm.seal(kx, nonce[12..24]", "code = gcm.seal(kx, nonce[0..12]"),
+    ("seal: GCM opened under the nonce's first half", "src/seal.cho", "code = gcm.open(kx, nonce[12..24]", "code = gcm.open(kx, nonce[0..12]"),
+    ("seal: the page number left out of the additional data", "src/seal.cho", "at = put_be(out, at + 16, page_no, 8);", "at = put_be(out, at + 16, 0, 8);"),
+    ("seal: the page number's high half left out", "src/seal.cho", "at = put_be(out, at + 16, page_no, 8);", "at = put_be(out, at + 16, page_no & 0xffffffff, 8);"),
+    ("seal: the file id left out of the additional data", "src/seal.cho", "        out[at + i] = file_id[i];", "        out[at + i] = byte_of(0);"),
+    ("seal: the key id left out of a page's additional data", "src/seal.cho", "    return put_be(out, at, key_id, 4);", "    return put_be(out, at, 0, 4);"),
+    ("seal: the page's domain is v2", "src/seal.cho", 'return "cancho-db/page/v1";', 'return "cancho-db/page/v2";'),
+    ("seal: the page's domain has no separator", "src/seal.cho", "    out[at] = byte_of(0);\n    at = at + 1;", "    out[at] = byte_of(1);\n    at = at + 1;"),
+    ("seal: the key id little-endian", "src/seal.cho", "byte_of(v >> 8 * (n - 1 - i) & 255)", "byte_of(v >> 8 * i & 255)"),
+    ("seal: the page's key id read in another order", "src/seal.cho", "int_of(page[0]) << 24 | int_of(page[1]) << 16", "int_of(page[1]) << 24 | int_of(page[0]) << 16"),
+    ("seal: the nonce not written into the page", "src/seal.cho", "        page[at_nonce() + i] = nonce[i];", "        page[at_nonce() + i] = byte_of(0);"),
+    ("seal: a key id past 2^32 - 1 taken", "src/seal.cho", "return key_id >= 0 && key_id <= 0xffffffff;", "return key_id >= 0;"),
+    ("seal: a wrong tag is a shape, not unauthentic", "src/seal.cho", "    if code == gcm.refused_tag_mismatch() {\n        return refused_unauthentic();", "    if code == gcm.refused_tag_mismatch() {\n        return refused_shape();"),
+    ("seal: a nonce of 12 bytes taken", "src/seal.cho", "&& len(nonce) == nonce_len();", "&& len(nonce) >= 12;"),
+    ("seal: a file id of 15 bytes taken", "src/seal.cho", "|| len(file_id) != file_id_len() || len(page) != page_len() {\n        return refused_shape();\n    }\n    // a text of another length than 4,052 is refused by `gcm.seal`", "|| len(page) != page_len() {\n        return refused_shape();\n    }\n    // a text of another length than 4,052 is refused by `gcm.seal`"),
+    ("seal: the key id left out of a wrapped key's additional data", "src/seal.cho", "at = put_be(out, at + 1, key_id, 4);", "at = put_be(out, at + 1, 0, 4);"),
+    ("seal: the context left out of a wrapped key's additional data", "src/seal.cho", "        out[at + i] = context[i];", "        out[at + i] = byte_of(0);"),
+    ("seal: the wrapped key's domain is the page's", "src/seal.cho", 'return "cancho-db/key/v1";', 'return "cancho-db/page/v1";'),
+    ("seal: a wrapped key's nonce not written", "src/seal.cho", "        out[i] = nonce[i];", "        out[i] = byte_of(0);"),
+    ("seal: a key of 16 bytes prepared", "src/seal.cho", "if len(key) != key_len() || len(kw) < words_len()", "if len(key) < 16 || len(kw) < words_len()"),
+]
+
+
+def run_seal(cancho):
+    only = os.environ.get("MUTANT_ONLY")
+    table = [m for m in SEAL if not only or only in m[0]]
+    survivors = []
+    for label, rel, old, new in table:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            shutil.copytree(ROOT / "src", work / "src")
+            f = work / rel
+            text = f.read_text()
+            if text.count(old) != 1:
+                print("STALE  %-48s original text occurs %d times" % (label, text.count(old)))
+                survivors.append(label)
+                continue
+            f.write_text(text.replace(old, new))
+            exe = work / "sealcheck"
+            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/sealcheck.cho"), str(work / "src/seal.cho"), "-o", str(exe)],
+                               capture_output=True, text=True)
+            if b.returncode != 0:
+                print("BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]))
+                survivors.append(label)
+                continue
+            try:
+                r = subprocess.run([sys.executable, str(ROOT / "tests/seal_check.py"), str(exe), "2000"], capture_output=True, text=True, timeout=900)
+                rc, out = r.returncode, r.stdout
+            except subprocess.TimeoutExpired:
+                rc, out = 1, "FAIL timed out"
+            if rc == 0:
+                print("SURVIVED %-46s every seal check passes" % label)
+                survivors.append(label)
+            else:
+                first = [l for l in out.splitlines() if l.startswith("FAIL")]
+                print("killed   %-46s by %d check(s), e.g. %s" % (label, len(first), first[0][5:70] if first else "a crash"))
+    print("%d mutants, %d not killed" % (len(table), len(survivors)))
+    return 1 if survivors else 0
+
+
 def run(kind, cancho):
     if kind == "engine":
         return run_engine(cancho)
@@ -6217,6 +6292,8 @@ def run(kind, cancho):
         return run_store(cancho)
     if kind == "btree":
         return run_btree(cancho)
+    if kind == "seal":
+        return run_seal(cancho)
     if kind == "row":
         return run_row(cancho)
     if kind == "eval":

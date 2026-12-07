@@ -95,3 +95,14 @@ if [ -n "${TLS_PKG:-}" ]; then
     done
     echo "server authority ok: $got"
 fi
+
+# sealed pages (docs/m3-engine.md 6ed, X1): src/seal.cho is pure, so its test program reaches the console and nothing else (no randomness of its own,
+# no file, no clock: every nonce is its caller's)
+out=$("$CANCHO" authority proxy/sealcheck.cho src/seal.cho --std)
+got=$(performs_of "$out")
+want='io_read io_write '
+[ "$got" = "$want" ] || { echo "seal authority changed: performs [$got], expected [$want]" >&2; exit 1; }
+for never in "the filesystem" "the network" "the heap" "signals" "other programs" "foreign code"; do
+    never_in "$out" "$never" || { echo "seal: no longer says it never touches $never" >&2; exit 1; }
+done
+echo "seal authority ok: $got"

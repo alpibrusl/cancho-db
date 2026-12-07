@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""What sealing the engine's pages would cost, beside what a page costs today (docs/m3-engine.md 6ed, "What it costs").
+"""What a commit of the engine's server costs, and how many pages it writes and reads (docs/m3-engine.md 6ed, "What it costs"): the half of the
+measure that needs a server, a client of its protocol and `strace`. The cost of a page (its CRC, a seal, an open, a pwrite) is measured by
+scripts/measure_pagecipher.cho, which times itself (6ed, "X1, as built").
 
-    cancho build --std scripts/measure_pagecipher.cho -o build/measure_pagecipher
-    python3 scripts/measure_pagecipher.py build/measure_pagecipher [build/engine [N]]
+    python3 scripts/measure_pagecipher.py build/engine [N]
 
-First, each mode of the benchmark: the median of 7 runs of n pages, less the median of 7 runs of none, over n, in microseconds a page (the pwrite and pread
-modes on a file of 64 MiB in a temporary directory, which the page cache holds). Then, given the engine's server: N inserts of one row (default 300), each its
-own commit, with the log on, timed; and, in a second server, the same N with `strace` attached after a warm-up of 200 commits, counting the pwrite64,
-pread64 and fsync calls of those N commits. Every write the engine makes to its page file is one page (src/pager.cho `store`), so the pwrite64 count is pages.
+N inserts of one row (default 300), each its own commit, with the log on, timed; and, in a second server, the same N with `strace` attached after a
+warm-up of 200 commits, counting the pwrite64, pread64 and fsync calls of those N commits. Every write the engine makes to its page file is one page
+(src/pager.cho `store`), so the pwrite64 count is pages.
 """
 import os
 import signal
@@ -17,30 +17,8 @@ import sys
 import tempfile
 import time
 
-BENCH = sys.argv[1]
-ENGINE = sys.argv[2] if len(sys.argv) > 2 else None
-N = int(sys.argv[3]) if len(sys.argv) > 3 else 300
-MODES = [("crc", 100000), ("copy", 100000), ("gcm_seal", 50000), ("gcm_open", 50000), ("gcm_sw_seal", 5000), ("gcm_sw_open", 5000), ("cc_seal", 20000),
-         ("cc_open", 20000), ("prepare", 20000), ("xaes_seal", 20000), ("pwrite", 100000), ("pread", 100000)]
-
-
-def run(path, mode, n):
-    t = time.perf_counter()
-    out = subprocess.run([BENCH, mode, str(n), path], capture_output=True, text=True, check=True).stdout.strip()
-    return time.perf_counter() - t, out
-
-
-with tempfile.TemporaryDirectory() as d:
-    path = os.path.join(d, "pages")
-    with open(path, "wb") as f:
-        f.write(bytes(64 << 20))
-    for mode, n in MODES:
-        empty = statistics.median(run(path, mode, 0)[0] for _ in range(7))
-        full = [run(path, mode, n) for _ in range(7)]
-        print("%-12s %8.2f us a page  (n=%d, sum %s)" % (mode, (statistics.median(t for t, _ in full) - empty) / n * 1e6, n, full[0][1]))
-
-if ENGINE is None:
-    sys.exit(0)
+ENGINE = sys.argv[1]
+N = int(sys.argv[2]) if len(sys.argv) > 2 else 300
 
 sys.argv = ["engine_wire.py", ENGINE, "build/enginecheck", "1", "1"]
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests"))

@@ -1,0 +1,316 @@
+edition 9;
+
+import std.io;
+import cdb.seal;
+
+// `sealcheck`: src/seal.cho on its own, for tests/seal_check.py (docs/m3-engine.md 6ed, slice X1). Standard input, a line each, every byte string in
+// hexadecimal (`-` for none), every number in decimal:
+//     d KEY NONCE                                  -> `K1 KX KX_SOFTWARE`, the derivation's subkey and key both ways
+//     x KEY NONCE AAD TEXT                         -> the ciphertext and its tag (XAES-256-GCM)
+//     o KEY NONCE AAD SEALED                       -> `ok TEXT`
+//     s KEY KEYID FILEID PAGENO NONCE TEXT         -> the sealed page
+//     p KEY FILEID PAGENO PAGE                     -> `ok TEXT`
+//     w KEK KEYID NONCE CONTEXT DEK                -> the wrapped data key
+//     u KEK KEYID CONTEXT WRAPPED                  -> `ok DEK`
+// A refusal is `refused TAG`; a line not of these forms is `?`.
+
+fn put_str[&i, &s](io: &!i Io, text: &s [byte]) -> [io_write] int {
+    var j = 0;
+    while j < len(text) {
+        putchar(io, int_of(text[j]));
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn put_hex[&i, &s](io: &!i Io, b: &s [byte]) -> [io_write] int {
+    let digits = "0123456789abcdef";
+    if len(b) == 0 {
+        putchar(io, '-');
+    }
+    var j = 0;
+    while j < len(b) {
+        putchar(io, int_of(digits[int_of(b[j]) >> 4]));
+        putchar(io, int_of(digits[int_of(b[j]) & 15]));
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn hexval(c: int) -> [] int {
+    if c >= '0' && c <= '9' {
+        return c - '0';
+    }
+    if c >= 'a' && c <= 'f' {
+        return c - 'a' + 10;
+    }
+    return 0 - 1;
+}
+
+// The fields of a line: `starts[k]` and `ends[k]` for each, the count answered (at most `len(starts)`).
+fn fields[&l, &s, &e](line: &l [byte], starts: &!s [int], ends: &!e [int]) -> [] int {
+    var n = 0;
+    var at = 0;
+    while at < len(line) && n < len(starts) {
+        while at < len(line) && int_of(line[at]) == ' ' {
+            at = at + 1;
+        }
+        if at < len(line) {
+            starts[n] = at;
+            while at < len(line) && int_of(line[at]) != ' ' {
+                at = at + 1;
+            }
+            ends[n] = at;
+            n = n + 1;
+        }
+    }
+    return n;
+}
+
+// The bytes a field of hexadecimal digits names, into `out` (at least half its length): their count, or -1.
+fn unhex[&l, &o](text: &l [byte], out: &!o [byte]) -> [] int {
+    if len(text) == 1 && int_of(text[0]) == '-' {
+        return 0;
+    }
+    if len(text) % 2 != 0 || len(text) / 2 > len(out) {
+        return 0 - 1;
+    }
+    var n = 0;
+    while 2 * n < len(text) {
+        let hi = hexval(int_of(text[2 * n]));
+        let lo = hexval(int_of(text[2 * n + 1]));
+        if hi < 0 || lo < 0 {
+            return 0 - 1;
+        }
+        out[n] = byte_of(hi * 16 + lo);
+        n = n + 1;
+    }
+    return n;
+}
+
+// A decimal field, or -1 (one past 2^63 - 1 included).
+fn number[&l](text: &l [byte]) -> [] int {
+    if len(text) == 0 || len(text) > 19 {
+        return 0 - 1;
+    }
+    var v = 0;
+    var j = 0;
+    while j < len(text) {
+        let c = int_of(text[j]);
+        if c < '0' || c > '9' || v > (0x7fffffffffffffff - 9) / 10 {
+            return 0 - 1;
+        }
+        v = v * 10 + c - '0';
+        j = j + 1;
+    }
+    return v;
+}
+
+fn refused[&i](io: &!i Io, code: int) -> [io_write] int {
+    put_str(io, "refused ");
+    put_str(io, seal.refusal_tag(code));
+    return 0;
+}
+
+// One line, answered on `io`. `a` to `f` are room for its byte strings, each `room` bytes.
+fn answer[&l, &i](line: &l [byte], io: &!i Io) -> [io_write] int {
+    region r {
+        let starts = alloc_slice[r](8, 0);
+        let ends = alloc_slice[r](8, 0);
+        let nf = fields(line, starts, ends);
+        let room = 8192;
+        let b0 = alloc_slice[r](room, byte_of(0));
+        let b1 = alloc_slice[r](room, byte_of(0));
+        let b2 = alloc_slice[r](room, byte_of(0));
+        let b3 = alloc_slice[r](room, byte_of(0));
+        let b4 = alloc_slice[r](room, byte_of(0));
+        let out = alloc_slice[r](room, byte_of(0));
+        let kw = alloc_slice[r](seal.words_len(), 0);
+        let kb = alloc_slice[r](seal.bytes_len(), byte_of(0));
+        var op = 0;
+        if nf > 0 && ends[0] == starts[0] + 1 {
+            op = int_of(line[starts[0]]);
+        }
+        if op == 'd' && nf == 3 {
+            let nk = unhex(line[starts[1]..ends[1]], b0);
+            let nn = unhex(line[starts[2]..ends[2]], b1);
+            if nk < 0 || nn < 0 {
+                put_str(io, "?");
+            } else {
+                let rc = seal.prepare(b0[0..nk], kw, kb);
+                if rc != seal.ok() {
+                    refused(io, rc);
+                } else {
+                    let k1 = seal.subkey(kb, out[0..16]);
+                    let rx = seal.derive_key(kw, kb, b1[0..nn], out[16..48]);
+                    let rs = seal.derive_key_software(kw, kb, b1[0..nn], out[48..80]);
+                    if k1 != seal.ok() || rx != seal.ok() || rs != seal.ok() {
+                        refused(io, rx + rs + k1);
+                    } else {
+                        put_hex(io, out[0..16]);
+                        putchar(io, ' ');
+                        put_hex(io, out[16..48]);
+                        putchar(io, ' ');
+                        put_hex(io, out[48..80]);
+                    }
+                }
+            }
+        } else if (op == 'x' || op == 'o') && nf == 5 {
+            let nk = unhex(line[starts[1]..ends[1]], b0);
+            let nn = unhex(line[starts[2]..ends[2]], b1);
+            let na = unhex(line[starts[3]..ends[3]], b2);
+            let nt = unhex(line[starts[4]..ends[4]], b3);
+            if nk < 0 || nn < 0 || na < 0 || nt < 0 || nt + 16 > room {
+                put_str(io, "?");
+            } else {
+                let rc = seal.prepare(b0[0..nk], kw, kb);
+                if rc != seal.ok() {
+                    refused(io, rc);
+                } else if op == 'x' {
+                    let rs = seal.xaes_seal(kw, kb, b1[0..nn], b2[0..na], b3[0..nt], out[0..nt + 16]);
+                    if rs != seal.ok() {
+                        refused(io, rs);
+                    } else {
+                        put_hex(io, out[0..nt + 16]);
+                    }
+                } else {
+                    var want = nt - 16;
+                    if want < 0 {
+                        want = 0;
+                    }
+                    let ro = seal.xaes_open(kw, kb, b1[0..nn], b2[0..na], b3[0..nt], out[0..want]);
+                    if ro != seal.ok() {
+                        refused(io, ro);
+                    } else {
+                        put_str(io, "ok ");
+                        put_hex(io, out[0..want]);
+                    }
+                }
+            }
+        } else if op == 's' && nf == 7 {
+            let nk = unhex(line[starts[1]..ends[1]], b0);
+            let id = number(line[starts[2]..ends[2]]);
+            let nfi = unhex(line[starts[3]..ends[3]], b1);
+            let pno = number(line[starts[4]..ends[4]]);
+            let nn = unhex(line[starts[5]..ends[5]], b2);
+            let nt = unhex(line[starts[6]..ends[6]], b3);
+            if nk < 0 || id < 0 || nfi < 0 || pno < 0 || nn < 0 || nt < 0 {
+                put_str(io, "?");
+            } else {
+                let rc = seal.prepare(b0[0..nk], kw, kb);
+                if rc != seal.ok() {
+                    refused(io, rc);
+                } else {
+                    let rs = seal.seal_page(kw, kb, id, b2[0..nn], b1[0..nfi], pno, b3[0..nt], out[0..seal.page_len()]);
+                    if rs != seal.ok() {
+                        refused(io, rs);
+                    } else {
+                        put_hex(io, out[0..seal.page_len()]);
+                    }
+                }
+            }
+        } else if op == 'p' && nf == 5 {
+            let nk = unhex(line[starts[1]..ends[1]], b0);
+            let nfi = unhex(line[starts[2]..ends[2]], b1);
+            let pno = number(line[starts[3]..ends[3]]);
+            let np = unhex(line[starts[4]..ends[4]], b2);
+            if nk < 0 || nfi < 0 || pno < 0 || np < 0 {
+                put_str(io, "?");
+            } else {
+                let rc = seal.prepare(b0[0..nk], kw, kb);
+                if rc != seal.ok() {
+                    refused(io, rc);
+                } else {
+                    let ro = seal.open_page(kw, kb, b1[0..nfi], pno, b2[0..np], out[0..seal.text_len()]);
+                    if ro != seal.ok() {
+                        refused(io, ro);
+                    } else {
+                        put_str(io, "ok ");
+                        put_hex(io, out[0..seal.text_len()]);
+                    }
+                }
+            }
+        } else if op == 'w' && nf == 6 {
+            let nk = unhex(line[starts[1]..ends[1]], b0);
+            let id = number(line[starts[2]..ends[2]]);
+            let nn = unhex(line[starts[3]..ends[3]], b1);
+            let nc = unhex(line[starts[4]..ends[4]], b2);
+            let nd = unhex(line[starts[5]..ends[5]], b3);
+            if nk < 0 || id < 0 || nn < 0 || nc < 0 || nd < 0 {
+                put_str(io, "?");
+            } else {
+                let rc = seal.prepare(b0[0..nk], kw, kb);
+                if rc != seal.ok() {
+                    refused(io, rc);
+                } else {
+                    let rw = seal.wrap_key(kw, kb, id, b1[0..nn], b2[0..nc], b3[0..nd], out[0..seal.wrapped_len()]);
+                    if rw != seal.ok() {
+                        refused(io, rw);
+                    } else {
+                        put_hex(io, out[0..seal.wrapped_len()]);
+                    }
+                }
+            }
+        } else if op == 'u' && nf == 5 {
+            let nk = unhex(line[starts[1]..ends[1]], b0);
+            let id = number(line[starts[2]..ends[2]]);
+            let nc = unhex(line[starts[3]..ends[3]], b1);
+            let nw = unhex(line[starts[4]..ends[4]], b2);
+            if nk < 0 || id < 0 || nc < 0 || nw < 0 {
+                put_str(io, "?");
+            } else {
+                let rc = seal.prepare(b0[0..nk], kw, kb);
+                if rc != seal.ok() {
+                    refused(io, rc);
+                } else {
+                    let ru = seal.unwrap_key(kw, kb, id, b1[0..nc], b2[0..nw], out[0..seal.key_len()]);
+                    if ru != seal.ok() {
+                        refused(io, ru);
+                    } else {
+                        put_str(io, "ok ");
+                        put_hex(io, out[0..seal.key_len()]);
+                    }
+                }
+            }
+        } else {
+            put_str(io, "?");
+        }
+        seal.forget(kw, kb);
+        putchar(io, '\n');
+    }
+    return 0;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(tty);
+    release(ffi);
+    release(net);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(fs);
+    release(args);
+    release(heap);
+    borrow mut io as &!i in {
+        region r {
+            // a line of at most 64 KiB; a longer one is answered `?` from its first 64 KiB, and the rest skipped
+            let line = alloc_slice[r](65536, byte_of(0));
+            var c = getchar(i);
+            while c >= 0 {
+                var n = 0;
+                while c >= 0 && c != '\n' {
+                    if n < len(line) {
+                        line[n] = byte_of(c);
+                        n = n + 1;
+                    }
+                    c = getchar(i);
+                }
+                answer(line[0..n], i);
+                c = getchar(i);
+            }
+        }
+    }
+    release(io);
+    return 0;
+}

@@ -11918,9 +11918,13 @@ tree's code writes `4096` as a number in many places; the first step of slice X2
 
 **3.3 The cipher: XAES-256-GCM (choice).** AES-256-GCM (`std.gcm`, read: `std/gcm.cho` at 1506cec8, the pinned revision) under a key derived for each
 write from the file's data key and the first 12 bytes of the 24-byte nonce, the last 12 being GCM's nonce. The derivation, as C2SP's XAES-256-GCM
-specifies it (memory: `L = AES-256(K, 0^128)`, `K1` its doubling in GF(2^128), `Kx = AES-256(K, (0x00 0x01 'X' 0x00 || N[0..12]) ⊕ K1) ||
-AES-256(K, (0x00 0x02 'X' 0x00 || N[0..12]) ⊕ K1)`, then AES-256-GCM under `Kx` with nonce `N[12..24]`; the specification and its vectors are read
-before X1 is written) is two AES blocks and a key preparation.
+specifies it (*corrected in place by X1: written here from memory, then* read: C2SP's `XAES-256-GCM.md`, "Detailed key derivation algorithm", the
+editor's copy at github.com/C2SP/C2SP, 2026-12-07: `L = AES-256(K, 0^128)`; `K1 = L << 1` when the first bit of `L` is 0, else `(L << 1) ⊕ (0^120 ||
+0x87)`; `Kx = AES-256(K, (0x00 0x01 0x58 0x00 || N[0..12]) ⊕ K1) || AES-256(K, (0x00 0x02 0x58 0x00 || N[0..12]) ⊕ K1)`, 0x58 being `'X'`; then
+AES-256-GCM under `Kx` with nonce `N[12..24]`. The recollection was right in every step; the specification adds that the derivation is NIST SP
+800-108r1's counter KDF with CMAC-AES-256 as its PRF, the label `X`, the nonce's first half as the context, a 16-bit counter and no `L` field, and that
+`L` and `K1` depend on the key alone. Its two vectors, one with each value of `L`'s first bit, and its accumulated vectors of 10,000 and 1,000,000
+iterations pass in `src/seal.cho` and `tools/seal.py`: "X1, as built") is two AES blocks and a key preparation.
 
 *Why a 192-bit random nonce, and not a counter (the nonce must never repeat under a key: GCM with a repeated nonce gives away the XOR of two pages and
 the key of its tag):*
@@ -11930,7 +11934,14 @@ the key of its tag):*
   then lost) unless a range is reserved and made durable before it is used, which is a write the commit does not have today. Worse, **a copy started
   twice, or a backup restored, starts the counter again from the same value**: two servers, the same key, the same nonces. Nothing the engine can see
   tells it that it is a restored copy.
-- **A 96-bit random nonce is too short here.** NIST's limit for random 96-bit nonces is 2^32 seals under one key (memory: SP 800-38D 8.3). Measured
+- **A 96-bit random nonce is too short here.** NIST's limit for random nonces is 2^32 seals under one key (*corrected in place by X1: written here
+  from memory as a limit "for random 96-bit nonces";* read: SP 800-38D, November 2007, section 8.3, "Constraints on the Number of Invocations", from a
+  text copy of the publication at github.com/darrelllong/cryptography, `pubs/sp800-38d.txt`, nvlpubs.nist.gov not being reachable from this session:
+  "The total number of invocations of the authenticated encryption function shall not exceed 2^32, including all IV lengths and all instances of the
+  authenticated encryption function with the given key", a requirement on every implementation that uses the RBG-based construction of 8.2.2 (a random
+  field of at least 96 bits) *for IVs of any length*, or the deterministic construction with IVs whose length is not 96. So a longer random IV under one
+  AES-GCM key does not lift it; XAES-256-GCM is out of its reach because each seal is under its own derived key `Kx`, which sees one message unless two
+  nonces share their first 96 bits). Measured
   below, a commit of one row writes 12 to 14 pages: at the 750 commits a second a client of one connection reaches (1.33 ms a commit), 2^32 pages are
   written in under 5 days.
 - **192 random bits** have no state to keep, no crash to survive, and no copy to tell apart: two seals collide with probability about q^2 / 2^193,
@@ -12042,13 +12053,21 @@ of 7 runs of none; each range is of three runs of the whole. A page is 4,052 byt
 | page reads from the file a commit | 13 to 13.5 on average, the sweep's included |
 | fsyncs a commit | 2.0 |
 
+*Corrected in place by X1:* the commands are now `cancho build --std scripts/measure_pagecipher.cho src/seal.cho -o build/measure_pagecipher` and
+`build/measure_pagecipher FILE` (the benchmark times itself, FILE a file of 64 MiB; "X1, as built") for the first table, and `python3
+scripts/measure_pagecipher.py build/engine 300` for the second. The XAES-256-GCM row is X0's estimate; `src/seal.cho`'s own seal of a page is **1.73 to
+1.90 µs** and its open **1.70 to 1.76 µs** (X1, as built), the two blocks of the derivation on the AES instructions and only the hardware half of a GCM key
+prepared.
+
 **What sealing would change, computed from the two tables (not measured end to end; slice X2 measures it):** a commit of the median kind seals 14
 pages and opens at most 13. With XAES-256-GCM in place of the CRC: 14 × 4.7 + 13 × 0.96 = 78 µs where the CRC costs 14 × 8.8 + 13 × 8.8 = 238 µs, so
 **about 0.16 ms (12%) less a commit**. On a machine without AES instructions (estimated from `std.gcm`'s software path here): 14 × 107 + 13 × 98 = 2.8 ms
-in place of 0.24, about three times the commit; with XChaCha20-Poly1305 there, 14 × 27 + 13 × 34 = 0.82 ms in place of 0.24, about 1.4 times. So **at rest the cost is not the cipher, on this hardware; it is the CRC that is
+in place of 0.24, about three times the commit; with XChaCha20-Poly1305 there, 14 × 27 + 13 × 34 = 0.82 ms in place of 0.24, about 1.4 times. *(X1: with
+`src/seal.cho`'s measured costs, 14 × 1.90 + 13 × 1.76 = 49 µs in place of 238, about 0.19 ms (14%) less a commit.)* So **at rest the cost is not the cipher, on this hardware; it is the CRC that is
 already paid**, which costs ten times a hardware AES-GCM seal (found while measuring this: a separate question, Q5). The derivation of XAES's key is
 most of its cost (4.1 against 0.9) and was measured with `std.aes`'s software block and a full `gcm.prepare`; the AES instructions for the two blocks
-(`aes_encrypt_block`, read: compiler `docs/crypto-builtins.md`) would take part of it back. The nonce's SHA-256 is not measured (one or two compressions).
+(`aes_encrypt_block`, read: compiler `docs/crypto-builtins.md`) would take part of it back *(X1: they do, with one-shot `gcm.seal` preparing only the
+hardware half of the key: 1.73 to 1.90 µs a page sealed, X1 as built)*. The nonce's SHA-256 is not measured (one or two compressions).
 
 *Not measured:* a whole file sealed (X2's slice measures the differential's time and `tests/engine_wire.py`'s 500-insert floor sealed and not); a
 start (the header and the data keys: a few AES blocks, negligible beside the sweep); the pass of 4.3.
@@ -12102,8 +12121,8 @@ must then fail. Every new refusal has a tag; no input reaches a panic.
 
 | Slice | Delivers | Gate (adversarial cases first) |
 |---|---|---|
-| **X0** (this) | this section; `scripts/measure_pagecipher.cho` and `.py` | the measurements reproduce with the commands of 5; the gate green |
-| **X1** | `src/seal.cho`: XAES-256-GCM over `std.gcm` and `std.aes` (a page sealed and opened, a data key wrapped and unwrapped), and `tools/seal.py`, an independent reading over Python's `cryptography` (AES-GCM), from the specification and not from the cancho code | C2SP's XAES-256-GCM vectors and generated ones agree in both; 10,000 random pages sealed by each are opened by the other; mutants killed: the nonce's first half not in the key, the page number or the file id left out of the additional data, a tag compared on 8 bytes, the key's doubling without its `0x87` |
+| **X0** (this) | this section; `scripts/measure_pagecipher.cho` and `.py` | the measurements reproduce with the commands of 5 (*changed by X1*: the benchmark times itself) ; the gate green |
+| **X1** | `src/seal.cho`: XAES-256-GCM over `std.gcm` and `std.aes` (a page sealed and opened, a data key wrapped and unwrapped), and `tools/seal.py`, an independent reading over Python's `cryptography` (AES-GCM), from the specification and not from the cancho code | C2SP's XAES-256-GCM vectors and generated ones agree in both; 10,000 random pages sealed by each are opened by the other; mutants killed: the nonce's first half not in the key, the page number or the file id left out of the additional data, a tag compared on 8 bytes, the key's doubling without its `0x87` *(as built: the tag is compared by `std.gcm`, not in `src/seal.cho`, so that mutant has no line here to reach; "X1, as built")* |
 | **X2** | the pager seals: page 0's header, `pagekey=FILE` on `build/engine` and `logexport`, `keys pagekey`; `pager.room()` in the tree; `logexport pages` copies sealed pages as they are (the backup stays sealed) | **refused, each with its tag and nothing served:** a sealed file without a key (`engine-key-missing`), a key on a plain file (`engine-key-plain`), another key (`engine-key-wrong`), a key file of mode 0640 or a link (`engine-key-mode`), not 64 hex digits (`engine-key-unreadable`), both header slots damaged (`engine-key-damaged`); **a page swapped with another of the file, a page of another file sealed under the same key, one bit flipped anywhere in a page: `engine-page-unauthentic`**; the file cut in the middle of a named page and at a page boundary (`engine-damaged`); the same in `logexport` (`export-key-*`). **The needle test:** 600 rows of planted values, half erased, a commit and a sweep: no planted byte, no table name and no salt anywhere in the sealed file (and the same test on a plain file must find them: it can fail). Everything that runs today runs on a sealed file: the differential, the crash test with torn writes at every step (C156), `tests/engine_wire.py` (copying, reclaiming, disk full), the export beside a writing server. Cost: `scripts/measure_commit.py` sealed and not |
 | **X2b** | sealing an existing plain file: a program that rebuilds it entry by entry into a sealed one (a page of 4,096 does not fit in 4,052) | the log out of both verifies to the same anchor; every table's rows and every `AS OF` equal; a plain file is refused as the output |
 | **X3** | pins: 8 bytes of each child's nonce in its parent, the catalog and the superblock | **a page put back as it was** (taken from a copy before later commits): a leaf, an internal page, the catalog page, each `engine-page-stale`; the crash test with torn writes at every step unchanged; the window's write count (6t) and the cost measured; mutants: a pin not checked, a pin not updated when a page of the window is written again |
@@ -12149,7 +12168,84 @@ check. The slices follow in order: X1, X2, X3, X2b, X4, X5; X6 after the compile
 
 *Limits of this section.* Nothing here is built. The cost of sealing is computed from page costs, not measured on a sealed server. The machine is
 shared and has the AES instructions; a machine without them is estimated from `std.gcm`'s software path on this one. The XAES derivation and NIST's
-nonce limit are from memory and are read before X1. Rotation (4.2, 4.3) is designed only to the point of its order of writes; its cost is not known.
+nonce limit were from memory; X1 read both (3.3, corrected in place: the derivation was right, the limit is not one of 96-bit nonces only). Still from
+memory and not re-read, because nothing built depends on them: HChaCha20 as the ChaCha block without its final addition (XChaCha20 is not built, Q3),
+and a Raspberry Pi 4 having no AES instructions (Q3). Rotation (4.2, 4.3) is designed only to the point of its order of writes; its cost is not known.
+
+### X1, as built
+
+**What there is.** `src/seal.cho` (module `cdb.seal`, pure: no capability, no randomness of its own; `tests/authority.sh` pins its test program to the
+console alone), `tools/seal.py` (the independent reading), `proxy/sealcheck.cho` and `tests/seal_check.py` (the test, written first and shown failing:
+36 of its checks failed against a stub of the module whose every call refused), 30 mutants (`tests/mutants.py seal`), and the benchmark of 5 folded
+into cancho. Nothing of the pager changes; X2 calls this.
+
+**The interface (choices).** A key is prepared once (`prepare`): `std.aes`'s bitsliced schedule, FIPS 197's round keys for the AES instructions, and
+`K1` (C2SP's steps 1 and 2, `L` by the software block, so that a CPU without the instructions gets the same bytes); `forget` overwrites it. Then
+`xaes_seal`/`xaes_open` (any text and additional data), `seal_page`/`open_page` (a tree's page of 4,052 bytes and a sealed page of 4,096, the layout of
+3.2, the additional data of 3.4, integers big-endian), `page_key_id` (the id a sealed page names, by which X2 chooses the data key), and
+`wrap_key`/`unwrap_key`. A page is sealed from one buffer into another and opened the same way, not in place: the cache holds the open page and the
+write goes from a buffer of its own, so X2 copies nothing for it. Each seal derives `Kx` (two blocks: the AES instructions where `hw_aes_gcm()`, else
+`std.aes`'s block; `derive_key_software` lets the test compare both on a CPU that has them), hands it to one-shot `gcm.seal`/`gcm.open` (which on the
+hardware path prepare the round keys and GHASH's powers only), and overwrites `Kx`.
+
+**A wrapped data key (choice, refining 3.6).** 72 bytes: its nonce (24), the ciphertext of the 32 bytes and the tag. Its additional data is
+`"cancho-db/key/v1" || 0x00 || data key id (u32) || context`, the context being the caller's (X2: the rest of the header's slot). The domain keeps a
+wrapped key from ever being taken for a page sealed under the same key, and the id binds the key to its id, so that two wrapped keys of one header
+cannot be swapped.
+
+**Refusals.** Two codes of the module, for X2 to turn into its own tags (`engine-page-unauthentic`, `engine-key-wrong`, ...): `seal-unauthentic` (the
+tag does not match: anything changed of the page, its number, the file id, the key id, or another key) and `seal-shape` (a slice of the wrong length,
+a key id past 2^32 - 1, a page number below 0: a caller's mistake, never a page's). Nothing reaches a trap: 16 shapes are sent, each refused
+`seal-shape`.
+
+**Constant time.** No branch or index on a key, a derived key or a text. The doubling's `0x87` is chosen by a mask made through `value_barrier`
+(compiler `docs/value-barrier.md` section 4: a mask that hides a secret passes through it once, where it is made). The other branches are on lengths, on
+`hw_aes_gcm()` and on whether a tag matched. **The tag is compared by `std.gcm`, not here** (read: `std/gcm.cho` at 1506cec8, `open_software`: the 16
+bytes OR-accumulated whatever the earlier ones were; `open_hardware`: inside the `gcm_tag_diff` builtin; on a mismatch nothing is written). So 8's
+mutant "a tag compared on 8 bytes" has no line of `src/seal.cho` to reach; what would kill it where the comparison is (the 64 pages refused for a bit
+changed in one of the tag's last 8 bytes, by both readings) is in the test. A timing test of the module, as the compiler's `docs/ecdh.md` 3 does for
+its own, is not done (open, for X2's soak).
+
+**The gate, measured.** `cancho build --std proxy/sealcheck.cho src/seal.cho -o build/sealcheck` then `python3 tests/seal_check.py build/sealcheck`:
+73 checks, all passing, in about 35 s: C2SP's two vectors, K1, Kx by both paths, the ciphertext and its opening; its accumulated vector of 10,000
+iterations in both readings and of **1,000,000 iterations in both** (the hash `2163ae14...ab15`, about 12 s for `src/seal.cho` and 17 s for
+`tools/seal.py`); 1,000 generated messages (texts of 0 to 300 bytes, additional data of 0 to 100) the same in both and each opened by the other, and
+their keys derived the same by both paths; **10,000 random pages sealed by each, byte for byte the same, and each opened by the other** (16 keys, 4
+file ids, page numbers from 0 to 2^62, key ids to 2^32 - 1); 64 pages each refused by both for a bit of the tag (any byte, and the last 8 bytes
+alone), of the nonce's first half, of its second half, of the key id, of the ciphertext, another page number (+1, and a high bit), another file id,
+another key, and a page of zeros; 300 data keys wrapped the same by both and each unwrapped by the other, and refused by both for another key id,
+another context, a bit of the nonce, ciphertext or tag, another KEK; 16 shapes refused `seal-shape`.
+
+**Mutants.** `python3 tests/mutants.py seal cancho`: **30 mutants, 0 not killed** (each judged by the check with 2,000 pages), among them 8's: the
+nonce's first half not in the key (and the key derived from its second half), the page number left out of the additional data (and its high half
+alone), the file id left out, the key id left out (of a page's and of a wrapped key's), the doubling without its `0x87` (and with no carry between
+bytes, and with the carry taken from the last bit); and the others a test reaches: `K1` not XORed in, one counter for both halves, another label, the
+label's zero byte, the hardware path's round keys AES-128's, GCM sealed or opened under the nonce's first half, the domains, the separator, the key id
+little-endian or read in another order, the nonce not written into a page or a wrapped key, a key id past 2^32 - 1 taken, a nonce of 12 bytes or a file
+id of 15 taken (each a trap the check sees), a key of 16 bytes prepared, a wrong tag reported as a shape, the context left out. Two lines were
+removed rather than left to equivalent mutants: length checks that `gcm.seal` and `gcm.open` already make. Not reachable by a test, and so not
+mutated: the overwriting of `Kx` and of a prepared key, and the refusal of a negative page number (the test's program cannot send one).
+
+**The cost, measured.** `cancho build --std scripts/measure_pagecipher.cho src/seal.cho -o build/measure_pagecipher` and `build/measure_pagecipher FILE`
+(FILE a file of 64 MiB), three runs, load average 1.0 to 1.3 on the 4 shared processors of 5, at the pinned compiler: **`seal_page` 1.73 to 1.90 µs a
+page, `open_page` 1.70 to 1.76 µs**; a data key prepared 1.96 to 2.06 µs (once a key, at start); beside them, as in 5, the CRC 8.80, AES-256-GCM 0.87 to
+1.07 seal and 0.87 to 0.95 open, X0's estimate of an XAES seal 4.03 to 4.56. So a page sealed costs **about a fifth of the CRC it replaces**, and the
+derivation about 0.9 µs of it (the seal less AES-GCM's). (The `copy` mode prints 0.02 µs a page: a copy of the same bytes each time, which the compiler
+takes out of the loop; it measures nothing and is no claim.)
+
+**The benchmark, folded.** `scripts/measure_pagecipher.cho` times itself (the clock's milliseconds, each mode run 7 times for 30 ms or more, the
+median), so the cost of a page needs no Python. `scripts/measure_pagecipher.py` keeps the half that cannot be folded without losing what it measures:
+a server of the engine started, 300 commits sent through PostgreSQL's protocol (the test's client, `tests/engine_wire.py`) and `strace` attached to
+count the page writes, reads and fsyncs of each commit; a cancho program would need a client of the protocol of its own and the authority to start
+`strace`, for a measure the server's own tests already drive from Python. `tools/seal.py` stays Python: it is the independent reading.
+
+**Corrected in place above:** the derivation (3.3: read, and right), NIST's limit (3.3: 8.3 is a limit on random IVs of any length, not of 96 bits),
+the commands of 5 and the cost of a sealed commit computed there (about 0.19 ms less, not 0.16), 8's mutant of the tag, and the limits of this
+section. Claim C299.
+
+**Open, for X2.** The pager's use of it (`pager.room()`, the header, `pagekey=`); the nonce's generator (6ag's, with a domain of its own, 3.3); a
+timing test of the seal and the open; whether a page that does not open is told from one that is all zeros (a freed page, 6aw) before the tag is
+checked, which X2's sweep needs.
 
 ## 7. Taking over, safely
 
