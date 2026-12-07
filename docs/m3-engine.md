@@ -10164,7 +10164,8 @@ with a key file served, by the refusal (the engine runs, the test's wait times o
 `too-many` (4,096 facts or a table name over 63 bytes), nor `shadow-crossed-images` (no crossed unit; *reached at J5d*, a phantom, 6dy J5d as built), nor a lost PostgreSQL connection in a run
 (`shadow-pg` is tested at the start only). No mutant makes the engine write facts where PostgreSQL wrote none, so the check of a unit that did not
 write against the root of no fact is not shown to bite. A table dropped in a transaction that wrote to it, temporary tables, and `current_date`,
-`current_timestamp` and `localtimestamp` (refused by the engine) are open. The connection's clock given and not used (the unit refused before a
+`current_timestamp` and `localtimestamp` (refused by the engine) are open *(as a column's default, `CURRENT_TIMESTAMP` and `LOCALTIMESTAMP` are
+loaded as `now()` at 6ea; in a statement they are still refused, and `CURRENT_DATE` as a default too)*. The connection's clock given and not used (the unit refused before a
 transaction began) waits for that connection's next transaction, or, if the connection ends, for the next connection given its place. One machine.
 
 ### 6dy J5d: several clients, refined before its code
@@ -10671,7 +10672,9 @@ mutant's original text occurs exactly once in its file (3,099 checked, none stal
 - *A sequence drawn before S1 by a unit that commits after the snapshot*, and one moved between the definitions and S2: as the refinement left them;
   no test makes either at a chosen moment (the claim that (b) did is corrected above).
 - *A default that calls a function or reads the clock* makes its table unloadable (`load-default`). `default now()` is common; loading such a table
-  needs the proxy's **C** to carry `now()` for every statement that wrote, or the engine to be given a default's value, neither designed.
+  needs the proxy's **C** to carry `now()` for every statement that wrote, or the engine to be given a default's value, neither designed. *(Reached
+  at 6ea: the first, while a comparator is attached; `now()`, `CURRENT_TIMESTAMP`, `transaction_timestamp()` and `LOCALTIMESTAMP` on a `timestamp`
+  or `timestamptz` column are loaded, the other such defaults stay `load-default`, each with its reason, 6ea.)*
 - *A client that prepared by name* is unseen in every run after, and its writes end each run; a table of each client's statements given to each new
   engine would follow it (the refinement's open item, unchanged).
 - *The tee is not read during a load*: the gate's load of 100,000 rows takes 4.6 to 5.8 s; a load long enough for the proxy's ring to fill while
@@ -10919,7 +10922,8 @@ cost below is paid only by a proxy someone is shadowing.
 
 **3. What is still not compared, or not alike (open).** A unit that wrote and made no commit (rolled back, failed, refused by the proxy) has no
 **C** and so no time: an insert in it that leaves a clock-default column out takes the engine's clock, which is harmless for its images (none are
-compared for it) but not for an answer that reads the row back in that unit (`returning`, or a `select` before the rollback): such an answer can
+compared for it) but not for an answer that reads the row back in that unit (~~`returning`, or~~ a `select` before the rollback; *corrected
+before the code: the proxy refuses `returning`, measured, gate 1 below*): such an answer can
 differ, `engine-divergence reason=rows` in an alone unit. Not reached by the gate below; open, and the one case left where a clock default can be
 blamed on the engine. A unit whose clock is given but which the engine refuses before its transaction begins leaves the clock for that connection's
 next transaction (6dy J5c's open item, unchanged); the next unit that wrote is given its own.
@@ -10957,6 +10961,80 @@ and after. A unit's replay: the clock call is one more exchange with the engine 
 
 **Where (choice).** `src/tee.cho` (`attached`, `committed`'s flag), `src/commitpath.cho` (`conclude`'s question and the second column read),
 `proxy/shadow.cho` (byte 41), `src/shadowload.cho` (the definitions' query). No new file; no file of the engine changes.
+
+### 6ea, as built
+
+**As built.** Commits: the refinement above (777752c), the gate before the code (ca643b5: against the binaries of 7b41b5f, part `default` failed 3
+of its checks, the load refusing the clock defaults; `tests/tee_e2e.py` failed 1, no **C** of a write carrying a time; with the case added in the
+code's commit, below, 5 checks fail there in all), the code with the mutants (5921197), and this page (the commit after it). `src/commitpath.cho`
+(728 lines): `conclude` builds the facts' question in its buffer, with the second column while `tee.attached` and the commit has no `now()` of its
+own, and `second_number` reads it; `src/tee.cho` (465) `attached` and `committed`'s flag; `proxy/shadow.cho` (1,790) byte 41 read as not 0;
+`src/shadowload.cho` (503) the column `ck` of the definitions' query. No file of the engine changed, so `tests/engine_check.py` has no new case: the
+engine's `now()` default under the clock call is the J5c behaviour, measured above and judged by part `default`. No file over 2,000 lines. What
+differs from the refinement:
+
+- *The time is read from the second column whatever the first holds.* The first build read it only where the facts' text was not empty, as the facts
+  are read; a `create table` that wrote (the two-phase flag) has no facts, and its **C** carried no time (`tests/tee_e2e.py`, its first commit).
+- *The question is built in the buffer the commit's statements are built in*, not two texts: two texts made `chg: the facts are not asked for`
+  and `chg: the bound on facts is not asked` stale (their original text twice or gone); both were re-anchored and run again, killed.
+- *A case added to the gate after its commit* (in the code's commit): `tests/tee_e2e.py` makes `tdef (k, at timestamptz default now())` in
+  PostgreSQL directly before each run (the proxy refuses the definition, gate 1's correction above), each of clients 0 to 4 inserts a row leaving
+  `at` out, and the **C** of each such commit must carry flag 2 and exactly the microseconds `cdb.delta` says the default stored: a time a
+  microsecond late lived against the window check alone (written for the mutant, before it was run). Part `default`'s count of agreed
+  statements was made `agreed` + `crossed-agreed`, as three clients at once leave a third of the units alone.
+
+**Measured.** `PG_E2E_PORT=5603 SHADOW_ADVERSARIES=<dir, emptied first> python3 tests/shadow_e2e.py build/proxy build/shadow build/engine
+build/enginecheck` on the code of 5921197: 369 checks, all passed, in 12 min 24 s with the adversarial engines built. Part `default`: two tables
+loaded (`load-tables=2`) whose seven clock columns have each of the four defaults on `timestamptz` and `timestamp`; one client's inserts (single,
+of two rows, a transaction of two inserts and two reads, a Query of two, the extended protocol, and reads of every column), then three clients at
+once, then a reader: 36 units, 78 statements, all compared and agreed (19 in alone units, 59 in crossed ones; 12 to 15 units alone between runs),
+nothing divergent, crossed or not compared, the run not ended, `clocks=30` for the 30 commits that wrote and their 30 images agreed; PostgreSQL's
+stored values of the run's time. The ten defaults of 1's table that are not loaded each said `run 1 not started shadow-unloadable load-default`,
+alone in the database, and run 1 started once they were dropped. `PG_E2E_PORT=5603 python3 tests/tee_e2e.py build/proxy`: 70 checks, all passed;
+every **C** of a write with no `now()` of its own has flag 2, and the five of `tdef` the microseconds stored.
+
+*The cost on the commit path* (4 of 1's method: `PG_PORT=5603 TEE_ONLY=1 TEE_KINDS=insert,update,txn python3 scripts/measure_shadow.py PROXY
+ENGINE`, two runs on the proxy of 7b41b5f and two on 5921197, each 8,000 of each statement; ms, how far each median moved with the stub attached,
+the control's move in brackets; the machine shared with another agent's runs):
+
+| proxy | insert | update | txn (5 statements) |
+|---|---|---|---|
+| 7b41b5f, run 1 | +0.004 (-0.066) | -0.065 (+0.051) | +0.221 (+0.180) |
+| 7b41b5f, run 2 | +0.004 (+0.169) | +0.112 (+0.107) | -0.006 (-0.254) |
+| 5921197, run 1 | +0.035 (-0.090) | +0.065 (+0.073) | +0.104 (+0.101) |
+| 5921197, run 2 | +0.042 (+0.162) | +0.022 (-0.001) | +0.179 (+0.001) |
+
+The medians themselves 2.6 to 3.4 ms for an insert and an update, 7.5 to 8.7 for the transaction. **No move is told apart from the method's own
+noise**: the controls moved medians by up to 0.25 ms, as in 6dy J5a, and every move with the stub attached is within it. The insert, which is
+the statement the question adds a column to in every repetition, moved +0.035 and +0.042 against +0.004 twice before: a few hundredths of a
+millisecond at most, not shown to be the change. The question adds no round trip (read: one `upstream_exec` before and after), and without a
+comparator attached its text is the one before (read: `ask_now` is false). *A replay's cost*: part `agree` with seed 1, twice on each pair of
+binaries, `engine-ms` 35 and 17 (the history) and 210 and 132 (the gate's workload) before, 17 and 7, 141 and 124 after: the clock call before
+each unit that wrote is not seen at the report's resolution.
+
+**Mutants.** `PG_E2E_PORT=5603 MUTANT_JOBS=2 MUTANT_ONLY='shadow-default:' python3 tests/mutants.py proxy $(which cancho)`, judged by
+`tests/tee_e2e.py` (the runner now sends `shadow-default:` labels there): 8 written, 8 killed (a write's time never asked; asked for a commit with
+its own; said the commit's own; a microsecond late, by the `tdef` check; read from the facts' column; 16 digits not read; the tee never attached
+for the commit path; the flag always 1). `PG_E2E_PORT=5603 MUTANT_JOBS=2 SHADOW_ADVERSARIES=<dir> SHADOW_PARTS=default MUTANT_ONLY='shadow-default:'
+python3 tests/mutants.py shadow $(which cancho)`: 6 written, 6 killed by part `default` (the C's time of a write not given to the engine, a
+divergence; a clock default given as PostgreSQL writes it, `CURRENT_TIMESTAMP` refused by the engine; a loadable clock default still stopping its
+table; `LOCALTIMESTAMP` not loaded; a clock default of any type loaded, `now()` on a `date` column refused by the engine, not `load-default`;
+`statement_timestamp()` loaded as `now()`, run 1 started). None retired. Six older mutants whose text this moved, re-anchored and run again, all
+killed: `tee: C's now() is never given`, `tee: C's id is cut by a byte`, `tee: C has the log's count after it`, `tee: C says every commit wrote`
+(`tests/tee_e2e.py`), `chg: the facts are not asked for` and `chg: the bound on facts is not asked` (`tests/changes_e2e.py`). Every mutant's
+original text occurs exactly once in its file (3,113 checked, every list of `tests/mutants.py`, none stale).
+
+**Open.**
+
+- *A unit that wrote and made no commit* (rolled back, failed) has no time: a `select` in it that reads back a row whose clock default it took can
+  differ, `engine-divergence reason=rows` if the unit is alone (3 above). No test makes one.
+- *The defaults of 1's table that are not loaded*: a function of constants is the engine's to evaluate (`unknown-construct` today); `CURRENT_DATE`
+  needs a clock default on a `date` column in the engine; the others cannot be carried by any record.
+- *A clock default made through the proxy* is refused by it (`unsupported-statement`, gate 1's correction); a database whose clock defaults are
+  migrated through the proxy cannot have them, shadowed or not.
+- *Upserts* (`on conflict`) and `insert ... select` are refused by the proxy, so the engine's answer to them under a clock default (measured above
+  for a single-row upsert) is not compared with PostgreSQL's by any run.
+- The cost with several clients at once, and on a machine not shared; the scan's open item of 6dy J5a is unchanged. One machine.
 
 ## 7. Taking over, safely
 
