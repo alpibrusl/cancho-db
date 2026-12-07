@@ -5644,6 +5644,13 @@ SHADOW_ENGINE = [
      "            if has_old {\n                il = row.image(contents(w.ctx)[64..64 + dl], old, contents(w.chg)[at + 4..rows_size()]);\n            } else {\n                il = row.image(contents(w.ctx)[64..64 + dl], new, contents(w.chg)[at + 4..rows_size()]);\n            }"),
 ]
 
+# (6dy J5g) The adversarial engines of the tee-only proxy's gate: shapes the normal proxy's guard refuses, so no run through it could catch them; built
+# by tests/shadow_e2e.py (`teeonly`) as `engine_tadv%d`, each with the reason the comparator must give.
+SHADOW_ENGINE_TEEONLY = [
+    ("shadow-engine-teeonly: rows: an UPDATE's RETURNING reads the row before", "src/execw.cho", "                        let rr = exec.ret_row(w, contents(w.nrow)[0..ra]);",
+     "                        let rr = exec.ret_row(w, contents(w.cur)[0..rl]);"),
+]
+
 # What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
 ENGINE_SRCS = ("lex", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "aggd", "oagg", "checks", "refs", "gencol",
@@ -5742,8 +5749,8 @@ def run_shadow(cancho):
     # $SHADOW_ADVERSARIES, a directory where they were built before (as tests/shadow_e2e.py takes it), saves their builds
     have = os.environ.get("SHADOW_ADVERSARIES")
     adv = Path(have) if have else Path(tempfile.mkdtemp())
-    for i, (label, rel, old, new) in enumerate(SHADOW_ENGINE):
-        if have and (adv / ("engine_adv%d" % i)).exists() and (ROOT / rel).read_text().count(old) == 1:
+    for i, (label, rel, old, new), name in [(i, m, "engine_adv%d" % i) for i, m in enumerate(SHADOW_ENGINE)] + [(i, m, "engine_tadv%d" % i) for i, m in enumerate(SHADOW_ENGINE_TEEONLY)]:
+        if have and (adv / name).exists() and (ROOT / rel).read_text().count(old) == 1:
             continue
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -5755,7 +5762,7 @@ def run_shadow(cancho):
                 print("STALE  %-48s original text occurs %d times" % (label, text.count(old)))
                 return 1
             f.write_text(text.replace(old, new))
-            b = subprocess.run([cancho, "build", "--std"] + [str(work / s) for s in engine_sources()] + tls_package(cancho) + ["-o", str(adv / ("engine_adv%d" % i))],
+            b = subprocess.run([cancho, "build", "--std"] + [str(work / s) for s in engine_sources()] + tls_package(cancho) + ["-o", str(adv / name)],
                                capture_output=True, text=True)
             if b.returncode != 0:
                 print("BROKEN %-48s does not build: %s" % (label, b.stderr.strip()[:160]))
