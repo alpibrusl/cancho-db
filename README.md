@@ -282,8 +282,11 @@ This runs what CI runs:
 
 It needs:
 - `python3` with `cryptography`;
-- the cancho compiler at the revision in [`cancho.toml`](cancho.toml), and its repository, for the TLS package;
+- the cancho compiler at the revision in [`cancho.toml`](cancho.toml), and its repository, for the TLS package (found
+  two directories above the compiler's, or named by `CANCHO_REPO`);
 - `go`, `strace` and `psql`;
+- `node` and `npm`: `scripts/drivers_setup.sh` installs node-postgres and the Python drivers under `build/`, which needs the network
+  the first time;
 - a PostgreSQL server (16 here; CI runs 18). The script starts a throwaway one.
 
 `checks` runs everything but the mutants; `mutants-a` to `mutants-k` run a shard of them each. CI runs the twelve at once, once per pull request head (and for `main`), and a newer push to a pull request cancels the run it makes stale.
