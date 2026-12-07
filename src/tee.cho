@@ -53,7 +53,7 @@ pub fn token_conn() -> [] int {
 
 // What the proxy says of the tee, one line each, and nothing else (6dy J5a "What is logged").
 pub fn tags() -> [] int {
-    return 6;
+    return 7;
 }
 
 pub fn tag(i: int) -> [] &static [byte] {
@@ -71,6 +71,10 @@ pub fn tag(i: int) -> [] &static [byte] {
     }
     if i == 4 {
         return "tee-busy";
+    }
+    if i == 6 {
+        // (6dy J5g 4) the tee-only proxy's own connection to PostgreSQL, which makes its C, failed
+        return "tee-observer";
     }
     return "tee-not-loopback";
 }
@@ -186,6 +190,31 @@ pub fn hello[&q, &i](tq: &!q [byte], ti: &!i [int], commits: int) -> [] int {
         put_be_at(b, 8, commits, 8);
         put(tq, ti, 'H', no_slot(), b);
     }
+    return 0;
+}
+
+// H of the tee-only proxy (docs/m3-engine.md 6dy J5g 8): `CHODBTO1` and 0, as it has no log.
+pub fn hello_tee_only[&q, &i](tq: &!q [byte], ti: &!i [int]) -> [] int {
+    region r {
+        let b = alloc_slice[r](16, byte_of(0));
+        let magic = "CHODBTO1";
+        var j = 0;
+        while j < 8 {
+            b[j] = magic[j];
+            j = j + 1;
+        }
+        put(tq, ti, 'H', no_slot(), b);
+    }
+    return 0;
+}
+
+// (6dy J5g 4) The tee-only proxy's observer failed: the tee is closed at the next flush, said `tee-observer`, and nothing more is queued.
+pub fn observer_lost[&i](ti: &!i [int]) -> [] int {
+    if ti[0] == 1 && ti[1] > 0 {
+        note(ti, 6);
+    }
+    ti[6] = 1;
+    ti[0] = 0;
     return 0;
 }
 

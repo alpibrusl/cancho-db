@@ -40,6 +40,9 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parent.parent
 PROXY, ENGINE = sys.argv[1], sys.argv[2]
 TEE_ONLY = os.environ.get("TEE_ONLY") == "1"
+# (docs/m3-engine.md 6dy J5g) TEE_PROXY=tee-only: the tee's cost measured on the proxy started `tee-only` (PostgreSQL's own login, no log); the name
+# TEE_ONLY above is older and means only that this part runs alone
+TEE_PROXY = os.environ.get("TEE_PROXY", "normal")
 BLOCK = 100
 N = int(sys.argv[3]) if len(sys.argv) > 3 else 400
 TEE_N = int(os.environ.get("TEE_N", "8000"))
@@ -164,8 +167,10 @@ def start_proxy(d, logs, name, db, extra=()):
     logdir = Path(logs, name)
     logdir.mkdir()
     port = ew.free_port()
-    proc = subprocess.Popen([PROXY, str(port), "127.0.0.1", str(PG_PORT), "main", ROOT_KEY, "postgres", db, str(logdir), str(Path(d, "key"))] + list(extra),
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    argv = [PROXY, str(port), "127.0.0.1", str(PG_PORT), "main", ROOT_KEY, "postgres", db, str(logdir), str(Path(d, "key"))] + list(extra)
+    if TEE_PROXY == "tee-only":
+        argv = [PROXY, str(port), "127.0.0.1", str(PG_PORT), "postgres", db] + list(extra) + ["tee-only"]
+    proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(200):
         try:
             socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
@@ -238,10 +243,13 @@ def tee_cost(d, shm):
     setup(Raw(PG_PORT, db=tdb))
     sport = ew.free_port()
     proxy, port = start_proxy(d, logs, "log_tee", tdb, ["shadow=%d" % sport])
-    c = Raw(port, mint("password", "--effects", "r:*,w:*,d:*,c:*,n:*"), db="main")
+    if TEE_PROXY == "tee-only":
+        c = Raw(port, db=tdb)
+    else:
+        c = Raw(port, mint("password", "--effects", "r:*,w:*,d:*,c:*,n:*"), db="main")
     rec = Path(d, "tee.records")
-    print("the tee's cost: one proxy started with shadow=, one client, each statement's %d repetitions in rounds of %d, A B B A (ms); the disk %s"
-          % (TEE_N, BLOCK, "in (fsync on, the log on this disk)" if disk else "out (fsync and synchronous_commit off, the log in /dev/shm)"))
+    print("the tee's cost: one proxy started with shadow=%s, one client, each statement's %d repetitions in rounds of %d, A B B A (ms); the disk %s"
+          % (" tee-only" if TEE_PROXY == "tee-only" else "", TEE_N, BLOCK, "in (fsync on, the log on this disk)" if disk else "out (fsync and synchronous_commit off, the log in /dev/shm)"))
     worst = {}
     for title, with_stub, base in (("the control: no comparator in either half", False, 7000000),
                                    ("a stub comparator attached in the A rounds, none in the B", True, 8000000)):

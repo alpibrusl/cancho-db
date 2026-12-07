@@ -489,8 +489,38 @@ pub fn marks_max() -> [] int {
     return 1024;
 }
 
-pub fn globals() -> [] int {
+// (6dy J5g 8) 1 when the tee is the tee-only proxy's (H said `CHODBTO1`); how many clients it unfollowed (U); the load's snapshot as
+// `txid_current_snapshot()` says it: xmin, xmax, how many xids in progress and, from `g_xip()`, at most `xips()` of them
+pub fn g_tonly() -> [] int {
+    return 79;
+}
+
+pub fn g_unfollowed() -> [] int {
     return 80;
+}
+
+pub fn g_xmin() -> [] int {
+    return 81;
+}
+
+pub fn g_xmax() -> [] int {
+    return 82;
+}
+
+pub fn g_nxip() -> [] int {
+    return 83;
+}
+
+pub fn g_xip() -> [] int {
+    return 84;
+}
+
+pub fn xips() -> [] int {
+    return 64;
+}
+
+pub fn globals() -> [] int {
+    return 148;
 }
 
 // The run's end, by its tag (`g_end`).
