@@ -453,8 +453,57 @@ pub fn g_lcut() -> [] int {
     return 73;
 }
 
-pub fn globals() -> [] int {
+// (6dy J5g 8) 1 when the tee is the tee-only proxy's (H said `CHODBTO1`); how many clients it unfollowed (U); the load's snapshot as
+// `txid_current_snapshot()` says it: xmin, xmax, how many xids in progress and, from `g_xip()`, at most `xips()` of them
+pub fn g_tonly() -> [] int {
+    return 74;
+}
+
+pub fn g_unfollowed() -> [] int {
+    return 75;
+}
+
+pub fn g_xmin() -> [] int {
+    return 76;
+}
+
+pub fn g_xmax() -> [] int {
+    return 77;
+}
+
+pub fn g_nxip() -> [] int {
+    return 78;
+}
+
+pub fn g_xip() -> [] int {
     return 80;
+}
+
+pub fn xips() -> [] int {
+    return 64;
+}
+
+pub fn globals() -> [] int {
+    return 144;
+}
+
+// (6dy J5g 8) Whether the commit of a C whose index is `cidx` is in the load: from the normal proxy, its place in the log is at most the
+// snapshot's (`g_ord`); from the tee-only proxy, its xid is visible in the load's snapshot.
+pub fn in_load[&g](g: &g [int], cidx: int) -> [] bool {
+    if g[g_tonly()] != 1 {
+        return cidx >= 0 && cidx <= g[g_ord()];
+    }
+    if cidx <= 0 || g[g_xmax()] <= 0 || cidx >= g[g_xmax()] {
+        return false;
+    }
+    var i = 0;
+    while i < g[g_nxip()] {
+        if g[g_xip() + i] == cidx {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
 }
 
 // The run's end, by its tag (`g_end`).

@@ -139,8 +139,9 @@ private):
   database to an engine of its own and reports where they differ (J5b), holding each commit's images to PostgreSQL's and giving the
   engine PostgreSQL's `now()` (J5c, the engine's `shadow` word and `cdb.image_root`), with several clients at once, their crossed
   units compared and counted apart and a commit PostgreSQL failed replayed as rolled back (J5d), and from a database not empty, by a
-  load of what PostgreSQL holds into a new engine, with a new run after an end (J5e, `resync=` and `every=`); the suites run under it
-  are not).
+  load of what PostgreSQL holds into a new engine, with a new run after an end (J5e, `resync=` and `every=`), and through the proxy
+  started `tee-only` (J5g: every message forwarded to PostgreSQL as it is, PostgreSQL's own login, no guard, capability or log; for
+  shadowing an application whose statements the guard refuses); the suites run under it are not).
 
 It is not a speed project: a commit costs about 2.1 to 2.4 ms with its log signed and recorded, 1.4 to 1.5 ms without, on the test
 machine, and about 4 ms through the sidecar (`scripts/measure_commit.py`, 6dg). A commit that inserts a 50 kB text costs
@@ -256,6 +257,10 @@ $ proxy 5440 127.0.0.1 5432 main $ROOT postgres postgres ./log ./signing.key   #
 $ PGPASSWORD=$(python3 tools/mint.py password) psql -h 127.0.0.1 -p 5440 -U agent -d main -c 'select 1'
 $ PGPASSWORD=... psql -h 127.0.0.1 -p 5440 -U agent -d main -c "select cancho_fork('feature')"   # the database name is the branch
 ```
+
+For shadowing only, `proxy 5440 127.0.0.1 5432 postgres app shadow=5441 tee-only` forwards every client message to PostgreSQL
+unchanged, with PostgreSQL's own login and no guard, capability or log, and copies the traffic to the comparator on 5441
+([`docs/m3-engine.md`](docs/m3-engine.md) 6dy J5g).
 
 The upstream role must be allowed to create triggers and event triggers, and every table needs a primary key. The build
 line is in `scripts/check.sh`. Its documents are [`docs/m1-proxy.md`](docs/m1-proxy.md),

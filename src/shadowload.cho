@@ -248,10 +248,20 @@ fn snapshot[&t, &s, &c, &x, &b](tab: &!t conns.Table, sh: &!s sio.Sh, clk: &c Cl
             return lost(sh, tagb);
         }
         x[2] = 1;
-        if query(tab, sh, clk, pg, "select coalesce(max(ord), -1) from cdb.mark") != 0 || !first_value(sh, x) || x[1] < 1 {
-            return lost(sh, tagb);
+        if g[sm.g_tonly()] == 1 {
+            // (6dy J5g 8) the tee-only proxy's C carries an xid: the snapshot itself, its xmin, xmax and the xids in progress
+            if query(tab, sh, clk, pg, "select txid_current_snapshot()::text") != 0 || !first_value(sh, x) || x[1] < 3 {
+                return lost(sh, tagb);
+            }
+            if !xids(g, contents(sh.en), x[0], x[1]) {
+                return put_tag(tagb, "load-snapshot");
+            }
+        } else {
+            if query(tab, sh, clk, pg, "select coalesce(max(ord), -1) from cdb.mark") != 0 || !first_value(sh, x) || x[1] < 1 {
+                return lost(sh, tagb);
+            }
+            g[sm.g_ord()] = number(contents(sh.en), x[0], x[1]);
         }
-        g[sm.g_ord()] = number(contents(sh.en), x[0], x[1]);
         // the definitions: the query's text is made of four pieces
         let ms = contents(sh.ms);
         var e = rep.ps(ms, 5, defs_a());
@@ -295,6 +305,43 @@ fn lost[&s, &b](sh: &s sio.Sh, tagb: &!b [byte]) -> [] int {
         return put_tag(tagb, "pg-error");
     }
     return put_tag(tagb, "shadow-pg");
+}
+
+// `xmin:xmax:xip,...` into the globals (6dy J5g 8): false when more xids are in progress than are kept, or it is malformed.
+fn xids[&g, &b](g: &!g [int], b: &b [byte], at: int, n: int) -> [] bool {
+    var field = 0;
+    var v = 0;
+    var digits = 0;
+    g[sm.g_nxip()] = 0;
+    var i = 0;
+    while i <= n {
+        var c = ':';
+        if i < n {
+            c = int_of(b[at + i]);
+        }
+        if c >= '0' && c <= '9' && digits < 18 {
+            v = v * 10 + c - '0';
+            digits = digits + 1;
+        } else if (c == ':' || c == ',') && digits > 0 {
+            if field == 0 {
+                g[sm.g_xmin()] = v;
+            } else if field == 1 {
+                g[sm.g_xmax()] = v;
+            } else if g[sm.g_nxip()] < sm.xips() {
+                g[sm.g_xip() + g[sm.g_nxip()]] = v;
+                g[sm.g_nxip()] = g[sm.g_nxip()] + 1;
+            } else {
+                return false;
+            }
+            field = field + 1;
+            v = 0;
+            digits = 0;
+        } else if !(c == ':' && i == n) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return field >= 2;
 }
 
 fn number[&b](b: &b [byte], at: int, n: int) -> [] int {

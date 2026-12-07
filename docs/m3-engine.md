@@ -10969,7 +10969,8 @@ proxy keeps `L`, the last xid of its backend it has accounted for.
   followed client between units is given that value, and one inside a unit `txid_snapshot_xmin(...) - 1` (its transaction may have an xid
   already; the comparator counts such a client unseen, 6dy J5e).
 - *The cost* is one blocking question on a loopback connection at each unit's end, and none without a comparator attached (measured above: 0.11
-  ms; the cost per statement is measured after the code, 9 below).
+  ms; the cost per statement is measured after the code, 9 below). *Corrected in place, as built:* the statement's median moved 0.16 to 0.46 ms
+  with a comparator attached, more than the question alone (0.11 ms); none without (at most 0.029 ms); "6dy J5g, as built", the cost.
 - *The observer fails* (closed, an error, silent for 5 s): the tee is closed with the tag `tee-observer` and the clients are served on, unshadowed.
 
 **5. Order: one exchange at a time (choice).** The tee's units are cut from its order (6dy J5b), so a client's next statement must not reach
@@ -11038,6 +11039,85 @@ new file.
 - *TLS between client and proxy*, as for the normal proxy.
 - *`cdb.delta` grows* with every write while the mode runs: nothing removes a row no commit names.
 - *A client in pipeline mode* is held at each Sync (5): correct, slower.
+
+### 6dy J5g, as built
+
+**As built.** Commits: the refinement above (bd2dfca), the gate before the code (964a913: against the binaries of bd3335c, part `teeonly`
+failed 5 checks and stopped at its first connection: the three start refusals not said, no run, nothing listening), the code with the mutants
+(the commit after it), and this page (with it). `src/teeonly.cho` (1,350 lines, new): the mode's relay, its observer, its C and its statements;
+`proxy/proxy.cho` (1,817) reads the seven words and calls it; `src/tee.cho` (494) `hello_tee_only`, `observer_lost` and the tag `tee-observer`;
+`proxy/shadow.cho` (1,814) H, U, the in-load test and the images' question; `src/shadowmap.cho` (579) `in_load` and the snapshot's globals;
+`src/shadowload.cho` (550) the snapshot read; `src/shadowimg.cho` (251) `root_query_x`; `src/shadowrep.cho` (246) `unfollowed=`. No file of the
+engine changed; no file over 2,000 lines, none split. `scripts/check.sh`'s and `tests/authority.sh`'s proxy lines and `tests/mutants.py`'s proxy
+build gain `src/teeonly.cho`; the proxy's authority is unchanged (`tests/authority.sh`, read: the same effects). What differs from the refinement:
+
+- *What is relayed, and when.* PostgreSQL's bytes are relayed as they come, a message's header held until it is whole and the five kinds the proxy
+  reads (`R`, `K`, `Z`, `G`, `W`) held whole (at most 10,000 bytes, else the pair is closed); a ReadyForQuery is relayed after its C. A client is
+  read only while the other side's queue (256 KiB) has room for a read (64 KiB), so neither side can make the proxy hold more.
+- *The observer's question* is one: `select max(x), count(distinct x), (array_agg(t order by x desc))[1] from (... cdb.delta where pid = P and xid
+  > L union all ... cdb.tx ...) s`. It sees committed rows only: a transaction still open at the ReadyForQuery (`T`, `E`) is not a unit's end.
+- *A table full* is refused `tee-only-full` (53300) once the proxy's table holds 2 x 64 + 1 connections, not at "the 65th client" exactly.
+- *Cases added to the gate after its commit* (in the code's commit), each written for a mutant that lived or for a choice the gate did not reach:
+  a client paired before the comparator, between units, whose table and row are in the load and whose next writes are followed (L at the
+  greeting); thirty Queries sent at once, each its own transaction (the hold; two at once did not kill its mutant: the observer sees committed rows
+  only, so only a later transaction committed before the earlier one's end is seen, which thirty make likely and two did not); a client inside a
+  transaction when the comparator connects, with another transaction committed after its xid was given, so that the load's snapshot has it in
+  progress below `xmax` (without that write its xid was `xmax` itself, and the xids in progress were never read); the observer's backend ended
+  (`tee-observer`, the client served on); a Query of two transactions (`images-unknown=1`); a message of 300,000 bytes (unfollowed); `sslmode=require`
+  (the `N`; with `prefer` libpq retries without TLS, so a wrong answer lived). Part `teeonly`'s images are now held equal to the transactions that
+  wrote rows plus the four definitions, not at least them. The edit of `pg_hba.conf` is made under a lock file (`tests/mutants.py` runs several
+  copies of the test on one server, and two at once raced: two mutants were first killed by the race, run again and killed by their own checks).
+- *`scripts/measure_shadow.py`* takes `TEE_PROXY=tee-only` (its `TEE_ONLY=1` is older and only runs the tee's part alone).
+
+**Measured.** `PG_E2E_PORT=5606 SHADOW_ADVERSARIES=<dir> SHADOW_PARTS=teeonly python3 tests/shadow_e2e.py build/proxy build/shadow build/engine
+build/enginecheck`: 43 checks, all passed. The main run: 168 statements through the tee-only proxy (the client paired before, the four definitions
+with `serial` and `default now()`, the 22 shapes by the simple protocol and 13 by the extended one, thirty Queries at once, three clients at
+once on their own keys with `returning`, upserts, `insert ... select`, subqueries and `with` in transactions, and a reader), 132 units, every
+statement compared and agreed (78 alone, 90 crossed), `divergent=0`, `proxy-answered=0`, `engine-refused=0`, `not-compared=0`,
+`crossed-differed=0`, `unfollowed=0`, the run not ended; every transaction that wrote rows and every definition one C, its images compared and
+agreed and its clock given (`images-compared` = `clocks`). The client's bytes the same with and without a comparator (the reads of the clock
+column left out). The adversarial engine (an `UPDATE ... RETURNING` that answers the row before) said `engine-divergence reason=rows` and ended
+its run. The normal proxy still refuses each of the 17 shapes by its tag. A role with a password through `scram-sha-256` logs in with `psql` and
+writes through the capture; a wrong password is PostgreSQL's 28P01; `sslmode=require` says the server does not support SSL; another database
+`tee-only-database`. COPY works and its client is unfollowed; so is the client of a message of 300,000 bytes; their writes end the run
+`shadow-unseen-write`, as does the commit of a client inside a transaction at the comparator's arrival.
+
+**The cost, measured.** `for m in normal tee-only; do PG_PORT=5606 TEE_ONLY=1 TEE_PROXY=$m TEE_KINDS=point,insert,update,txn python3
+scripts/measure_shadow.py build/proxy build/engine; done`, run twice (one client, 8,000 repetitions of each statement in rounds of 100, A B B A, the
+disk out; ms; the median of A, the stub comparator attached, and how far it moved from B, none attached; run 1 / run 2):
+
+| statement | today's tee: A | moved | tee-only: B, none | tee-only: A | moved |
+|---|---|---|---|---|---|
+| point | 1.441 / 1.246 | +0.069 / -0.014 | 0.106 / 0.106 | 0.267 / 0.286 | +0.161 / +0.179 |
+| insert | 2.740 / 2.441 | -0.069 / +0.082 | 0.385 / 0.468 | 0.691 / 0.923 | +0.307 / +0.455 |
+| update | 2.908 / 3.045 | -0.005 / +0.005 | 0.758 / 0.856 | 1.063 / 1.236 | +0.305 / +0.380 |
+| txn | 7.700 / 7.597 | +0.002 / -0.086 | 1.694 / 1.640 | 2.099 / 1.977 | +0.405 / +0.337 |
+
+The controls (no comparator in either half) moved no median by more than 0.074 ms (today's tee) and 0.029 ms (tee-only). So the refinement's
+expectation (4 above) is corrected, there and here: **the tee-only mode moves the median by 0.16 to 0.46 ms when a comparator is attached** (today's tee: under 0.1 ms),
+the observer's question asked at every ReadyForQuery of a client while a comparator is attached, one round trip to PostgreSQL before the
+ReadyForQuery is relayed. The script says so: "the tee MOVED A MEDIAN BY 0.1 ms OR MORE". The proxy itself costs far less in this mode (no guard,
+no rendering, no log): with the stub attached the tee-only medians stay below today's proxy's with none (0.27 against 1.25 ms for a point read; 2.0
+against 7.6 for a transaction). The comparator's records: 4,197,700 bytes against today's 5,057,700. One client, one machine shared with other work.
+
+**Mutants.** `PG_E2E_PORT=5606 MUTANT_JOBS=2 SHADOW_ADVERSARIES=<dir, emptied first> MUTANT_ONLY='tee-only:' python3 tests/mutants.py proxy
+$(which cancho)` (the runner now sends `tee-only:` labels to part `teeonly` of `tests/shadow_e2e.py`): 20 written, 20 killed: two after the
+cases above were added (the hold; the `N`), two run again after the `pg_hba.conf` race (several transactions said one; and, of the comparator's,
+a U that leaves its client followed). `... SHADOW_PARTS=teeonly ... tests/mutants.py shadow ...`: 10 written, 9 killed (one, the xids in
+progress not read, after the case above), **one retired**: the load's snapshot taken as the log's, not reached (nothing is then ever in the load,
+which is what every unit of the gate needs; a unit is in the load only when its commit falls between a run asked for and its snapshot, which no
+test makes at a chosen moment, 6dy J5e's open item). Three older mutants whose text this moved, re-anchored where needed and run again
+(`SHADOW_PARTS='load sequence'`), all killed: `shadow-load: the snapshot's place in the log is not kept`, `... an unseen client's write does not
+end the run` (re-anchored: its comparison is `sm.in_load` now) and `... a unit that ended while the run was asked for is replayed`. Every mutant's
+original text occurs exactly once in its file (3,143 checked, every list of `tests/mutants.py`). `python3 tests/mutants.py cho $(which
+cancho)`: 153 mutants, 0 not killed.
+
+**Open.**
+
+- *A unit in the load* by the snapshot's xids: built and not reached by the gate (the retired mutant above).
+- *Sequence draws* are not recorded; crossed units that draw from one sequence can differ (refinement, open).
+- *Writes the capture does not see* (another schema, a temporary table, `truncate`, a sequence alone) make no C; `cdb.delta` grows while the mode
+  runs; TLS between client and proxy; the cost with several clients and on a machine not shared. One machine.
 
 ## 7. Taking over, safely
 
