@@ -332,6 +332,45 @@ pub fn first_text_at[&s](si: &s [byte]) -> [] int {
     return 0 - 1;
 }
 
+// The number in the second column of the first DataRow of `si` (the facts' question's, docs/m3-engine.md 6ea), whatever the first holds: its
+// decimal digits, or -1 if there is no such row or column, or it is null, empty, longer than 18 digits or not digits.
+fn second_number[&s](si: &s [byte]) -> [] int {
+    var pos = 0;
+    while pos + 5 <= len(si) {
+        let ln = commit.be(si, pos + 1, 4);
+        if ln < 4 || int_of(si[pos]) == 'Z' {
+            return 0 - 1;
+        }
+        if int_of(si[pos]) == 'D' && pos + 7 <= len(si) && commit.be(si, pos + 5, 2) == 2 && pos + 11 <= len(si) {
+            var at = pos + 11;
+            let c1 = commit.be(si, pos + 7, 4);
+            if c1 > 0 && c1 < 2147483647 {
+                at = at + c1;
+            }
+            if at + 4 > len(si) {
+                return 0 - 1;
+            }
+            let cl = commit.be(si, at, 4);
+            if cl <= 0 || cl > 18 || at + 4 + cl > len(si) {
+                return 0 - 1;
+            }
+            var v = 0;
+            var i = 0;
+            while i < cl {
+                let c = int_of(si[at + 4 + i]);
+                if c < '0' || c > '9' {
+                    return 0 - 1;
+                }
+                v = v * 10 + c - '0';
+                i = i + 1;
+            }
+            return v;
+        }
+        pos = pos + 1 + ln;
+    }
+    return 0 - 1;
+}
+
 // `prefix`, the commit's gid `cdb:` and 64 hex digits, and a closing quote, into `out`: its length.
 fn gid_sql[&o, &p, &i](out: &!o [byte], prefix: &p [byte], ident: &i [byte]) -> [] int {
     var at = build.put_bytes(out, 0, prefix);
@@ -523,14 +562,33 @@ pub fn conclude[&t, &c](tab: &!t conns.Table, core: &!c shared.Core, k: int) -> 
             }
         }
         state.changes(0, f[96..128], chg);
+        // the transaction's now() for the tee alone (docs/m3-engine.md 6ea): asked in the facts' own question, only while a comparator is attached and
+        // the commit has no now() of its own; not recorded in the commit
+        let ask_now = nowv < 0 && tee.attached(contents(core.ti));
+        var nowf = 0;
+        if nowv >= 0 {
+            nowf = 1;
+        }
         if wrote && fcode == 0 {
-            let fr = upstream_exec(tab, core, b, "select case when length(f) > 200000 then '!' else f end from (select cdb.facts(txid_current()) as f) s");
+            var fqn = build.put_bytes(q, 0, "select case when length(f) > 200000 then '!' else f end");
+            if ask_now {
+                fqn = build.put_bytes(q, fqn, ", (extract(epoch from now()) * 1000000)::bigint");
+            }
+            fqn = build.put_bytes(q, fqn, " from (select cdb.facts(txid_current()) as f) s");
+            let fr = upstream_exec(tab, core, b, q[0..fqn]);
             if fr < 0 {
                 fcode = 0 - 1;
             } else if fr != 0 {
                 fcode = 1;
             } else {
                 let si = contents(core.snapin);
+                if ask_now {
+                    let tn = second_number(si);
+                    if tn >= 0 {
+                        nowv = tn;
+                        nowf = 2;
+                    }
+                }
                 let at = first_text_at(si);
                 if at >= 0 {
                     let tl = commit.be(si, at - 4, 4);
@@ -651,7 +709,7 @@ pub fn conclude[&t, &c](tab: &!t conns.Table, core: &!c shared.Core, k: int) -> 
                     chain[4 + 3 * nb + 2] = 1;
                     ai[8 * k + 4] = 1;
                     // the commit is in the log: the tee is told before PostgreSQL is (6dy J5a: C)
-                    tee.committed(contents(core.tq), contents(core.ti), k, gi, ident, wrote, nowv);
+                    tee.committed(contents(core.tq), contents(core.ti), k, gi, ident, wrote, nowf, nowv);
                     var fin = 0;
                     if wrote {
                         fin = upstream_exec(tab, core, b, q[0..gid_sql(q, "COMMIT PREPARED '", ident)]);

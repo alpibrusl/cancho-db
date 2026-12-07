@@ -1229,14 +1229,14 @@ fn records[&h, &o, &s, &n, &c, &k, &d, &m](heap: &!h Heap, tab: conns.Table, con
                 start_run(con, sh);
                 st[p + sm.s_cidx()] = compare.be(tb, a, 8);
                 st[p + sm.s_cwrote()] = int_of(tb[a + 40]);
-                // its id and its now() (6dy J5c)
+                // its id and its now() (6dy J5c): the commit's own (1) or, for a commit that wrote, the transaction's given to the tee (2, 6ea)
                 var j = 0;
                 while j < 8 {
                     st[p + sm.s_cid() + j] = compare.be(tb, a + 8 + 4 * j, 4);
                     j = j + 1;
                 }
                 st[p + sm.s_cnow()] = 0 - 1;
-                if int_of(tb[a + 41]) == 1 {
+                if int_of(tb[a + 41]) != 0 {
                     st[p + sm.s_cnow()] = compare.be(tb, a + 42, 8);
                 }
                 if st[p + sm.s_act()] == 1 && st[p + sm.s_unseen()] > 0 && int_of(tb[a + 40]) == 1 {

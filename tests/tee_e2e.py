@@ -86,6 +86,8 @@ def fresh_db():
     DBS.append(name)
     # a table of large rows, made before the proxy starts (the capture tracks it when the proxy installs itself)
     pg("create table tbig (k integer primary key, v text); insert into tbig select g, repeat(md5(g::text), 60) from generate_series(1, 400) g", name)
+    # (6ea) a column whose default reads the clock, which the proxy refuses in a definition: an insert that leaves it out stores the transaction's now()
+    pg("create table tdef (k integer primary key, at timestamptz default now())", name)
     return name
 
 
@@ -229,8 +231,9 @@ def workload(c, i):
                 "select x from nowhere_at_all_%d",
                 "begin", "insert into tw%d (k, v, n) values (2, 'gone', 2)", "rollback",
                 "insert into tw%d (k, v, n, t) values (3, 'clock', 3, now())",
-                "select k, v from tw%d where k = 1"):
-        c.q(sql % i if "%d" in sql else sql)
+                "select k, v from tw%d where k = 1",
+                "insert into tdef (k) values (%d)"):
+        c.q(sql % ((i,) * sql.count("%d")) if "%d" in sql else sql)
     c.run(Parse("", "select v from tw%d where k = $1" % i), Bind("", "", [b"1"]), Execute(), Sync())
     c.run(Parse("s%d" % i, "insert into tw%d (k, v, n) values ($1, 'ext', 4)" % i), Bind("", "s%d" % i, [b"4"]), Execute(), Sync())
     c.q("select count(*) from tw%d" % i)
@@ -415,6 +418,14 @@ def check_records(label, data, clients, ldir):
             ok, detail = False, "commit %d: %r against %r" % (n, (len(b), idx, cid.hex()[:8], wrote, hasnow, now), (want_id.hex()[:8], want_wrote, want_now))
     check("%s: one C for each commit of the log, in its order, with its index, id, whether it wrote and its now(), or for a write with none the "
           "transaction's, of this run's time (%s)" % (label, detail), ok, detail)
+    # (6ea) the time of a write with no now() of its own is its transaction's: the C of each insert into tdef (one by each of clients 0 to 4) says
+    # exactly what its default stored
+    db = DBS[-1]
+    stored = dict(tuple(x.split("|")) for x in pg("select encode(commit_id, 'hex'), (extract(epoch from (new_row->>'at')::timestamptz) * 1000000)::bigint "
+                                                    "from cdb.delta where tbl = 'tdef'", db).stdout.split())
+    by_id = {r[3][8:40].hex(): (r[3][41], struct.unpack(">Q", r[3][42:50])[0]) for r in cs_ if len(r[3]) == 50}
+    check("%s: the C of each insert that took a default of now() carries the time it stored, flag 2 (%d)" % (label, len(stored)),
+          len(stored) == 5 and all(by_id.get(h) == (2, int(v)) for h, v in stored.items()), (stored, [by_id.get(h) for h in stored]))
     check("%s: ... among them writes, reads and a now()" % label,
           any(c[1] for c in commits) and any(not c[1] for c in commits) and any(c[2] for c in commits))
     # each C comes before the A that carries its unit's ReadyForQuery, which is I
