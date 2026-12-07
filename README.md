@@ -19,7 +19,7 @@ It comes in two forms that write the same log:
 | M0 Spec and verifier | **Built.** Four specs, 467 golden vectors, three verifiers (cancho, Python, Go) that agree on every one. |
 | M1 The proxy | **Built.** psql and five drivers connect with a capability token as the password; every statement is checked before PostgreSQL sees it. |
 | M2 Branches and replay | **Built.** Row-change capture, branches, `AS OF`, a checked merge, the replay verifier (L3a), erasure. |
-| M3 The engine | **Mostly built and served.** What is not: taking over a database PostgreSQL holds. The shadow run that does it is built in parts (the proxy's tee, the comparator, the load: J5a to J5e, and the clock defaults, 6ea); the end-to-end suites have not yet been run under it (J5f). |
+| M3 The engine | **Mostly built and served.** What is not: taking over a database PostgreSQL holds. The shadow run that does it is built in parts (the proxy's tee, the comparator, the load: J5a to J5e, and the clock defaults, 6ea); the eight end-to-end suites run under it (J5f), `divergent=0` in six and in the other two only the engine's description of a parameter with no type, open; a sibling's workload for 24 hours is not run. |
 | M4 PostgreSQL removed | **Started, client by client.** One sibling project runs on the engine; a second is being measured. |
 
 ### The engine

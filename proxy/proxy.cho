@@ -24,6 +24,7 @@ import std.option;
 // `proxy` -- slice P0 of the cancho-db proxy (`docs/m1-proxy.md`): the front door in front of PostgreSQL.
 //
 //     proxy <listen port> <upstream host> <upstream port> <branch> <root key, 64 hex digits> <upstream user> <upstream database>
+//           <log directory> <signing key file, 32 bytes> [shadow=PORT]
 //
 // A client connects, is asked for a password, and the password must be a capability token (`src/login.cho`, D1 and D2): it
 // is checked against the root key and must allow the one branch this server serves. Only then does the proxy open a

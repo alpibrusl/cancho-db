@@ -108,7 +108,7 @@ flush, a real SSD with a volatile write cache can be slower or faster, and a spi
 | **M3g** (built, 6k and 6l: nested loop; inner and left) | joins (nested loop first) | gate 4 |
 | **M3h** (built, 6q and 6r: `add column`; an index is a recorded name, no tree is built *(indexes are built since, 6bo, and held unique, C211)*) | `alter table`, `create index` (an index is a second tree) | gate 4 on the catalog after each |
 | **M3i** (6n and 6o: the history, `AS OF`, a fork and an erase are built in the engine and its harness; merge and the proxy's functions are not *(built since on the engine's server: `cancho_fork` and `cancho_merge` 6dc and 6dd, `AS OF` 6be, `cancho_erase` 6bf)*) | native `cancho_fork`, `AS OF`, `cancho_merge`, `cancho_erase` on the engine | the existing fork, as-of, merge and erase end-to-end suites pass on it |
-| **M3j** (designed as seven slices, 6s; *corrected in 6dy:* J1 to J4 are built (6v, 6am, 6af to 6ah) and J6's server (6al and after), J5 is designed in 6dy and not built; *corrected 7 Dec 2026:* J5a to J5e are built since, 6dy, and J5f is not) | the shadow run, then a database option to serve from the engine | gate 5, then the full gate on the engine for one database |
+| **M3j** (designed as seven slices, 6s; *corrected in 6dy:* J1 to J4 are built (6v, 6am, 6af to 6ah) and J6's server (6al and after), J5 is designed in 6dy and not built; *corrected 7 Dec 2026:* J5a to J5f are built since, 6dy; a sibling's workload for 24 hours is not run) | the shadow run, then a database option to serve from the engine | gate 5, then the full gate on the engine for one database |
 
 ## 6b. M3a, built
 
