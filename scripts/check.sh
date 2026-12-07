@@ -198,6 +198,8 @@ echo "   and beside those (6bg) definitions, erases and reads as of a commit, wi
 quiet 12 python3 tests/engine_soak.py build/engine build/enginecheck 60 1 archive,mixed
 echo "== TLS on the engine's server (docs/m3-engine.md 6bq): the differential through TLS, psql with verify-full, records of every shape, handshakes that are garbage, a login, the certificates refused"
 for seed in 1 2 3; do quiet 2 python3 tests/engine_tls.py build/engine build/enginecheck 300 $seed; done
+echo "== the post-quantum key exchange of the server's TLS (docs/m3-engine.md 6ec): X25519MLKEM768 agreed with a client that has it (Python's ssl on OpenSSL 3.5, Go 1.24), read from the hellos by a relay; pq=offer, require (alert 71 to a classical client) and off; the words it refuses"
+quiet 2 python3 tests/engine_pq.py build/engine build/enginecheck 10 1
 echo "== reads beside a transaction (docs/m3-engine.md 6bs): a transaction with another connection reading between its statements answers and commits as alone; what waits, and the clock"
 for seed in 1 2 3; do quiet 2 python3 tests/engine_beside.py build/engine build/enginecheck 300 $seed; done
 echo "== transactions side by side (docs/m3-engine.md 6bv): four connections' transactions, run again by one client, get the same answers; who is refused; counters; the file is not swept under one"
