@@ -11036,6 +11036,117 @@ original text occurs exactly once in its file (3,113 checked, every list of `tes
   for a single-row upsert) is not compared with PostgreSQL's by any run.
 - The cost with several clients at once, and on a machine not shared; the scan's open item of 6dy J5a is unchanged. One machine.
 
+## 6ec. A post-quantum key exchange for the server's TLS (design, written before the code)
+
+*Written before the code. Each statement is a choice (marked), a read (with the file), measured (with its command), or open. It changes nothing
+6bq said of the certificate, the protocol or how the bytes move; it adds one word to the command line and moves the compiler's pin.*
+
+**Why.** The server ends TLS itself (6bq, C217), and every key it agrees is X25519, P-256 or P-384. A connection recorded today, with the
+token it logs in with and every row it reads, can be decrypted on the day a large enough quantum computer exists ("harvest now, decrypt
+later"). A key exchange fails backwards in time; a signature only forwards (the compiler's `docs/mlkem.md` §1, read). So the exchange is
+what is urgent, and it is what the compiler's TLS package now has.
+
+**What there is (read).**
+
+- *The pin* (`cancho.toml`, `CANCHO_REV` in `.github/workflows/ci.yml`, one checked against the other by CI's step "cancho.toml names the
+  compiler CI builds"): 1506cec8, of 2026-12-02. At it `packages/tls` has X25519, P-256 and P-384 only (`packages/tls/message.cho` there).
+- *Since e5473829* (2026-12-05, #977), `packages/tls` has the hybrid X25519MLKEM768, code point 0x11EC, on the client and the server, on
+  `std.mlkem` (ML-KEM-768, FIPS 203) and `std.keccak` (the compiler's `docs/tls-server.md` §14 and `docs/tls-parity.md` §7, at its
+  origin/main). The setting is the engine's: `tls.set_post_quantum(engine, mode)` with `tls.pq_off()` (0), `tls.pq_offer()` (1) or
+  `tls.pq_require()` (2), and any other value is refused `tls-pq-config` with the engine left as it was (`packages/tls/tls.cho`
+  `set_post_quantum`). **An engine nobody set is `pq_offer()`** (`tls.cho`, `open_server`'s meta): a server built at the new pin takes the
+  hybrid without a line of this repository changed.
+- *What a server does under each* (`docs/tls-parity.md` §7.1 there, and `docs/tls-server.md` §14.1): `off`, a share of the hybrid is passed
+  over unread and the group is none of the server's; `offer`, a client's share of the hybrid is taken before any classical share wherever it
+  stands in the ClientHello, and no round trip is spent to get one (a client that lists the hybrid and sends only an X25519 share gets
+  X25519); `require`, a client that lists the group without a share of it is asked for one by a HelloRetryRequest, and one that does not
+  list it is refused `tls-pq-required`, alert 71 (`insufficient_security`).
+- *The cost the compiler measured* (its `docs/tls-server.md` §14.6, not this repository's): 0.66 ms of a server's CPU a handshake with
+  X25519, 0.79 ms with the hybrid; the ClientHello 237 bytes against 1,471, the server's flight 1,118 against 2,206.
+- *The package's files* are the same seventeen at origin/main as at 1506cec8 (`git ls-tree` of `packages/tls` and `packages/x509` at both):
+  `std.mlkem` and `std.keccak` come with `--std`. So `TLS_PKG` in `scripts/check.sh` and `tls_package` in `tests/mutants.py` need no new
+  file.
+- *cancho-ssh* uses the same `std.mlkem` for `mlkem768x25519-sha256`, first in its list (its `docs/design.md` §3): the same module, a second
+  protocol, and the same rule that the login stays classical.
+
+**The pin (choice).** The newest origin/main of the compiler's repository that builds this one and passes its gate: d826520a (2026-12-07,
+#993), which is after e5473829. *Measured so far:* it builds `build/engine` and `build/enginecheck` with no change here, `cancho fmt --check`
+of `src` and `proxy` passes, and its own compiler is built from the 1506cec8 one by `scripts/build-standalone.sh --cancho0 <that> --rev
+d826520a...` (stage 2 equal to stage 3). Whether the whole gate passes is the as-built paragraph's. `cancho.toml` and `CANCHO_REV` move
+together.
+
+**The word (choice).** `pq=offer`, `pq=require` or `pq=off`, among the options after the words that have a place, as `tls=` is (6bq). With
+none, `offer`: the package's default, so the word is needed only to turn the hybrid off or to insist on it. *Why offer by default:* a
+client that has the group (OpenSSL 3.5 and later, Go 1.24 and later, Chrome) gets it unasked, and one that has not (libpq on OpenSSL 3.0,
+which is what this machine's `psql` is linked to) is served as before; nothing is refused that was served.
+
+- **A value that is none of the three** (`pq=bogus`, `pq=`, `pq=Offer`) **is a refusal to start**: status 2, `engine: refused pq-value` on
+  standard error, before the page file is opened, as `shadow-keyed` is (6dy J5c). Not a server that falls back to `offer`: a word a person
+  wrote and the server did not do is worse than no server.
+- **`pq=` with no `tls=` is a refusal to start**, `engine: refused pq-without-tls`, status 2. *Choice:* a server started with `pq=require`
+  and no certificate would serve every connection in clear, and the word would say the opposite of what happens.
+- *Read (`proxy/engine.cho` `option_at`):* two words of an option are not refused; the last one counts, as for `tls=` and `places=`. *Open:*
+  whether two `pq=` words should be refused.
+
+**What a client gets (from the package's rules above, by the setting):**
+
+| The client | `pq=offer` (and no word) | `pq=require` | `pq=off` |
+|---|---|---|---|
+| lists the hybrid and sends a share of it (Python's `ssl` on OpenSSL 3.5, Go 1.24, Chrome) | the hybrid, 0x11EC | the hybrid | X25519 (its other share) |
+| lists the hybrid, sends a share of X25519 only | X25519 | a HelloRetryRequest, then the hybrid | X25519 |
+| does not list it (libpq on OpenSSL 3.0, Python's `ssl` held to X25519) | its classical group, as before | **refused**: alert 71 and the connection ended | its classical group |
+| lists only the hybrid | the hybrid | the hybrid | refused: `handshake_failure`, no group in common |
+
+- *A refusal under `require` is TLS's, not PostgreSQL's:* the handshake ends before any PostgreSQL message can be sent inside it, so there is no
+  SQLSTATE. The client is told alert 71, `insufficient_security` (the package's `tls-pq-required`); the server ends the connection as for any
+  handshake that fails (6bq), and the place is free for the next.
+- *`require` is about TLS only.* A client on this machine may still come in clear, as 6bq chose (`sslmode=prefer` falls back to it after the
+  alert; `disable` never asks); a client from another machine is told `tls-required` in clear (6br) and then refused by the handshake. So
+  `require` means: nothing reaches or leaves this server **from another machine** through a key that only a classical exchange agreed. *Open:*
+  a word that refuses clear connections from this machine too.
+
+**What does not change.**
+
+- **The login stays classical** (choice, and the package has nothing else). The server's certificate and its `CertificateVerify` are ECDSA
+  P-256 (6bq), which a quantum computer forges, but only at the time of a handshake: a recording does not let anyone log in later, and what
+  the hybrid protects is the secrecy of what was sent. ML-DSA certificates are designed in the compiler (its `docs/mldsa.md`) and not built;
+  no public authority issues them (its `docs/mlkem.md` §9, read). The tokens (6at) and the log's signatures (6as) are Ed25519, and are
+  signatures, not key exchanges: unchanged, and out of this section.
+- The ciphers: AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305, as the package offers them; TLS 1.3 only (6bq), so `require` never meets TLS
+  1.2.
+- The memory a connection holds: the package's slot does not grow; a hybrid exchange takes a region of about 17 KB for its length and gives
+  it back before the ServerHello is written (its `docs/tls-server.md` §14.1, read, not measured here).
+
+**The code.** `proxy/engine.cho`: `pq=` is one of the options (`is_option`); a function gives the mode (`tls.pq_off()`, `pq_offer()` or
+`pq_require()`, or -1); a bad one, or one without `tls=`, is said and the server not started; after `tls.open_server`, `tls.set_post_quantum`
+with the mode, and a refusal of the package there is a refusal to start too (it cannot happen with the three values, and is not left
+unchecked). Nothing in `src/`: the setting is the engine's, for every connection it serves.
+
+**Tests, written before the code** (`tests/engine_pq.py`, a part of the gate beside `tests/engine_tls.py`). The judge of the group is not
+the client: a relay between the client and the server copies the bytes both ways and reads, in clear, the `S`, the ClientHello's
+`supported_groups` and `key_share`, the ServerHello's (or HelloRetryRequest's) `key_share`, and an alert sent before the keys. Clients:
+
+- *An OpenSSL client with the group:* Python's `ssl` where it is built on OpenSSL 3.5 or later (this machine's is 3.5.9), left to its
+  defaults (the hybrid first, with a share); `openssl s_client` where `openssl` is 3.5 or later (this machine's is 3.0.13, so not here).
+- *Go's `crypto/tls`* (Go 1.24 and later have X25519MLKEM768), a client of ours of fifty lines (`tests/pqclient/main.go`), told its groups on
+  the command line. CI's Python (`ubuntu-latest`, OpenSSL 3.0) has no ML-KEM; its Go builds `verifiers/go`, whose `go.mod` says 1.24, so
+  there Go is the client with the group. *If no client here has the group, the test fails*: a gate that cannot run its main case says so.
+- *Classical clients:* Python's `ssl` held to X25519 (`set_ecdh_curve`), and to P-256; Go held to X25519.
+
+What must hold: under no word and `pq=offer`, a client with a hybrid share agrees on 0x11EC and is served a query; a classical one agrees on
+its group and is served. Under `pq=require`, the hybrid is served; a classical client is sent alert 71 and is not served, and the next
+connection is. Under `pq=off`, a client with a hybrid share agrees on X25519 and Go held to the hybrid alone is refused. `pq=bogus`, `pq=`,
+`pq=Offer` and `pq=require` without `tls=` do not start (status 2, the tag, no `listening`). A connection in clear from this machine is
+served under `require`. They are shown to fail before the code: against the server built at 1506cec8 (no hybrid at all) and against the one
+built at the new pin with no code (where only the cases of the setting fail).
+
+**Cost (to measure).** `scripts/measure_tls.py` (6bq) connects through TLS and in clear; a new mode measures connects to `ReadyForQuery` with
+the hybrid and without it, the same server, the median of many, and the bytes of each first flight.
+
+**What this does not show.** That `std.mlkem` or the package are right: their own gates' claim, and nobody outside has reviewed them
+(6bq). That a recorded connection made before this pin is safe. Any post-quantum signature. Clients other than those above (psql here is
+classical: its libpq is on OpenSSL 3.0).
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
