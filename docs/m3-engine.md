@@ -10778,10 +10778,15 @@ and after. A unit's replay: the clock call is one more exchange with the engine 
 
 1. `default`, *the load*: a database made in PostgreSQL directly with tables whose columns have each of the four defaults of 1, on `timestamptz` and
    `timestamp` columns, with rows; the comparator says `run 1 started` with every table loaded (`load-tables`). Then, through the proxy, with
-   rows read back in full (`select ... order by k`, `returning`): single-statement inserts that leave the clock columns out, one of several rows, a
-   multi-statement transaction of two inserts and a read, a Query of two inserts, an insert by the extended protocol, single-row upserts (`on
+   rows read back in full (`select ... order by k`~~, `returning`~~): single-statement inserts that leave the clock columns out, one of several rows, a
+   multi-statement transaction of two inserts and a read, a Query of two inserts, an insert by the extended protocol~~, single-row upserts (`on
    conflict do nothing`, `do update` of a key that exists and of one that does not), and a table made through the proxy with `default now()` and
-   inserts into it; three clients one after another and three at once, each its own keys. The report: `divergent=0`, the run not ended, `clocks` at
+   inserts into it~~; ~~three clients one after another and~~ three at once, each its own keys. *(Corrected before the code, measured with a
+   probe client against the proxy of this slice on PostgreSQL 16, port 5603: the proxy refuses `create table` and `alter table ... add column` with
+   `default now()` (`unsupported-statement`), `returning` (`returning`), `insert ... on conflict` (`on-conflict`), `insert ... select`
+   (`insert-select`) and `update ... set c = default` (`reserved-word`), so none of them reaches PostgreSQL through the proxy and none is in a unit:
+   a clock default reaches a shadow run only by the load, and only a plain `insert ... values` takes it. The gate keeps the plain inserts, one
+   client and then three at once.)* The report: `divergent=0`, the run not ended, `clocks` at
    least the units that wrote, the images of every commit agreed, the statements agreed. The values PostgreSQL stored are of the run's time (not
    null, not the epoch).
 2. `default`, *the refusals*: a table with each default of 1's table that is not loaded (`statement_timestamp()`, `clock_timestamp()`,
