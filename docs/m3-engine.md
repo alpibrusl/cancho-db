@@ -12140,6 +12140,13 @@ Recommended answer first.
 - **Q10. The review.** `std.gcm`, `std.aes` and `std.chacha20` are not independently reviewed (#209). Build on them now, with X1's independent reading
   in Python as the check, or wait for the review?
 
+**Decided (the owner, 2026-12-07: "follow your recommendation in the design and continue").** Each question takes its recommended answer: Q1 the
+engine's page file and its exports only; Q2 off by default (`pagekey=` asks for it) until X3 and a soak have passed; Q3 XAES-256-GCM only; Q4 X3 is
+built, after X2; Q5 a faster checksum for plain files is a slice of its own; Q6 sealed for new files, X2b to rebuild an old one when asked; Q7 a key
+file named on the command line, the KMS open; Q8 erasure reaches a backup at the next replacement of both keys with the old KEK destroyed, the
+replacement monthly; Q9 a whole file put back is the log's anchor's to detect (6av); Q10 build on `std` now, X1's independent reading in Python as the
+check. The slices follow in order: X1, X2, X3, X2b, X4, X5; X6 after the compiler pin moves (6ec).
+
 *Limits of this section.* Nothing here is built. The cost of sealing is computed from page costs, not measured on a sealed server. The machine is
 shared and has the AES instructions; a machine without them is estimated from `std.gcm`'s software path on this one. The XAES derivation and NIST's
 nonce limit are from memory and are read before X1. Rotation (4.2, 4.3) is designed only to the point of its order of writes; its cost is not known.
