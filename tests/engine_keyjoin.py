@@ -2,7 +2,8 @@
 file is past 2,000 lines. Inner and left joins of two and three tables whose ON (or, for an inner join, a quiet WHERE) equates a column of a later table to
 a value of the tables before it: a primary key, a key of two columns, a plain index of repeated values, a column of no index; nulls, integers of three
 widths, texts compared byte by byte; parameters by the extended protocol; the first table cut at 0 to 100,000 rows; the shape of 6dw beside a LEFT
-JOIN. Every table and value here is this repository's own invention.
+JOIN. And (docs/m3-engine.md 6dz, `ENGINE_CHECK_ONLY=orkey`) a correlated EXISTS, NOT EXISTS or `in` whose WHERE is an OR of branches, each branch a room
+searched by its own key. Every table and value here is this repository's own invention.
 """
 
 # the sizes the first table is cut at: none, one, a few, and past where the nested loop was refused (between 7,000 and 10,000 rows, 6dw 4)
@@ -186,5 +187,147 @@ def keyjoin(pg, ec):
                 notes.append("%s: %s, where PostgreSQL 16 says %s" % (str(sql)[:200], err, want))
     print("engine_check: %d of them refused on purpose, each with its tag beside PostgreSQL's answer" % len(unsup))
     for t in ("kp", "kl", "kc", "kd", "kn", "kt", "ke", "kr", "ks", "km", "kx", "ky"):
+        pg.query("drop table if exists " + t)
+    return fails, notes
+
+
+# ---- 6dz: a correlated EXISTS, NOT EXISTS or `in` whose WHERE is an OR, a room for each branch searched by its own key (`ENGINE_CHECK_ONLY=orkey`) ----
+
+# the sizes the outer table is cut at: none, one, a few, and past where 6do's unkeyed room passes its 1,000,000 visits (about 1,700 rows of `opal`
+# against the 600 of `omute`'s room)
+OR_SIZES = (0, 1, 60, 3000, 20000)
+
+OR_SETUP = [
+    # the outer table: an id, the same id null every 9th, an `integer` (for a key of two widths), a text
+    ("create table opal (id bigint primary key, alt bigint, sm integer, nick text)", "ddl"),
+    ("insert into opal select g, case when g % 9 = 0 then null else g end, g % 3000, 'n' || (g % 500) from generate_series(1, 20000) g", "write"),
+    # pairs, keyed by a serial of their own: nulls in each column, a pair twice, a pair that both branches of the OR find for id 1, past the 48 values of the text forms
+    ("create table omute (k bigint primary key, a bigint, b bigint, c integer, t text)", "ddl"),
+    ("insert into omute select g, 1, g * 7, g, 'n' || g from generate_series(1, 300) g", "write"),
+    ("insert into omute select 300 + g, g * 11, 1, null, null from generate_series(1, 300) g", "write"),
+    ("insert into omute values (601, 1, 1, 1, 'n1'), (602, 1, 1, 1, 'n1'), (603, null, 14, 2, 'n2'), (604, 1, null, 3, null), (605, null, null, null, null), "
+     "(606, 22, null, 5, 'n5'), (607, null, 1, 6, 'n6'), (608, 11, 14000, 4, 'n4')", "write"),
+    # an inner table of no rows, and one of three columns for an OR of three branches
+    ("create table oempty (k bigint primary key, a bigint, b bigint)", "ddl"),
+    ("create table othree (k bigint primary key, a integer, b bigint, c bigint)", "ddl"),
+    ("insert into othree select g, g % 5, g * 3, g * 13 + 1 from generate_series(1, 400) g", "write"),
+    ("insert into othree values (401, null, 2, null), (402, 2, null, 5)", "write"),
+]
+
+OR_E = "exists (select 1 from omute m where (m.a = 1 and m.b = p.id) or (m.a = p.id and m.b = 1))"
+OR_EMPTY = "exists (select 1 from oempty e where (e.a = 1 and e.b = p.id) or (e.a = p.id and e.b = 1))"
+
+
+def or_lists(P):
+    """(ORFIXED, ORUNSUP), as `lists` gives KEYFIXED and KEYUNSUP: 6dz's gate 1 and 2."""
+    fixed = list(OR_SETUP)
+    for n in OR_SIZES:
+        fixed += [
+            # an OR of two conjunctions, each binding a column of `omute` to the outer id: counted, listed, both ways
+            ("select count(*) from opal p where p.id <= %d and %s" % (n, OR_E), "set"),
+            ("select count(*) from opal p where p.id <= %d and not %s" % (n, OR_E), "set"),
+            ("select p.id from opal p where p.id <= %d and %s order by p.id limit 60" % (n, OR_E), "order"),
+            ("select p.id, p.nick from opal p where p.id <= %d and not %s order by p.id desc limit 30" % (n, OR_E), "order"),
+            # the outer key null every 9th row
+            ("select count(*) from opal p where p.id <= %d and exists (select 1 from omute m where (m.a = 1 and m.b = p.alt) or (m.a = p.alt and m.b = 1))" % n, "set"),
+            ("select count(*), max(p.id) from opal p where p.id <= %d and not exists (select 1 from omute m where (m.b = p.alt and m.a = 1) or (p.alt = m.a and 1 = m.b))" % n, "set"),
+            # a conjunct beside the OR, kept by every branch's room
+            ("select count(*) from opal p where p.id <= %d and exists (select 1 from omute m where m.c is not null and ((m.a = 1 and m.b = p.id) or (m.a = p.id and m.b = 1)))" % n, "set"),
+            ("select count(*) from opal p where p.id <= %d and not exists (select 1 from omute m where m.t <> 'n1' and ((m.a = 1 and m.b = p.id) or (m.a = p.id and m.b = 1)))" % n, "set"),
+            # a branch with no key beside a keyed one: its room read whole for each row
+            ("select count(*) from opal p where p.id <= %d and exists (select 1 from omute m where (m.a = 1 and m.b = p.id) or (m.a < p.id and m.b = 1 and m.a > 3200))" % n, "set"),
+            # a branch that names nothing outside
+            ("select count(*) from opal p where p.id <= %d and not exists (select 1 from omute m where (m.a = 1 and m.b = p.id) or m.a = 5000)" % n, "set"),
+            ("select count(*) from opal p where p.id <= %d and exists (select 1 from omute m where (m.a = 1 and m.b = p.id) or m.a = 22)" % n, "set"),
+            # three branches, one of them an `integer` column against a `bigint`
+            ("select count(*) from opal p where p.id <= %d and exists (select 1 from othree h where h.b = p.id or h.c = p.id or h.a = p.sm)" % n, "set"),
+            ("select count(*) from opal p where p.id <= %d and not exists (select 1 from othree h where h.b = p.id or p.id = h.c or (h.a = 2 and h.c = p.alt))" % n, "set"),
+            # integers of two widths either side: an `integer` column against a `bigint` value, a `bigint` column against an `integer` one
+            ("select count(*) from opal p where p.id <= %d and exists (select 1 from omute m where (m.c = p.id and m.a = 1) or (m.b = p.sm and m.a = 11))" % n, "set"),
+            # an empty inner table, alone and beside the OR
+            ("select count(*) from opal p where p.id <= %d and (%s or %s)" % (n, OR_EMPTY, OR_E), "set"),
+            ("select count(*) from opal p where p.id <= %d and not %s and not %s" % (n, OR_EMPTY, OR_E), "set"),
+            # among the items, and under an OR of the frame's WHERE
+            ("select p.id, %s as hit, not %s as miss from opal p where p.id <= %d order by p.id limit 40" % (OR_E, OR_E, n), "order"),
+            ("select count(*) from opal p where p.id <= %d and (p.nick = 'n3' or %s)" % (n, OR_E), "set"),
+            # an EXISTS of a UNION whose parts are ORs
+            ("select count(*) from opal p where p.id <= %d and exists (select 1 from omute m where (m.a = 1 and m.b = p.id) or (m.a = p.id and m.b = 1) "
+             "union select 1 from othree h where h.b = p.id or h.c = p.id)" % n, "set"),
+            # `in` and `not in` of an OR, nulls on both sides
+            ("select count(*) from opal p where p.id <= %d and p.id in (select m.b from omute m where m.a = 1 or m.a = p.alt)" % n, "set"),
+            ("select count(*) from opal p where p.id <= %d and p.alt not in (select m.b from omute m where (m.a = 1 and m.c = p.sm) or m.a = p.id)" % n, "set"),
+            ("select count(*) from opal p where p.id <= %d and p.sm not in (select m.c from omute m where m.b = p.id or (m.a = p.id and m.b is null))" % n, "set"),
+            ("select p.id, p.alt in (select m.b from omute m where m.a = p.id or m.b = p.alt) as x from opal p where p.id <= %d order by p.id limit 40" % n, "order"),
+        ]
+    fixed += [
+        # parameters by the extended protocol: in a branch, cast and not, and null
+        (P("select count(*) from opal p where exists (select 1 from omute m where (m.a = $1 and m.b = p.id) or (m.a = p.id and m.b = $1))", "1"), "set"),
+        (P("select count(*) from opal p where not exists (select 1 from omute m where (m.a = $1::bigint and m.b = p.id) or (m.a = p.id and m.b = $1::bigint))", "1"), "set"),
+        (P("select count(*) from opal p where not exists (select 1 from omute m where (m.a = $1::bigint and m.b = p.id) or (m.a = p.id and m.b = $1::bigint))", None), "set"),
+        (P("select count(*) from opal p where p.id <= $2::bigint and exists (select 1 from omute m where (m.a = $1::bigint and m.b = p.id) or (m.a = p.id and m.b = 1))",
+           None, "5000"), "set"),
+        (P("select p.id from opal p where p.id <= $1::bigint and not exists (select 1 from omute m where (m.a = $2::bigint and m.b = p.id) or (m.a = p.id and m.b = $2::bigint)) "
+           "order by p.id limit 50", "100", "1"), "order"),
+        # 6dw's shape beside a LEFT JOIN, the NOT EXISTS an OR, at 20,000 rows and by parameters
+        ("select p.id, coalesce(v.a, -1) from opal p left join othree v on v.b = p.id where p.id <= 20000 and (p.id = 1 or (p.id in (select h.c - 1 from othree h "
+         "where h.a = 1) and not %s)) order by p.id limit 100" % OR_E, "order"),
+        (P("select p.id, coalesce(v.a, -1) from opal p left join othree v on v.b = p.id where p.id <= 20000 and (p.id = $1::bigint or (p.id in (select h.c - 1 "
+           "from othree h where h.a = $1::integer) and not exists (select 1 from omute m where (m.a = $1::bigint and m.b = p.id) or (m.a = p.id and "
+           "m.b = $1::bigint)))) order by p.id limit 100", "1"), "order"),
+        # not split: a CASE whose OR is inside it; an OR none of whose branches has a key; more than four branches
+        ("select count(*) from opal p where p.id <= 1000 and exists (select 1 from omute m where case when m.a = 1 or m.a = 11 then m.b = p.id else false end)", "set"),
+        ("select count(*) from opal p where p.id <= 1000 and exists (select 1 from omute m where m.c > p.sm or m.t > p.nick)", "set"),
+        ("select count(*) from opal p where p.id <= 600 and exists (select 1 from omute m where m.b = p.id or m.a = p.id or m.c = p.sm or m.t = p.nick or "
+         "m.b = p.alt)", "set"),
+        # a key beside the OR: the room keyed by it, as before
+        ("select count(*) from opal p where exists (select 1 from omute m where m.b = p.id and (m.a = 1 or m.a = p.alt))", "set"),
+    ]
+    unsup = [
+        # no branch keyed, past 6do's 1,000,000 visits: engine-too-big, as before
+        ("select count(*) from opal p where exists (select 1 from omute m where m.c > p.id or m.a > p.alt)", None, "engine-too-big"),
+    ]
+    return fixed, unsup
+
+
+def or_table(sql):
+    import re
+    m = re.match(r"(?:insert into|create table) (\w+)", str(sql))
+    return m.group(1) if m else "opal"
+
+
+def orkey(pg, ec):
+    """ORFIXED, each answer PostgreSQL's and none refused; then ORUNSUP, each refused with its tag beside PostgreSQL's answer (docs/m3-engine.md 6dz, gate 1
+    and 2)."""
+    fixed, unsup = or_lists(ec.P)
+    eng = _engine_run(ec, "orkey.db", [x[0] for x in fixed] + [x[0] for x in unsup])
+    ec.ERRS[:] = []
+    counts, fails, _, _ = ec.compare(pg, [(x[0], x[1], or_table(x[0])) for x in fixed], eng[:len(fixed)], False)
+    refused = 0
+    for i, x in enumerate(fixed):
+        head = eng[i][0] if eng[i] else ""
+        if head.startswith("refused "):
+            fails += 1
+            refused += 1
+            print("FAIL 6dz: %s: refused (%s), and this statement is one the engine answers" % (str(x[0])[:160], head))
+    print("engine_check: %d statements of 6dz (a correlated EXISTS, NOT EXISTS or `in` whose WHERE is an OR, a room for each branch: nulls in each key, "
+          "parameters, an empty inner table, a pair both branches find, a branch with no key, three branches, two widths, the outer table at %s rows, "
+          "6dw's shape beside a LEFT JOIN): %s; refused %d"
+          % (len(fixed), "/".join(str(n) for n in OR_SIZES), ", ".join("%s=%d" % kv for kv in sorted(counts.items())), refused))
+    notes = []
+    for (sql, want, tag), ans in zip(unsup, eng[len(fixed):]):
+        pg.query("begin")
+        err, _, _, _ = pg.query(sql)
+        pg.query("rollback")
+        if not ans[:1] or ans[0] != "refused " + tag:
+            fails += 1
+            print("FAIL 6dz: %s: the engine says %s, expected refused %s" % (str(sql)[:200], ans[:1], tag))
+        if err != want:
+            if ec.PGMAJOR[0] == 16:
+                fails += 1
+                print("FAIL 6dz: %s: PostgreSQL says %s, expected %s" % (str(sql)[:200], err, want))
+            else:
+                notes.append("%s: %s, where PostgreSQL 16 says %s" % (str(sql)[:200], err, want))
+    print("engine_check: %d of them refused on purpose, each with its tag beside PostgreSQL's answer" % len(unsup))
+    for t in ("opal", "omute", "oempty", "othree"):
         pg.query("drop table if exists " + t)
     return fails, notes
