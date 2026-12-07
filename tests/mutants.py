@@ -6099,9 +6099,17 @@ def run_engine(cancho):
                     return label, "killed   %-46s seed %s: %s" % (label, seed, (first[0] if first else "a crash")[:80]), False
             return label, "SURVIVED %-46s every statement agrees" % label, True
 
+    def timed(mutant):
+        # a mutant whose test does not end in its time is killed by it, as the other groups count one ("FAIL timed out"): an exception here
+        # would end the whole group at the first such mutant, every result after it unprinted
+        try:
+            return one(mutant)
+        except subprocess.TimeoutExpired as e:
+            return mutant[0], "killed   %-46s FAIL timed out after %d s" % (mutant[0], e.timeout), False
+
     survivors = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(4, os.cpu_count() or 1))) as pool:
-        for label, line, alive in pool.map(one, table):
+        for label, line, alive in pool.map(timed, table):
             print(line, flush=True)
             if alive:
                 survivors.append(label)
