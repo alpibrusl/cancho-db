@@ -65,7 +65,7 @@ pub fn kv[&t](t: &!t [byte], at: int, key: &static [byte], v: int) -> [] int {
 
 // The report (6dy J5b "The report") into `txt`: its length; the first line's in `first[0]`.
 pub fn report_text[&t, &g, &b, &i, &r, &q, &h, &f](t: &!t [byte], g: &g [int], fb: &b [byte], fi: &i [int], rtb: &r [byte], rti: &q [int], hi: &h [int], first: &!f [int]) -> [] int {
-    var p = kv(t, 0, "shadow run", 1);
+    var p = kv(t, 0, "shadow run", g[sm.g_runs()]);
     p = kv(t, p, " since", g[sm.g_since()]);
     p = kv(t, p, " units", g[sm.g_units()]);
     p = kv(t, p, " alone", g[sm.g_alone()]);
@@ -132,7 +132,8 @@ pub fn report_text[&t, &g, &b, &i, &r, &q, &h, &f](t: &!t [byte], g: &g [int], f
         hm = g[sm.g_hmax()];
     }
     p = kv(t, p, " held-max", hm / 1024);
-    p = ps(t, p, " runs=1 runs-ended=");
+    p = kv(t, p, " runs", g[sm.g_runs()]);
+    p = ps(t, p, " runs-ended=");
     if g[sm.g_end()] > 0 {
         p = ps(t, p, sm.end_tag(g[sm.g_end()]));
     } else {
@@ -147,6 +148,14 @@ pub fn report_text[&t, &g, &b, &i, &r, &q, &h, &f](t: &!t [byte], g: &g [int], f
     p = kv(t, p, " images-unknown", g[c + sm.im_unknown()]);
     p = kv(t, p, " images-off", g[c + sm.im_off()]);
     p = kv(t, p, " clocks", g[c + sm.im_clocks()]);
+    // the loads (6dy J5e): tables, not rows
+    p = kv(t, ps(t, p, "\n"), "loads", g[sm.g_loads()]);
+    p = kv(t, p, " load-retries", g[sm.g_retries()]);
+    p = kv(t, p, " load-tables", g[sm.g_ltables()]);
+    p = kv(t, p, " load-ms", g[sm.g_lms()]);
+    p = kv(t, p, " unloadable", g[sm.g_unloadable()]);
+    p = kv(t, p, " in-load", g[sm.g_inload()]);
+    p = kv(t, p, " unseen", g[sm.g_unseen()]);
     p = ps(t, p, "\n");
     // at most ten fingerprints, the largest engine time first
     region r {

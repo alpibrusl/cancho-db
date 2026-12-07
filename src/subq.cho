@@ -69,13 +69,13 @@ pub struct Sub {
     fa: Box[[byte]],
     fb: Box[[byte]],
     fk: Box[[int]],
-    // the server started `shadow` (6dy J5c, src/shadowmode.cho): its bytes and its ints
+    // the server started `shadow` (6dy J5c, src/shadowmode.cho): its bytes and its ints (`shadowmode.ints_size()`, a connection's load among them since J5e)
     sw: Box[[byte]],
     si: Box[[int]],
 }
 
 pub fn new[&h](heap: &!h Heap) -> [heap] Sub {
-    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 16384, byte_of(0)), q2: box_slice(heap, 16384, byte_of(0)), rd: box_slice(heap, 32768, byte_of(0)), rf: box_slice(heap, 2, 0), nx: box_slice(heap, 16384, byte_of(0)), dq: box_slice(heap, 16384, byte_of(0)), dt: box_slice(heap, 4 * 16400, 0), dx: box_slice(heap, 8 + 256, 0), ct: box_slice(heap, 16384, byte_of(0)), cr: box_slice(heap, 16384, byte_of(0)), cx: box_slice(heap, 16384, byte_of(0)), ck: box_slice(heap, 4 * (16384 + 8), 0), co: box_slice(heap, 16384, byte_of(0)), ce: box_slice(heap, 16384, byte_of(0)), pp: box_slice(heap, 16384, byte_of(0)), fa: box_slice(heap, 16384, byte_of(0)), fb: box_slice(heap, 16384, byte_of(0)), fk: box_slice(heap, 4 * (16384 + 8), 0), sw: box_slice(heap, 512 + 4097 * 168, byte_of(0)), si: box_slice(heap, 8 + 2 * 128 + 4096, 0) };
+    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 16384, byte_of(0)), q2: box_slice(heap, 16384, byte_of(0)), rd: box_slice(heap, 32768, byte_of(0)), rf: box_slice(heap, 2, 0), nx: box_slice(heap, 16384, byte_of(0)), dq: box_slice(heap, 16384, byte_of(0)), dt: box_slice(heap, 4 * 16400, 0), dx: box_slice(heap, 8 + 256, 0), ct: box_slice(heap, 16384, byte_of(0)), cr: box_slice(heap, 16384, byte_of(0)), cx: box_slice(heap, 16384, byte_of(0)), ck: box_slice(heap, 4 * (16384 + 8), 0), co: box_slice(heap, 16384, byte_of(0)), ce: box_slice(heap, 16384, byte_of(0)), pp: box_slice(heap, 16384, byte_of(0)), fa: box_slice(heap, 16384, byte_of(0)), fb: box_slice(heap, 16384, byte_of(0)), fk: box_slice(heap, 4 * (16384 + 8), 0), sw: box_slice(heap, 512 + 4097 * 168, byte_of(0)), si: box_slice(heap, 8 + 2 * 128 + 4096 + 128, 0) };
 }
 
 pub fn free[&h](heap: &!h Heap, b: Sub) -> [heap] int {
