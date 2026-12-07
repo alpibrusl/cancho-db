@@ -9407,7 +9407,8 @@ the comparator's memory and the engine's notice on a loopback socket, and are ne
 
 **Nondeterminism.**
 
-- *`now()`*: for a unit whose **C** carries PostgreSQL's `now()` (read above: the proxy reads it when a statement's effects say `nondet now`), the
+- *`now()`*: for a unit whose **C** carries PostgreSQL's `now()` (read above: the proxy reads it when a statement's effects say `nondet now`; *refined at
+  6ea: and, while a comparator is attached, for every commit that wrote, so that a column's default of `now()` reads it too*), the
   comparator sends the engine `select cancho_shadow_clock(<microseconds>)` first, which a server started `shadow` takes as the time its next transaction
   begins, and whose answer is not compared (elsewhere the name is unknown, `42883`) *(corrected at J5c, measured: `psql` against `build/engine` of
   d58fc5a, `select cancho_shadow_clock(1)` is refused `0A000` `engine-unsupported`, as any function the engine does not know is; `42883` is what
@@ -9603,7 +9604,7 @@ none), the proxy's `clock_ms` (8 bytes, big-endian) and the payload's length (4 
 | `O` | the client | 3 bytes: [0] 0 if paired while the tee was connected, 1 if already paired when it connected; [1] bit 1: *inside a unit*, bit 2: *holds prepared statements or portals*; [2] its branch's index in the log's table (0 the first) | `pair_one`, as the pair is made; and right after `H`, for every paired client, in slot order |
 | `M` | the client | the message whole, as the client sent it (type, length, body) | `frame_client`, for every message it takes whole, whatever is done with it: served, refused, discarded up to a `Sync`, a `Terminate` |
 | `A` | the client | the bytes `shared.send` queued, as one call queued them (not cut at messages): from the pairing's relay of PostgreSQL's login (`AuthenticationOk` to `ReadyForQuery`) on, PostgreSQL's bytes and the proxy's own answers alike | `shared.send`, for a paired client only, once its queue took them |
-| `C` | the client whose transaction made it | 50 bytes: the index in the log (8; 0 for the first commit, `cdb.mark`'s `ord`), the id (32), 1 if it wrote (1), 1 if `now()` is recorded (1), `now()` in microseconds or 0 (8) | `commitpath.conclude`, once the commit is in the log (`store_append` answered 0), before `COMMIT PREPARED` or `COMMIT` is sent: a commit in the log is a commit even if PostgreSQL's answer then fails (recovery commits it, P2-D11) |
+| `C` | the client whose transaction made it | 50 bytes: the index in the log (8; 0 for the first commit, `cdb.mark`'s `ord`), the id (32), 1 if it wrote (1), 1 if `now()` is recorded (1) *(refined at 6ea: 2 for the transaction's `now()` given to the tee only, for a commit that wrote with none recorded while a comparator is attached)*, `now()` in microseconds or 0 (8) | `commitpath.conclude`, once the commit is in the log (`store_append` answered 0), before `COMMIT PREPARED` or `COMMIT` is sent: a commit in the log is a commit even if PostgreSQL's answer then fails (recovery commits it, P2-D11) |
 | `X` | the client | none | `shared.shut` of a paired client |
 
 *Inside a unit* (for `O` after `H`): the proxy's record of the client says a transaction is open or failed (slot 16), a statement is in flight (17), a
@@ -10480,7 +10481,9 @@ client prepared, given to each new engine, would follow it.
   (`::text`, `::integer` and the like) taken out *(corrected in J5e, as built: a default that calls a function or reads the clock, `now()`,
   `current_…`, `localtime…`, makes the table `shadow-unloadable load-default`. Measured: after a load of a table with `default now()`, an insert
   through the proxy that leaves the column out diverged, as the proxy's **C** carries PostgreSQL's `now()` only for a statement whose text names
-  the clock (6dy J5c), so the engine's default read its own clock)*; a one-column foreign key as the column's `references <table>(<column>)` with
+  the clock (6dy J5c), so the engine's default read its own clock; *refined at 6ea*: `now()`, `CURRENT_TIMESTAMP`, `transaction_timestamp()` and
+  `LOCALTIMESTAMP` on a `timestamp` or `timestamptz` column are loaded as `default now()`, the proxy's **C** carrying `now()` for every commit that
+  wrote while a comparator is attached; the other defaults that call a function or read the clock stay `load-default`)*; a one-column foreign key as the column's `references <table>(<column>)` with
   its actions;
   the primary key, the unique constraints and the checks at the table's end, unnamed; a foreign key of several columns as PostgreSQL writes it
   (which the engine refuses). Identifiers as `format('%I')` writes them. *What the engine refuses is not the comparator's to work around*: it is
@@ -10828,6 +10831,127 @@ an expression of the outer row; a key inside a CASE's condition that `eq_at` doe
 is); an OR in a correlated scalar subquery, or in an UPDATE's or DELETE's WHERE; the reserve counts every subquery after it in the text, so a
 statement with many may keep an OR whole that it could have cut; a split whose rooms together pass the room's 262,144 rows or 16 MiB; one
 parameter cast to two types in one statement (`src/ptype.cho`, refused before and after); `left`'s cost past 20,000 rows, which is not this section's.
+
+## 6ea. A column whose default reads the clock, in the shadow run (design, written before the code)
+
+*Written before the code. Each statement is a choice (marked), a read (with the file), measured (with its command), or open. It answers the open item
+of 6dy J5e "A default that calls a function or reads the clock makes its table unloadable (`load-default`)"; what 6dy said of it that this changes is
+corrected or refined in place there, each note naming this section.*
+
+**Why.** A table whose column has `default now()` is made `shadow-unloadable load-default` by the load (6dy J5e, as built), so a shadow run of a
+database that has one cannot start, and `default now()` is common. The reason is the clock: an insert that leaves the column out takes PostgreSQL's
+`now()` in PostgreSQL and the engine's own clock in the engine, and the proxy's **C** carries PostgreSQL's `now()` only for a unit whose statements'
+effects say `nondet now`, which only a statement whose text names the clock has (6dy J5c).
+
+**What there is (read).**
+
+- *Where the proxy reads `now()`*: `src/commitpath.cho` `conclude` sends `select (extract(epoch from now()) * 1000000)::bigint` inside the
+  transaction when its effects say `nondet now` (`ai[8 * k + 6]`), records the value in the commit's `nondet` (P2-D9) and gives it to the tee's
+  **C** (`tee.committed`, `src/tee.cho`: byte 41 is 1 and bytes 42 to 49 the microseconds). Every commit that wrote already asks PostgreSQL one
+  question inside its transaction before it is prepared: `select case when length(f) > 200000 then '!' else f end from (select
+  cdb.facts(txid_current()) as f) s`, its facts.
+- *What the comparator does with it*: `proxy/shadow.cho` keeps the **C**'s `now()` when byte 41 is 1 (`s_cnow`), and `replay` sends the engine
+  `select cancho_shadow_clock(<it>)` before the unit, counted `clocks`, which the engine takes as the time its connection's next transaction begins
+  (`src/shadowmode.cho`, 6dy J5c).
+- *What the load does with a default* (`src/shadowload.cho`, the definitions' query): a default that matches `([(]|current_|localtime)` on a column
+  that draws no sequence and is not generated stops the table, `load-default`; any other default is given with its casts taken out.
+- *PostgreSQL's transaction through the proxy begins with a `BEGIN` of its own* (`proxy/proxy.cho`, the `BEGIN` sent upstream before a statement in
+  no transaction; `src/extended.cho` likewise), so a statement never begins PostgreSQL's transaction itself.
+
+**What was measured first** (`psql` against `build/engine PAGES PORT places=8 shadow` of 7b41b5f and against `scripts/pg_throwaway.sh`'s PostgreSQL
+16 on port 5603; the probes are not committed):
+
+- *What PostgreSQL writes for a clock default* (`pg_get_expr` of `pg_attrdef`): `now()`, `CURRENT_TIMESTAMP`, `CURRENT_DATE`, `LOCALTIMESTAMP`,
+  `transaction_timestamp()`, `statement_timestamp()`, `clock_timestamp()`, `CURRENT_TIMESTAMP(3)`, and `(now() + '1 day'::interval)`; a function
+  of constants `lower('AB'::text)` and `(1 + 2)`; `now()` on a `date` column is written `now()`.
+- *Which of them equal `now()`*: in one session, `begin`, then `select now() = statement_timestamp(), now() = transaction_timestamp(), now() =
+  current_timestamp, now()::timestamp = localtimestamp, now() = clock_timestamp()` as a second Query gives `f|t|t|t|f`.
+- *What the engine takes as a default in `create table`*: `default now()` on a `timestamptz` and on a `timestamp` column. It refuses
+  `current_timestamp`, `current_date` and `localtimestamp` (`reserved-word`), `transaction_timestamp()`, `statement_timestamp()`,
+  `clock_timestamp()`, `gen_random_uuid()`, `lower('AB')`, `(1 + 2)`, `'a' || 'b'` and `now()::date` (`unknown-construct`), `now()` on a `date`
+  column (`engine-unsupported`), and a `double precision` column (`unknown-type`, so `random()` is not reached).
+- *The engine's `now()` default under the clock call*: after `select cancho_shadow_clock(1767323045678901)`, an insert that leaves out a
+  `timestamptz` and a `timestamp` column whose default is `now()` stores `2026-01-02 03:04:05.678901+00` and `2026-01-02 03:04:05.678901`, which is
+  PostgreSQL's `to_timestamp(1767323045678901 / 1e6)` and its `::timestamp` in a session of zone UTC; so does a single-row `insert ... on conflict
+  (k) do nothing` and `... do update set v = excluded.v` of a new key, while a row that exists keeps its time. An upsert of two rows `on conflict do
+  update` is refused (`engine-unsupported`), as any statement the engine does not take.
+
+**1. Which clock defaults are loaded (choice).** A column of type `timestamp with time zone` or `timestamp without time zone` whose default is, as
+PostgreSQL writes it, exactly `now()`, `CURRENT_TIMESTAMP`, `transaction_timestamp()` or `LOCALTIMESTAMP` is given to the engine as `default now()`:
+each is PostgreSQL's transaction time (measured above), `LOCALTIMESTAMP` in the session's zone, which the comparator holds to UTC for every client
+(`shadow-timezone`, 6dy J5b) and the load sets for itself. Every other default that calls a function or reads the clock keeps making its table
+`shadow-unloadable load-default`, each for its reason:
+
+| default | why it is not loaded |
+|---|---|
+| `statement_timestamp()` | the time a statement began, not its transaction; the proxy begins PostgreSQL's transaction with a `BEGIN` of its own (read above), so it differs from `now()` even for a single statement, and the engine has no clock of a statement (measured above: `f`) |
+| `clock_timestamp()`, `timeofday()` | the time of the call: no record can carry it, each row of a statement has its own |
+| `random()`, `gen_random_uuid()` and the like | not a time, a draw: no record carries it (the proxy's lowering refuses them in a statement, 6dy, read) |
+| `CURRENT_DATE`, `now()` on a `date` column | the engine takes no clock default on a `date` column (measured above) |
+| `CURRENT_TIMESTAMP(3)`, `LOCALTIMESTAMP(0)` | a precision the engine's `now()` does not round to |
+| `now() + interval '1 day'`, `now()::date`, any expression | the engine takes no expression as a default (measured above) |
+| a function of constants, `lower('AB'::text)`, `(1 + 2)` | the engine takes none as a default (measured above, `unknown-construct`); loadable once the engine evaluates them as PostgreSQL does: **open** |
+
+The tag stays `load-default` (choice: it is schema, not payload, and 6dy J5e's report and claims know it).
+
+**2. The proxy's C carries `now()` for every unit that wrote, while a comparator is attached (choice).** Of the two ways 6dy J5e left open (the
+proxy's **C** to carry `now()` for every statement that wrote, or the engine to be given a default's value), the first: the engine's default then
+reads the clock the comparator gives it, as an insert of `now()` already does (6dy J5c), with no change to the engine and with the clock of
+the whole transaction, which is what PostgreSQL's default reads.
+
+- *How.* When the commit wrote, the tee is attached (a new `tee.attached`, `ti[0] == 1`) and the commit has no `now()` of its own, the facts' question
+  asks for the transaction's `now()` too, as a second column: `select case when length(f) > 200000 then '!' else f end, (extract(epoch from now()) *
+  1000000)::bigint from (select cdb.facts(txid_current()) as f) s`. **No question is added to the commit**: one round trip, as before, answers both.
+  Without a comparator attached the question is as it was, byte for byte, so a proxy with no `shadow=`, or with none connected, does what it did.
+- *Not in the commit.* The value is the tee's only: the commit's `nondet` is as before (P2-D9: it records what a statement's effects said), so the
+  log, its verifiers and the client's bytes do not change with a comparator.
+- *The record.* **C**'s byte 41 says where its time comes from: 0 none, 1 `now()` recorded in the commit (as before), **2 the transaction's `now()`,
+  for the tee only**; bytes 42 to 49 the microseconds since 1970 for 1 and 2. 6dy J5a's table is refined in place.
+- *The comparator* keeps the time of a **C** whose byte 41 is not 0, and so gives the engine the clock before every unit that wrote (counted
+  `clocks`, as before). A unit that wrote is given the clock whether or not it read it; the call is a round trip on the engine's loopback
+  connection, measured below.
+
+*Why not the second way* (the engine given a default's value): the comparator would have to know which inserted rows took which default, which is
+the statement's meaning, not its bytes; the clock call reaches it with the engine's own semantics, the same code J6 would run.
+
+*Why only while attached* (choice): the commit path of a proxy with no comparator is what C287 and every claim before it measured, and stays so; the
+cost below is paid only by a proxy someone is shadowing.
+
+**3. What is still not compared, or not alike (open).** A unit that wrote and made no commit (rolled back, failed, refused by the proxy) has no
+**C** and so no time: an insert in it that leaves a clock-default column out takes the engine's clock, which is harmless for its images (none are
+compared for it) but not for an answer that reads the row back in that unit (`returning`, or a `select` before the rollback): such an answer can
+differ, `engine-divergence reason=rows` in an alone unit. Not reached by the gate below; open, and the one case left where a clock default can be
+blamed on the engine. A unit whose clock is given but which the engine refuses before its transaction begins leaves the clock for that connection's
+next transaction (6dy J5c's open item, unchanged); the next unit that wrote is given its own.
+
+**4. The cost (measured after the code; the method chosen now).** The commit path: `PG_PORT=5603 TEE_ONLY=1 TEE_KINDS=insert,update,txn python3
+scripts/measure_shadow.py PROXY ENGINE` (6dy J5a's side: one proxy, a stub that reads everything attached for half the rounds), two runs on the proxy
+of 7b41b5f and two on this slice's: how far the medians of an insert, an update and a five-statement transaction move with the stub attached, before
+and after. A unit's replay: the clock call is one more exchange with the engine per unit that wrote, compared by the report's `engine-ms` and
+`clocks` for the same history before and after.
+
+**5. Its gate, written before the code** (`tests/shadow_e2e.py`, a new part `default`; `tests/tee_e2e.py`'s check of **C**):
+
+1. `default`, *the load*: a database made in PostgreSQL directly with tables whose columns have each of the four defaults of 1, on `timestamptz` and
+   `timestamp` columns, with rows; the comparator says `run 1 started` with every table loaded (`load-tables`). Then, through the proxy, with
+   rows read back in full (`select ... order by k`, `returning`): single-statement inserts that leave the clock columns out, one of several rows, a
+   multi-statement transaction of two inserts and a read, a Query of two inserts, an insert by the extended protocol, single-row upserts (`on
+   conflict do nothing`, `do update` of a key that exists and of one that does not), and a table made through the proxy with `default now()` and
+   inserts into it; three clients one after another and three at once, each its own keys. The report: `divergent=0`, the run not ended, `clocks` at
+   least the units that wrote, the images of every commit agreed, the statements agreed. The values PostgreSQL stored are of the run's time (not
+   null, not the epoch).
+2. `default`, *the refusals*: a table with each default of 1's table that is not loaded (`statement_timestamp()`, `clock_timestamp()`,
+   `gen_random_uuid()`, `CURRENT_DATE`, `CURRENT_TIMESTAMP(3)`, `now() + interval '1 day'`, `lower('AB')`), each alone in a database the comparator
+   is attached to in turn: `run 1 not started shadow-unloadable load-default`. 6dy J5e's `unloadable` case of `default now()` becomes one of
+   `clock_timestamp()` (it is loaded now).
+3. `tee_e2e`: a **C** whose byte 41 is 1 exactly when the commit's `nondet` has `now()`, 2 exactly when it wrote with none, 0 otherwise, and the
+   time of a 2 within the run's span of the machine's clock.
+4. *Mutants* labelled `shadow-default:` of the proxy's question and record, the comparator's reading of byte 41 and the load's definitions, each
+   killed by the parts that judge it (`default`, `unloadable`, `tee_e2e`) or retired as equivalent with its reason; older mutants whose text moves
+   re-anchored and run again; every mutant's original text once in its file.
+
+**Where (choice).** `src/tee.cho` (`attached`, `committed`'s flag), `src/commitpath.cho` (`conclude`'s question and the second column read),
+`proxy/shadow.cho` (byte 41), `src/shadowload.cho` (the definitions' query). No new file; no file of the engine changes.
 
 ## 7. Taking over, safely
 
