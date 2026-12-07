@@ -10805,6 +10805,8 @@ What differs from the refinement (each said where the refinement said otherwise;
   never cleared `fresh` lived without it); and an insert parsed before a run and bound in it, which ends the run `shadow-unseen-write`.
 - *The suites part sets `SHADOW_BIN` and `SHADOW_ENGINE`* to the programs it is given, so that `tests/mutants.py`'s copies and a comparator built
   elsewhere are the ones attached.
+- *Each suite's database is `<E2E_DB>_sui_<suite>`* (`cdb_e2e_sui_proxy` in the gate), not 2's `cdb_shadow_<suite>`: named after the test's base
+  database, as its others are, and dropped at its end.
 
 **Measured: the suites under the comparator** (gate 5's first run, Q9: written down, not held to a threshold). At 4a91b1f,
 `PG_E2E_PORT=5604 E2E_DB=cdb_j5f_g python3 tests/shadow_e2e.py build/proxy build/shadow build/engine build/enginecheck suites` (every comparator
@@ -10838,7 +10840,11 @@ and 189 s without. Every suite passed with them, every comparator ended 0 or (a 
 - *`unknown-table`* is the engine's refusal of a statement on a table the run's engine has not got (made in PostgreSQL directly after the load: the
   suites make their tables with `psql` on PostgreSQL), counted `engine-refused`, not a divergence (J5b).
 - *The suites part takes 4 to 5 minutes* (the eight suites, 221 s, and the databases); `tests/shadow_e2e.py`'s default parts with `calls` take
-  about as long as before (`calls`: under a minute). So it stays in `checks`; 7's "a script of its own" was not needed.
+  about as long as before (`calls`: under a minute). So it stays in `checks`; 7's "a script of its own" was not needed. Measured in the gate at
+  cf7fca6 plus this section's last bullets (`flock ... sh scripts/check.sh checks`, the time of each line it wrote taken every 5 s): `checks`
+  3,510 s from its first line to `all green`; the suites part 215 s (its suites 213 s: proxy 99.3, ext 15.0, erase 2.1, fork 31.3, merge 29.0,
+  asof 28.0, l3a 5.2, drivers 2.9), 6 % of it, under 7's third; the default parts 617 s. Every suite `divergent=0` but ext's 3 and drivers' 9,
+  all `description`, as above.
 
 **Measured: the comparator's own test.** `PG_E2E_PORT=5604 SHADOW_ADVERSARIES=<dir> python3 tests/shadow_e2e.py build/proxy build/shadow
 build/engine build/enginecheck` at 4a91b1f: every check passed (J5e's and the 8 of `calls`): `calls`, the erase, the fork and the merge `call=3`,
@@ -10849,7 +10855,7 @@ two inserts and a select agreed, `in-load=0` (7b41b5f's: the three units in the 
 ended `shadow-unseen-write`.
 
 **cancho-hooks' own test through the proxy: not run (open).** Measured with a build of cancho-hooks (`scripts/build.sh --pure`, of its 40b2ce0;
-its repository is at 36b2718 and was not written to):
+its repository is at 36b2718 and was not written to), by probes that are not committed (a copy of its `tests` and `sql` run against the proxy):
 
 - against PostgreSQL directly, its `tests/history_test.py`: 42 checks passed, none failed, 41.5 s;
 - through the proxy, it stops before its first check. The proxy refuses what the test does to the database as its administration
