@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """The gates of J5b to J5e, the shadow run's comparator (docs/m3-engine.md 6dy, "6dy J5b: the comparator, refined before its code", "6dy J5c:
 the images and the clock, refined before its code", "6dy J5d: several clients, refined before its code" and "6dy J5e: the load, and a new run after
-an end, refined before its code"), against a real PostgreSQL. $SHADOW_LOAD_ROWS (default 100000) sizes the table the load parts load.
+an end, refined before its code"; 6ea, a column whose default reads the clock), against a real PostgreSQL. $SHADOW_LOAD_ROWS (default 100000) sizes the table the load parts load.
 
     PG_E2E_PORT=5532 python3 tests/shadow_e2e.py PROXY SHADOW ENGINE ENGINECHECK [PART ...]
 
-PARTs: agree, images, clock, crossed, failed, adversary, bytes, crash, load, sequence, unloadable, again, quiet, refused (all of them
+PARTs: agree, images, clock, crossed, failed, adversary, bytes, crash, load, sequence, unloadable, again, default, quiet, refused (all of them
 without any). PostgreSQL must be on 127.0.0.1:$PG_E2E_PORT with trust login for `postgres` and max_prepared_transactions > 0 (scripts/pg_throwaway.sh). Each run of the proxy gets a database of its own of the C collation, made empty
 here (`$E2E_DB` and `_shd` and a number) and dropped at the end, and a log directory of its own. The comparator (SHADOW) is started beside it, attached
 to its `shadow=` port and (but where a part says not) to the proxy's PostgreSQL by `pg=`, and starts the engine's server (ENGINE) itself; ENGINECHECK is the engine's test program, the oracle of tests/engine_check.py,
@@ -37,7 +37,7 @@ from pgtee import ensure_database  # noqa: E402
 PROXY, SHADOW, ENGINE, HARNESS = sys.argv[1:5]
 # (the parts to run: the arguments after the four programs, else $SHADOW_PARTS, else every part; tests/mutants.py passes $SHADOW_PARTS on, 6dy J5e)
 PARTS = sys.argv[5:] or os.environ.get("SHADOW_PARTS", "").split() or ["refused", "agree", "images", "clock", "crossed", "failed", "adversary", "bytes", "crash", "load", "sequence", "unloadable", "again",
-                         "quiet"]
+                         "default", "quiet"]
 PG_PORT = int(os.environ.get("PG_E2E_PORT", "5532"))
 BASE = os.environ.get("E2E_DB", "cdb_e2e")
 SEEDS = [int(x) for x in os.environ.get("SHADOW_SEEDS", "1 2 3").split()]
@@ -1576,10 +1576,10 @@ def part_unloadable():
     px.stop()
     sh.finish()
     QUIET.append(sh)
-    # a default that calls the clock: an insert that takes it would differ (the proxy's C carries now() only for a statement that names it)
-    px = Proxy(setup=lambda db: pg("create table ul_now (k integer primary key, t timestamptz default now())", db))
+    # a default that reads the clock at each call: no record carries it (6ea; `default now()` is loaded since, part `default`)
+    px = Proxy(setup=lambda db: pg("create table ul_now (k integer primary key, t timestamptz default clock_timestamp())", db))
     sh = Shadow(px)
-    check("unloadable: a column whose default is now(): shadow-unloadable load-default",
+    check("unloadable: a column whose default is clock_timestamp(): shadow-unloadable load-default",
           wait_for(lambda: b"run 1 not started shadow-unloadable load-default" in sh.stderr(), 60), sh.stderr()[-300:])
     px.stop()
     sh.finish()
@@ -1723,11 +1723,114 @@ def part_again():
 
 
 
+# ---------------------------------------------------------------------------------------------------- 6ea: a column whose default reads the clock
+DEFAULT_SQL = """
+create table df_ev (k integer primary key, at timestamptz not null default now(), note text);
+create table df_mix (k integer primary key, a timestamptz default current_timestamp, b timestamp default localtimestamp,
+                     c timestamptz default transaction_timestamp(), d timestamp default now(), e timestamptz default localtimestamp, v integer);
+insert into df_ev (k, note) values (1, 'zq-marker-7341'), (2, 'b');
+insert into df_mix (k, v) values (1, 918273645);
+"""
+
+
+def default_workload(c):
+    """Inserts that leave clock-default columns out, their rows read back in full (6ea gate 1): single statements, several rows, a transaction of
+    several statements with a read inside it, a Query of two, the extended protocol. (The proxy refuses `returning`, `on conflict` and `insert ...
+    select`, `returning`, `on-conflict`, `insert-select`, measured: 6ea, corrected in place.)"""
+    for sql in ("insert into df_ev (k, note) values (10, 'a')",
+                "insert into df_ev (k, note) values (11, 'b'), (12, 'zq-marker-7341')",
+                "select k, at, note from df_ev order by k",
+                "insert into df_mix (k, v) values (10, 1)",
+                "select k, a, b, c, d, e, v from df_mix order by k",
+                "begin", "insert into df_ev (k, note) values (14, 't1')", "insert into df_mix (k, v) values (12, 3)",
+                "select k, at from df_ev where k >= 10 order by k", "select k, a, b, c, d, e from df_mix where k = 12", "commit",
+                "insert into df_ev (k, note) values (15, 'q1'); insert into df_mix (k, v) values (15, 15)",
+                "select k, a, b, c, d, e, v from df_mix order by k"):
+        c.q(sql)
+    c.ext("insert into df_ev (k, note) values ($1, $2)", ["17", "ext"])
+    c.q("select k, at, note from df_ev where k >= 14 order by k")
+
+
+def default_crowd(port, i):
+    """One of three clients at once (6ea gate 1): its own keys, single inserts and transactions that leave the clock columns out."""
+    c = Client(port)
+    try:
+        for j in range(4):
+            k = 100 * (i + 1) + j
+            c.q("insert into df_ev (k, note) values (%d, 'c%d')" % (k, i))
+            c.q("begin")
+            c.q("insert into df_mix (k, v) values (%d, %d)" % (k, j))
+            c.q("insert into df_ev (k, note) values (%d, 't%d')" % (k + 50, i))
+            c.q("commit")
+    finally:
+        c.close()
+    return c.units
+
+
+def part_default():
+    # a load of tables with each clock default the engine is given as now(), then inserts that rely on them, one client and then three at once
+    px = Proxy(setup=lambda db: check("default: the database made in PostgreSQL directly", pg(DEFAULT_SQL, db).returncode == 0))
+    sh = Shadow(px)
+    started = sh.wait_run(1, 60)
+    check("default: tables whose defaults are now(), CURRENT_TIMESTAMP, transaction_timestamp() and LOCALTIMESTAMP load (run 1 started, load-tables=2)",
+          started and sh.wait_fields(lambda x: x.get("load-tables") == "2", 30), (sh.fields(), sh.stderr()[-300:]))
+    c = Client(px.port)
+    default_workload(c)
+    c.close()
+    units = c.units
+    out = []
+    ts = [threading.Thread(target=lambda i=i: out.append(default_crowd(px.port, i))) for i in range(3)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    units += sum(out)
+    r = Client(px.port)
+    for sql in ("select k, at, note from df_ev order by k", "select k, a, b, c, d, e, v from df_mix order by k"):
+        r.q(sql)
+    r.close()
+    units += r.units
+    check("default: the comparator sees every unit end (%d)" % units, len(out) == 3 and sh.wait_ended(units), sh.fields())
+    px.stop()
+    code = sh.finish()
+    f = sh.fields()
+    wrote = len(marks(px.db))
+    print("     default: %s" % sh.counts().decode(errors="replace").splitlines()[:6])
+    check("default: divergent=0, the run not ended, the clock given to every unit that wrote (clocks=%s, %d wrote), statements agreed, alone (%s) and "
+          "crossed (%s), none differed" % (f.get("clocks"), wrote, f.get("agreed"), f.get("crossed-agreed")), code == 0 and f.get("divergent") == "0"
+          and f.get("runs-ended") == "-" and f.get("runs") == "1" and int(f.get("clocks", "0")) >= wrote >= 30 and int(f.get("agreed", "0")) >= 10
+          and int(f.get("agreed", "0")) + int(f.get("crossed-agreed", "0")) >= 70 and int(f.get("crossed-agreed", "0")) >= 1 and f.get("crossed-differed") == "0" and f.get("not-compared") == "0", (code, f, sh.stderr()[-400:]))
+    images_agreed("default", f, wrote)
+    bad = pg("select (select count(*) from df_ev where at < now() - interval '1 hour' or at > now()) + (select count(*) from df_mix where a is null "
+             "or b is null or c is null or d is null or e is null or a < now() - interval '1 hour' or a > now())", px.db)
+    check("default: PostgreSQL's stored defaults are of the run's time", bad.stdout.strip() == "0", (bad.stdout, bad.stderr[-200:]))
+    QUIET.append(sh)
+    # the defaults that cannot agree: each alone in the database a comparator is attached to, in turn: shadow-unloadable load-default
+    px = Proxy()
+    for i, (ty, dx) in enumerate([("timestamptz", "statement_timestamp()"), ("timestamptz", "clock_timestamp()"), ("text", "gen_random_uuid()::text"),
+                                  ("integer", "(random() * 10)::integer"), ("date", "current_date"), ("date", "now()"),
+                                  ("timestamptz", "current_timestamp(3)"), ("timestamptz", "now() + interval '1 day'"), ("text", "lower('AB')"),
+                                  ("integer", "(1 + 2)")]):
+        r = pg("create table df_no%d (k integer primary key, x %s default %s)" % (i, ty, dx), px.db)
+        sh = Shadow(px)
+        said = wait_for(lambda: b"run 1 not started shadow-unloadable load-default" in sh.stderr() or b"run 1 started" in sh.stderr(), 60)
+        check("default: a %s column whose default is %s: shadow-unloadable load-default" % (ty, dx), r.returncode == 0 and said
+              and b"run 1 not started shadow-unloadable load-default" in sh.stderr(), (r.stderr[-200:], sh.stderr()[-300:]))
+        sh.p.kill()
+        sh.finish()
+        pg("drop table df_no%d" % i, px.db)
+        QUIET.append(sh)
+    sh = Shadow(px)
+    check("default: with those tables dropped, run 1 starts", sh.wait_run(1, 60), sh.stderr()[-300:])
+    px.stop()
+    sh.finish()
+
+
 for part in PARTS:
     try:
         {"agree": part_agree, "images": part_images, "clock": part_clock, "crossed": part_crossed, "failed": part_failed, "adversary": part_adversary, "bytes": part_bytes,
          "crash": part_crash, "quiet": part_quiet, "refused": part_refused, "load": part_load, "sequence": part_sequence, "unloadable": part_unloadable,
-         "again": part_again}[part]()
+         "again": part_again, "default": part_default}[part]()
     except Exception as e:  # noqa: BLE001
         check("%s: runs to its end" % part, False, repr(e))
 

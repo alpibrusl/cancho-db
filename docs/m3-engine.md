@@ -9008,7 +9008,7 @@ not run; re-anchored on the new line with the same change and run, all three kil
 
 **Open.** A LEFT JOIN's (or any join's) table searched by its key, not read whole for each row (4: quadratic, refused past 2^28 of work) *(built for a stored table, 6dx)*; a write's `in` past 63 values; a correlated part, or a part with GROUP BY, HAVING, an aggregate, ORDER BY or LIMIT, past 48 values; a column
 cast on the left side (its ON is not quiet); a condition of a later table computed before the tables after it; the NOT EXISTS of the shape past 6do's
-1,000,000 visits (a room unkeyed by its OR); a join method but the nested loop. *(Corrected in place: a frame with a LEFT JOIN beside the rooms was
+1,000,000 visits (a room unkeyed by its OR) *(built since, 6dz: a room for each branch of the OR, each searched by its own key)*; a join method but the nested loop. *(Corrected in place: a frame with a LEFT JOIN beside the rooms was
 not listed here, and was refused `engine-unsupported` past 48 values until 4.)*
 
 **4. A frame with a LEFT JOIN (design, written after the rest of 6dw was built and before this code; a gap the coordinator measured).** *Measured at
@@ -9190,7 +9190,7 @@ first table's conditions are not looked at` (`where_static`, `lead_calm`); `cat:
 **Open.** A derived table's, a CTE's or a temporary table's rows searched by a key; a `boolean`, a time or a `bytea` key; an equality inside an OR, or a
 range, used to search; a key whose texts are longer than 32 KiB together; the join order as written (a large first table and a small later one cost N log
 M, where PostgreSQL may begin from the small one); the 16 MiB and 262,144 rows of the tables after the first; the NOT EXISTS of 6dw's shape past
-1,000,000 visits.
+1,000,000 visits *(built since, 6dz: `left` is answered at 100,000 rows)*.
 
 ## 6dy. M3j J5: the shadow run (design, written before the code)
 
@@ -9407,7 +9407,8 @@ the comparator's memory and the engine's notice on a loopback socket, and are ne
 
 **Nondeterminism.**
 
-- *`now()`*: for a unit whose **C** carries PostgreSQL's `now()` (read above: the proxy reads it when a statement's effects say `nondet now`), the
+- *`now()`*: for a unit whose **C** carries PostgreSQL's `now()` (read above: the proxy reads it when a statement's effects say `nondet now`; *refined at
+  6ea: and, while a comparator is attached, for every commit that wrote, so that a column's default of `now()` reads it too*), the
   comparator sends the engine `select cancho_shadow_clock(<microseconds>)` first, which a server started `shadow` takes as the time its next transaction
   begins, and whose answer is not compared (elsewhere the name is unknown, `42883`) *(corrected at J5c, measured: `psql` against `build/engine` of
   d58fc5a, `select cancho_shadow_clock(1)` is refused `0A000` `engine-unsupported`, as any function the engine does not know is; `42883` is what
@@ -9603,7 +9604,7 @@ none), the proxy's `clock_ms` (8 bytes, big-endian) and the payload's length (4 
 | `O` | the client | 3 bytes: [0] 0 if paired while the tee was connected, 1 if already paired when it connected; [1] bit 1: *inside a unit*, bit 2: *holds prepared statements or portals*; [2] its branch's index in the log's table (0 the first) | `pair_one`, as the pair is made; and right after `H`, for every paired client, in slot order |
 | `M` | the client | the message whole, as the client sent it (type, length, body) | `frame_client`, for every message it takes whole, whatever is done with it: served, refused, discarded up to a `Sync`, a `Terminate` |
 | `A` | the client | the bytes `shared.send` queued, as one call queued them (not cut at messages): from the pairing's relay of PostgreSQL's login (`AuthenticationOk` to `ReadyForQuery`) on, PostgreSQL's bytes and the proxy's own answers alike | `shared.send`, for a paired client only, once its queue took them |
-| `C` | the client whose transaction made it | 50 bytes: the index in the log (8; 0 for the first commit, `cdb.mark`'s `ord`), the id (32), 1 if it wrote (1), 1 if `now()` is recorded (1), `now()` in microseconds or 0 (8) | `commitpath.conclude`, once the commit is in the log (`store_append` answered 0), before `COMMIT PREPARED` or `COMMIT` is sent: a commit in the log is a commit even if PostgreSQL's answer then fails (recovery commits it, P2-D11) |
+| `C` | the client whose transaction made it | 50 bytes: the index in the log (8; 0 for the first commit, `cdb.mark`'s `ord`), the id (32), 1 if it wrote (1), 1 if `now()` is recorded (1) *(refined at 6ea: 2 for the transaction's `now()` given to the tee only, for a commit that wrote with none recorded while a comparator is attached)*, `now()` in microseconds or 0 (8) | `commitpath.conclude`, once the commit is in the log (`store_append` answered 0), before `COMMIT PREPARED` or `COMMIT` is sent: a commit in the log is a commit even if PostgreSQL's answer then fails (recovery commits it, P2-D11) |
 | `X` | the client | none | `shared.shut` of a paired client |
 
 *Inside a unit* (for `O` after `H`): the proxy's record of the client says a transaction is open or failed (slot 16), a statement is in flight (17), a
@@ -10163,7 +10164,8 @@ with a key file served, by the refusal (the engine runs, the test's wait times o
 `too-many` (4,096 facts or a table name over 63 bytes), nor `shadow-crossed-images` (no crossed unit; *reached at J5d*, a phantom, 6dy J5d as built), nor a lost PostgreSQL connection in a run
 (`shadow-pg` is tested at the start only). No mutant makes the engine write facts where PostgreSQL wrote none, so the check of a unit that did not
 write against the root of no fact is not shown to bite. A table dropped in a transaction that wrote to it, temporary tables, and `current_date`,
-`current_timestamp` and `localtimestamp` (refused by the engine) are open. The connection's clock given and not used (the unit refused before a
+`current_timestamp` and `localtimestamp` (refused by the engine) are open *(as a column's default, `CURRENT_TIMESTAMP` and `LOCALTIMESTAMP` are
+loaded as `now()` at 6ea; in a statement they are still refused, and `CURRENT_DATE` as a default too)*. The connection's clock given and not used (the unit refused before a
 transaction began) waits for that connection's next transaction, or, if the connection ends, for the next connection given its place. One machine.
 
 ### 6dy J5d: several clients, refined before its code
@@ -10480,7 +10482,9 @@ client prepared, given to each new engine, would follow it.
   (`::text`, `::integer` and the like) taken out *(corrected in J5e, as built: a default that calls a function or reads the clock, `now()`,
   `current_…`, `localtime…`, makes the table `shadow-unloadable load-default`. Measured: after a load of a table with `default now()`, an insert
   through the proxy that leaves the column out diverged, as the proxy's **C** carries PostgreSQL's `now()` only for a statement whose text names
-  the clock (6dy J5c), so the engine's default read its own clock)*; a one-column foreign key as the column's `references <table>(<column>)` with
+  the clock (6dy J5c), so the engine's default read its own clock; *refined at 6ea*: `now()`, `CURRENT_TIMESTAMP`, `transaction_timestamp()` and
+  `LOCALTIMESTAMP` on a `timestamp` or `timestamptz` column are loaded as `default now()`, the proxy's **C** carrying `now()` for every commit that
+  wrote while a comparator is attached; the other defaults that call a function or read the clock stay `load-default`)*; a one-column foreign key as the column's `references <table>(<column>)` with
   its actions;
   the primary key, the unique constraints and the checks at the table's end, unnamed; a foreign key of several columns as PostgreSQL writes it
   (which the engine refuses). Identifiers as `format('%I')` writes them. *What the engine refuses is not the comparator's to work around*: it is
@@ -10668,7 +10672,9 @@ mutant's original text occurs exactly once in its file (3,099 checked, none stal
 - *A sequence drawn before S1 by a unit that commits after the snapshot*, and one moved between the definitions and S2: as the refinement left them;
   no test makes either at a chosen moment (the claim that (b) did is corrected above).
 - *A default that calls a function or reads the clock* makes its table unloadable (`load-default`). `default now()` is common; loading such a table
-  needs the proxy's **C** to carry `now()` for every statement that wrote, or the engine to be given a default's value, neither designed.
+  needs the proxy's **C** to carry `now()` for every statement that wrote, or the engine to be given a default's value, neither designed. *(Reached
+  at 6ea: the first, while a comparator is attached; `now()`, `CURRENT_TIMESTAMP`, `transaction_timestamp()` and `LOCALTIMESTAMP` on a `timestamp`
+  or `timestamptz` column are loaded, the other such defaults stay `load-default`, each with its reason, 6ea.)*
 - *A client that prepared by name* is unseen in every run after, and its writes end each run; a table of each client's statements given to each new
   engine would follow it (the refinement's open item, unchanged).
 - *The tee is not read during a load*: the gate's load of 100,000 rows takes 4.6 to 5.8 s; a load long enough for the proxy's ring to fill while
@@ -10677,6 +10683,358 @@ mutant's original text occurs exactly once in its file (3,099 checked, none stal
   changed: a directory of engines built from an older tree made every adversary fail to start (`shadow-engine-start`), and so killed a mutant for
   the wrong reason, once, in this slice's work (the run was repeated with the directory emptied). The gate does not set it.
 - Tables outside `public`, a fork or a merge through the proxy, the suites under the comparator (J5f). One machine.
+
+## 6dz. A correlated EXISTS whose WHERE is an OR: a room for each branch, each searched by its own key (design, written before the code)
+
+*Design, written before the code. Each statement is a choice (marked), a read (with the file), or measured (with its command), or open.*
+
+**Why.** 6dw and 6dx left open "the NOT EXISTS of 6dw's shape past 6do's 1,000,000 visits (a room unkeyed by its OR)". The shape's NOT EXISTS is
+`not exists (select 1 from mute b where (b.a = 1 and b.b = p.id) or (b.a = p.id and b.b = 1))`: its WHERE is one conjunct, an OR, so 6do 4 finds no
+key `own = outer` in it, the room is not keyed, and each row of `pal` the rest keeps visits every row of the room (6do 6). *Measured at 7b41b5f*
+(`PG_E2E_PORT=5602 MEASURE_ONLY=left,orex,ornotex python3 scripts/measure_keyjoin.py build/enginecheck 5000 20000 100000`; two statements added to
+the script, `orex` and `ornotex`, an EXISTS and a NOT EXISTS alone over `mute2`, 100 pairs, so past the 48 values of the text forms and in a room; best
+of three, the engine's process time less an empty run's; PostgreSQL 16.15 over one connection; every answer given was PostgreSQL's):
+
+| N | left | orex | ornotex |
+|---|---|---|---|
+| 5,000 | 216.4 / 3.6 | 225.5 / 18.3 | 242.3 / 18.3 |
+| 20,000 | 873.2 / 12.0 | **refused** / 73.0 | **refused** / 72.8 |
+| 100,000 | **refused** / 69.8 | **refused** / 335.4 | **refused** / 294.7 |
+
+(ms, engine / PostgreSQL; **refused** is `engine-too-big`, 6do 6's 1,000,000 visits: `left`'s room has 20 rows, `orex`'s 100.) With 20 pairs
+alone (`mute`) an EXISTS of the same OR is answered by the pass's text forms (6ci, measured: 12.2 ms at 5,000, 77.1 at 20,000); the room is reached when
+the subquery has more than 48 keys, or when another subquery of the statement sends it to the rewrite, as `left`'s `in` of a UNION does (6dw 1).
+
+**What the engine has to work with** (read: `src/corr.cho` `shape`, `room`, `refs`, `eq_at`; `src/subq.cho` `conjuncts`; `src/probe.cho` `enter`;
+`src/vtab.cho` `max_tables`):
+
+- `corr.shape` cuts a part's WHERE at the ANDs of its own depth (`subq.conjuncts`; a WHERE with an OR at that depth is one conjunct, 6ds) and gives
+  the conjuncts to `room`, which takes the first conjunct `own = outer` as the room's key `"#k"` and puts every other correlation in the ON; the
+  conjuncts naming nothing outside filter the room's own SELECT.
+- An EXISTS of a UNION is already `exists (A) or exists (B)`, a room for each part, its place `("#d1"."#m" is not null or "#d2"."#m" is not null)`
+  (6do 4). A statement has at most 16 tables of the room (`vtab.max_tables`).
+
+**1. An OR of branches is a room for each branch (choice).** In `corr.shape`, for a part of an EXISTS or NOT EXISTS, or of a correlated `x [not] in`,
+whose conjuncts have no key and one of which is an OR naming the SELECT around it (the first such: its enclosing parentheses taken off, its branches
+cut at the ORs of its own depth, never inside parentheses or a CASE ... END), each branch *j* is given a room of its own, as a part of a UNION is: its
+conjuncts are the part's other conjuncts and branch *j*'s own (cut at its ANDs, not at a BETWEEN's AND, its parentheses taken off), so the key of
+the room is the branch's first `own = outer`, and the branch's conjuncts naming nothing outside (`b.a = 1`, `b.a = $1`) filter its room. The place:
+for EXISTS, 6do's OR of the rooms' `"#m" is not null`, `not` before it as written; for `in`, each branch's two rooms (6do 4, `DA` keyed by the
+item and `DB` by the branch's key) and the place `((case ... end) or (case ... end) ...)`, each CASE 6do's, `not` before the whole for NOT IN.
+
+**Why it changes no answer (read: PostgreSQL's three-valued AND, OR, EXISTS and `= ANY`).** A row makes `C and (B1 or ... or Bm)` true exactly
+when it makes `C` true and some `Bj` true (an unknown is not true, either way); so `exists (select ... where C and (B1 or ... or Bm))` is true
+exactly when some branch's `exists (select ... where C and Bj)` is, and each of those is true or false, never null, so their OR is never null and
+`not` before it is NOT EXISTS's. A row that makes two branches true (both of `mute`'s branches for `(1, 1)` and `p.id = 1`) is found by both
+rooms and makes the place true once; EXISTS counts nothing. `x in (select y ... where W)` is the OR, three-valued, of `x = y` over the rows
+that make `W` true (false over none): those rows are the union over the branches of the rows that make `C and Bj` true, and an OR over a union
+is the OR of the ORs over its parts, whatever rows two parts share (OR is associative, commutative and idempotent); so it is
+`(x in Sj) or ...`, null where PostgreSQL's is null. Nothing is summed or counted, so a row two branches share is never counted twice: a
+scalar subquery (a count) is not split (6do 4 refuses a scalar's correlation that is not its key alone, unchanged).
+
+**2. When it is taken (choice).** Only where the split can only help: no conjunct beside the OR is a key (else the room is keyed already, as
+today), at least one branch has a key (else every branch's room would be read whole, up to m times today's visits, so the part keeps today's single
+room), at most 4 branches (more: today's room), the subquery's rooms at most 8 and the statement's at most `vtab.max_tables` (16) with them (else
+today's room; a split of `in` takes two rooms a branch). *(Corrected as built: the bound that matters is the executor's, a join of at most 8
+tables (`exec.max_tables`), which `vtab`'s 16 never reaches; a statement whose four ORs were all cut was refused `engine-unsupported` (and with 10 tables
+`cannot-lower`, the lowering's scope) where one room each was answered. So an OR is cut only if the rooms of the statement so far, the frame's own
+tables, the branches' rooms and a reserve for the subqueries after it in the text (two tables for each EXISTS and `in (select`, one more for each
+UNION) are at most 8; the bound of 8 rooms a subquery follows from it and is not kept apart. A UNION's parts are still at most 4, counted as parts, not
+as rooms.)* A branch with no key is a room read whole for each row, as 6do's unkeyed room is, and
+counted against the same 1,000,000 visits; it has the rows of the unsplit room at most (its columns a subset of that room's, its own conjuncts
+filtering it), so past the bound it is refused `engine-too-big` as before.
+
+**3. The cost (choice, to be measured).** A keyed branch costs a search a row, 6do 6 (two halvings and the rows of that key), so a row of the frame
+costs O(m log n) for m keyed branches, where it cost n visits; the rooms are computed once each (the inner table read m times). The 1,000,000
+visits count the rows each search finds, as before.
+
+**4. What stays as it was (read: `src/corr.cho` `room`, `src/probe.cho`).** Nulls: a key whose either side is null matches nothing (the room has no
+null `"#k"`, 6do 4; `= null` in the ON is not true), so a branch whose key is unknown is not true, as PostgreSQL's; a parameter that is null makes
+its branch's own conjunct `b.a = null`, which keeps no row of the room. Integers of the three widths compare as one value in the search
+(`probe.compare`, 6do 6): an `integer` key against a `bigint` column is searched. A text, `boolean` or time key as 6do 6 has it. The rewrite is
+reached only where the pass refuses (6do As built); what the pass answers with its text forms is not touched.
+
+**5. Where (choice).** `src/corr.cho` (1,789 lines; under 2,000 with this): `or_at` (the OR conjunct and its branches), `branch` (a branch's
+conjuncts), `has_key` (whether conjuncts hold a key, `room`'s rule), and the loop in `shape`. *(As built: `or_split`, `branches`, `branch`, `inside`,
+`has_key`, `opens`, `closes`, `later`; `src/corr.cho` is 1,999 lines.)* No other file, no IR, spec or verifier change; what is
+recorded is 6do 7's.
+
+**Not built (open).** An OR whose branches have no key, or more than 4; an OR inside a NOT (`not (a or b)` is one conjunct, not split); an OR in a
+correlated scalar subquery (refused as before); a key that is an expression of the outer row (6do As built: the ON must be quiet); a split whose
+rooms together pass the room's 262,144 rows or 16 MiB, where the single room would fit, is refused `engine-too-big` (not measured); an UPDATE's or
+DELETE's WHERE (no room, 6do 9).
+
+**Gate, written before the code.**
+
+1. *The differential* (`ENGINE_CHECK_ONLY=orkey PG_E2E_PORT=5602 python3 tests/engine_check.py build/enginecheck`, its lists in
+   `tests/engine_keyjoin.py`, run by `scripts/check.sh` on its own line), each answer PostgreSQL 16's, none refused, the outer table cut at 0, 1,
+   60, 3,000 and 20,000 rows, the inner tables past 48 keys: EXISTS and NOT EXISTS of an OR of two conjunctions, counted and listed, among the
+   items, under an OR of the frame's WHERE; nulls in each key column of the inner table and of the outer one; a parameter in a branch, cast and
+   not, and null; an empty inner table; both branches matching the same inner row; a kept conjunct beside the OR; a branch with no key (a `<`)
+   beside a keyed one, falling back to a room read whole; a branch naming nothing outside; three branches; an `integer` key against a `bigint`
+   column, either side; a CASE with an OR inside a conjunct (not split); an EXISTS of a UNION whose parts are ORs; `in` and `not in` of an OR
+   with nulls on both sides; 6dw's shape beside a LEFT JOIN at 20,000 rows; by the extended protocol.
+2. *Refused on purpose*, each beside PostgreSQL's answer: an OR of branches none keyed past the 1,000,000 visits (`engine-too-big`, as before).
+3. *The cost*: `left`, `orex` and `ornotex` of `scripts/measure_keyjoin.py` at 5,000, 20,000 and 100,000 rows, before (above) and after.
+4. *Mutants* labelled `orkey:` *(corrected: `anti:`, judged by `orkey` and then `correlated`)* and judged by `ENGINE_CHECK_ONLY=orkey`: every change above, each killed or retired as equivalent with its reason;
+   the older mutants of the lines it moves re-anchored and run; every mutant's original text checked to occur exactly once in its file.
+
+*The gate before the code, measured at 7b41b5f* (`ENGINE_CHECK_ONLY=orkey PG_E2E_PORT=5602 python3 tests/engine_check.py build/enginecheck`, the
+build of 7b41b5f): 136 statements, of which 48 are refused (47 `engine-too-big`: every statement of the list at 3,000 and 20,000 rows but the
+`in`s at 3,000 and the null parameter; 1 `engine-unsupported`, the LEFT JOIN shape by parameters), so the gate fails; *(corrected as built: the
+`engine-unsupported` one used `$1` cast to `bigint` and to `integer`, which `src/ptype.cho` refuses at 7b41b5f and after, whatever the OR; it was
+written with `$2` for the `integer`, and the 48 are then all `engine-too-big`)* the other 88 are answered as
+PostgreSQL 16.15 answers them (the tables, the sizes 0 to 60 and the forms the bound does not reach). The one refused on purpose is refused
+`engine-too-big`, as it must stay.
+
+**As built.** Commits: the design (cddca91), the gate before the code (63a0161), the code with this part. In `src/corr.cho` (1,999 lines): `or_split`
+(1, 2: the OR conjunct, whether to cut it), `branches` (its branches, at the ORs of its own depth, not inside parentheses or a CASE ... END),
+`branch` (a branch's conjuncts: the others of the part, then its own cut at the ANDs, not a BETWEEN's), `inside` (parentheses that enclose a whole
+range, not a subquery's), `has_key` (`room`'s rule for a key), `opens` and `closes`, `later` (the reserve for the subqueries after it); in `shape`, a
+room for each branch where `or_split` cuts, and the place of an `in` the OR of its branches' CASEs. No other source file changed. What differs from
+the design is corrected where the design said it: the bound is the join's 8 tables (2); the functions' names (5); the mutants' label (gate 4); one
+statement of the gate (its measured count).
+
+*Found while building* (each a statement of the gate now): a statement with four such ORs was refused `engine-unsupported` (8 tables) or `cannot-lower`
+(10) once every OR was cut, where the build before answered it, which is why 2's bound is the join's and why the subqueries after are reserved; an
+EXISTS of a UNION whose first part was cut into four rooms was left whole at its second part (6do's bound of 4 parts was counted in rooms), now counted
+in parts; a later EXISTS of a UNION of four parts needs its 4 tables reserved, not 2 (`later` counts each UNION).
+
+**Measured.**
+
+1. `ENGINE_CHECK_ONLY=orkey PG_E2E_PORT=5602 python3 tests/engine_check.py build/enginecheck`: 148 statements as PostgreSQL 16.15 answers them, none
+   refused (rows 138, the tables' DDL 4, writes 6 with their facts 5 and one `F -`, which this list allows as the others do); 2 refused on purpose
+   (`engine-too-big`), each beside PostgreSQL's answer. The same list at 7b41b5f: 54 refused `engine-too-big` (the 48 of the gate before the code and 6 of
+   the 12 added while building). The other parts of the differential with this build, each `ok`: `correlated`, `insub`, `keyjoin`, `nested`, `shapes`,
+   `sibling`, `hard`, `subquery`, `catalog`, and seeds 1 to 3 of 3,000 statements.
+2. The cost (`PG_E2E_PORT=5602 MEASURE_ONLY=left,orex,ornotex python3 scripts/measure_keyjoin.py build/enginecheck 5000 20000 100000`, as before the
+   code; ms, engine / PostgreSQL 16.15; every answer PostgreSQL's; the build before measured again in the same hour beside it):
+
+   | N | left, 7b41b5f | left | orex, 7b41b5f | orex | ornotex, 7b41b5f | ornotex |
+   |---|---|---|---|---|---|---|
+   | 5,000 | 218.0 / 3.6 | 166.0 / 3.5 | 224.4 / 18.3 | 7.7 / 18.2 | 220.7 / 18.3 | 8.2 / 18.4 |
+   | 20,000 | 888.1 / 11.9 | 699.6 / 14.2 | **refused** / 72.7 | 27.5 / 76.9 | **refused** / 73.7 | 26.2 / 94.6 |
+   | 100,000 | **refused** / 63.0 | 4,312.3 / 80.1 | **refused** / 301.8 | 119.3 / 288.1 | **refused** / 289.3 | 121.9 / 290.3 |
+
+   (**refused** is `engine-too-big`.) An EXISTS or a NOT EXISTS of the OR now costs about 1.2 microseconds a row of `pal`, linear, two searches a row,
+   where it read the 100 rows of its room for each; PostgreSQL 16 plans it as a subplan for each row and is slower here. `left` is answered at 100,000
+   rows; its cost is not the NOT EXISTS's: the same statement without it, measured the same way, is 672.0 ms at 20,000 rows and 4,372.7 at 100,000
+   (6dw's `in` of a UNION and the LEFT JOIN; its growth past linear between 20,000 and 100,000 is open).
+3. Mutants (`PG_E2E_PORT=5602 MUTANT_FILES=src/corr.cho python3 tests/mutants.py engine $(which cancho)`): the 71 mutants of `src/corr.cho`, all killed:
+   19 labelled `anti:`, judged by `orkey` and then `correlated` (each change of 1 and 2: the split, each branch's room, the conjuncts beside the OR, the
+   cut at ANDs, a BETWEEN, a CASE, the parentheses, a branch's key either way round and at its first conjunct, no keyed branch, five branches, the
+   join's tables, an `in`'s two rooms, the reserve for the subqueries and the UNIONs after it, the OR of an `in`'s CASEs and its second room, a UNION's
+   parts counted as rooms), and the 52 older ones (`corr:`, `shape:`, `sib:`, `nest:`, `insub:`), none of whose original text moved; two of the `anti:`
+   lived at first and were met: `no branch need have a key` by two statements at 1,500 rows that one room answers within the bound and a room for each
+   branch would not; `a key beside the OR does not stop it` is equivalent and retired, with its reason in `tests/mutants.py` (each branch's room is then
+   keyed by that same key: the cost changes, no answer). Every mutant's original text occurs exactly once in its file (3,118 checked, none stale).
+
+**Open.** An OR none of whose branches has a key (one room read whole, as before); more than four branches; an OR under a NOT; a branch's key that is
+an expression of the outer row; a key inside a CASE's condition that `eq_at` does not see (`case ... end = p.id` is no key; `p.id = case ... end`
+is); an OR in a correlated scalar subquery, or in an UPDATE's or DELETE's WHERE; the reserve counts every subquery after it in the text, so a
+statement with many may keep an OR whole that it could have cut; a split whose rooms together pass the room's 262,144 rows or 16 MiB; one
+parameter cast to two types in one statement (`src/ptype.cho`, refused before and after); `left`'s cost past 20,000 rows, which is not this section's.
+
+## 6ea. A column whose default reads the clock, in the shadow run (design, written before the code)
+
+*Written before the code. Each statement is a choice (marked), a read (with the file), measured (with its command), or open. It answers the open item
+of 6dy J5e "A default that calls a function or reads the clock makes its table unloadable (`load-default`)"; what 6dy said of it that this changes is
+corrected or refined in place there, each note naming this section.*
+
+**Why.** A table whose column has `default now()` is made `shadow-unloadable load-default` by the load (6dy J5e, as built), so a shadow run of a
+database that has one cannot start, and `default now()` is common. The reason is the clock: an insert that leaves the column out takes PostgreSQL's
+`now()` in PostgreSQL and the engine's own clock in the engine, and the proxy's **C** carries PostgreSQL's `now()` only for a unit whose statements'
+effects say `nondet now`, which only a statement whose text names the clock has (6dy J5c).
+
+**What there is (read).**
+
+- *Where the proxy reads `now()`*: `src/commitpath.cho` `conclude` sends `select (extract(epoch from now()) * 1000000)::bigint` inside the
+  transaction when its effects say `nondet now` (`ai[8 * k + 6]`), records the value in the commit's `nondet` (P2-D9) and gives it to the tee's
+  **C** (`tee.committed`, `src/tee.cho`: byte 41 is 1 and bytes 42 to 49 the microseconds). Every commit that wrote already asks PostgreSQL one
+  question inside its transaction before it is prepared: `select case when length(f) > 200000 then '!' else f end from (select
+  cdb.facts(txid_current()) as f) s`, its facts.
+- *What the comparator does with it*: `proxy/shadow.cho` keeps the **C**'s `now()` when byte 41 is 1 (`s_cnow`), and `replay` sends the engine
+  `select cancho_shadow_clock(<it>)` before the unit, counted `clocks`, which the engine takes as the time its connection's next transaction begins
+  (`src/shadowmode.cho`, 6dy J5c).
+- *What the load does with a default* (`src/shadowload.cho`, the definitions' query): a default that matches `([(]|current_|localtime)` on a column
+  that draws no sequence and is not generated stops the table, `load-default`; any other default is given with its casts taken out.
+- *PostgreSQL's transaction through the proxy begins with a `BEGIN` of its own* (`proxy/proxy.cho`, the `BEGIN` sent upstream before a statement in
+  no transaction; `src/extended.cho` likewise), so a statement never begins PostgreSQL's transaction itself.
+
+**What was measured first** (`psql` against `build/engine PAGES PORT places=8 shadow` of 7b41b5f and against `scripts/pg_throwaway.sh`'s PostgreSQL
+16 on port 5603; the probes are not committed):
+
+- *What PostgreSQL writes for a clock default* (`pg_get_expr` of `pg_attrdef`): `now()`, `CURRENT_TIMESTAMP`, `CURRENT_DATE`, `LOCALTIMESTAMP`,
+  `transaction_timestamp()`, `statement_timestamp()`, `clock_timestamp()`, `CURRENT_TIMESTAMP(3)`, and `(now() + '1 day'::interval)`; a function
+  of constants `lower('AB'::text)` and `(1 + 2)`; `now()` on a `date` column is written `now()`.
+- *Which of them equal `now()`*: in one session, `begin`, then `select now() = statement_timestamp(), now() = transaction_timestamp(), now() =
+  current_timestamp, now()::timestamp = localtimestamp, now() = clock_timestamp()` as a second Query gives `f|t|t|t|f`.
+- *What the engine takes as a default in `create table`*: `default now()` on a `timestamptz` and on a `timestamp` column. It refuses
+  `current_timestamp`, `current_date` and `localtimestamp` (`reserved-word`), `transaction_timestamp()`, `statement_timestamp()`,
+  `clock_timestamp()`, `gen_random_uuid()`, `lower('AB')`, `(1 + 2)`, `'a' || 'b'` and `now()::date` (`unknown-construct`), `now()` on a `date`
+  column (`engine-unsupported`), and a `double precision` column (`unknown-type`, so `random()` is not reached).
+- *The engine's `now()` default under the clock call*: after `select cancho_shadow_clock(1767323045678901)`, an insert that leaves out a
+  `timestamptz` and a `timestamp` column whose default is `now()` stores `2026-01-02 03:04:05.678901+00` and `2026-01-02 03:04:05.678901`, which is
+  PostgreSQL's `to_timestamp(1767323045678901 / 1e6)` and its `::timestamp` in a session of zone UTC; so does a single-row `insert ... on conflict
+  (k) do nothing` and `... do update set v = excluded.v` of a new key, while a row that exists keeps its time. An upsert of two rows `on conflict do
+  update` is refused (`engine-unsupported`), as any statement the engine does not take.
+
+**1. Which clock defaults are loaded (choice).** A column of type `timestamp with time zone` or `timestamp without time zone` whose default is, as
+PostgreSQL writes it, exactly `now()`, `CURRENT_TIMESTAMP`, `transaction_timestamp()` or `LOCALTIMESTAMP` is given to the engine as `default now()`:
+each is PostgreSQL's transaction time (measured above), `LOCALTIMESTAMP` in the session's zone, which the comparator holds to UTC for every client
+(`shadow-timezone`, 6dy J5b) and the load sets for itself. Every other default that calls a function or reads the clock keeps making its table
+`shadow-unloadable load-default`, each for its reason:
+
+| default | why it is not loaded |
+|---|---|
+| `statement_timestamp()` | the time a statement began, not its transaction; the proxy begins PostgreSQL's transaction with a `BEGIN` of its own (read above), so it differs from `now()` even for a single statement, and the engine has no clock of a statement (measured above: `f`) |
+| `clock_timestamp()`, `timeofday()` | the time of the call: no record can carry it, each row of a statement has its own |
+| `random()`, `gen_random_uuid()` and the like | not a time, a draw: no record carries it (the proxy's lowering refuses them in a statement, 6dy, read) |
+| `CURRENT_DATE`, `now()` on a `date` column | the engine takes no clock default on a `date` column (measured above) |
+| `CURRENT_TIMESTAMP(3)`, `LOCALTIMESTAMP(0)` | a precision the engine's `now()` does not round to |
+| `now() + interval '1 day'`, `now()::date`, any expression | the engine takes no expression as a default (measured above) |
+| a function of constants, `lower('AB'::text)`, `(1 + 2)` | the engine takes none as a default (measured above, `unknown-construct`); loadable once the engine evaluates them as PostgreSQL does: **open** |
+
+The tag stays `load-default` (choice: it is schema, not payload, and 6dy J5e's report and claims know it).
+
+**2. The proxy's C carries `now()` for every unit that wrote, while a comparator is attached (choice).** Of the two ways 6dy J5e left open (the
+proxy's **C** to carry `now()` for every statement that wrote, or the engine to be given a default's value), the first: the engine's default then
+reads the clock the comparator gives it, as an insert of `now()` already does (6dy J5c), with no change to the engine and with the clock of
+the whole transaction, which is what PostgreSQL's default reads.
+
+- *How.* When the commit wrote, the tee is attached (a new `tee.attached`, `ti[0] == 1`) and the commit has no `now()` of its own, the facts' question
+  asks for the transaction's `now()` too, as a second column: `select case when length(f) > 200000 then '!' else f end, (extract(epoch from now()) *
+  1000000)::bigint from (select cdb.facts(txid_current()) as f) s`. **No question is added to the commit**: one round trip, as before, answers both.
+  Without a comparator attached the question is as it was, byte for byte, so a proxy with no `shadow=`, or with none connected, does what it did.
+- *Not in the commit.* The value is the tee's only: the commit's `nondet` is as before (P2-D9: it records what a statement's effects said), so the
+  log, its verifiers and the client's bytes do not change with a comparator.
+- *The record.* **C**'s byte 41 says where its time comes from: 0 none, 1 `now()` recorded in the commit (as before), **2 the transaction's `now()`,
+  for the tee only**; bytes 42 to 49 the microseconds since 1970 for 1 and 2. 6dy J5a's table is refined in place.
+- *The comparator* keeps the time of a **C** whose byte 41 is not 0, and so gives the engine the clock before every unit that wrote (counted
+  `clocks`, as before). A unit that wrote is given the clock whether or not it read it; the call is a round trip on the engine's loopback
+  connection, measured below.
+
+*Why not the second way* (the engine given a default's value): the comparator would have to know which inserted rows took which default, which is
+the statement's meaning, not its bytes; the clock call reaches it with the engine's own semantics, the same code J6 would run.
+
+*Why only while attached* (choice): the commit path of a proxy with no comparator is what C287 and every claim before it measured, and stays so; the
+cost below is paid only by a proxy someone is shadowing.
+
+**3. What is still not compared, or not alike (open).** A unit that wrote and made no commit (rolled back, failed, refused by the proxy) has no
+**C** and so no time: an insert in it that leaves a clock-default column out takes the engine's clock, which is harmless for its images (none are
+compared for it) but not for an answer that reads the row back in that unit (~~`returning`, or~~ a `select` before the rollback; *corrected
+before the code: the proxy refuses `returning`, measured, gate 1 below*): such an answer can
+differ, `engine-divergence reason=rows` in an alone unit. Not reached by the gate below; open, and the one case left where a clock default can be
+blamed on the engine. A unit whose clock is given but which the engine refuses before its transaction begins leaves the clock for that connection's
+next transaction (6dy J5c's open item, unchanged); the next unit that wrote is given its own.
+
+**4. The cost (measured after the code; the method chosen now).** The commit path: `PG_PORT=5603 TEE_ONLY=1 TEE_KINDS=insert,update,txn python3
+scripts/measure_shadow.py PROXY ENGINE` (6dy J5a's side: one proxy, a stub that reads everything attached for half the rounds), two runs on the proxy
+of 7b41b5f and two on this slice's: how far the medians of an insert, an update and a five-statement transaction move with the stub attached, before
+and after. A unit's replay: the clock call is one more exchange with the engine per unit that wrote, compared by the report's `engine-ms` and
+`clocks` for the same history before and after.
+
+**5. Its gate, written before the code** (`tests/shadow_e2e.py`, a new part `default`; `tests/tee_e2e.py`'s check of **C**):
+
+1. `default`, *the load*: a database made in PostgreSQL directly with tables whose columns have each of the four defaults of 1, on `timestamptz` and
+   `timestamp` columns, with rows; the comparator says `run 1 started` with every table loaded (`load-tables`). Then, through the proxy, with
+   rows read back in full (`select ... order by k`~~, `returning`~~): single-statement inserts that leave the clock columns out, one of several rows, a
+   multi-statement transaction of two inserts and a read, a Query of two inserts, an insert by the extended protocol~~, single-row upserts (`on
+   conflict do nothing`, `do update` of a key that exists and of one that does not), and a table made through the proxy with `default now()` and
+   inserts into it~~; ~~three clients one after another and~~ three at once, each its own keys. *(Corrected before the code, measured with a
+   probe client against the proxy of this slice on PostgreSQL 16, port 5603: the proxy refuses `create table` and `alter table ... add column` with
+   `default now()` (`unsupported-statement`), `returning` (`returning`), `insert ... on conflict` (`on-conflict`), `insert ... select`
+   (`insert-select`) and `update ... set c = default` (`reserved-word`), so none of them reaches PostgreSQL through the proxy and none is in a unit:
+   a clock default reaches a shadow run only by the load, and only a plain `insert ... values` takes it. The gate keeps the plain inserts, one
+   client and then three at once.)* The report: `divergent=0`, the run not ended, `clocks` at
+   least the units that wrote, the images of every commit agreed, the statements agreed. The values PostgreSQL stored are of the run's time (not
+   null, not the epoch).
+2. `default`, *the refusals*: a table with each default of 1's table that is not loaded (`statement_timestamp()`, `clock_timestamp()`,
+   `gen_random_uuid()`, `CURRENT_DATE`, `CURRENT_TIMESTAMP(3)`, `now() + interval '1 day'`, `lower('AB')`), each alone in a database the comparator
+   is attached to in turn: `run 1 not started shadow-unloadable load-default`. 6dy J5e's `unloadable` case of `default now()` becomes one of
+   `clock_timestamp()` (it is loaded now).
+3. `tee_e2e`: a **C** whose byte 41 is 1 exactly when the commit's `nondet` has `now()`, 2 exactly when it wrote with none, 0 otherwise, and the
+   time of a 2 within the run's span of the machine's clock.
+4. *Mutants* labelled `shadow-default:` of the proxy's question and record, the comparator's reading of byte 41 and the load's definitions, each
+   killed by the parts that judge it (`default`, `unloadable`, `tee_e2e`) or retired as equivalent with its reason; older mutants whose text moves
+   re-anchored and run again; every mutant's original text once in its file.
+
+**Where (choice).** `src/tee.cho` (`attached`, `committed`'s flag), `src/commitpath.cho` (`conclude`'s question and the second column read),
+`proxy/shadow.cho` (byte 41), `src/shadowload.cho` (the definitions' query). No new file; no file of the engine changes.
+
+### 6ea, as built
+
+**As built.** Commits: the refinement above (777752c), the gate before the code (ca643b5: against the binaries of 7b41b5f, part `default` failed 3
+of its checks, the load refusing the clock defaults; `tests/tee_e2e.py` failed 1, no **C** of a write carrying a time; with the case added in the
+code's commit, below, 5 checks fail there in all), the code with the mutants (5921197), and this page (the commit after it). `src/commitpath.cho`
+(728 lines): `conclude` builds the facts' question in its buffer, with the second column while `tee.attached` and the commit has no `now()` of its
+own, and `second_number` reads it; `src/tee.cho` (465) `attached` and `committed`'s flag; `proxy/shadow.cho` (1,790) byte 41 read as not 0;
+`src/shadowload.cho` (503) the column `ck` of the definitions' query. No file of the engine changed, so `tests/engine_check.py` has no new case: the
+engine's `now()` default under the clock call is the J5c behaviour, measured above and judged by part `default`. No file over 2,000 lines. What
+differs from the refinement:
+
+- *The time is read from the second column whatever the first holds.* The first build read it only where the facts' text was not empty, as the facts
+  are read; a `create table` that wrote (the two-phase flag) has no facts, and its **C** carried no time (`tests/tee_e2e.py`, its first commit).
+- *The question is built in the buffer the commit's statements are built in*, not two texts: two texts made `chg: the facts are not asked for`
+  and `chg: the bound on facts is not asked` stale (their original text twice or gone); both were re-anchored and run again, killed.
+- *A case added to the gate after its commit* (in the code's commit): `tests/tee_e2e.py` makes `tdef (k, at timestamptz default now())` in
+  PostgreSQL directly before each run (the proxy refuses the definition, gate 1's correction above), each of clients 0 to 4 inserts a row leaving
+  `at` out, and the **C** of each such commit must carry flag 2 and exactly the microseconds `cdb.delta` says the default stored: a time a
+  microsecond late lived against the window check alone (written for the mutant, before it was run). Part `default`'s count of agreed
+  statements was made `agreed` + `crossed-agreed`, as three clients at once leave a third of the units alone.
+
+**Measured.** `PG_E2E_PORT=5603 SHADOW_ADVERSARIES=<dir, emptied first> python3 tests/shadow_e2e.py build/proxy build/shadow build/engine
+build/enginecheck` on the code of 5921197: 369 checks, all passed, in 12 min 24 s with the adversarial engines built. Part `default`: two tables
+loaded (`load-tables=2`) whose seven clock columns have each of the four defaults on `timestamptz` and `timestamp`; one client's inserts (single,
+of two rows, a transaction of two inserts and two reads, a Query of two, the extended protocol, and reads of every column), then three clients at
+once, then a reader: 36 units, 78 statements, all compared and agreed (19 in alone units, 59 in crossed ones; 12 to 15 units alone between runs),
+nothing divergent, crossed or not compared, the run not ended, `clocks=30` for the 30 commits that wrote and their 30 images agreed; PostgreSQL's
+stored values of the run's time. The ten defaults of 1's table that are not loaded each said `run 1 not started shadow-unloadable load-default`,
+alone in the database, and run 1 started once they were dropped. `PG_E2E_PORT=5603 python3 tests/tee_e2e.py build/proxy`: 70 checks, all passed;
+every **C** of a write with no `now()` of its own has flag 2, and the five of `tdef` the microseconds stored.
+
+*The cost on the commit path* (4 of 1's method: `PG_PORT=5603 TEE_ONLY=1 TEE_KINDS=insert,update,txn python3 scripts/measure_shadow.py PROXY
+ENGINE`, two runs on the proxy of 7b41b5f and two on 5921197, each 8,000 of each statement; ms, how far each median moved with the stub attached,
+the control's move in brackets; the machine shared with another agent's runs):
+
+| proxy | insert | update | txn (5 statements) |
+|---|---|---|---|
+| 7b41b5f, run 1 | +0.004 (-0.066) | -0.065 (+0.051) | +0.221 (+0.180) |
+| 7b41b5f, run 2 | +0.004 (+0.169) | +0.112 (+0.107) | -0.006 (-0.254) |
+| 5921197, run 1 | +0.035 (-0.090) | +0.065 (+0.073) | +0.104 (+0.101) |
+| 5921197, run 2 | +0.042 (+0.162) | +0.022 (-0.001) | +0.179 (+0.001) |
+
+The medians themselves 2.6 to 3.4 ms for an insert and an update, 7.5 to 8.7 for the transaction. **No move is told apart from the method's own
+noise**: the controls moved medians by up to 0.25 ms, as in 6dy J5a, and every move with the stub attached is within it. The insert, which is
+the statement the question adds a column to in every repetition, moved +0.035 and +0.042 against +0.004 twice before: a few hundredths of a
+millisecond at most, not shown to be the change. The question adds no round trip (read: one `upstream_exec` before and after), and without a
+comparator attached its text is the one before (read: `ask_now` is false). *A replay's cost*: part `agree` with seed 1, twice on each pair of
+binaries, `engine-ms` 35 and 17 (the history) and 210 and 132 (the gate's workload) before, 17 and 7, 141 and 124 after: the clock call before
+each unit that wrote is not seen at the report's resolution.
+
+**Mutants.** `PG_E2E_PORT=5603 MUTANT_JOBS=2 MUTANT_ONLY='shadow-default:' python3 tests/mutants.py proxy $(which cancho)`, judged by
+`tests/tee_e2e.py` (the runner now sends `shadow-default:` labels there): 8 written, 8 killed (a write's time never asked; asked for a commit with
+its own; said the commit's own; a microsecond late, by the `tdef` check; read from the facts' column; 16 digits not read; the tee never attached
+for the commit path; the flag always 1). `PG_E2E_PORT=5603 MUTANT_JOBS=2 SHADOW_ADVERSARIES=<dir> SHADOW_PARTS=default MUTANT_ONLY='shadow-default:'
+python3 tests/mutants.py shadow $(which cancho)`: 6 written, 6 killed by part `default` (the C's time of a write not given to the engine, a
+divergence; a clock default given as PostgreSQL writes it, `CURRENT_TIMESTAMP` refused by the engine; a loadable clock default still stopping its
+table; `LOCALTIMESTAMP` not loaded; a clock default of any type loaded, `now()` on a `date` column refused by the engine, not `load-default`;
+`statement_timestamp()` loaded as `now()`, run 1 started). None retired. Six older mutants whose text this moved, re-anchored and run again, all
+killed: `tee: C's now() is never given`, `tee: C's id is cut by a byte`, `tee: C has the log's count after it`, `tee: C says every commit wrote`
+(`tests/tee_e2e.py`), `chg: the facts are not asked for` and `chg: the bound on facts is not asked` (`tests/changes_e2e.py`). Every mutant's
+original text occurs exactly once in its file (3,113 checked, every list of `tests/mutants.py`, none stale).
+
+**Open.**
+
+- *A unit that wrote and made no commit* (rolled back, failed) has no time: a `select` in it that reads back a row whose clock default it took can
+  differ, `engine-divergence reason=rows` if the unit is alone (3 above). No test makes one.
+- *The defaults of 1's table that are not loaded*: a function of constants is the engine's to evaluate (`unknown-construct` today); `CURRENT_DATE`
+  needs a clock default on a `date` column in the engine; the others cannot be carried by any record.
+- *A clock default made through the proxy* is refused by it (`unsupported-statement`, gate 1's correction); a database whose clock defaults are
+  migrated through the proxy cannot have them, shadowed or not.
+- *Upserts* (`on conflict`) and `insert ... select` are refused by the proxy, so the engine's answer to them under a clock default (measured above
+  for a single-row upsert) is not compared with PostgreSQL's by any run.
+- The cost with several clients at once, and on a machine not shared; the scan's open item of 6dy J5a is unchanged. One machine.
 
 ## 7. Taking over, safely
 

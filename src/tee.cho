@@ -205,8 +205,14 @@ pub fn opened[&q, &i](tq: &!q [byte], ti: &!i [int], slot: int, before: int, fla
     return 0;
 }
 
-// C: the commit at `index` in the log, its id, whether it wrote, and `now()` in microseconds (negative: none recorded).
-pub fn committed[&q, &i, &d](tq: &!q [byte], ti: &!i [int], slot: int, index: int, ident: &d [byte], wrote: bool, now: int) -> [] int {
+// Whether a comparator is attached (docs/m3-engine.md 6ea: the commit path then asks the transaction's `now()` for a commit that wrote).
+pub fn attached[&i](ti: &i [int]) -> [] bool {
+    return ti[0] == 1;
+}
+
+// C: the commit at `index` in the log, its id, whether it wrote, and `now()` in microseconds with where it comes from (`nowf`: 0 none, 1 the
+// commit's own, recorded in its `nondet`; 2 the transaction's, asked for the tee only, docs/m3-engine.md 6ea).
+pub fn committed[&q, &i, &d](tq: &!q [byte], ti: &!i [int], slot: int, index: int, ident: &d [byte], wrote: bool, nowf: int, now: int) -> [] int {
     if ti[0] != 1 {
         return 0 - 1;
     }
@@ -221,8 +227,8 @@ pub fn committed[&q, &i, &d](tq: &!q [byte], ti: &!i [int], slot: int, index: in
         if wrote {
             b[40] = byte_of(1);
         }
-        if now >= 0 {
-            b[41] = byte_of(1);
+        if nowf > 0 && now >= 0 {
+            b[41] = byte_of(nowf);
             put_be_at(b, 42, now, 8);
         }
         put(tq, ti, 'C', slot, b);

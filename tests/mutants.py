@@ -487,7 +487,7 @@ PROXY = [
     ("proxy: a keyless table does not stop the start", "src/catalog.cho", "    if commitpath.first_text_at(contents(core.snapin)) >= 0 {\n        return 1;", "    if false {\n        return 1;"),
     ("proxy: the tables already there are not tracked", "src/catalog.cho", '"select cdb.track_all()"', '"select 1"'),
     # ---- changes and state in the commit (M2b-2b), judged by tests/changes_e2e.py
-    ("chg: the facts are not asked for", "src/commitpath.cho", '"select case when length(f) > 200000 then \'!\' else f end from (select cdb.facts(txid_current()) as f) s"', '"select \'\'"'),
+    ("chg: the facts are not asked for", "src/commitpath.cho", 'let fr = upstream_exec(tab, core, b, q[0..fqn]);', 'let fr = upstream_exec(tab, core, b, "select \'\'");'),
     ("chg: state ignores the parent's state", "src/commitpath.cho", "state.state(np, tip[32..32 + 32 * np], chg, stt);", "state.state(0, tip[32..32], chg, stt);"),
     ("chg: the tip does not keep the state", "src/commitpath.cho", "tip[32 + j] = stt[j];", "tip[32 + j] = byte_of(0);"),
     ("chg: the delta rows are not stamped with the commit", "src/commitpath.cho", "step = upstream_exec(tab, core, b, q[0..dn]);", "step = 0;"),
@@ -557,7 +557,7 @@ PROXY = [
     # records queued meanwhile are dropped either way (they could not be written). Nothing a client or a comparator sees differs.
     # ('tee: a failed write is not noticed', 'src/tee.cho', '            Sent::Failed(e) => {\n                note(ti, 2);\n                drop_conn(tab, ti);\n                return 0;', '            Sent::Failed(e) => {\n                going = false;'),
     ('tee: an overflow leaves the comparator connected', 'src/tee.cho', '    if ti[6] == 1 {\n        drop_conn(tab, ti);', '    if false {\n        drop_conn(tab, ti);'),
-    ("tee: C's now() is never given", 'src/tee.cho', '        if now >= 0 {\n            b[41] = byte_of(1);', '        if false {\n            b[41] = byte_of(1);'),
+    ("tee: C's now() is never given", 'src/tee.cho', '        if nowf > 0 && now >= 0 {\n            b[41] = byte_of(nowf);', '        if false {\n            b[41] = byte_of(nowf);'),
     ("tee: C's id is cut by a byte", 'src/tee.cho', '    while j < 32 {\n            b[8 + j] = ident[j];', '    while j < 31 {\n            b[8 + j] = ident[j];'),
     ('tee: no tag is said', 'proxy/proxy.cho', '            io.error_all(io, tee.tag(i));', '            io.error_all(io, "tee-");'),
     ("tee: a paired client's bytes are not copied", 'src/shared.cho', "        tee.put(contents(core.tq), contents(core.ti), 'A', k, data);", "        tee.put(contents(core.tq), contents(core.ti), 'A', k, data[0..len(data) - 1]);"),
@@ -569,8 +569,8 @@ PROXY = [
     ('tee: no client is inside a unit', 'proxy/proxy.cho', '                flags = 1;\n            }', '                flags = 0;\n            }'),
     ('tee: a client paired before is not said', 'proxy/proxy.cho', '            tee.opened(contents(core.tq), ti, k, 1, flags, st[p + 23]);', '            tee.opened(contents(core.tq), ti, k, 0, flags, st[p + 23]);'),
     ('tee: the clients paired before get no O', 'proxy/proxy.cho', '        if st[p] == 3 && st[p + 12] > 0 {\n            var flags = 0;', '        if false {\n            var flags = 0;'),
-    ("tee: C has the log's count after it", 'src/commitpath.cho', 'tee.committed(contents(core.tq), contents(core.ti), k, gi, ident, wrote, nowv);', 'tee.committed(contents(core.tq), contents(core.ti), k, gi + 1, ident, wrote, nowv);'),
-    ('tee: C says every commit wrote', 'src/commitpath.cho', 'tee.committed(contents(core.tq), contents(core.ti), k, gi, ident, wrote, nowv);', 'tee.committed(contents(core.tq), contents(core.ti), k, gi, ident, true, nowv);'),
+    ("tee: C has the log's count after it", 'src/commitpath.cho', 'tee.committed(contents(core.tq), contents(core.ti), k, gi, ident, wrote, nowf, nowv);', 'tee.committed(contents(core.tq), contents(core.ti), k, gi + 1, ident, wrote, nowf, nowv);'),
+    ('tee: C says every commit wrote', 'src/commitpath.cho', 'tee.committed(contents(core.tq), contents(core.ti), k, gi, ident, wrote, nowf, nowv);', 'tee.committed(contents(core.tq), contents(core.ti), k, gi, ident, true, nowf, nowv);'),
     ('tee: shadow= may be the listen port', 'proxy/proxy.cho', ' || shadow_port == number_of(arg(g, 1));', ';'),
     ('tee: shadow=0 is no shadow', 'proxy/proxy.cho', 'bad_shadow = shadow_port < 1 ||', 'bad_shadow = shadow_port < 0 ||'),
     ('tee: a taken shadow port is let be', 'proxy/proxy.cho', '                missing = shadow_port > 0 && option.is_none(tr);', '                missing = false;'),
@@ -580,6 +580,15 @@ PROXY = [
     # client; so with it or without it the same records reach the comparator, stamped with the same clock but for the milliseconds of one pass, and no
     # test can make a pass queue the ring's 4 MiB (6dy J5a, as built, open).
     # ('tee: the ring is written only at the end of a pass', 'proxy/proxy.cho', '                            if tee.pressing(contents(cw.tq), contents(cw.ti)) {', '                            if false {'),
+    # ---- a column whose default reads the clock (docs/m3-engine.md 6ea): the C's time of a write, judged by tests/tee_e2e.py
+    ("shadow-default: a write's now() is never asked", 'src/commitpath.cho', '        let ask_now = nowv < 0 && tee.attached(contents(core.ti));', '        let ask_now = false;'),
+    ("shadow-default: a commit with a now() of its own is asked again", 'src/commitpath.cho', '        let ask_now = nowv < 0 && tee.attached(contents(core.ti));', '        let ask_now = tee.attached(contents(core.ti));'),
+    ("shadow-default: a write's now() is said the commit's own", 'src/commitpath.cho', '                        nowv = tn;\n                        nowf = 2;', '                        nowv = tn;\n                        nowf = 1;'),
+    ("shadow-default: a write's now() is a microsecond late", 'src/commitpath.cho', '                        nowv = tn;', '                        nowv = tn + 1;'),
+    ("shadow-default: the time is read from the facts' column", 'src/commitpath.cho', '            if c1 > 0 && c1 < 2147483647 {\n                at = at + c1;', '            if c1 > 0 && c1 < 2147483647 {\n                at = at + 0;'),
+    ("shadow-default: a time of 16 digits is not read", 'src/commitpath.cho', '            if cl <= 0 || cl > 18 || at + 4 + cl > len(si) {', '            if cl <= 0 || cl > 15 || at + 4 + cl > len(si) {'),
+    ("shadow-default: the tee is never attached for the commit path", 'src/tee.cho', 'pub fn attached[&i](ti: &i [int]) -> [] bool {\n    return ti[0] == 1;', 'pub fn attached[&i](ti: &i [int]) -> [] bool {\n    return ti[0] == 2;'),
+    ("shadow-default: C's flag is always 1", 'src/tee.cho', '            b[41] = byte_of(nowf);', '            b[41] = byte_of(1);'),
 ]
 
 def run_proxy(cancho):
@@ -621,7 +630,7 @@ def run_proxy(cancho):
                 if b.returncode != 0:
                     return label, "BROKEN %-52s does not build: %s" % (label, b.stderr.strip()[:160]), False
                 try:
-                    judge = "ext_e2e.py" if label.startswith("ext:") else "changes_e2e.py" if label.startswith("chg:") else "fork_e2e.py" if label.startswith("fork:") else "asof_e2e.py" if label.startswith("asof:") else "merge_e2e.py" if label.startswith("merge:") else "erase_e2e.py" if label.startswith("erase:") else "erase_branch_e2e.py" if label.startswith("erase-branch:") else "install_retry_e2e.py" if label.startswith("install:") else "tee_e2e.py" if label.startswith("tee:") else "proxy_e2e.py"
+                    judge = "ext_e2e.py" if label.startswith("ext:") else "changes_e2e.py" if label.startswith("chg:") else "fork_e2e.py" if label.startswith("fork:") else "asof_e2e.py" if label.startswith("asof:") else "merge_e2e.py" if label.startswith("merge:") else "erase_e2e.py" if label.startswith("erase:") else "erase_branch_e2e.py" if label.startswith("erase-branch:") else "install_retry_e2e.py" if label.startswith("install:") else "tee_e2e.py" if label.startswith("tee:") or label.startswith("shadow-default:") else "proxy_e2e.py"
                     r = subprocess.run([sys.executable, str(work / "tests" / judge), str(exe)], capture_output=True,
                                        text=True, timeout=600, env=dict(os.environ, E2E_DB=db))
                     out, code = r.stdout + r.stderr, r.returncode
@@ -4274,6 +4283,33 @@ ENGINE = [
     #   compare (the rows of each statement were the same);
     # - 'a search costs no work' (`2 + 2 * steps` to 0): a search counts at most 74 against 2^28 (two halvings of 18 steps); no statement of the gate is within that of the
     #   bound, and a statement past it is refused when its next row is bound.)
+    # 6dz: a correlated EXISTS, NOT EXISTS or `in` whose WHERE is an OR, a room for each branch (src/corr.cho `or_split`, `branch`, `branches`, `inside`,
+    # `has_key`, `later`, the place of an `in`), each judged by ENGINE_CHECK_ONLY=orkey, then correlated
+    ('anti: no OR is cut into rooms', 'src/corr.cho', 'let oj = or_split(sql, toks, n, kind, cj, nj, inner, onm, br, cj2, vtab.count(contents(w.vti)) + onm[0] + later(sql, toks, n, c));', 'let oj = 0 - 1;'),
+    ('anti: only the first branch has a room', 'src/corr.cho', '            while bi == 0 || oj >= 0 && bi < br[0] {', '            while bi == 0 {'),
+    ('anti: a conjunct beside the OR is dropped', 'src/corr.cho', '            cj2[2 * m + 1] = cj[2 * k + 1];\n            m = m + 1;', '            cj2[2 * m + 1] = cj[2 * k + 1];'),
+    ('anti: a branch is not cut at its ANDs', 'src/corr.cho', '                } else {\n                    cut = true;\n                }', '                } else {\n                    cut = false;\n                }'),
+    ("anti: a BETWEEN's AND cuts its branch", 'src/corr.cho', '                btw = true;', '                btw = false;'),
+    ('anti: a CASE is no depth', 'src/corr.cho', '    return is(sql, toks, j, n, \'(\') || kw(sql, toks, j, n, "case");', "    return is(sql, toks, j, n, '(');"),
+    ('anti: the parentheses around an OR are kept', 'src/corr.cho', "    while y - x >= 3 && is(sql, toks, x, n, '(')", "    while false && is(sql, toks, x, n, '(')"),
+    ('anti: no branch need have a key', 'src/corr.cho', '                if keyed {\n                    return k;', '                if true {\n                    return k;'),
+    ('anti: five branches are cut', 'src/corr.cho', '            if j <= s0 || nb >= 4 {', '            if j <= s0 || nb >= 5 {'),
+    ("anti: the join's tables are not counted", 'src/corr.cho', '                if nv + per * nb > exec.max_tables() {', '                if false {'),
+    ("anti: an `in`'s branch takes one room", 'src/corr.cho', '                    per = 2;', '                    per = 1;'),
+    ('anti: the subqueries after it are not counted', 'src/corr.cho', ' + onm[0] + later(sql, toks, n, c));', ' + onm[0]);'),
+    ('anti: an `in` after it is not counted', 'src/corr.cho', ' || kw(sql, toks, j, n, "in") && is(sql, toks, j + 1, n, \'(\') && kw(sql, toks, j + 2, n, "select") {', ' {'),
+    ('anti: a UNION after it is not counted', 'src/corr.cho', '        } else if kw(sql, toks, j, n, "union") {\n            m = m + 1;', '        } else if kw(sql, toks, j, n, "union") {\n            m = m + 0;'),
+    ('anti: the branches of an `in` are and-ed', 'src/corr.cho', 'put(et, st, " or ");\n                }\n                put(et, st, "(case when ");', 'put(et, st, " and ");\n                }\n                put(et, st, "(case when ");'),
+    ("anti: an `in`'s null room is its first branch's", 'src/corr.cho', '                put_name(et, st, w, rooms[p] / 64 % 64);', '                put_name(et, st, w, rooms[0] / 64 % 64);'),
+    ("anti: a branch's first conjunct is not looked at", 'src/corr.cho', '                    if has_key(sql, toks, n, cj2, nj - 1, m, inner, onm) {', '                    if has_key(sql, toks, n, cj2, nj, m, inner, onm) {'),
+    ('anti: a key the other way round is none', 'src/corr.cho', ' || ro == 0 && rown && lo > 0 && !lown {\n                return true;', ' {\n                return true;'),
+    ('anti: four parts of a UNION count its rooms', 'src/corr.cho', '            if pz < c && kind != k_exists() || np >= 4 {', '            if pz < c && kind != k_exists() || nr >= 4 {'),
+    # (equivalent, measured and retired, every statement of 6dz and of 6do agreeing:
+    # - 'a key beside the OR does not stop it' (`|| has_key(... cj, 0, nj ...)` dropped): the OR is then cut although a conjunct beside it is a key; every
+    #   branch's room is keyed by that same conjunct (`room` takes the first key, and the conjuncts beside the OR come first), so each row still costs a
+    #   search a room, and the join's tables are counted as for any split (`exec.max_tables()`, the later subqueries reserved): only the number of rooms
+    #   and their cost change, never an answer (rooms that together pass the room's 262,144 rows or 16 MiB could be refused where one is not; no statement
+    #   of the gate comes near).)
 ]
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
@@ -5706,6 +5742,13 @@ SHADOW = [
     ('shadow-load: a unit that ended while the run was asked for is replayed', 'proxy/shadow.cho', '    if was == 1 && (g[sm.g_run()] == sm.r_asked() ||', '    if was == 1 && (false ||'),
     ('shadow-load: the engine keeps no counter of a load', 'src/execw.cho', '    if ic >= 0 && sr == 0 && ld > 0 {', '    if ic >= 0 && sr == 0 && ld > 0 && false {'),
     ("shadow-load: the engine's load call keeps no value", 'src/shadowmode.cho', '    contents(sub.si)[i_load() + slot] = v;', '    contents(sub.si)[i_load() + slot] = 0;'),
+    # ---- a column whose default reads the clock (docs/m3-engine.md 6ea), judged by the part `default` ($SHADOW_PARTS)
+    ("shadow-default: a C's time of a write is not given to the engine", 'proxy/shadow.cho', '                if int_of(tb[a + 41]) != 0 {', '                if int_of(tb[a + 41]) == 1 {'),
+    ('shadow-default: a clock default is given to the engine as PostgreSQL writes it', 'src/shadowload.cho', " when b.ck then ' default now()'", " when false then ' default now()'"),
+    ('shadow-default: a clock default the engine is given still stops its table', 'src/shadowload.cho', "c.gen = '' and not c.ck and c.dx", "c.gen = '' and c.dx"),
+    ('shadow-default: LOCALTIMESTAMP is not loaded', 'src/shadowload.cho', "'transaction_timestamp()', 'LOCALTIMESTAMP')", "'transaction_timestamp()')"),
+    ('shadow-default: a clock default of any type is loaded', 'src/shadowload.cho', " and a.ty in ('timestamp with time zone', 'timestamp without time zone') as ck", " as ck"),
+    ('shadow-default: statement_timestamp() is loaded as now()', 'src/shadowload.cho', "a.dx in ('now()', 'CURRENT_TIMESTAMP',", "a.dx in ('now()', 'statement_timestamp()', 'CURRENT_TIMESTAMP',"),
 ]
 
 SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho", "src/shadowmap.cho", "src/shadowimg.cho", "src/shadowrep.cho", "src/shadowio.cho", "src/shadowload.cho")
@@ -5926,6 +5969,14 @@ def run_engine(cancho):
                 if r.returncode != 0:
                     first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
                     return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("anti: "):
+                # an OR's branches as rooms (docs/m3-engine.md 6dz) are judged by their part of the differential, then by the correlated part, which they change
+                for part in ("orkey", "correlated"):
+                    r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=1500, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY=part))
+                    if r.returncode != 0:
+                        first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                        return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
                 return label, "SURVIVED %-46s every statement agrees" % label, True
             if label.startswith("keyjoin: "):
                 # a joined table searched by its key (docs/m3-engine.md 6dx) is judged by its part of the differential, which runs alone

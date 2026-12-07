@@ -101,6 +101,8 @@ quiet 4 python3 tests/engine_check.py build/enginecheck 3000 2
 quiet 4 python3 tests/engine_check.py build/enginecheck 3000 3
 echo "== a joined table searched by its key (docs/m3-engine.md 6dx): inner and left joins of two and three tables, first tables of 0 to 100,000 rows, against PostgreSQL"
 ENGINE_CHECK_ONLY=keyjoin quiet 3 python3 tests/engine_check.py build/enginecheck
+echo "== a correlated EXISTS whose WHERE is an OR (docs/m3-engine.md 6dz): a room for each branch searched by its own key, outer tables of 0 to 20,000 rows, against PostgreSQL"
+ENGINE_CHECK_ONLY=orkey quiet 3 python3 tests/engine_check.py build/enginecheck
 echo "== large values against PostgreSQL (docs/m3-engine.md 6dh): texts of 0 to 60,000 bytes through every statement; what goes out of the page file with the versions that let it go; the past and a fork"
 quiet 3 python3 tests/engine_large.py build/enginecheck 400 1
 quiet 3 python3 tests/engine_large.py build/enginecheck 400 2
