@@ -3,7 +3,8 @@ file is past 2,000 lines. Inner and left joins of two and three tables whose ON 
 a value of the tables before it: a primary key, a key of two columns, a plain index of repeated values, a column of no index; nulls, integers of three
 widths, texts compared byte by byte; parameters by the extended protocol; the first table cut at 0 to 100,000 rows; the shape of 6dw beside a LEFT
 JOIN. And (docs/m3-engine.md 6dz, `ENGINE_CHECK_ONLY=orkey`) a correlated EXISTS, NOT EXISTS or `in` whose WHERE is an OR of branches, each branch a room
-searched by its own key. Every table and value here is this repository's own invention.
+searched by its own key. And (docs/m3-engine.md 6eb, `ENGINE_CHECK_ONLY=left`) an `in` of a UNION past the text forms, its values in one room, beside a
+LEFT JOIN. Every table and value here is this repository's own invention.
 """
 
 # the sizes the first table is cut at: none, one, a few, and past where the nested loop was refused (between 7,000 and 10,000 rows, 6dw 4)
@@ -356,5 +357,163 @@ def orkey(pg, ec):
                 notes.append("%s: %s, where PostgreSQL 16 says %s" % (str(sql)[:200], err, want))
     print("engine_check: %d of them refused on purpose, each with its tag beside PostgreSQL's answer" % len(unsup))
     for t in ("opal", "omute", "oempty", "othree"):
+        pg.query("drop table if exists " + t)
+    return fails, notes
+
+
+# ---- 6eb: an `in` of a UNION past the text forms, its parts computed once into one room, beside a LEFT JOIN (`ENGINE_CHECK_ONLY=left`)
+
+# the sizes the outer table and the UNION's parts are cut at: none, one, past the 48 values of the text forms, and up to 6dz's measured 100,000
+LEFT_SIZES = (0, 1, 60, 3000, 20000)
+LEFT_BIG = 100000
+
+LEFT_SETUP = [
+    # the outer table: an id, the same id null every 9th, an `integer`, a text
+    ("create table lpal (id bigint primary key, alt bigint, sm integer, nick text)", "ddl"),
+] + [("insert into lpal select g, case when g %% 9 = 0 then null else g end, g %% 3000, 'n' || (g %% 500) from generate_series(%d, %d) g" % (a, a + 49999), "write")
+     for a in (1, 50001)] + [
+    # teams of ids and boxes of ids, each a self-join's part, as 6dw's shape has them
+    ("create table lcrew (team text, id bigint, primary key (team, id))", "ddl"),
+] + [("insert into lcrew select 't', g from generate_series(%d, %d) g" % (a, a + 49999), "write") for a in (1, 50001)] + [
+    ("insert into lcrew select 'u', g from generate_series(2, 3000, 7) g", "write"),
+    ("create table lseat (box bigint, id bigint, primary key (box, id))", "ddl"),
+] + [("insert into lseat select 2 - g %% 2, g from generate_series(%d, %d) g" % (a, a + 49999), "write") for a in (1, 50001)] + [
+    # looked up by its key beside the shape: the odd ids, a tone null every 4th
+    ("create table llook (id bigint primary key, tone bigint, hue text)", "ddl"),
+] + [("insert into llook select g, case when g %% 4 = 1 then null else g * 10 end, 'h' || (g %% 3) from generate_series(%d, %d, 2) g" % (a, a + 49999), "write")
+     for a in (1, 50001)] + [
+    # the NOT EXISTS's pairs
+    ("create table lmute (a bigint, b bigint, primary key (a, b))", "ddl"),
+    ("insert into lmute select 1, g * 7 from generate_series(1, 10) g", "write"),
+    ("insert into lmute select g * 11, 1 from generate_series(1, 10) g", "write"),
+    # values with nulls among them, values of the `integer` type, no values
+    ("create table lnul (k bigint primary key, v bigint)", "ddl"),
+    ("insert into lnul select g, case when g % 10 = 0 then null else g * 2 end from generate_series(1, 3000) g", "write"),
+    ("create table lint (k bigint primary key, v integer)", "ddl"),
+    ("insert into lint select g, g * 3 from generate_series(1, 3000) g", "write"),
+    ("create table lempty (k bigint primary key, v bigint)", "ddl"),
+]
+
+L_NOTEX = "and not exists (select 1 from lmute b where (b.a = 1 and b.b = p.id) or (b.a = p.id and b.b = 1)) "
+
+
+def l_union(n):
+    """6dw's UNION over these tables, its parts cut at `n` rows."""
+    return ("select m2.id from lcrew m1 join lcrew m2 on m1.team = m2.team where m1.id = 1 and m2.id <= %d union select a2.id from lseat a1 join lseat a2 "
+            "on a1.box = a2.box where a1.id = 1 and a2.id <= %d" % (n, n))
+
+
+def l_part(n):
+    return "select m2.id from lcrew m1 join lcrew m2 on m1.team = m2.team where m1.id = 1 and m2.id <= %d" % n
+
+
+def l_shape(n, notex):
+    return ("select p.id, coalesce(v.tone, -1), coalesce(v.hue, '-') from lpal p left join llook v on v.id = p.id where p.id <= %d and (p.id = 1 or "
+            "(p.id in (%s) %s)) order by p.id limit 200" % (n, l_union(n), notex))
+
+
+def left_lists(P):
+    """(LFIXED, LUNSUP), as `or_lists` gives ORFIXED and ORUNSUP: 6eb's gate 1 and 2."""
+    fixed = list(LEFT_SETUP)
+    for n in LEFT_SIZES:
+        u = l_union(n)
+        fixed += [
+            # the shape of 6dw beside a LEFT JOIN, with its NOT EXISTS and without
+            (l_shape(n, L_NOTEX), "order"),
+            (l_shape(n, ""), "order"),
+            # `in` and `not in` of the UNION alone, counted; the left side null every 9th row
+            ("select count(*) from lpal p where p.id <= %d and p.id in (%s)" % (n, u), "set"),
+            ("select count(*) from lpal p where p.id <= %d and p.id not in (%s)" % (n, u), "set"),
+            ("select count(*), count(p.alt) from lpal p where p.id <= %d and p.alt in (%s)" % (n, u), "set"),
+            ("select count(*) from lpal p where p.id <= %d and p.alt not in (%s)" % (n, u), "set"),
+            # among the items: true, false and null, each shown
+            ("select p.id, p.alt in (%s), p.alt not in (%s) from lpal p where p.id <= %d order by p.id limit 60" % (u, u, n), "order"),
+            # a null among the values: a row it does not match is null, under `in` and under `not in`
+            ("select count(*) from lpal p where p.id <= %d and (p.id in (select v from lnul where k <= %d union %s)) is null" % (n, n, l_part(n)), "set"),
+            ("select count(*) from lpal p where p.id <= %d and p.alt not in (select v from lnul where k <= %d union all %s)" % (n, n, l_part(n)), "set"),
+            ("select p.id, p.alt in (select v from lnul where k <= %d union %s) from lpal p where p.id <= %d order by p.id desc limit 40" % (n, l_part(n), n), "order"),
+            # values that are only nulls, and none, beside the UNION that sends the statement to the room
+            ("select p.id, p.alt in (select v from lnul where v is null union select v from lnul where v is null and k > 5) as onlynull, "
+             "p.alt in (select v from lempty union select v from lempty) as novals, p.alt not in (select v from lempty union all select v from lempty where v > 0) "
+             "as notvals, p.id in (%s) as x from lpal p where p.id <= %d order by p.id limit 60" % (u, n), "order"),
+            ("select count(*) from lpal p where p.id <= %d and (p.id in (%s) or (p.alt in (select v from lnul where v is null union select v from lnul "
+             "where v is null)) is null)" % (n, u), "set"),
+            # integers of two widths: an `integer` part beside `bigint` ones, an `integer` left side
+            ("select count(*) from lpal p where p.id <= %d and p.sm in (select v from lint where k <= %d union %s)" % (n, n, l_part(n)), "set"),
+            ("select count(*) from lpal p where p.id <= %d and p.id not in (select v from lint where k <= %d union %s)" % (n, n, l_part(n)), "set"),
+            # duplicates across the parts, by UNION ALL, three parts
+            ("select count(*), max(p.id) from lpal p where p.id <= %d and p.id in (%s union all %s union all select v from lint where k <= %d)"
+             % (n, l_part(n), l_part(n), n), "set"),
+            # in a derived table
+            ("select count(*) from (select p.id from lpal p where p.id <= %d and p.id in (%s)) d" % (n, u), "set"),
+        ]
+    big = LEFT_BIG
+    fixed += [
+        # the shape at 6dz's measured size, with its NOT EXISTS and without; the `in` alone
+        (l_shape(big, L_NOTEX), "order"),
+        (l_shape(big, ""), "order"),
+        ("select count(*), max(p.id) from lpal p where p.id in (%s)" % l_union(big), "set"),
+        ("select count(*) from lpal p where p.alt not in (%s)" % l_union(big), "set"),
+        # four `in`s of a UNION in one statement: one room each fits the join's 8 tables, two each would not
+        ("select count(*) from lpal p where p.id <= 3000 and p.id in (%s) and p.alt in (%s) and p.id not in (select v from lint union select v from lnul) "
+         "and p.sm in (select v from lint union %s)" % (l_union(3000), l_union(2000), l_part(3000)), "set"),
+        # the shape beside two more: its LEFT JOIN, its NOT EXISTS's two rooms and three `in`s
+        ("select p.id, coalesce(v.tone, -1) from lpal p left join llook v on v.id = p.id where p.id <= 3000 and (p.id = 1 or (p.id in (%s) %s)) and "
+         "p.alt not in (select v from lnul where v is not null union select v from lint) and p.sm in (%s) order by p.id limit 100"
+         % (l_union(3000), L_NOTEX, l_union(2500)), "order"),
+        # parameters by the extended protocol: in a part's WHERE, as the left side, and null there
+        (P("select count(*) from lpal p where p.id <= 20000 and p.id in (select m2.id from lcrew m1 join lcrew m2 on m1.team = m2.team where m1.id = $1 "
+           "union select a2.id from lseat a1 join lseat a2 on a1.box = a2.box where a1.id = $1)", "1"), "set"),
+        (P("select count(*) from lpal p where p.id <= 100 and $1::bigint in (%s)" % l_union(3000), "7"), "set"),
+        (P("select count(*) from lpal p where p.id <= 100 and ($1::bigint not in (%s)) is null" % l_union(3000), None), "set"),
+    ]
+    unsup = [
+        # parts whose values together pass the room's 262,144 rows: engine-too-big, as before
+        ("select count(*) from lpal p where p.id in (%s union select id + 100000 from lseat union select id + 200000 from lseat)" % l_part(big), None,
+         "engine-too-big"),
+    ]
+    return fixed, unsup
+
+
+def left_table(sql):
+    import re
+    m = re.match(r"(?:insert into|create table) (\w+)", str(sql))
+    return m.group(1) if m else "lpal"
+
+
+def left(pg, ec):
+    """LFIXED, each answer PostgreSQL's and none refused; then LUNSUP, each refused with its tag beside PostgreSQL's answer (docs/m3-engine.md 6eb, gate 1
+    and 2)."""
+    fixed, unsup = left_lists(ec.P)
+    eng = _engine_run(ec, "left.db", [x[0] for x in fixed] + [x[0] for x in unsup])
+    ec.ERRS[:] = []
+    counts, fails, _, _ = ec.compare(pg, [(x[0], x[1], left_table(x[0])) for x in fixed], eng[:len(fixed)], False)
+    refused = 0
+    for i, x in enumerate(fixed):
+        head = eng[i][0] if eng[i] else ""
+        if head.startswith("refused "):
+            fails += 1
+            refused += 1
+            print("FAIL 6eb: %s: refused (%s), and this statement is one the engine answers" % (str(x[0])[:160], head))
+    print("engine_check: %d statements of 6eb (an `in` of a UNION in one room beside a LEFT JOIN: `in` and `not in`, nulls among the values and on the "
+          "left, values all null and none, two widths, duplicates across the parts, four in one statement, parameters, the outer table at %s and %d "
+          "rows): %s; refused %d"
+          % (len(fixed), "/".join(str(n) for n in LEFT_SIZES), LEFT_BIG, ", ".join("%s=%d" % kv for kv in sorted(counts.items())), refused))
+    notes = []
+    for (sql, want, tag), ans in zip(unsup, eng[len(fixed):]):
+        pg.query("begin")
+        err, _, _, _ = pg.query(sql)
+        pg.query("rollback")
+        if not ans[:1] or ans[0] != "refused " + tag:
+            fails += 1
+            print("FAIL 6eb: %s: the engine says %s, expected refused %s" % (str(sql)[:200], ans[:1], tag))
+        if err != want:
+            if ec.PGMAJOR[0] == 16:
+                fails += 1
+                print("FAIL 6eb: %s: PostgreSQL says %s, expected %s" % (str(sql)[:200], err, want))
+            else:
+                notes.append("%s: %s, where PostgreSQL 16 says %s" % (str(sql)[:200], err, want))
+    print("engine_check: %d of them refused on purpose, each with its tag beside PostgreSQL's answer" % len(unsup))
+    for t in ("lpal", "lcrew", "lseat", "llook", "lmute", "lnul", "lint", "lempty"):
         pg.query("drop table if exists " + t)
     return fails, notes
