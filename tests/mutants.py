@@ -4274,6 +4274,33 @@ ENGINE = [
     #   compare (the rows of each statement were the same);
     # - 'a search costs no work' (`2 + 2 * steps` to 0): a search counts at most 74 against 2^28 (two halvings of 18 steps); no statement of the gate is within that of the
     #   bound, and a statement past it is refused when its next row is bound.)
+    # 6dz: a correlated EXISTS, NOT EXISTS or `in` whose WHERE is an OR, a room for each branch (src/corr.cho `or_split`, `branch`, `branches`, `inside`,
+    # `has_key`, `later`, the place of an `in`), each judged by ENGINE_CHECK_ONLY=orkey, then correlated
+    ('anti: no OR is cut into rooms', 'src/corr.cho', 'let oj = or_split(sql, toks, n, kind, cj, nj, inner, onm, br, cj2, vtab.count(contents(w.vti)) + onm[0] + later(sql, toks, n, c));', 'let oj = 0 - 1;'),
+    ('anti: only the first branch has a room', 'src/corr.cho', '            while bi == 0 || oj >= 0 && bi < br[0] {', '            while bi == 0 {'),
+    ('anti: a conjunct beside the OR is dropped', 'src/corr.cho', '            cj2[2 * m + 1] = cj[2 * k + 1];\n            m = m + 1;', '            cj2[2 * m + 1] = cj[2 * k + 1];'),
+    ('anti: a branch is not cut at its ANDs', 'src/corr.cho', '                } else {\n                    cut = true;\n                }', '                } else {\n                    cut = false;\n                }'),
+    ("anti: a BETWEEN's AND cuts its branch", 'src/corr.cho', '                btw = true;', '                btw = false;'),
+    ('anti: a CASE is no depth', 'src/corr.cho', '    return is(sql, toks, j, n, \'(\') || kw(sql, toks, j, n, "case");', "    return is(sql, toks, j, n, '(');"),
+    ('anti: the parentheses around an OR are kept', 'src/corr.cho', "    while y - x >= 3 && is(sql, toks, x, n, '(')", "    while false && is(sql, toks, x, n, '(')"),
+    ('anti: no branch need have a key', 'src/corr.cho', '                if keyed {\n                    return k;', '                if true {\n                    return k;'),
+    ('anti: five branches are cut', 'src/corr.cho', '            if j <= s0 || nb >= 4 {', '            if j <= s0 || nb >= 5 {'),
+    ("anti: the join's tables are not counted", 'src/corr.cho', '                if nv + per * nb > exec.max_tables() {', '                if false {'),
+    ("anti: an `in`'s branch takes one room", 'src/corr.cho', '                    per = 2;', '                    per = 1;'),
+    ('anti: the subqueries after it are not counted', 'src/corr.cho', ' + onm[0] + later(sql, toks, n, c));', ' + onm[0]);'),
+    ('anti: an `in` after it is not counted', 'src/corr.cho', ' || kw(sql, toks, j, n, "in") && is(sql, toks, j + 1, n, \'(\') && kw(sql, toks, j + 2, n, "select") {', ' {'),
+    ('anti: a UNION after it is not counted', 'src/corr.cho', '        } else if kw(sql, toks, j, n, "union") {\n            m = m + 1;', '        } else if kw(sql, toks, j, n, "union") {\n            m = m + 0;'),
+    ('anti: the branches of an `in` are and-ed', 'src/corr.cho', 'put(et, st, " or ");\n                }\n                put(et, st, "(case when ");', 'put(et, st, " and ");\n                }\n                put(et, st, "(case when ");'),
+    ("anti: an `in`'s null room is its first branch's", 'src/corr.cho', '                put_name(et, st, w, rooms[p] / 64 % 64);', '                put_name(et, st, w, rooms[0] / 64 % 64);'),
+    ("anti: a branch's first conjunct is not looked at", 'src/corr.cho', '                    if has_key(sql, toks, n, cj2, nj - 1, m, inner, onm) {', '                    if has_key(sql, toks, n, cj2, nj, m, inner, onm) {'),
+    ('anti: a key the other way round is none', 'src/corr.cho', ' || ro == 0 && rown && lo > 0 && !lown {\n                return true;', ' {\n                return true;'),
+    ('anti: four parts of a UNION count its rooms', 'src/corr.cho', '            if pz < c && kind != k_exists() || np >= 4 {', '            if pz < c && kind != k_exists() || nr >= 4 {'),
+    # (equivalent, measured and retired, every statement of 6dz and of 6do agreeing:
+    # - 'a key beside the OR does not stop it' (`|| has_key(... cj, 0, nj ...)` dropped): the OR is then cut although a conjunct beside it is a key; every
+    #   branch's room is keyed by that same conjunct (`room` takes the first key, and the conjuncts beside the OR come first), so each row still costs a
+    #   search a room, and the join's tables are counted as for any split (`exec.max_tables()`, the later subqueries reserved): only the number of rooms
+    #   and their cost change, never an answer (rooms that together pass the room's 262,144 rows or 16 MiB could be refused where one is not; no statement
+    #   of the gate comes near).)
 ]
 
 # The engine's server (docs/m3-engine.md 6al): the messages and one connection. Judged by tests/engine_wire.py, which holds the server against the test program.
@@ -5926,6 +5953,14 @@ def run_engine(cancho):
                 if r.returncode != 0:
                     first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
                     return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("anti: "):
+                # an OR's branches as rooms (docs/m3-engine.md 6dz) are judged by their part of the differential, then by the correlated part, which they change
+                for part in ("orkey", "correlated"):
+                    r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=1500, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY=part))
+                    if r.returncode != 0:
+                        first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                        return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
                 return label, "SURVIVED %-46s every statement agrees" % label, True
             if label.startswith("keyjoin: "):
                 # a joined table searched by its key (docs/m3-engine.md 6dx) is judged by its part of the differential, which runs alone

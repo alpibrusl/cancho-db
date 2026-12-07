@@ -711,9 +711,12 @@ fn shape[&z, &q, &b, &s, &t, &d, &e, &u, &f, &m](pg: &!z pager.Pager, w: &!q exe
         let ex = alloc_slice[g](20, 0);
         let pcl = alloc_slice[g](8, 0);
         let cj = alloc_slice[g](64, 0);
-        let rooms = alloc_slice[g](8, 0);
+        let rooms = alloc_slice[g](16, 0);
+        let cj2 = alloc_slice[g](64, 0);
+        let br = alloc_slice[g](10, 0);
         // the parts of an EXISTS's UNION; one part for the others; an `in`'s UNION that names nothing around it, two rooms of its parts (6dw 1)
         var nr = 0;
+        var np = 0;
         var pa = i + 1;
         if kind == k_in() && derived.union_at(sql, toks, i + 1, c) < c {
             let rk = in_union(pg, w, b, sql, toks, n, i, c, x0, x1, root, ed, et, st, onm, subq.raw_at(toks, fcl[7], n, len(sql)));
@@ -732,7 +735,7 @@ fn shape[&z, &q, &b, &s, &t, &d, &e, &u, &f, &m](pg: &!z pager.Pager, w: &!q exe
             if pz > c {
                 pz = c;
             }
-            if pz < c && kind != k_exists() || nr >= 4 {
+            if pz < c && kind != k_exists() || np >= 4 {
                 return 1;
             }
             if !clauses(sql, toks, n, pa, pz, pcl) || !from_names(sql, toks, n, pcl[0] + 1, pcl[7], inner) {
@@ -774,16 +777,27 @@ fn shape[&z, &q, &b, &s, &t, &d, &e, &u, &f, &m](pg: &!z pager.Pager, w: &!q exe
                 // nothing of the SELECT around it: the pass computes it once
                 return 1;
             }
-            ex[0] = 0;
-            let rk = room(pg, w, b, sql, toks, n, kind, pa, pz, pcl, inner, onm, cj, nj, ex, x0, x1, root, ed, et, st, subq.raw_at(toks, fcl[7], n, len(sql)));
-            if rk < 0 - 1 {
-                return rk;
+            // an OR naming the SELECT around it, and no key beside it: a room for each of its branches, each keyed by its own (6dz 1, 2)
+            let oj = or_split(sql, toks, n, kind, cj, nj, inner, onm, br, cj2, vtab.count(contents(w.vti)) + onm[0] + later(sql, toks, n, c));
+            var bi = 0;
+            while bi == 0 || oj >= 0 && bi < br[0] {
+                var m = branch(sql, toks, n, cj, nj, oj, br[2 * bi + 1], br[2 * bi + 2], cj2);
+                if m < 0 {
+                    return 1;
+                }
+                ex[0] = 0;
+                let rk = room(pg, w, b, sql, toks, n, kind, pa, pz, pcl, inner, onm, cj2, m, ex, x0, x1, root, ed, et, st, subq.raw_at(toks, fcl[7], n, len(sql)));
+                if rk < 0 - 1 {
+                    return rk;
+                }
+                if rk < 0 {
+                    return 1;
+                }
+                rooms[nr] = rk;
+                nr = nr + 1;
+                bi = bi + 1;
             }
-            if rk < 0 {
-                return 1;
-            }
-            rooms[nr] = rk;
-            nr = nr + 1;
+            np = np + 1;
             pa = pz + 1;
             if kw(sql, toks, pa, n, "all") {
                 pa = pa + 1;
@@ -810,11 +824,24 @@ fn shape[&z, &q, &b, &s, &t, &d, &e, &u, &f, &m](pg: &!z pager.Pager, w: &!q exe
                 put(et, st, " as \"exists\"");
             }
         } else if kind == k_in() {
-            put(et, st, "(case when ");
-            put_name(et, st, w, rooms[0] % 64);
-            put(et, st, ".\"#m\" is not null then true when ");
-            put_name(et, st, w, rooms[0] / 64 % 64);
-            put(et, st, ".\"#m\" is not null then null::boolean else false end)");
+            var p = 0;
+            if nr > 1 {
+                put(et, st, "(");
+            }
+            while p < nr {
+                if p > 0 {
+                    put(et, st, " or ");
+                }
+                put(et, st, "(case when ");
+                put_name(et, st, w, rooms[p] % 64);
+                put(et, st, ".\"#m\" is not null then true when ");
+                put_name(et, st, w, rooms[p] / 64 % 64);
+                put(et, st, ".\"#m\" is not null then null::boolean else false end)");
+                p = p + 1;
+            }
+            if nr > 1 {
+                put(et, st, ")");
+            }
             if whole {
                 put(et, st, " as \"?column?\"");
             }
@@ -887,6 +914,189 @@ fn eq_at[&s, &t](sql: &s [byte], toks: &t [int], n: int, a: int, z: int) -> [] i
             return j;
         }
         j = j + 1;
+    }
+    return 0 - 1;
+}
+
+// Tokens `a` to `z` without the parentheses that enclose all of them (not a subquery's): where what is inside begins and ends.
+fn inside[&s, &t](sql: &s [byte], toks: &t [int], n: int, a: int, z: int) -> [] (int, int) {
+    var x = a;
+    var y = z;
+    while y - x >= 3 && is(sql, toks, x, n, '(') && !kw(sql, toks, x + 1, n, "select") && subq.after_close(sql, toks, x, n) == y {
+        x = x + 1;
+        y = y - 1;
+    }
+    return (x, y);
+}
+
+// Whether token `j` opens a depth an OR or an AND inside it is not cut at (a parenthesis, a CASE), or closes one.
+fn opens[&s, &t](sql: &s [byte], toks: &t [int], n: int, j: int) -> [] bool {
+    return is(sql, toks, j, n, '(') || kw(sql, toks, j, n, "case");
+}
+
+fn closes[&s, &t](sql: &s [byte], toks: &t [int], n: int, j: int) -> [] bool {
+    return is(sql, toks, j, n, ')') || kw(sql, toks, j, n, "end");
+}
+
+// Whether conjuncts `f` to `to` of `cj` hold a key as `room` takes one, `own = outer` either way round (docs/m3-engine.md 6dz 2).
+fn has_key[&s, &t, &c, &i, &o](sql: &s [byte], toks: &t [int], n: int, cj: &c [int], f: int, to: int, inner: &i [int], onm: &o [int]) -> [] bool {
+    var k = f;
+    while k < to {
+        let e = eq_at(sql, toks, n, cj[2 * k], cj[2 * k + 1]);
+        if e > cj[2 * k] {
+            let (lo, lown) = refs(sql, toks, n, cj[2 * k], e, inner, onm);
+            let (ro, rown) = refs(sql, toks, n, e + 1, cj[2 * k + 1], inner, onm);
+            if lo == 0 && lown && ro > 0 && !rown || ro == 0 && rown && lo > 0 && !lown {
+                return true;
+            }
+        }
+        k = k + 1;
+    }
+    return false;
+}
+
+// The branches of the OR of tokens `a` to `z` (parentheses off) cut at the ORs of its depth, into `br` from 1 ([0] how many): how many, 0 for none or past 4.
+fn branches[&s, &t, &b](sql: &s [byte], toks: &t [int], n: int, a: int, z: int, br: &!b [int]) -> [] int {
+    let (x, y) = inside(sql, toks, n, a, z);
+    var d = 0;
+    var nb = 0;
+    var s0 = x;
+    var j = x;
+    while j <= y {
+        var cut = j == y;
+        if !cut {
+            if opens(sql, toks, n, j) {
+                d = d + 1;
+            } else if closes(sql, toks, n, j) {
+                d = d - 1;
+            } else if d == 0 && kw(sql, toks, j, n, "or") {
+                cut = true;
+            }
+        }
+        if cut {
+            if j <= s0 || nb >= 4 {
+                return 0;
+            }
+            br[2 * nb + 1] = s0;
+            br[2 * nb + 2] = j;
+            nb = nb + 1;
+            s0 = j + 1;
+        }
+        j = j + 1;
+    }
+    if nb < 2 {
+        return 0;
+    }
+    br[0] = nb;
+    return nb;
+}
+
+// Into `cj2`, the conjuncts of `cj` but `oj` and those of branch `a` to `z` (cut at ANDs not a BETWEEN's, parentheses off; none for `oj` -1): how many, or -1.
+fn branch[&s, &t, &c, &d](sql: &s [byte], toks: &t [int], n: int, cj: &c [int], nj: int, oj: int, a: int, z: int, cj2: &!d [int]) -> [] int {
+    var m = 0;
+    var k = 0;
+    while k < nj {
+        if k != oj {
+            cj2[2 * m] = cj[2 * k];
+            cj2[2 * m + 1] = cj[2 * k + 1];
+            m = m + 1;
+        }
+        k = k + 1;
+    }
+    if oj < 0 {
+        return m;
+    }
+    let (x, y) = inside(sql, toks, n, a, z);
+    var d = 0;
+    var btw = false;
+    var s0 = x;
+    var j = x;
+    while j <= y {
+        var cut = j == y;
+        if !cut {
+            if opens(sql, toks, n, j) {
+                d = d + 1;
+            } else if closes(sql, toks, n, j) {
+                d = d - 1;
+            } else if d == 0 && kw(sql, toks, j, n, "between") {
+                btw = true;
+            } else if d == 0 && kw(sql, toks, j, n, "and") {
+                if btw {
+                    btw = false;
+                } else {
+                    cut = true;
+                }
+            }
+        }
+        if cut {
+            if j <= s0 || 2 * m + 2 > len(cj2) {
+                return 0 - 1;
+            }
+            let (p, q) = inside(sql, toks, n, s0, j);
+            cj2[2 * m] = p;
+            cj2[2 * m + 1] = q;
+            m = m + 1;
+            s0 = j + 1;
+        }
+        j = j + 1;
+    }
+    return m;
+}
+
+// The tables of the room the subqueries after token `c` may take: two for each EXISTS and `in (select`, one more for each UNION (6dz 2).
+fn later[&s, &t](sql: &s [byte], toks: &t [int], n: int, c: int) -> [] int {
+    var m = 0;
+    var j = c + 1;
+    while j < n {
+        if kw(sql, toks, j, n, "exists") || kw(sql, toks, j, n, "in") && is(sql, toks, j + 1, n, '(') && kw(sql, toks, j + 2, n, "select") {
+            m = m + 2;
+        } else if kw(sql, toks, j, n, "union") {
+            m = m + 1;
+        }
+        j = j + 1;
+    }
+    return m;
+}
+
+// The conjunct of `cj` that is an OR to be cut into a room for each branch, its branches in `br`; -1 for none (6dz 2): only for an EXISTS or an `in`, whose
+// conjuncts have no key beside it, of which at least one branch has a key, at most 4 branches, and the tables of a join at most `exec.max_tables()` with
+// `nv`: the statement's rooms so far, the frame's own tables and two for each subquery after this one.
+fn or_split[&s, &t, &c, &i, &o, &b, &d](sql: &s [byte], toks: &t [int], n: int, kind: int, cj: &c [int], nj: int, inner: &i [int], onm: &o [int], br: &!b [int], cj2: &!d [int], nv: int) -> [] int {
+    if kind != k_exists() && kind != k_in() || has_key(sql, toks, n, cj, 0, nj, inner, onm) {
+        return 0 - 1;
+    }
+    var k = 0;
+    while k < nj {
+        let (o, u) = refs(sql, toks, n, cj[2 * k], cj[2 * k + 1], inner, onm);
+        if o > 0 {
+            let nb = branches(sql, toks, n, cj[2 * k], cj[2 * k + 1], br);
+            if nb > 0 {
+                var per = 1;
+                if kind == k_in() {
+                    per = 2;
+                }
+                if nv + per * nb > exec.max_tables() {
+                    return 0 - 1;
+                }
+                var keyed = false;
+                var bi = 0;
+                while bi < nb {
+                    let m = branch(sql, toks, n, cj, nj, k, br[2 * bi + 1], br[2 * bi + 2], cj2);
+                    if m < 0 {
+                        return 0 - 1;
+                    }
+                    if has_key(sql, toks, n, cj2, nj - 1, m, inner, onm) {
+                        keyed = true;
+                    }
+                    bi = bi + 1;
+                }
+                if keyed {
+                    return k;
+                }
+                return 0 - 1;
+            }
+        }
+        k = k + 1;
     }
     return 0 - 1;
 }
