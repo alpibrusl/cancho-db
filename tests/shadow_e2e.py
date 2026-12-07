@@ -1796,9 +1796,10 @@ def part_default():
     f = sh.fields()
     wrote = len(marks(px.db))
     print("     default: %s" % sh.counts().decode(errors="replace").splitlines()[:6])
-    check("default: divergent=0, the run not ended, the clock given to every unit that wrote (clocks=%s, %d wrote), statements agreed (%s)"
-          % (f.get("clocks"), wrote, f.get("agreed")), code == 0 and f.get("divergent") == "0" and f.get("runs-ended") == "-" and f.get("runs") == "1"
-          and int(f.get("clocks", "0")) >= wrote >= 30 and int(f.get("agreed", "0")) >= 40, (code, f, sh.stderr()[-400:]))
+    check("default: divergent=0, the run not ended, the clock given to every unit that wrote (clocks=%s, %d wrote), statements agreed, alone (%s) and "
+          "crossed (%s), none differed" % (f.get("clocks"), wrote, f.get("agreed"), f.get("crossed-agreed")), code == 0 and f.get("divergent") == "0"
+          and f.get("runs-ended") == "-" and f.get("runs") == "1" and int(f.get("clocks", "0")) >= wrote >= 30 and int(f.get("agreed", "0")) >= 10
+          and int(f.get("agreed", "0")) + int(f.get("crossed-agreed", "0")) >= 70 and int(f.get("crossed-agreed", "0")) >= 1 and f.get("crossed-differed") == "0" and f.get("not-compared") == "0", (code, f, sh.stderr()[-400:]))
     images_agreed("default", f, wrote)
     bad = pg("select (select count(*) from df_ev where at < now() - interval '1 hour' or at > now()) + (select count(*) from df_mix where a is null "
              "or b is null or c is null or d is null or e is null or a < now() - interval '1 hour' or a > now())", px.db)
