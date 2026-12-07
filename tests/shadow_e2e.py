@@ -14,6 +14,7 @@ tests/mutants.py) are built here, or taken from $SHADOW_ADVERSARIES if it names 
 $SHADOW_N (default 1500) size the random histories. Exit status 1 if any check fails.
 """
 import atexit
+import fcntl
 import hashlib
 import os
 import random
@@ -2116,12 +2117,26 @@ def teeonly_crowd(port, db, i, out):
 def teeonly_run(label, engine=ENGINE, crowd=True):
     """A tee-only proxy and a comparator: the workload, three clients at once and a reader. Answers (shadow, proxy, statements, units, the client)."""
     px = TeeOnlyProxy()
+    # a client paired before the comparator, between units: its table and row are in the load, and what it writes after is followed (J5g 4: L)
+    c0 = PgClient(px.port, px.db)
+    c0.q("create table look (k integer primary key, note text)")
+    c0.q("insert into look values (1, 'before')")
     sh = Shadow(px, engine)
     check("%s: the comparator connects and starts a run" % label, sh.wait_run(1, 60), sh.stderr()[-300:])
+    c0.units = 0
+    c0.q("insert into look values (2, 'after') returning k, note")
+    c0.q("update look set note = 'again' where k = 1 returning k, note")
     c = PgClient(px.port, px.db)
-    n = teeonly_workload(c)
+    n = teeonly_workload(c) + 2
+    # thirty Queries sent at once, each its own transaction: each waits for the ReadyForQuery before it (J5g 5), so the C made at each end
+    # holds its own transaction and no later one
+    c.s.sendall(b"".join(Query("insert into look values (%d, 'piped')" % k) for k in range(3, 33)))
+    for _ in range(30):
+        c.z()
+    n += 30
     c.close()
-    units = c.units
+    c0.close()
+    units = c.units + c0.units
     if crowd:
         out = []
         ts = [threading.Thread(target=teeonly_crowd, args=(px.port, px.db, i, out)) for i in range(3)]
@@ -2165,9 +2180,10 @@ def part_teeonly():
           "none not compared, none unfollowed" % (agreed, n, f.get("agreed")), f.get("divergent") == "0" and f.get("runs-ended") == "-" and agreed == n
           and f.get("proxy-answered") == "0" and f.get("engine-refused") == "0" and f.get("not-compared") == "0" and f.get("crossed-differed") == "0"
           and f.get("unfollowed") == "0" and int(f.get("crossed-agreed", "0")) >= 1, (f, sh.stderr()[-400:]))
-    wrote = int(pg("select count(distinct xid) from cdb.delta", px.db).stdout.strip() or "0")
-    check("teeonly: the images of every transaction that wrote rows compared and agreed (%s of %d), and the clock given to each" % (f.get("images-compared"), wrote),
-          wrote >= 30 and int(f.get("images-compared", "0")) >= wrote and f.get("images-agreed") == f.get("images-compared") and f.get("images-unknown") == "0"
+    # the transactions that wrote rows after the load, and the definitions of the workload: each one C, its images compared, its clock given
+    wrote = int(pg("select count(distinct xid) from cdb.delta where tbl <> 'look' or new_row->>'note' <> 'before'", px.db).stdout.strip() or "0") + len(TEEONLY_DDL)
+    check("teeonly: the images of every transaction that wrote compared and agreed (%s of %d), and the clock given to each" % (f.get("images-compared"), wrote),
+          wrote >= 30 and int(f.get("images-compared", "0")) == wrote and f.get("images-agreed") == f.get("images-compared") and f.get("images-unknown") == "0"
           and f.get("images-off") == "0" and int(f.get("clocks", "0")) >= wrote, (f, wrote))
     QUIET.append(sh)
     # 3. the client's bytes: the same with and without a comparator attached
@@ -2211,6 +2227,9 @@ def part_teeonly():
     # 6. PostgreSQL's own login: a role with a password (SCRAM-SHA-256 by pg_hba.conf) through the proxy, a wrong one refused by PostgreSQL; a wrong database
     px = TeeOnlyProxy()
     hba = pg("show hba_file").stdout.strip()
+    # one runner at a time edits pg_hba.conf (tests/mutants.py runs several copies of this test on one server)
+    lock = open(Path(tempfile.gettempdir()) / ("cdb_hba_%d.lock" % PG_PORT), "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
     saved = Path(hba).read_text() if hba and Path(hba).exists() else None
     try:
         pg("drop role if exists tq_app")
@@ -2226,6 +2245,10 @@ def part_teeonly():
                                   env=dict(os.environ, PGPASSWORD=pw, PGSSLMODE="prefer"), timeout=30)
         ok = as_app("zq-pass-61", "insert into look values (1, 'app') returning k, note")
         bad = as_app("not-it", "select 1")
+        tls = subprocess.run(["psql", "-X", "-q", "-At", "-h", "127.0.0.1", "-p", str(px.port), "-U", "tq_app", "-d", px.db, "-c", "select 1"], capture_output=True,
+                             text=True, env=dict(os.environ, PGPASSWORD="zq-pass-61", PGSSLMODE="require"), timeout=30)
+        check("teeonly: TLS asked for is answered N (sslmode=require: the server does not support SSL)", tls.returncode != 0 and "does not support SSL" in tls.stderr,
+              tls.stderr[-200:])
         check("teeonly: a role with a password (scram-sha-256) logs in through the proxy with psql and writes through the capture", saved is not None and ok.returncode == 0
               and ok.stdout.strip() == "1|app", (ok.returncode, ok.stdout[-100:], ok.stderr[-200:]))
         check("teeonly: a wrong password is refused by PostgreSQL through the proxy", bad.returncode != 0 and "password authentication failed" in bad.stderr, bad.stderr[-200:])
@@ -2237,29 +2260,66 @@ def part_teeonly():
             pg("select pg_reload_conf()")
         pg("drop owned by tq_app", px.db)
         pg("drop role if exists tq_app")
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
     wrong = subprocess.run(["psql", "-X", "-At", "-h", "127.0.0.1", "-p", str(px.port), "-U", "postgres", "-d", "postgres", "-c", "select 1"], capture_output=True, text=True, timeout=30)
     check("teeonly: a database other than the configured one is refused tee-only-database", wrong.returncode != 0 and "tee-only-database" in wrong.stderr, wrong.stderr[-200:])
     px.stop()
     said = px.err.read_bytes()
     check("teeonly: no password in the proxy's standard error", b"zq-pass-61" not in said and b"not-it" not in said, said[-200:])
-    # 7. COPY: passed through, the client unfollowed; its write past the load ends the run as an unseen client's does
+    # 7. a client inside a transaction when the comparator connects: unseen, its commit (in progress at the load's snapshot) ends the run; then
+    # the observer lost: the tee closed, said tee-observer, and the clients served on
+    px = TeeOnlyProxy()
+    c = PgClient(px.port, px.db)
+    c.q("create table seat (k integer primary key, note text)")
+    c.q("begin")
+    c.q("insert into seat values (1, 'open')")
+    # another transaction that commits after this one's xid was given: the load's snapshot then has it in progress below its xmax (xip)
+    pg("insert into seat values (100, 'other')", px.db)
+    sh = Shadow(px)
+    sh.wait_run(1, 60)
+    c.q("commit")
+    sh.wait_fields(lambda x: x.get("runs-ended") != "-", 30)
+    f = sh.fields()
+    check("teeonly: a client inside a transaction when the comparator connects is unseen, and its commit past the load ends the run shadow-unseen-write",
+          f.get("runs-ended") == "shadow-unseen-write", (f, sh.stderr()[-300:]))
+    killed = pg("select pg_terminate_backend(pid) from pg_stat_activity where application_name = 'cancho-db-tee-only' and datname = '%s'" % px.db).stdout.strip()
+    ans = c.q("insert into seat values (2, 'lost') returning k")
+    c.close()
+    wait_for(lambda: b"tee-observer" in px.err.read_bytes(), 10)
+    check("teeonly: the observer lost, the tee is closed (tee-observer) and the client is served on", killed == "t" and b"proxy: tee tee-observer" in px.err.read_bytes()
+          and [b for t, b in ans if t == "C"] == [b"INSERT 0 1\0"], (killed, px.err.read_bytes()[-200:], ans[-2:]))
+    px.stop()
+    sh.finish()
+    QUIET.append(sh)
+    # 8. COPY: passed through, the client unfollowed; its write past the load ends the run as an unseen client's does. Before it, a Query of two
+    # transactions: its images not one commit's (images-unknown)
     px = TeeOnlyProxy()
     sh = Shadow(px)
     sh.wait_run(1, 60)
     c = PgClient(px.port, px.db)
     c.q(TEEONLY_DDL[3])
+    c.q("begin; insert into mute values (7, 'a'); commit; begin; insert into mute values (8, 'b'); commit")
+    sh.wait_fields(lambda x: x.get("images-unknown") == "1", 20)
+    unknown = sh.fields().get("images-unknown")
     c.s.sendall(Query("copy mute (k, note) from stdin"))
     first = c.one()
     c.s.sendall(msg(b"d", b"1\tzq-marker-7341\n") + msg(b"c"))
     ans = c.z()
     c.close()
-    sh.wait_fields(lambda x: x.get("unfollowed") == "1" and x.get("paired") == "0", 30)
+    # a message longer than the proxy's buffer for a client (256 KiB): passed on as it comes, the client unfollowed
+    c3 = PgClient(px.port, px.db)
+    big = c3.q("insert into mute values (9, '%s')" % ("x" * 300000))
+    c3.close()
+    sh.wait_fields(lambda x: x.get("unfollowed") == "2" and x.get("paired") == "0", 30)
     px.stop()
     sh.finish()
     f = sh.fields()
     tags = [body for t, body in ans if t == "C"]
     check("teeonly: COPY from stdin works through the proxy (CopyInResponse, COPY 1)", first[0] == "G" and tags == [b"COPY 1\0"], (first, tags))
-    check("teeonly: the comparator counts the client unfollowed and ends the run shadow-unseen-write", f.get("unfollowed") == "1"
+    check("teeonly: a Query of two transactions: images-unknown=1, nothing divergent", unknown == "1" and f.get("divergent") == "0", (unknown, f))
+    check("teeonly: a message of 300,000 bytes passes through the proxy (INSERT 0 1)", [b for t, b in big if t == "C"] == [b"INSERT 0 1\0"], big[-2:])
+    check("teeonly: the comparator counts both clients unfollowed (COPY, the long message) and the run ended shadow-unseen-write", f.get("unfollowed") == "2"
           and f.get("runs-ended") == "shadow-unseen-write", (f, sh.stderr()[-300:]))
     QUIET.append(sh)
 

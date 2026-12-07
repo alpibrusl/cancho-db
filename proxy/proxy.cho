@@ -19,6 +19,7 @@ import cdb.forkpath;
 import cdb.catalog;
 import cdb.extended;
 import cdb.tee;
+import cdb.teeonly;
 import std.option;
 
 // `proxy` -- slice P0 of the cancho-db proxy (`docs/m1-proxy.md`): the front door in front of PostgreSQL.
@@ -1691,9 +1692,28 @@ fn main(world: World) -> [] int {
     var shadow_port = 0;
     var good = false;
     var bad_shadow = false;
+    // (docs/m3-engine.md 6dy J5g 1) `tee-only`, the last of seven words after `shadow=PORT`: 1 to run it, 2 a usage it is not in, 3 no `shadow=`
+    var tee_only = 0;
     borrow args as &g in {
         let n = arg_count(g);
-        if n == 11 {
+        var i = 1;
+        while i < n {
+            if bytes.equal(arg(g, i), "tee-only") {
+                tee_only = 2;
+                if n == 7 && i == 6 || n == 8 && i == 7 && !(len(arg(g, 6)) > 7 && bytes.equal(arg(g, 6)[0..7], "shadow=")) {
+                    tee_only = 3;
+                } else if n == 8 && i == 7 {
+                    tee_only = 1;
+                    shadow_port = number_of(arg(g, 6)[7..len(arg(g, 6))]);
+                    listen_port = number_of(arg(g, 1));
+                    server_port = number_of(arg(g, 3));
+                    bad_shadow = shadow_port <= 0 || shadow_port > 65535 || shadow_port == listen_port;
+                    good = !bad_shadow && listen_port > 0 && listen_port < 65536 && server_port > 0 && server_port < 65536 && len(arg(g, 4)) > 0 && len(arg(g, 5)) > 0;
+                }
+            }
+            i = i + 1;
+        }
+        if n == 11 && tee_only == 0 {
             // `shadow=PORT` (docs/m3-engine.md 6dy J5a): a port that is not the listen port
             let w = arg(g, 10);
             shadow_port = 0 - 1;
@@ -1702,7 +1722,7 @@ fn main(world: World) -> [] int {
             }
             bad_shadow = shadow_port < 1 || shadow_port > 65535 || shadow_port == number_of(arg(g, 1));
         }
-        if n == 10 || n == 11 && !bad_shadow {
+        if tee_only == 0 && (n == 10 || n == 11 && !bad_shadow) {
             listen_port = number_of(arg(g, 1));
             server_port = number_of(arg(g, 3));
             good = listen_port > 0 && listen_port < 65536 && server_port > 0 && server_port < 65536 && len(arg(g, 4)) > 0 && len(arg(g, 5)) == 64 && len(arg(g, 6)) > 0 && len(arg(g, 7)) > 0;
@@ -1716,7 +1736,30 @@ fn main(world: World) -> [] int {
             }
         }
     }
-    if !good {
+    if tee_only > 1 || tee_only == 1 && !good {
+        borrow mut io as &!e in {
+            if bad_shadow {
+                io.error_all(e, "proxy: shadow-port: shadow=PORT names a port from 1 to 65535 other than the listen port\n");
+            } else if tee_only == 3 {
+                io.error_all(e, "proxy: tee-only-needs-shadow: tee-only shadows a comparator and needs shadow=PORT before it\n");
+            } else {
+                io.error_all(e, "proxy: tee-only-usage: proxy <listen port> <upstream host> <upstream port> <upstream user> <upstream database> shadow=PORT tee-only\n");
+            }
+        }
+    } else if tee_only == 1 {
+        status = 3;
+        borrow args as &g in {
+            borrow mut heap as &!h in {
+                borrow net as &nn in {
+                    borrow clock as &ck in {
+                        borrow mut io as &!o in {
+                            status = teeonly.serve(h, o, nn, ck, arg(g, 2), listen_port, server_port, arg(g, 4), arg(g, 5), shadow_port);
+                        }
+                    }
+                }
+            }
+        }
+    } else if !good {
         borrow mut io as &!e in {
             if bad_shadow {
                 io.error_all(e, "proxy: shadow-port: shadow=PORT names a port from 1 to 65535 other than the listen port\n");
