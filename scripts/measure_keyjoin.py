@@ -16,6 +16,11 @@ both are compared. Nothing else is asserted: it is the table the design note rea
   three   three tables: `pal`, `look` by its key, `crew` by both columns of its key
   plainix `pal join seat on seat.box = pal.id`: a column of a plain index, a thousand rows a value
   noindex `pal join look on look.tone = pal.id`: a column of no index
+  orex    6dz: `exists` of `mute2` (100 pairs, past the 48 values of the text forms, so a room) whose WHERE is an OR of two conjunctions, each
+          binding a column of `mute2` to `pal.id`, counted
+  ornotex 6dz: the same `not exists` alone, counted
+
+MEASURE_ONLY=left,orex (names joined by commas) runs those statements only.
 """
 import os
 import subprocess
@@ -41,7 +46,11 @@ STMTS = [
     ("three", "select count(*), count(c.id) from pal p join look v on v.id = p.id left join crew c on c.team = 't' and c.id = v.id"),
     ("plainix", "select count(*) from pal p join seat s on s.box = p.id"),
     ("noindex", "select count(*) from pal p join look v on v.tone = p.id"),
+    ("orex", "select count(*) from pal p where " + NOTEX[8:].replace("mute", "mute2")),
+    ("ornotex", "select count(*) from pal p where " + NOTEX[4:].replace("mute", "mute2")),
 ]
+if os.environ.get("MEASURE_ONLY"):
+    STMTS = [s for s in STMTS if s[0] in os.environ["MEASURE_ONLY"].split(",")]
 
 
 def setup(n):
@@ -53,7 +62,10 @@ def setup(n):
            "create table mute (a bigint, b bigint, primary key (a, b))",
            "create table look (id bigint primary key, tone bigint, hue text)",
            "insert into mute select 1, g * 7 from generate_series(1, 10) g",
-           "insert into mute select g * 11, 1 from generate_series(1, 10) g"]
+           "insert into mute select g * 11, 1 from generate_series(1, 10) g",
+           "create table mute2 (a bigint, b bigint, primary key (a, b))",
+           "insert into mute2 select 1, g * 7 from generate_series(1, 50) g",
+           "insert into mute2 select g * 11, 1 from generate_series(1, 50) g"]
     for a in range(1, n + 1, 50000):
         z = min(n, a + 49999)
         out += ["insert into pal select g, 'n' || g from generate_series(%d, %d) g" % (a, z),

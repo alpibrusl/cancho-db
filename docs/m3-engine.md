@@ -10762,6 +10762,12 @@ DELETE's WHERE (no room, 6do 9).
 4. *Mutants* labelled `orkey:` and judged by `ENGINE_CHECK_ONLY=orkey`: every change above, each killed or retired as equivalent with its reason;
    the older mutants of the lines it moves re-anchored and run; every mutant's original text checked to occur exactly once in its file.
 
+*The gate before the code, measured at 7b41b5f* (`ENGINE_CHECK_ONLY=orkey PG_E2E_PORT=5602 python3 tests/engine_check.py build/enginecheck`, the
+build of 7b41b5f): 136 statements, of which 48 are refused (47 `engine-too-big`: every statement of the list at 3,000 and 20,000 rows but the
+`in`s at 3,000 and the null parameter; 1 `engine-unsupported`, the LEFT JOIN shape by parameters), so the gate fails; the other 88 are answered as
+PostgreSQL 16.15 answers them (the tables, the sizes 0 to 60 and the forms the bound does not reach). The one refused on purpose is refused
+`engine-too-big`, as it must stay.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
