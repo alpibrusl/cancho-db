@@ -11721,7 +11721,7 @@ which is what this machine's `psql` is linked to) is served as before; nothing i
 | The client | `pq=offer` (and no word) | `pq=require` | `pq=off` |
 |---|---|---|---|
 | lists the hybrid and sends a share of it (Python's `ssl` on OpenSSL 3.5, Go 1.24, Chrome) | the hybrid, 0x11EC | the hybrid | X25519 (its other share) |
-| lists the hybrid, sends a share of X25519 only | X25519 | a HelloRetryRequest, then the hybrid | X25519 |
+| lists the hybrid, sends a share of X25519 only (*as built: no client here makes this hello; the row is the package's, not tested here*) | X25519 | a HelloRetryRequest, then the hybrid | X25519 |
 | does not list it (libpq on OpenSSL 3.0, Python's `ssl` held to X25519) | its classical group, as before | **refused**: alert 71 and the connection ended | its classical group |
 | lists only the hybrid | the hybrid | the hybrid | refused: `handshake_failure`, no group in common |
 
@@ -11756,8 +11756,10 @@ the client: a relay between the client and the server copies the bytes both ways
 
 - *An OpenSSL client with the group:* Python's `ssl` where it is built on OpenSSL 3.5 or later (this machine's is 3.5.9), left to its
   defaults (the hybrid first, with a share); `openssl s_client` where `openssl` is 3.5 or later (this machine's is 3.0.13, so not here).
-- *Go's `crypto/tls`* (Go 1.24 and later have X25519MLKEM768), a client of ours of fifty lines (`tests/pqclient/main.go`), told its groups on
-  the command line. CI's Python (`ubuntu-latest`, OpenSSL 3.0) has no ML-KEM; its Go builds `verifiers/go`, whose `go.mod` says 1.24, so
+- *Go's `crypto/tls`* (Go 1.24 and later have X25519MLKEM768), a client of ours (`tests/pqclient/main.go`; *corrected:* this said fifty lines,
+  it is 125), told its groups on the command line. *Found by building it:* Go 1.24 puts the groups in its own order whatever it is told, so
+  with the hybrid listed it always sends the hybrid's share first; the row of the table above that lists the hybrid and shares X25519 only is
+  made by no client here. CI's Python (`ubuntu-latest`, OpenSSL 3.0) has no ML-KEM; its Go builds `verifiers/go`, whose `go.mod` says 1.24, so
   there Go is the client with the group. *If no client here has the group, the test fails*: a gate that cannot run its main case says so.
 - *Classical clients:* Python's `ssl` held to X25519 (`set_ecdh_curve`), and to P-256; Go held to X25519.
 
@@ -11768,8 +11770,9 @@ connection is. Under `pq=off`, a client with a hybrid share agrees on X25519 and
 served under `require`. They are shown to fail before the code: against the server built at 1506cec8 (no hybrid at all) and against the one
 built at the new pin with no code (where only the cases of the setting fail).
 
-**Cost (to measure).** `scripts/measure_tls.py` (6bq) connects through TLS and in clear; a new mode measures connects to `ReadyForQuery` with
-the hybrid and without it, the same server, the median of many, and the bytes of each first flight.
+**Cost (to measure).** ~~`scripts/measure_tls.py` (6bq) connects through TLS and in clear; a new mode measures~~ *Built as a script of its
+own, `scripts/measure_pq.py`, which measures* connects to `ReadyForQuery` with the hybrid and without it, the same server, the median of many,
+and the bytes of each first flight.
 
 **What this does not show.** That `std.mlkem` or the package are right: their own gates' claim, and nobody outside has reviewed them
 (6bq). That a recorded connection made before this pin is safe. Any post-quantum signature. Clients other than those above (psql here is

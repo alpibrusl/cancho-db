@@ -17,13 +17,17 @@ import tls;
 
 // The engine's server (docs/m3-engine.md 6al): PostgreSQL's protocol in front of the engine, with no PostgreSQL behind it.
 //
-//     engine PAGEFILE PORT [KEYFILE [ROOTFILE [IDLE_MS WRITE_MS [REVOKEDFILE]]]] [tls=DIRECTORY] [places=N] [logins=challenge] [deletes=erase] [shadow] [check-purge]
+//     engine PAGEFILE PORT [KEYFILE [ROOTFILE [IDLE_MS WRITE_MS [REVOKEDFILE]]]] [tls=DIRECTORY] [pq=offer|require|off] [places=N] [logins=challenge] [deletes=erase] [shadow] [check-purge]
 //
 // `deletes=erase` (docs/m3-engine.md 6du): every statement that writes over or removes a row erases that row's past, and every commit that did so is made twice and the
 // file purged before it is answered, as `cancho_erase` is: no byte of what it removed or wrote over is left in the page file.
 //
 // `tls=DIRECTORY` (docs/m3-engine.md 6bq): the directory holds `chain.pem` and `key.pem` (ECDSA P-256), and a client that asks for TLS is given it. A directory whose
 // files cannot be read or are refused is a refusal to start (status 2), with the reason on standard error.
+//
+// `pq=offer|require|off` (docs/m3-engine.md 6ec): the post-quantum key exchange X25519MLKEM768 of the TLS it serves. `offer`, the default: a client's share of it is
+// taken before any other; `require`: a client that has none is refused in the handshake (alert 71); `off`: never. Any other value is refused (`pq-value`), and
+// so is the word without `tls=` (`pq-without-tls`): status 2, before anything is opened.
 //
 // `shadow` (docs/m3-engine.md 6dy J5c): a shadow run's engine. `select cancho_shadow_clock(N)` gives the connection's next transaction its clock, and each commit
 // says the root of the images it changed in a notice; with a KEYFILE or a ROOTFILE it is refused (`shadow-keyed`), status 2, before anything is opened.
@@ -267,7 +271,7 @@ fn begins[&w](word: &w [byte], lit: &static [byte]) -> [] bool {
 
 // Whether a word is one of the options that come after the words that have a place: `tls=DIRECTORY` (6bq), `places=N` (6bt).
 fn is_option[&w](word: &w [byte]) -> [] bool {
-    return begins(word, "tls=") || begins(word, "places=") || bytes_equal(word, "logins=challenge") || bytes_equal(word, "deletes=erase") || bytes_equal(word, "shadow");
+    return begins(word, "tls=") || begins(word, "pq=") || begins(word, "places=") || bytes_equal(word, "logins=challenge") || bytes_equal(word, "deletes=erase") || bytes_equal(word, "shadow");
 }
 
 fn bytes_equal[&w](word: &w [byte], lit: &static [byte]) -> [] bool {
@@ -291,6 +295,26 @@ fn option_at[&a](args: &a Args, lit: &static [byte]) -> [args] int {
 
 fn tls_word[&a](args: &a Args) -> [args] int {
     return option_at(args, "tls=");
+}
+
+// The post-quantum key exchange the command line asks for (6ec): the package's `pq_offer()` with no `pq=`, its `pq_require()` or `pq_off()`, or -1 for any other
+// value.
+fn pq_mode[&a](args: &a Args) -> [args] int {
+    let at = option_at(args, "pq=");
+    if at < 0 {
+        return tls.pq_offer();
+    }
+    let v = arg(args, at)[3..len(arg(args, at))];
+    if bytes_equal(v, "offer") {
+        return tls.pq_offer();
+    }
+    if bytes_equal(v, "require") {
+        return tls.pq_require();
+    }
+    if bytes_equal(v, "off") {
+        return tls.pq_off();
+    }
+    return 0 - 1;
 }
 
 // How many places the command line asks for (6bt): 16 with no `places=N`, N from 1 to `layout.max_places()`, or -1 for anything else.
@@ -407,6 +431,18 @@ fn main(world: World) -> [] int {
                     io.error_all(o0, "engine: refused shadow-keyed\n");
                 }
             }
+            // the post-quantum key exchange (6ec): a value that is none of the three, or the word with no certificate, is no server
+            let pq = pq_mode(g);
+            let pq_alone = option_at(g, "pq=") >= 0 && tls_word(g) < 0;
+            if pq < 0 {
+                borrow mut io as &!o1 in {
+                    io.error_all(o1, "engine: refused pq-value\n");
+                }
+            } else if pq_alone {
+                borrow mut io as &!o2 in {
+                    io.error_all(o2, "engine: refused pq-without-tls\n");
+                }
+            }
             if words(g) == 7 || words(g) == 8 {
                 idle_ms = number_of(arg(g, 5));
                 write_ms = number_of(arg(g, 6));
@@ -430,7 +466,7 @@ fn main(world: World) -> [] int {
                         rooted = 1;
                     }
                 }
-                if !(shadow && words(g) >= 4) && (words(g) == 3 || words(g) == 4 || words(g) == 5 || words(g) == 7 || words(g) == 8 && rooted == 1) && number_of(arg(g, 2)) > 0 && number_of(arg(g, 2)) < 65536 && idle_ms > 0 && write_ms > 0 && keyed >= 0 && rooted >= 0 && places(g) > 0 {
+                if pq >= 0 && !pq_alone && !(shadow && words(g) >= 4) && (words(g) == 3 || words(g) == 4 || words(g) == 5 || words(g) == 7 || words(g) == 8 && rooted == 1) && number_of(arg(g, 2)) > 0 && number_of(arg(g, 2)) < 65536 && idle_ms > 0 && write_ms > 0 && keyed >= 0 && rooted >= 0 && places(g) > 0 {
                     status = 3;
                     match open_new(fsr, arg(g, 1)) {
                         Opened::Ok(nf) => {
@@ -502,6 +538,8 @@ fn main(world: World) -> [] int {
                                                                         // the certificate (6bq): one named and not taken is no server
                                                                         var engine = tls.open_server(hh, places(g));
                                                                         borrow mut engine as &!ee in {
+                                                                            // the post-quantum key exchange (6ec), for every connection the engine serves
+                                                                            let pq_set = tls.set_post_quantum(ee, pq);
                                                                             match cert_dir(fsr, g) {
                                                                                 DirOpened::Ok(dh) => {
                                                                                     let cdir = dh;
@@ -513,6 +551,12 @@ fn main(world: World) -> [] int {
                                                                                             if tls_word(g) >= 0 {
                                                                                                 secure = identity(hh, oo, fsr, dd, ee, clock_unix_ms(kk), seen);
                                                                                                 refused = !secure;
+                                                                                            }
+                                                                                            if pq_set != 0 {
+                                                                                                io.error_all(oo, "engine: tls: refused ");
+                                                                                                io.error_all(oo, tls.refusal_tag(pq_set));
+                                                                                                io.error_all(oo, "\n");
+                                                                                                refused = true;
                                                                                             }
                                                                                             if refused {
                                                                                                 status = 2;

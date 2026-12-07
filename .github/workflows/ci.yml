@@ -13,7 +13,7 @@ concurrency:
 
 env:
   # The compiler these sources are built with. Also `[package] cancho` in cancho.toml (checked below).
-  CANCHO_REV: 1506cec8bc353dadb62c6bc29dd1aa0bf9ab831d
+  CANCHO_REV: d826520ab7410d81fc7cf15e69e3036fb9f1b7cc
 
 jobs:
   # The gate in twelve parts, run at once (scripts/check.sh says what each is and checks that this list is its own): the checks, and eleven shards of the mutants.

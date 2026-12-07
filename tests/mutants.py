@@ -4759,6 +4759,37 @@ WIRE = [
     ('tls: limit: a startup is ended at once', 'src/serve.cho',
      "if (ls[0] == 1 || ls[0] == 3) && gs[layout.g_now()] - ls[5] > gs[layout.g_write_ms()] {",
      "if (ls[0] == 1 || ls[0] == 3) && gs[layout.g_now()] - ls[5] > 0 {"),
+    # the post-quantum key exchange (docs/m3-engine.md 6ec): each held to tests/engine_pq.py, which watches the hellos from a relay
+    ('pq: the word is not one of the options', 'proxy/engine.cho',
+     'return begins(word, "tls=") || begins(word, "pq=") || begins(word, "places=")',
+     'return begins(word, "tls=") || begins(word, "places=")'),
+    ('pq: with no word the hybrid is off', 'proxy/engine.cho',
+     '    if at < 0 {\n        return tls.pq_offer();\n    }\n    let v = arg(args, at)[3..len(arg(args, at))];',
+     '    if at < 0 {\n        return tls.pq_off();\n    }\n    let v = arg(args, at)[3..len(arg(args, at))];'),
+    ('pq: the value is read from its fourth byte', 'proxy/engine.cho',
+     '    let v = arg(args, at)[3..len(arg(args, at))];',
+     '    let v = arg(args, at)[4..len(arg(args, at))];'),
+    ('pq: require is taken as offer', 'proxy/engine.cho',
+     '    if bytes_equal(v, "require") {\n        return tls.pq_require();',
+     '    if bytes_equal(v, "require") {\n        return tls.pq_offer();'),
+    ('pq: off is taken as offer', 'proxy/engine.cho',
+     '    if bytes_equal(v, "off") {\n        return tls.pq_off();',
+     '    if bytes_equal(v, "off") {\n        return tls.pq_offer();'),
+    ('pq: a value that is none of the three is offer', 'proxy/engine.cho',
+     '        return tls.pq_off();\n    }\n    return 0 - 1;\n}',
+     '        return tls.pq_off();\n    }\n    return tls.pq_offer();\n}'),
+    ('pq: a bad value is not said', 'proxy/engine.cho',
+     '                    io.error_all(o1, "engine: refused pq-value\\n");\n',
+     ''),
+    ('pq: a bad value is refused after the page file is opened', 'proxy/engine.cho',
+     '                if pq >= 0 && !pq_alone && !(shadow',
+     '                if !pq_alone && !(shadow'),
+    ('pq: the word with no certificate is a server in clear', 'proxy/engine.cho',
+     '    let pq_alone = option_at(g, "pq=") >= 0 && tls_word(g) < 0;',
+     '    let pq_alone = false;'),
+    ('pq: the mode is never given to the package', 'proxy/engine.cho',
+     '    let pq_set = tls.set_post_quantum(ee, pq);',
+     '    let pq_set = 0;'),
     # TLS (docs/m3-engine.md 6bq): each of these is held to tests/engine_tls.py
     ('tls: a server with a certificate answers N', 'src/servein.cho',
      "if kind == login.kind_ssl() && gs[layout.g_tls()] == 1 {",
@@ -5661,17 +5692,19 @@ def run_wire(cancho):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             shutil.copytree(ROOT / "src", work / "src")
+            # the server's command line (proxy/engine.cho) is mutated too: the post-quantum word (6ec)
+            shutil.copytree(ROOT / "proxy", work / "proxy")
             f = work / rel
             text = f.read_text()
             if text.count(old) != 1:
                 return label, "STALE  %-48s original text occurs %d times" % (label, text.count(old)), True
             f.write_text(text.replace(old, new))
             exe = work / "engine"
-            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/engine.cho")] + [str(work / "src" / x) for x in srcs + served] + tls_package(cancho) + ["-o", str(exe)], capture_output=True, text=True)
+            b = subprocess.run([cancho, "build", "--std", str(work / "proxy/engine.cho")] + [str(work / "src" / x) for x in srcs + served] + tls_package(cancho) + ["-o", str(exe)], capture_output=True, text=True)
             if b.returncode != 0:
                 return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
             try:
-                test = "tests/engine_wipe.py" if label.startswith("erase2") else "tests/engine_attest.py" if label.startswith("attest") else "tests/engine_challenge.py" if label.startswith("challenge") else "tests/engine_merge.py" if label.startswith("merge") else "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_corr.py" if label.startswith(("bind", "sibw", "catw")) else "tests/engine_wire.py"
+                test = "tests/engine_wipe.py" if label.startswith("erase2") else "tests/engine_attest.py" if label.startswith("attest") else "tests/engine_challenge.py" if label.startswith("challenge") else "tests/engine_merge.py" if label.startswith("merge") else "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_pq.py" if label.startswith("pq:") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_corr.py" if label.startswith(("bind", "sibw", "catw")) else "tests/engine_wire.py"
                 r = subprocess.run([sys.executable, str(ROOT / test), str(exe), str(ROOT / "build/enginecheck"), "300", "1"], capture_output=True, text=True, timeout=600, env=dict(os.environ, E2E_DB=db))
                 rc, out = r.returncode, r.stdout + r.stderr
             except subprocess.TimeoutExpired:
