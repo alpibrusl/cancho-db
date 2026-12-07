@@ -1,7 +1,7 @@
 # M2g: erasure
 
 `design.md` says erasure "must be designed before any data is stored", and gives the decision: *value payloads are encrypted per subject and stored outside the chain; erasure destroys the key; hashes stay and the chain
-still verifies.* This page tests that decision against what is built (M2: row deltas, L3a), finds a defect in it, and proposes the slices. Nothing here is built yet but the measurement of section 2.
+still verifies.* This page tests that decision against what is built (M2: row deltas, L3a), finds a defect in it, and proposes the slices. Nothing here is built yet but the measurement of section 2. *(Corrected 7 Dec 2026: E2 to E5 are built since, sections 6 to 6e; erasure on the engine is [`m3-engine.md`](m3-engine.md) 6bf and 6du.)*
 
 ## 1. What erasure has to mean here
 

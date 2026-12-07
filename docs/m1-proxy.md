@@ -2,6 +2,8 @@
 
 > **Status: design, written before the code.** Section 2 is measured (`scripts/measure_m1.py`, reproducible against any
 > PostgreSQL 16 and `psql`); sections 3 to 7 are decisions, each with what it was chosen over; nothing here is built yet.
+> *(Corrected 7 Dec 2026: built since, P0 to P3: [`m1-lowering.md`](m1-lowering.md) section 7, [`m1-commit-path.md`](m1-commit-path.md)
+> sections 5.1 to 5.11, [`m1-extended.md`](m1-extended.md) sections 7 and 8.)*
 > A claim that turns out false is corrected in place, with the change that corrected it.
 
 M1 of [`design.md`](design.md) is the cancho proxy in front of stock PostgreSQL: wire protocol, SQL parser, effect
