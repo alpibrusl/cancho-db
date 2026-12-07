@@ -5498,6 +5498,15 @@ def main():
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (ofails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
+    if os.environ.get("ENGINE_CHECK_ONLY") == "left":
+        # (6eb's part, run alone by scripts/check.sh and by its mutants: tests/mutants.py)
+        lfails, notes = engine_keyjoin.left(pg, sys.modules[__name__])
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if lfails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (lfails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
     if os.environ.get("ENGINE_CHECK_ONLY") == "interval":
         # (the intervals' part alone, which their mutants are judged by: tests/mutants.py)
         ifails, notes = intervals(pg)
