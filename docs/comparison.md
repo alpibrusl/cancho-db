@@ -45,7 +45,7 @@ Branching an agent's work is in all three. The comparison below is about what su
 | **Protecting the main branch** | `merge` grants merging "with dolt_merge. Does not allow arbitrary writes" (branch permissions) | "Only merges are allowed into protected branches", with pre-merge hooks that block on failure (branch protection, hooks) | a token's branch pattern; the call `cancho_merge` granted or not; a merge needs `write` on every table of the target (6dd) |
 | **A merge** | three-way, cell-level; conflicts and constraint violations leave the transaction "incomplete" to be resolved, or committed anyway with `@@dolt_allow_commit_conflicts` (merges) | three-way "by examining the presence and identity of files"; a conflict fails the merge unless `source-wins` or `dest-wins`, which "applies to all conflicting objects" (internals) | three-way by key over row images; a conflict, a unique value taken or a reference broken refuses it whole, naming the keys; nothing to resolve in place (6dd, C255) |
 | **What a commit says about who** | author, date, message; `--author` is "an explicit author" given by the client; `dolt_commit()` defaults to "the authenticated SQL user" (SQL procedures) | "the committer, timestamp, and a commit message, along with arbitrary key/value pairs" (internals) | the principal's public key, the token's id, the effects, the statements' hashes, the time (`docs/spec/commit.md` §2) |
-| **Proof of who** | optional: `dolt commit -S` signs with GPG; `dolt log --show-signature` (CLI) | not in the pages read | every commit signed by the server's log key (`docs/spec/commit.md`); the agent itself signs nothing (§4) |
+| **Proof of who** | optional: `dolt commit -S` signs with GPG; `dolt log --show-signature` (CLI) | not in the pages read | every commit signed by the server's log key (`docs/spec/commit.md`); the agent itself signs nothing (§4) *(corrected 7 Dec 2026: since 6de an agent that logs in by challenge attests each commit made in its name, through the sidecar, and `tools/verify.py --require-attest` refuses a commit it did not attest; C257)* |
 | **Tamper evidence** | content addresses; "This metadata is considered when creating the content address" (commit graph) | "A commit is identified by its commit ID, a digest of all the contents of the commit"; a Merkle tree of ranges (internals) | a chain of signed records, each naming its parents; `state` chains the changes (`docs/spec/commit.md`, `docs/spec/state.md`) |
 | **Whether each commit was permitted, checked by a third party without the server** | not in the pages read | not in the pages read | **yes, L2**: each commit against its token's chain of signatures, revocations, expiry, principal, branch, effects; three independent verifiers (`docs/spec/token.md` §4) |
 | **The data re-derived from the record** | the commit graph holds the data itself, content-addressed (commit graph) | the commit's Merkle tree addresses the objects (internals) | **L3a**: the facts of each commit replay to the state the log commits to (`docs/spec/l3a.md`) |
@@ -77,6 +77,10 @@ These bound every claim made from §3.
    So the server learns the key, and could append blocks and make commits in the agent's name. The guarantee holds against
    the agent; against the operator of the server, it holds only for what the log was shown before. `docs/spec/token.md` §1
    asks for a proof of possession and leaves it to the connection protocol: what the server built sends the key itself.
+   *(Corrected 7 Dec 2026: since 6de a client can log in by signing a challenge, so that the key never reaches the server
+   (C256), a server can refuse the password that carries it (`logins=challenge`), and the agent attests each commit made in
+   its name, so a commit it did not make is visible to `tools/verify.py --require-attest` (C257). That is detection, not
+   prevention: the server still signs every commit, and a password login still sends the key.)*
 2. **The server signs every commit, and chooses the time.** "`time` is the server's claim ... L2 does not make the clock
    honest" (`docs/spec/token.md` §4).
 3. **A merge's writes are not among its effects.** A merge records `call cancho_merge`; L2 cannot tell from the log that
@@ -92,6 +96,7 @@ party can check without trusting the server.* Each item is a design to write bef
 1. **The agent's key stays with the agent.** The login proves possession by signing a challenge, not by sending the seed;
    each commit carries the agent's signature over what it asked for (its statements' hashes and effects); L2 checks that
    signature under the token's last key. Then a server cannot make a commit in an agent's name, and §4.1 closes.
+   *(Built since, as a login by challenge and attestations that the verifier reads: `docs/m3-engine.md` 6de, C256, C257.)*
 2. **A merge records the tables it wrote** as effects of its commit, so L2 sees them (§4.3).
 3. **A signed record of reads**, per token, with what was read named by commitment, not by value (§4.4).
 4. **Time bounded by the client**: the agent's signature covers a time the verifier can compare with the server's (§4.2).
