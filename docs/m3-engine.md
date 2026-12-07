@@ -11036,6 +11036,331 @@ original text occurs exactly once in its file (3,113 checked, every list of `tes
   for a single-row upsert) is not compared with PostgreSQL's by any run.
 - The cost with several clients at once, and on a machine not shared; the scan's open item of 6dy J5a is unchanged. One machine.
 
+## 6ed. Encrypting what is stored: sealed pages (design, written before the code)
+
+*Design, written before the code. The owner has said yes to the direction (encryption of stored data), design first. Each statement is a choice
+(marked), a read (with the file it was read from), measured (with its command), memory (a fact about a published construction recalled in this session
+and to be re-read from its source before the code that depends on it), or open (a question for the owner, listed in 9).*
+
+**Why.** Nothing the engine stores is encrypted. The page file holds every row, every past version of a row, the log and the statements with their
+constants (read: 6as, 6au, 6n); a copy of it is a copy of the database (6bn: "a backup is a copy of the page file"). Volume encryption (LUKS, an
+encrypted cloud disk) protects a disk that is stolen while it is off; it does nothing for a file that is copied off a running machine, a backup, a
+snapshot handed to someone, or an export. Erasure (`docs/m2g-erasure.md`, 6bf, 6du) removes a person's rows from the live file and leaves salted hashes
+that say nothing; it says itself that a copy made before is not reached (read: 6du, "What it does not do, and says"). This section is about those copies.
+
+### 1. Who holds what, and what each must not learn
+
+| Who | What they hold | In scope? | What they must not learn |
+|---|---|---|---|
+| A thief of a disk that is off | the page file, backups on that disk | **yes** (volume encryption covers it too; this does not rely on it) | anything of the rows, the history, the log's contents, the statements' constants, the table names |
+| Whoever has a **copy of the page file** (`cp`, `logexport PAGEFILE pages`, a snapshot of a cloud disk, a backup left in the wrong bucket) | the file, as of some moment | **yes, the main case** | as above |
+| A **backup's keeper** | copies, one a day for years | **yes** | as above; and an erasure must reach their copies within a bound (5.4) |
+| A **verifier** given exports (`log`, `facts`, `tokens`, 6av) | the log and the facts | **yes** | the values of rows and the constants of statements. It may learn what the log is for: who wrote, when, under which token, which tables, how many rows, and hashes (salted, so not guessable: 6ag, `docs/m2g-erasure.md` D-E1, D-E7) |
+| Someone who can **write** the storage (swap two pages, put back an old one, cut the file short) | write access to the file, not the key | **yes, to be detected**: a page that is not the one the engine wrote is refused with a tag, never read as data | (integrity, not secrecy) |
+| The same, **putting back a whole older file** (every page and both superblocks of an earlier moment) | an earlier consistent copy | **out of scope locally** (choice): no page is forged, the file is simply older. The log's anchor held elsewhere detects it (6av, C5: `--expect`) | |
+| The **host's operator** with memory access (root, a hypervisor reading memory, a core dump, swap) | the server's memory | **out of scope** (choice) | nothing can be promised: the engine holds the data key and a cache of 8,192 pages in the clear (read: `src/pager.cho` `cache_slots`) |
+| An attacker who **records copies now and has a quantum computer later** | the copies | **yes** (section 6): nothing at rest uses public keys | as the copy's holder |
+| A client with a token; a watcher of the network | | out of scope here: the token (6at), TLS (6bq) | |
+
+**What a sealed copy still shows (choice, stated):** the file's size and so the number of pages; which pages are zeros (free, 6aw); which pages
+changed between two copies; the clear header of page 0 (2.2). Not the rows, the keys, the table names or the log.
+
+### 2. What reaches the disk or leaves the server, read from the code
+
+Read with `grep -n "file_pwrite\|file_write(\|dir_open_new\|dir_rename\|file_truncate\|open_rw\|open_read" src/*.cho proxy/*.cho`, then each hit.
+
+**The engine writes one file, the page file**, through three calls of `file_pwrite`, all in `src/pager.cho`: `store` (every page of a tree, the
+catalog and the superblocks), `zero_page` (a freed page overwritten with zeros, D-M3-2) and the test hook `flip`. The server opens it with `open_rw`
+(`proxy/engine.cho`, PAGEFILE). No other file is written by `build/engine`. What the page file holds, all as entries of trees named by the catalog
+(read: `src/pstore.cho` header comment):
+
+| What | Where it was designed | User data in it |
+|---|---|---|
+| The rows, each with its key's salt and its own (6ag) | D-M3-1, 6ag | **yes**: every value, every key |
+| The indexes | 6bo | **yes**: the indexed values |
+| The history of every row (`AS OF`, forks) until it is erased or trimmed | 6n, 6bb | **yes**: every past value |
+| Large values (more than 512 bytes), out of line, as parts of the tree | 6dh | **yes** |
+| The log's records, the facts, the tokens and the statements' records | 6as, 6at, 6au | **the statements' constants are payloads** (`docs/m2g-erasure.md` 2b); the rest is hashes, ids, times, principals, table names |
+| The catalog: the tables' definitions, sequences | 6q, 6ad | table and column names |
+| Branches: other roots of the same file, sharing pages (6o: a fork is a copied slot of the catalog) | 6o, 6dc | **yes** |
+| Two superblocks (pages 1 and 2) and the catalog page | D-M3-3, `src/pstore.cho` | no |
+| Page 0 | never written (read: `src/pager.cho`, "Page 0 is never a page of a tree"; `pstore.load`) | no |
+
+**There is no other place.** No write-ahead file (D-M3-3: the log in the tree and the superblocks are the write-ahead record); crash recovery reads
+the two superblocks and nothing else (read: `src/pstore.cho` `load`). No temporary file: temporary tables are in memory (read: `src/temp.cho` header,
+"Nothing of it is in the page file"), and so are sorts and a statement's room. No file of a branch: a fork is a root (6dc).
+
+**Files the server reads that hold secrets of its operator, not user data** (read: `proxy/engine.cho` header): KEYFILE (the seed of the log's signing
+key, 64 hexadecimal digits, in the clear), `tls=DIRECTORY/key.pem`. The page key of this section is a third; like them it must not be on the disk the
+page file is on (4.1).
+
+**What leaves the server:**
+
+- answers over the wire, in TLS when asked (6bq);
+- `logexport` (read: `proxy/logexport.cho` `main`): `log`, `facts`, `tokens` (hashes, ids and metadata), **`stmts` (the constants)**, **`live` (every
+  row)**, **`pages` (the whole file: the backup of 6bn)**, `attest`, `anchor`, `usage`, `sweeps`, `floor`;
+- the shadow run (6dy): the proxy's tee copies a client's bytes to the comparator over a local socket, in memory; the comparator writes
+  `shadow.counts`, counts only (read: `src/shadowrep.cho` `report`); the shadow's engine has a page file of its own, which is the case above.
+
+**Out of the program's reach, stated:** a core dump or swap (the server's memory, out of scope with the host's operator), the file system's journal
+and the drive's remapped sectors (after this section they hold ciphertext, as the file does).
+
+**The proxy form (M1, M2), named and left out (choice).** Its log directory (`log`, `tokens`, `stmts`, and `stmts.new` during an erase's rewrite;
+read: `src/store.cho`, `proxy/proxy.cho` `open_store`) and PostgreSQL's own files: `cdb.delta` with old and new images in the clear, `cdb.cur`, the
+branch schemas, PostgreSQL's WAL (read: `docs/m2g-erasure.md` 1, D-E6), and the L3a exports with images (`tools/export_live.py`). PostgreSQL's storage is
+PostgreSQL's to encrypt (volume encryption, or a PostgreSQL that has it); the proxy is being replaced (M4). Open (Q1).
+
+### 3. The scheme
+
+**3.1 Where.** At the pager, nowhere else (choice): `store` seals a page on its way to the file, `read_page` opens it on its way in, and everything
+above (the tree, the history, the log, the large values, the catalog, the superblocks) is unchanged and sees plaintext. The cache keeps pages open,
+as it keeps them checked today (6t). *Weighed:* sealing rows or values instead leaves the tree's structure and the keys' order in the clear (a B+tree
+orders keys by their bytes) and needs a seal at every one of the places above; a wide-block cipher with no room (XTS, as LUKS uses) authenticates
+nothing and shows which blocks were written back unchanged. Both rejected.
+
+**3.2 The page, sealed (choice).** The file is still pages of 4,096 bytes. Page 0 becomes a header in the clear (3.6). Every other page that is
+written is:
+
+| bytes | what |
+|---|---|
+| 0 to 3 | the id of the data key that sealed it (u32) |
+| 4 to 27 | the nonce, 24 random bytes |
+| 28 to 4,079 | the ciphertext of the page as the tree made it, 4,052 bytes |
+| 4,080 to 4,095 | the tag |
+
+So the tree's page is **4,052 bytes**, not 4,096. The tag replaces the CRC (a torn write, a flipped bit, zeros, a page that is not this one: each is
+a tag that does not match, as each is a CRC that does not match today; read: `src/pager.cho` header). The tree's limits still hold (read: `src/btree.cho`
+header): a leaf holds at least four entries of the largest size (7 + 4 × (3 + 200 + 800) = 4,019 bytes) and an internal page at least nineteen. The
+tree's code writes `4096` as a number in many places; the first step of slice X2 is to make it the pager's (`pager.room()`), with no change of answer.
+
+**3.3 The cipher: XAES-256-GCM (choice).** AES-256-GCM (`std.gcm`, read: `std/gcm.cho` at 1506cec8, the pinned revision) under a key derived for each
+write from the file's data key and the first 12 bytes of the 24-byte nonce, the last 12 being GCM's nonce. The derivation, as C2SP's XAES-256-GCM
+specifies it (memory: `L = AES-256(K, 0^128)`, `K1` its doubling in GF(2^128), `Kx = AES-256(K, (0x00 0x01 'X' 0x00 || N[0..12]) ⊕ K1) ||
+AES-256(K, (0x00 0x02 'X' 0x00 || N[0..12]) ⊕ K1)`, then AES-256-GCM under `Kx` with nonce `N[12..24]`; the specification and its vectors are read
+before X1 is written) is two AES blocks and a key preparation.
+
+*Why a 192-bit random nonce, and not a counter (the nonce must never repeat under a key: GCM with a repeated nonce gives away the XOR of two pages and
+the key of its tag):*
+
+- **Pages are written in place** (6p, 6t: a page of the open window, written again where it is), so a page's number is no nonce.
+- **A counter must survive a crash and a copy.** A counter kept in the superblock is behind after a crash (pages written after the last superblock,
+  then lost) unless a range is reserved and made durable before it is used, which is a write the commit does not have today. Worse, **a copy started
+  twice, or a backup restored, starts the counter again from the same value**: two servers, the same key, the same nonces. Nothing the engine can see
+  tells it that it is a restored copy.
+- **A 96-bit random nonce is too short here.** NIST's limit for random 96-bit nonces is 2^32 seals under one key (memory: SP 800-38D 8.3). Measured
+  below, a commit of one row writes 12 to 14 pages: at the 750 commits a second a client of one connection reaches (1.33 ms a commit), 2^32 pages are
+  written in under 5 days.
+- **192 random bits** have no state to keep, no crash to survive, and no copy to tell apart: two seals collide with probability about q^2 / 2^193,
+  under 2^-96 for 2^48 pages (an exbibyte written). The nonce comes from the same kind of generator as the salts (read: 6ag, "Where salts come from":
+  32 bytes of `/dev/urandom` at start, then SHA-256 of the seed and a counter), with its own domain string so that no salt and no nonce share bytes.
+
+*Weighed:* **XChaCha20-Poly1305** (the same 192-bit nonce, built from `std.chacha20`: HChaCha20 is the ChaCha block without its final addition, so
+it can be had from `chacha20.block` by subtracting the input words; memory, to be checked against draft-irtf-cfrg-xchacha's vectors) is 5 to 6 times slower
+here and four times as fast as software AES on a machine without AES instructions (5); it is the alternative if such a machine is to run the engine (Q3).
+AES-GCM-SIV (no harm from a repeated nonce) is not in `std` (read: `ls std` at 1506cec8). Both of `std`'s AEADs say "Not independently reviewed
+(#209)" (read: `std/gcm.cho`, `std/chacha20.cho` headers): Q10.
+
+**3.4 What is authenticated.** The additional data of each page (choice):
+`"cancho-db/page/v1" || 0x00 || file id (16) || page number (u64) || data key id (u32)`.
+
+- *A page moved to another number* (two pages swapped, a page copied over another): the number is not the one it was sealed for, refused.
+- *A page from another file sealed under the same key* (two files of one operator, a page of a backup put into the live file): the file id differs,
+  refused. The file id is 16 random bytes chosen when the file is made, in the header.
+- *A page put back as it was earlier* (the same number, an older ciphertext of that number, from a copy): **the AEAD alone does not see this**; it was
+  a genuine seal of that page. Slice X3 closes it: an internal page holds, beside each child's number, the first 8 bytes of the nonce the child was
+  sealed with (its *pin*); the catalog page pins the roots; the superblock pins the catalog page. A page whose nonce does not begin with its pin is
+  refused. This is a Merkle tree over the nonces, as ZFS's block pointers hold their children's checksums; with copy-on-write, a write already
+  rewrites the path to the root, so the pins cost no write of their own (6t point 4 changes: a page written in place in the window now changes its
+  parent's pin, and the parent, itself a page of the window, is written once at the window's end as before; the window's pages are sealed children
+  first). The internal page then holds at least eighteen entries (7 + 12 + 18 × (1 + 200 + 12) = 3,853 bytes; nineteen would be 4,066). Superblocks
+  have no parent: **putting back both superblocks is putting back the whole file**, which is out of scope (1).
+- *A file cut short*: a page the trees name past the end is a short read, refused as today (`engine-damaged`); pages past the end that no tree names
+  are free pages, and the next start's sweep finds them so (6ay).
+
+**3.5 The keys (choice).** Two levels:
+
+- the **page key** (a key-encryption key, KEK), 32 bytes, the operator's: given to the server at start (4), never written by the engine anywhere;
+- one or more **data keys** (DEK), 32 random bytes each with a u32 id, made by the engine, stored only **wrapped** under the KEK in the header. Pages are
+  sealed under a data key. The KEK is read, the data keys unwrapped, and the KEK forgotten (its bytes overwritten) before the server listens.
+
+Changing the KEK rewrites the header and nothing else (4.2); changing a data key re-seals every page (4.3), which is what makes a key destroyed reach
+copies (5.4).
+
+**3.6 The header, page 0 (choice).** Two slots of 2,048 bytes, at 0 and 2,048, written one at a time, so that a torn write spoils at most the slot
+being written. A slot: the magic `CHODBPK1`, a sequence number, the cipher (1: XAES-256-GCM), the file id, the **fingerprint of the KEK**
+(`SHA-256("cancho-db/kek/v1" || 0x00 || KEK)`, so that a wrong key is told from a damaged header), the id of the data key new pages are sealed with, and
+up to four wrapped data keys (id, nonce 24, ciphertext 32, tag 16), each sealed under the KEK with the rest of the slot as its additional data. The
+slot with the greater sequence whose fingerprint is the key's and whose data keys open is the header. A file whose page 0 is not this is a plain file.
+
+**3.7 The log's hashes stay over the plaintext (decided here, argued).** The commit ids, `changes`, `state` and the statement ids are what they are
+today, over the rows and statements, not over any ciphertext. So:
+
+- **a verifier needs no key**: `logexport` opens the pages and writes the same bytes as today; `tools/verify.py`, the cancho and Go verifiers and the L3a
+  verifiers are unchanged, and their authority stays what it is (C7);
+- **a key changed changes no commit id**: an anchor given to a third party (6av) and a log kept elsewhere (6ba) still verify after a KEK or a data key
+  is replaced, and after a file is sealed for the first time;
+- **the two answer different people**: the AEAD protects against whoever holds the storage and not the key; the signed chain protects against the
+  operator, who holds the key. Binding the log to ciphertext would make the operator's own key part of what proves the operator honest, and would add
+  nothing against the holder of the storage that the tags do not already do;
+- what the plaintext hashes give away was settled before: row hashes and key commitments are salted (6ag), statement ids commit to salted constants
+  (D-E7, `docs/spec/ir.md` section 8). A verifier learns metadata (1), not values.
+
+The tags and pins of 3.4 are a second, separate tree of integrity, over the storage; one does not stand for the other.
+
+### 4. Where the key comes from, and how it changes while the server runs
+
+**4.1 At start (choice).** `pagekey=FILE` on the server's command line (and on `logexport`, which must open pages to export anything but `pages`):
+64 lowercase hexadecimal digits and at most a newline, the form of KEYFILE (read: 6dv, "The log's signing seed (KEYFILE) is the same form"); a file
+readable by its group or others is refused, as `build/keys` refuses a loose private key (read: 6dv, `keys-key-mode`). A file, because a cancho program
+has no `getenv` (read: compiler `docs/removing-rust.md`, "A cancho program has no `getenv`"). The file belongs **on another device than the page file**:
+a tmpfs the service manager fills at start (systemd's credentials, a secret mounted by an orchestrator), never the data disk and never a backup. The
+engine cannot check where the file lives; it says nothing about it (open, Q7). A new command, `build/keys pagekey FILE` (X2), makes one from `/dev/urandom`, mode 0600.
+**A KMS later** (open, Q7): the KEK is unwrapped by a service at start; the engine's server reaching a KMS over the network is new authority
+(`cancho authority` would show it), so the first form is a small program of its own that fetches the key and hands it over through a file on a tmpfs.
+
+**4.2 A new KEK, the server running (choice).** `select cancho_rewrap()`, under a token that grants `call cancho_rewrap` (never implied by `write`,
+as `cancho_erase`, `docs/m2g-erasure.md` Q11), reads `FILE.next` beside the key file, writes the slot that is not current with the data keys wrapped
+under the new KEK and a greater sequence, syncs, then writes the other slot the same way and syncs, and answers. A crash between the two writes
+leaves a file the old key opens by one slot and the new by the other; after both, the old key is refused (`engine-key-wrong`). The operator then
+moves `FILE.next` over `FILE` and destroys the old one. No page is written.
+
+**4.3 A new data key, the server running (choice).** `select cancho_rekey()` (`call cancho_rekey`): a new data key is made and added to both slots;
+new pages are sealed under it at once. The pages still under the old one are sealed again as the trees are rewritten (copy-on-write) and by a pass
+in batches, each batch a commit of the page file, so that a crash loses nothing; the sweep counts the pages under each data key. When no page a tree
+names is under the old key **and every freed page has been zeroed** (a freed page still opens under its key), the old wrapped key is removed from
+both slots. Until then it stays.
+
+**4.4 A lost key (stated plainly).** **If the KEK is lost, the data is gone**: every page of the file and of every copy sealed under it. There is no
+way back, by design, and the engine keeps no copy of any key. What survives is what was exported in the clear: a log and facts taken out earlier
+verify as before (they are keyless), and prove what was committed; nothing can be rebuilt from them (6bn). Keeping the KEK safe and in more than
+one place is the operator's, and the documentation of `pagekey=` says so in its first line.
+
+### 5. What it costs (measured)
+
+`cancho build --std scripts/measure_pagecipher.cho -o build/measure_pagecipher` and `python3 scripts/measure_pagecipher.py build/measure_pagecipher
+build/engine 300` (and `1000`), at the pinned compiler (`cancho 0.1.1 (rev 1506cec8)`), on this machine: an Intel Xeon at 2.30 GHz with AES and
+PCLMULQDQ, 4 processors shared with other work (load average 1.2 to 2.2 during the runs). Each figure is the median of 7 runs of n pages less the median
+of 7 runs of none; each range is of three runs of the whole. A page is 4,052 bytes sealed in place with 28 bytes of additional data.
+
+| one page | µs |
+|---|---|
+| **today:** the CRC-32 the pager computes at every write and every read from the file (`std.crc`) | **8.7 to 8.8** |
+| **today:** `pwrite` of 4 KiB, no sync / `pread` of 4 KiB (the page cache of the system holds the file) | 1.2 to 5.6 / 0.56 to 0.91 |
+| AES-256-GCM seal / open, `std.gcm` on the AES instructions (`hw_aes_gcm()`) | **0.88 to 0.93 / 0.89 to 0.96** |
+| a key prepared (`gcm.prepare`) | 2.0 to 2.3 |
+| XAES-256-GCM seal (two AES blocks by `std.aes`'s software path, a key prepared, the seal) | **4.0 to 4.7** |
+| ChaCha20-Poly1305 seal / open (`std.chacha20`, no instructions of its own) | 21.5 to 26.4 / 22.6 to 33.3 |
+| AES-256-GCM seal / open, `std.gcm`'s software path (what a machine without AES instructions gets) | 96 to 105 / 92 to 98 |
+
+| the engine's server today, one-row inserts each its own commit, the log on | |
+|---|---|
+| a commit | **1.29 to 1.39 ms** |
+| page writes a commit (strace, attached after 200 commits) | **12 to 14 in the median commit**; 26 to 27 on average, the difference being the 2 to 6 commits of 300 to 1,000 with a sweep in them, whose writes are pages zeroed (`zero_page`, which needs no seal) |
+| page reads from the file a commit | 13 to 13.5 on average, the sweep's included |
+| fsyncs a commit | 2.0 |
+
+**What sealing would change, computed from the two tables (not measured end to end; slice X2 measures it):** a commit of the median kind seals 14
+pages and opens at most 13. With XAES-256-GCM in place of the CRC: 14 × 4.7 + 13 × 0.96 = 78 µs where the CRC costs 14 × 8.8 + 13 × 8.8 = 238 µs, so
+**about 0.16 ms (12%) less a commit**. On a machine without AES instructions (estimated from `std.gcm`'s software path here): 14 × 107 + 13 × 98 = 2.8 ms
+in place of 0.24, about three times the commit; with XChaCha20-Poly1305 there, 14 × 27 + 13 × 34 = 0.82 ms in place of 0.24, about 1.4 times. So **at rest the cost is not the cipher, on this hardware; it is the CRC that is
+already paid**, which costs ten times a hardware AES-GCM seal (found while measuring this: a separate question, Q5). The derivation of XAES's key is
+most of its cost (4.1 against 0.9) and was measured with `std.aes`'s software block and a full `gcm.prepare`; the AES instructions for the two blocks
+(`aes_encrypt_block`, read: compiler `docs/crypto-builtins.md`) would take part of it back. The nonce's SHA-256 is not measured (one or two compressions).
+
+*Not measured:* a whole file sealed (X2's slice measures the differential's time and `tests/engine_wire.py`'s 500-insert floor sealed and not); a
+start (the header and the data keys: a few AES blocks, negligible beside the sweep); the pass of 4.3.
+
+### 6. Post-quantum
+
+**At rest nothing needs to change.** Everything in 3 is symmetric with 256-bit keys. Grover's algorithm searches a key of k bits in about 2^(k/2)
+steps of a quantum computer, steps that must be done one after another; for AES-256 that is about 2^128, which is why AES-256, ChaCha20 and SHA-256
+are counted as staying as they are (read: compiler `docs/mlkem.md` at `origin/main`, section 1: "Grover's algorithm halves a key's strength at most,
+and AES-256, ChaCha20 and SHA-256/384/512 stay as they are"). A forged tag is an online attack (each try needs the engine to read the page) that
+Grover does not speed up. A copy taken today and kept for a quantum computer is as safe as against any other attacker. (Choice: 256-bit keys
+everywhere, AES-128 nowhere.)
+
+**Where a public key would appear**, and so where post-quantum matters (harvest now, decrypt later: read, `docs/mlkem.md` section 1):
+
+- **sealing a backup, or a backup's data key, for a recipient** who holds no symmetric key (a keeper of backups in another company, a second site):
+  the key of the copy is wrapped to the recipient's public key;
+- **sealing an export that holds data** (`live`, `stmts` with constants) to the one verifier entitled to the values.
+
+There the choice is **X25519 and ML-KEM-768 together** (choice, following the compiler's own: `docs/mlkem.md` section 1, "Hybrid, not ML-KEM alone",
+"768, not 1024"): the two shared secrets and both ciphertexts go through HKDF-SHA-256 (`std.hkdf`) to a 32-byte key that wraps the data key with
+XAES-256-GCM, so the wrap holds if either exchange holds. `std.mlkem` (encapsulate, decapsulate) is on the compiler's `main` since 8492767a,
+2026-12-04 (read: `git -C cancho log origin/main -- std/mlkem.cho`), **not at the revision `cancho.toml` pins (1506cec8)** (read: `git cat-file -e
+1506cec8:std/mlkem.cho` fails): that slice (X6) needs the pin moved first. Python's `cryptography` 50.0.1 here has ML-KEM (read: `import
+cryptography.hazmat.primitives.asymmetric.mlkem`), so the slice has an independent reading to be held to.
+
+*Not this section:* the log's signatures (Ed25519) fail forwards only, on the day a quantum computer exists, and ML-DSA is the compiler's later
+document (read: `docs/mlkem.md` section 1, item 3).
+
+### 7. How it composes with erasure
+
+- **The live file: unchanged, and still needed.** An erase removes the rows, their history and their salts and the sweep zeroes the freed pages
+  (6bf, 6du). A freed page that is sealed still opens under its data key, so **the zeroing stays**: sealing is not erasure.
+- **Copies: erasure reaches them when their key is destroyed, and not before (stated).** A backup made before an erase holds the row sealed under
+  the data key of its time, wrapped under the KEK of its time in its own page 0. It opens for as long as that KEK exists. So: when the KEK is replaced
+  (4.2) and the data key replaced (4.3), and the old KEK is destroyed wherever it is kept, **every copy made before is unreadable**: the erased rows
+  in it and everything else in it. That is the bound: an erasure reaches the backups at the next replacement of both keys after it, if the old ones
+  are destroyed. How often is the owner's (Q8).
+- **Per-subject keys, weighed and not proposed.** A key per person (or per key commitment), destroyed by an erase, would reach every copy at once
+  without destroying the rest. It needs a store of those keys that is in no copy (a KMS), and the engine erases by key and knows no subject (read:
+  `docs/m2g-erasure.md` Q12). Open, for when a KMS exists.
+- **Exports.** A verifier needs no value to check L2 with statements (read: `docs/m2g-erasure.md` 6b: "L2 with statements over an erased store still
+  proves that the recorded effects are what the shapes infer"), so `logexport` gains a form of `stmts` with every payload written erased (X5): the
+  verifier gets `log`, `facts`, `tokens` and shapes, and no constant. L3a's `final` needs `live`, the rows themselves: only a verifier entitled to the
+  data checks it, and it is sealed to that verifier (X6).
+
+### 8. Slices, each with the gate that judges it
+
+Every gate is written before its code and must be able to fail: each has a case that is run the other way (a plain file, a test key, a mutant) and
+must then fail. Every new refusal has a tag; no input reaches a panic.
+
+| Slice | Delivers | Gate (adversarial cases first) |
+|---|---|---|
+| **X0** (this) | this section; `scripts/measure_pagecipher.cho` and `.py` | the measurements reproduce with the commands of 5; the gate green |
+| **X1** | `src/seal.cho`: XAES-256-GCM over `std.gcm` and `std.aes` (a page sealed and opened, a data key wrapped and unwrapped), and `tools/seal.py`, an independent reading over Python's `cryptography` (AES-GCM), from the specification and not from the cancho code | C2SP's XAES-256-GCM vectors and generated ones agree in both; 10,000 random pages sealed by each are opened by the other; mutants killed: the nonce's first half not in the key, the page number or the file id left out of the additional data, a tag compared on 8 bytes, the key's doubling without its `0x87` |
+| **X2** | the pager seals: page 0's header, `pagekey=FILE` on `build/engine` and `logexport`, `keys pagekey`; `pager.room()` in the tree; `logexport pages` copies sealed pages as they are (the backup stays sealed) | **refused, each with its tag and nothing served:** a sealed file without a key (`engine-key-missing`), a key on a plain file (`engine-key-plain`), another key (`engine-key-wrong`), a key file of mode 0640 or a link (`engine-key-mode`), not 64 hex digits (`engine-key-unreadable`), both header slots damaged (`engine-key-damaged`); **a page swapped with another of the file, a page of another file sealed under the same key, one bit flipped anywhere in a page: `engine-page-unauthentic`**; the file cut in the middle of a named page and at a page boundary (`engine-damaged`); the same in `logexport` (`export-key-*`). **The needle test:** 600 rows of planted values, half erased, a commit and a sweep: no planted byte, no table name and no salt anywhere in the sealed file (and the same test on a plain file must find them: it can fail). Everything that runs today runs on a sealed file: the differential, the crash test with torn writes at every step (C156), `tests/engine_wire.py` (copying, reclaiming, disk full), the export beside a writing server. Cost: `scripts/measure_commit.py` sealed and not |
+| **X2b** | sealing an existing plain file: a program that rebuilds it entry by entry into a sealed one (a page of 4,096 does not fit in 4,052) | the log out of both verifies to the same anchor; every table's rows and every `AS OF` equal; a plain file is refused as the output |
+| **X3** | pins: 8 bytes of each child's nonce in its parent, the catalog and the superblock | **a page put back as it was** (taken from a copy before later commits): a leaf, an internal page, the catalog page, each `engine-page-stale`; the crash test with torn writes at every step unchanged; the window's write count (6t) and the cost measured; mutants: a pin not checked, a pin not updated when a page of the window is written again |
+| **X4** | `cancho_rewrap` and `cancho_rekey` (4.2, 4.3) | after a rewrap the old key is `engine-key-wrong` at the next start and the new one opens; a kill at every write of the rewrap leaves a file that one of the two keys opens; a rewrap or rekey without its `call` grant is refused (`42501`); after a rekey ends no page of the file carries the old id, and a copy taken before it with the old KEK destroyed does not open (`engine-key-wrong`), where with the old KEK kept it does (the gate can fail) |
+| **X5** | `logexport stmts` with every payload erased | L2 with statements verifies on it in all three verifiers; no planted constant in it |
+| **X6** (after the compiler pin moves to 8492767a or later) | a backup's key, or an export, sealed to a recipient: X25519 and ML-KEM-768, HKDF-SHA-256, XAES-256-GCM | Python's `cryptography` decapsulates and opens what the tool sealed, and the tool what Python sealed; another recipient's key (`export-recipient-wrong`) and a flipped byte of either ciphertext are refused |
+
+Rule tags, new: `engine-key-missing`, `engine-key-plain`, `engine-key-wrong`, `engine-key-mode`, `engine-key-unreadable`, `engine-key-damaged`,
+`engine-page-unauthentic`, `engine-page-stale`, `export-key-missing`, `export-key-wrong`, `export-key-mode`, `export-key-unreadable`,
+`export-recipient-wrong`, `keys-exists` (existing) for `keys pagekey`. A refusal at start is a status of its own (open: the number; 2, 3, 5 and 7 are
+taken, read: `proxy/engine.cho` header).
+
+### 9. Questions for the owner
+
+Recommended answer first.
+
+- **Q1. Scope.** The engine's page file and what it exports; the proxy's log directory and PostgreSQL's storage left out (2). *Alternative:* seal the
+  proxy's `stmts` too (the constants); PostgreSQL's files would still be PostgreSQL's.
+- **Q2. On by default?** Off at first (`pagekey=` asks for it), on for new files once X3 and a soak of the server sealed have passed; a plain file is
+  read as it is. *Alternative:* on from X2.
+- **Q3. One cipher or two?** XAES-256-GCM only, until someone asks to run the engine on a machine without AES instructions (memory: a board such as
+  the Raspberry Pi 4 that runs cancho-os has none), where it triples a commit (5); then XChaCha20-Poly1305 as a second, named in the header.
+- **Q4. Pages put back (X3).** Yes, after X2: it changes the tree's internal pages (eighteen entries at least, not nineteen). *Alternative:* rely on
+  the log's chain and L3a's replay to show a row put back, which only a verifier run sees.
+- **Q5. The CRC.** In a sealed page the tag replaces it. Separately: today's CRC-32 costs 8.8 µs a page, ten times a hardware AES-GCM seal; a faster
+  checksum for plain files (or a faster `std.crc`) is worth a slice of its own whatever is decided here.
+- **Q6. Files that exist** (the sibling that runs on the engine). Sealed only for new files, with X2b to rebuild an old one when asked (its branches
+  stop sharing pages, so it grows). *Alternative:* no conversion; a new file and a load (6dy J5e).
+- **Q7. The key's source.** A file on a tmpfs, named on the command line, now; which KMS, and when, is open, and so is whether the engine should try
+  to refuse a key file on the page file's own device.
+- **Q8. Erasure in backups.** Is "at the next replacement of both keys, if the old KEK is destroyed" the bound you want, and how often (a month)?
+- **Q9. A whole file put back.** Out of scope locally, detected by the log's anchor held elsewhere (6av). *Alternative:* a high-water mark of the
+  superblock's sequence kept outside the file (in the KMS), checked at start.
+- **Q10. The review.** `std.gcm`, `std.aes` and `std.chacha20` are not independently reviewed (#209). Build on them now, with X1's independent reading
+  in Python as the check, or wait for the review?
+
+*Limits of this section.* Nothing here is built. The cost of sealing is computed from page costs, not measured on a sealed server. The machine is
+shared and has the AES instructions; a machine without them is estimated from `std.gcm`'s software path on this one. The XAES derivation and NIST's
+nonce limit are from memory and are read before X1. Rotation (4.2, 4.3) is designed only to the point of its order of writes; its cost is not known.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
