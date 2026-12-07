@@ -10678,6 +10678,95 @@ mutant's original text occurs exactly once in its file (3,099 checked, none stal
   the wrong reason, once, in this slice's work (the run was repeated with the directory emptied). The gate does not set it.
 - Tables outside `public`, a fork or a merge through the proxy, the suites under the comparator (J5f). One machine.
 
+## 6dz. A correlated EXISTS whose WHERE is an OR: a room for each branch, each searched by its own key (design, written before the code)
+
+*Design, written before the code. Each statement is a choice (marked), a read (with the file), or measured (with its command), or open.*
+
+**Why.** 6dw and 6dx left open "the NOT EXISTS of 6dw's shape past 6do's 1,000,000 visits (a room unkeyed by its OR)". The shape's NOT EXISTS is
+`not exists (select 1 from mute b where (b.a = 1 and b.b = p.id) or (b.a = p.id and b.b = 1))`: its WHERE is one conjunct, an OR, so 6do 4 finds no
+key `own = outer` in it, the room is not keyed, and each row of `pal` the rest keeps visits every row of the room (6do 6). *Measured at 7b41b5f*
+(`PG_E2E_PORT=5602 MEASURE_ONLY=left,orex,ornotex python3 scripts/measure_keyjoin.py build/enginecheck 5000 20000 100000`; two statements added to
+the script, `orex` and `ornotex`, an EXISTS and a NOT EXISTS alone over `mute2`, 100 pairs, so past the 48 values of the text forms and in a room; best
+of three, the engine's process time less an empty run's; PostgreSQL 16.15 over one connection; every answer given was PostgreSQL's):
+
+| N | left | orex | ornotex |
+|---|---|---|---|
+| 5,000 | 216.4 / 3.6 | 225.5 / 18.3 | 242.3 / 18.3 |
+| 20,000 | 873.2 / 12.0 | **refused** / 73.0 | **refused** / 72.8 |
+| 100,000 | **refused** / 69.8 | **refused** / 335.4 | **refused** / 294.7 |
+
+(ms, engine / PostgreSQL; **refused** is `engine-too-big`, 6do 6's 1,000,000 visits: `left`'s room has 20 rows, `orex`'s 100.) With 20 pairs
+alone (`mute`) an EXISTS of the same OR is answered by the pass's text forms (6ci, measured: 12.2 ms at 5,000, 77.1 at 20,000); the room is reached when
+the subquery has more than 48 keys, or when another subquery of the statement sends it to the rewrite, as `left`'s `in` of a UNION does (6dw 1).
+
+**What the engine has to work with** (read: `src/corr.cho` `shape`, `room`, `refs`, `eq_at`; `src/subq.cho` `conjuncts`; `src/probe.cho` `enter`;
+`src/vtab.cho` `max_tables`):
+
+- `corr.shape` cuts a part's WHERE at the ANDs of its own depth (`subq.conjuncts`; a WHERE with an OR at that depth is one conjunct, 6ds) and gives
+  the conjuncts to `room`, which takes the first conjunct `own = outer` as the room's key `"#k"` and puts every other correlation in the ON; the
+  conjuncts naming nothing outside filter the room's own SELECT.
+- An EXISTS of a UNION is already `exists (A) or exists (B)`, a room for each part, its place `("#d1"."#m" is not null or "#d2"."#m" is not null)`
+  (6do 4). A statement has at most 16 tables of the room (`vtab.max_tables`).
+
+**1. An OR of branches is a room for each branch (choice).** In `corr.shape`, for a part of an EXISTS or NOT EXISTS, or of a correlated `x [not] in`,
+whose conjuncts have no key and one of which is an OR naming the SELECT around it (the first such: its enclosing parentheses taken off, its branches
+cut at the ORs of its own depth, never inside parentheses or a CASE ... END), each branch *j* is given a room of its own, as a part of a UNION is: its
+conjuncts are the part's other conjuncts and branch *j*'s own (cut at its ANDs, not at a BETWEEN's AND, its parentheses taken off), so the key of
+the room is the branch's first `own = outer`, and the branch's conjuncts naming nothing outside (`b.a = 1`, `b.a = $1`) filter its room. The place:
+for EXISTS, 6do's OR of the rooms' `"#m" is not null`, `not` before it as written; for `in`, each branch's two rooms (6do 4, `DA` keyed by the
+item and `DB` by the branch's key) and the place `((case ... end) or (case ... end) ...)`, each CASE 6do's, `not` before the whole for NOT IN.
+
+**Why it changes no answer (read: PostgreSQL's three-valued AND, OR, EXISTS and `= ANY`).** A row makes `C and (B1 or ... or Bm)` true exactly
+when it makes `C` true and some `Bj` true (an unknown is not true, either way); so `exists (select ... where C and (B1 or ... or Bm))` is true
+exactly when some branch's `exists (select ... where C and Bj)` is, and each of those is true or false, never null, so their OR is never null and
+`not` before it is NOT EXISTS's. A row that makes two branches true (both of `mute`'s branches for `(1, 1)` and `p.id = 1`) is found by both
+rooms and makes the place true once; EXISTS counts nothing. `x in (select y ... where W)` is the OR, three-valued, of `x = y` over the rows
+that make `W` true (false over none): those rows are the union over the branches of the rows that make `C and Bj` true, and an OR over a union
+is the OR of the ORs over its parts, whatever rows two parts share (OR is associative, commutative and idempotent); so it is
+`(x in Sj) or ...`, null where PostgreSQL's is null. Nothing is summed or counted, so a row two branches share is never counted twice: a
+scalar subquery (a count) is not split (6do 4 refuses a scalar's correlation that is not its key alone, unchanged).
+
+**2. When it is taken (choice).** Only where the split can only help: no conjunct beside the OR is a key (else the room is keyed already, as
+today), at least one branch has a key (else every branch's room would be read whole, up to m times today's visits, so the part keeps today's single
+room), at most 4 branches (more: today's room), the subquery's rooms at most 8 and the statement's at most `vtab.max_tables` (16) with them (else
+today's room; a split of `in` takes two rooms a branch). A branch with no key is a room read whole for each row, as 6do's unkeyed room is, and
+counted against the same 1,000,000 visits; it has the rows of the unsplit room at most (its columns a subset of that room's, its own conjuncts
+filtering it), so past the bound it is refused `engine-too-big` as before.
+
+**3. The cost (choice, to be measured).** A keyed branch costs a search a row, 6do 6 (two halvings and the rows of that key), so a row of the frame
+costs O(m log n) for m keyed branches, where it cost n visits; the rooms are computed once each (the inner table read m times). The 1,000,000
+visits count the rows each search finds, as before.
+
+**4. What stays as it was (read: `src/corr.cho` `room`, `src/probe.cho`).** Nulls: a key whose either side is null matches nothing (the room has no
+null `"#k"`, 6do 4; `= null` in the ON is not true), so a branch whose key is unknown is not true, as PostgreSQL's; a parameter that is null makes
+its branch's own conjunct `b.a = null`, which keeps no row of the room. Integers of the three widths compare as one value in the search
+(`probe.compare`, 6do 6): an `integer` key against a `bigint` column is searched. A text, `boolean` or time key as 6do 6 has it. The rewrite is
+reached only where the pass refuses (6do As built); what the pass answers with its text forms is not touched.
+
+**5. Where (choice).** `src/corr.cho` (1,789 lines; under 2,000 with this): `or_at` (the OR conjunct and its branches), `branch` (a branch's
+conjuncts), `has_key` (whether conjuncts hold a key, `room`'s rule), and the loop in `shape`. No other file, no IR, spec or verifier change; what is
+recorded is 6do 7's.
+
+**Not built (open).** An OR whose branches have no key, or more than 4; an OR inside a NOT (`not (a or b)` is one conjunct, not split); an OR in a
+correlated scalar subquery (refused as before); a key that is an expression of the outer row (6do As built: the ON must be quiet); a split whose
+rooms together pass the room's 262,144 rows or 16 MiB, where the single room would fit, is refused `engine-too-big` (not measured); an UPDATE's or
+DELETE's WHERE (no room, 6do 9).
+
+**Gate, written before the code.**
+
+1. *The differential* (`ENGINE_CHECK_ONLY=orkey PG_E2E_PORT=5602 python3 tests/engine_check.py build/enginecheck`, its lists in
+   `tests/engine_keyjoin.py`, run by `scripts/check.sh` on its own line), each answer PostgreSQL 16's, none refused, the outer table cut at 0, 1,
+   60, 3,000 and 20,000 rows, the inner tables past 48 keys: EXISTS and NOT EXISTS of an OR of two conjunctions, counted and listed, among the
+   items, under an OR of the frame's WHERE; nulls in each key column of the inner table and of the outer one; a parameter in a branch, cast and
+   not, and null; an empty inner table; both branches matching the same inner row; a kept conjunct beside the OR; a branch with no key (a `<`)
+   beside a keyed one, falling back to a room read whole; a branch naming nothing outside; three branches; an `integer` key against a `bigint`
+   column, either side; a CASE with an OR inside a conjunct (not split); an EXISTS of a UNION whose parts are ORs; `in` and `not in` of an OR
+   with nulls on both sides; 6dw's shape beside a LEFT JOIN at 20,000 rows; by the extended protocol.
+2. *Refused on purpose*, each beside PostgreSQL's answer: an OR of branches none keyed past the 1,000,000 visits (`engine-too-big`, as before).
+3. *The cost*: `left`, `orex` and `ornotex` of `scripts/measure_keyjoin.py` at 5,000, 20,000 and 100,000 rows, before (above) and after.
+4. *Mutants* labelled `orkey:` and judged by `ENGINE_CHECK_ONLY=orkey`: every change above, each killed or retired as equivalent with its reason;
+   the older mutants of the lines it moves re-anchored and run; every mutant's original text checked to occur exactly once in its file.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
