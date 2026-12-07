@@ -533,8 +533,12 @@ fn join_load[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e:
         commit_key(w, tid);
         var kl = 4;
         var more = !vtab.is_tid(tid);
+        // a walk that stays on a leaf (6t's `scan_step`, the scan's own leaf, free until the first table is read: `exec.scan_start`
+        // forgets it then), not one from the root for each row
+        // (docs/m3-engine.md 6eb 1)
+        contents(w.lst)[0] = 0;
         while more {
-            let r = btree.next_after(p, contents(w.sc), root, contents(w.key)[0..kl], false, contents(w.key2), contents(w.cur));
+            let r = btree.scan_step(p, contents(w.sc), root, contents(w.key)[0..kl], false, contents(w.key2), contents(w.cur), contents(w.leaf), contents(w.lst));
             if r == btree.not_found() {
                 more = false;
             } else if r < 0 {
