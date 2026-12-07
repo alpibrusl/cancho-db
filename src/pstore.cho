@@ -143,6 +143,8 @@ pub fn load[&q, &s, &r](p: &!q pager.Pager, sc: &!s [byte], roots: &!r [int]) ->
         }
         slot = slot + 1;
     }
+    // a superblock that is torn, or was never written, or is sealed and does not open, is not current: no refusal of a page (6ed X2)
+    pager.forgive(p);
     if best < 0 {
         return btree.err_bad();
     }
@@ -215,6 +217,7 @@ fn supers[&q, &s, &o](p: &!q pager.Pager, sc: &!s [byte], n: int, out: &!o [int]
         }
         k = k + 1;
     }
+    pager.forgive(p);
     return 0;
 }
 

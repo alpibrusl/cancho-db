@@ -2,8 +2,10 @@ edition 9;
 module cdb.pager;
 
 import std.crc;
+import std.crypto;
 import cdb.commit;
 import cdb.build;
+import cdb.seal;
 
 // The page file of the engine (docs/m3-engine.md, slice M3a): fixed pages of 4 KiB, read and written by number, each with a CRC-32 of its own bytes, over one file opened read-write (not append: a page is
 // overwritten in place only when the caller says so, and the tree of src/btree.cho never overwrites a page a root still names).
@@ -13,6 +15,10 @@ import cdb.build;
 //
 // Test hook (docs/m3-engine.md D-M3-7): every write and every sync is a numbered *step*. With `crash` set to n the n-th step does not happen (a write may happen in part, `torn` bytes of it) and every step
 // after it is refused (`-3`), which leaves on disk exactly what a process killed there would leave. `crash` is 0 in the engine.
+//
+// Sealed (docs/m3-engine.md 6ed, slice X2): after `seal_on`, a page goes to the file sealed (src/seal.cho: the first `room()` bytes of the page, under the data key,
+// bound to the file and to its number) and is opened as it is read; the tag is the check, and no CRC is stamped. Page 0 is the header (src/pagekey.cho), which
+// the pager neither seals nor reads as a page.
 
 pub fn page_size() -> [] int {
     return 4096;
@@ -59,6 +65,17 @@ pub res struct Pager {
     base: int,
     bcat0: int,
     bcat1: int,
+    // sealed (6ed X2): the data key prepared (`skw`, `skb`), its id, the file's id, the nonces' seed and how many were made, a page's room on the file
+    // (`sbuf`), and the kind of the last page that could not be read (`refusal`)
+    sealed: bool,
+    kid: int,
+    nctr: int,
+    kind: int,
+    skw: Box[[int]],
+    skb: Box[[byte]],
+    fid: Box[[byte]],
+    nseed: Box[[byte]],
+    sbuf: Box[[byte]],
 }
 
 pub fn free_max() -> [] int {
@@ -82,11 +99,22 @@ pub fn new_pager[&h](heap: &!h Heap, file: File, length: int) -> [heap] Pager {
     if next < 3 {
         next = 3;
     }
-    return Pager { file: file, next: next, crash: 0, torn: 0, steps: 0, dead: false, free: box_slice(heap, free_max(), 0), nfree: 0, fresh: box_slice(heap, fresh_max(), byte_of(0)), flist: box_slice(heap, free_max(), 0), nfl: 0, window: false, cache: box_slice(heap, 4096 * cache_slots(), byte_of(0)), ctag: box_slice(heap, cache_slots(), 0), cdirty: box_slice(heap, cache_slots(), byte_of(0)), dlist: box_slice(heap, 2 * cache_slots(), 0), ndl: 0, born: box_slice(heap, fresh_max(), byte_of(0)), blist: box_slice(heap, born_max(), 0), nb: 0, over: false, based: false, base: 0, bcat0: 0, bcat1: 0 };
+    return Pager { file: file, next: next, crash: 0, torn: 0, steps: 0, dead: false, free: box_slice(heap, free_max(), 0), nfree: 0, fresh: box_slice(heap, fresh_max(), byte_of(0)), flist: box_slice(heap, free_max(), 0), nfl: 0, window: false, cache: box_slice(heap, 4096 * cache_slots(), byte_of(0)), ctag: box_slice(heap, cache_slots(), 0), cdirty: box_slice(heap, cache_slots(), byte_of(0)), dlist: box_slice(heap, 2 * cache_slots(), 0), ndl: 0, born: box_slice(heap, fresh_max(), byte_of(0)), blist: box_slice(heap, born_max(), 0), nb: 0, over: false, based: false, base: 0, bcat0: 0, bcat1: 0, sealed: false, kid: 0, nctr: 0, kind: 0, skw: box_slice(heap, seal.words_len(), 0), skb: box_slice(heap, seal.bytes_len(), byte_of(0)), fid: box_slice(heap, seal.file_id_len(), byte_of(0)), nseed: box_slice(heap, 32, byte_of(0)), sbuf: box_slice(heap, 4096, byte_of(0)) };
 }
 
 pub fn drop_pager[&h](heap: &!h Heap, p: Pager) -> [heap] int {
-    let Pager { file, next, crash, torn, steps, dead, free, nfree, fresh, flist, nfl, window, cache, ctag, cdirty, dlist, ndl, born, blist, nb, over, based, base, bcat0, bcat1 } = p;
+    var q = p;
+    borrow mut q as &!qq in {
+        // nothing of the key is left in what is given back
+        seal.forget(contents(qq.skw), contents(qq.skb));
+        zeros(contents(qq.nseed));
+    }
+    let Pager { file, next, crash, torn, steps, dead, free, nfree, fresh, flist, nfl, window, cache, ctag, cdirty, dlist, ndl, born, blist, nb, over, based, base, bcat0, bcat1, sealed, kid, nctr, kind, skw, skb, fid, nseed, sbuf } = q;
+    unbox_slice(heap, skw);
+    unbox_slice(heap, skb);
+    unbox_slice(heap, fid);
+    unbox_slice(heap, nseed);
+    unbox_slice(heap, sbuf);
     unbox_slice(heap, born);
     unbox_slice(heap, blist);
     unbox_slice(heap, free);
@@ -97,6 +125,144 @@ pub fn drop_pager[&h](heap: &!h Heap, p: Pager) -> [heap] int {
     unbox_slice(heap, cdirty);
     unbox_slice(heap, dlist);
     return file_close(file);
+}
+
+fn zeros[&o](b: &!o [byte]) -> [] int {
+    var i = 0;
+    while i < len(b) {
+        b[i] = byte_of(0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// What the last page that could not be read was (`refusal`): none yet (or `forgive`n), missing or short or not matching its CRC, or sealed and not opening.
+pub fn no_refusal() -> [] int {
+    return 0;
+}
+
+pub fn damaged() -> [] int {
+    return 1;
+}
+
+pub fn unauthentic() -> [] int {
+    return 2;
+}
+
+pub fn refusal[&q](p: &q Pager) -> [] int {
+    return p.kind;
+}
+
+// The pages that could not be read so far were not refusals (a superblock that does not open is one that is not current, D-M3-3): `refusal` forgets them.
+pub fn forgive[&q](p: &!q Pager) -> [] int {
+    p.kind = no_refusal();
+    return 0;
+}
+
+// A statement's refusal `tag` as it is said (6ed X2): `engine-damaged` is `engine-page-unauthentic` when the page that failed was a sealed page that did not open.
+pub fn named[&q](p: &q Pager, tag: &static [byte]) -> [] &static [byte] {
+    let d = "engine-damaged";
+    if p.kind != unauthentic() || len(tag) != len(d) {
+        return tag;
+    }
+    var i = 0;
+    while i < len(d) {
+        if int_of(tag[i]) != int_of(d[i]) {
+            return tag;
+        }
+        i = i + 1;
+    }
+    return "engine-page-unauthentic";
+}
+
+// What the tree may put in a page (6ed X2): 4096 bytes, or `seal.text_len()` sealed.
+pub fn room[&q](p: &q Pager) -> [] int {
+    if p.sealed {
+        return seal.text_len();
+    }
+    return 4096;
+}
+
+pub fn is_sealed[&q](p: &q Pager) -> [] bool {
+    return p.sealed;
+}
+
+// From here on pages are sealed under the data key `dek` of id `kid`, in the file of id `fid`, with nonces from the seed `nseed` (32 bytes): 0, or what
+// `seal.prepare` refuses.
+pub fn seal_on[&q, &k, &f, &n](p: &!q Pager, dek: &k [byte], kid: int, fid: &f [byte], nseed: &n [byte]) -> [] int {
+    if len(fid) != seal.file_id_len() || len(nseed) != 32 {
+        return seal.refused_shape();
+    }
+    let rc = seal.prepare(dek, contents(p.skw), contents(p.skb));
+    if rc != seal.ok() {
+        return rc;
+    }
+    var i = 0;
+    while i < 32 {
+        contents(p.nseed)[i] = nseed[i];
+        if i < seal.file_id_len() {
+            contents(p.fid)[i] = fid[i];
+        }
+        i = i + 1;
+    }
+    p.kid = kid;
+    p.nctr = 0;
+    p.sealed = true;
+    return 0;
+}
+
+// The next nonce (6ed X2): the first 24 bytes of SHA-256("cancho-db/nonce/v1" || 0x00 || seed || counter), the counter one more for each page sealed.
+fn next_nonce[&q, &o](p: &!q Pager, out: &!o [byte]) -> [] int {
+    p.nctr = p.nctr + 1;
+    region r {
+        let st = alloc_slice[r](crypto.sha256_state_len(), 0);
+        let nul = alloc_slice[r](1, byte_of(0));
+        let ctr = alloc_slice[r](8, byte_of(0));
+        let h = alloc_slice[r](32, byte_of(0));
+        build.put_be(ctr, 0, p.nctr, 8);
+        crypto.sha256_init(st);
+        crypto.sha256_update(st, "cancho-db/nonce/v1");
+        crypto.sha256_update(st, nul);
+        crypto.sha256_update(st, contents(p.nseed));
+        crypto.sha256_update(st, ctr);
+        crypto.sha256_final(st, h);
+        var i = 0;
+        while i < seal.nonce_len() {
+            out[i] = h[i];
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+// Page 0, the header (6ed X2), written whole where it is and synced: not a page, not sealed, and no step of the crash hook. 0, or -1.
+pub fn put_header[&q, &o](p: &!q Pager, page: &o [byte]) -> [file_write] int {
+    if len(page) != 4096 {
+        return 0 - 1;
+    }
+    var at = 0;
+    while at < 4096 {
+        match file_pwrite(p.file, at, page[at..4096]) {
+            Done::Ok(n) => {
+                if n <= 0 {
+                    return 0 - 1;
+                }
+                at = at + n;
+            }
+            Done::Failed(e) => {
+                return 0 - 1;
+            }
+        }
+    }
+    var rc = 0 - 1;
+    match file_sync(p.file) {
+        Done::Ok(n) => {
+            rc = 0;
+        }
+        Done::Failed(e) => {
+        }
+    }
+    return rc;
 }
 
 // The test hook: stop at step `crash` (0 for never), writing `torn` bytes of it if it is a write (0 for none).
@@ -264,28 +430,58 @@ pub fn read_page[&q, &o](p: &!q Pager, id: int, out: &!o [byte]) -> [file_read] 
         }
         return 0;
     }
-    var got = 0;
-    while got < 4096 {
-        match file_pread(p.file, id * 4096 + got, out[got..4096]) {
-            Read::Got(n) => {
-                if n <= 0 {
-                    return 0 - 2;
-                }
-                got = got + n;
-            }
-            Read::End => {
-                return 0 - 2;
-            }
-            Read::Failed(e) => {
-                return 0 - 1;
-            }
+    if p.sealed {
+        let got = whole(p.file, id, contents(p.sbuf));
+        if got < 0 {
+            return 0 - 1;
         }
+        if got < 4096 {
+            p.kind = damaged();
+            return 0 - 2;
+        }
+        if seal.open_page(contents(p.skw), contents(p.skb), contents(p.fid), id, contents(p.sbuf), out[0..seal.text_len()]) != seal.ok() {
+            p.kind = unauthentic();
+            return 0 - 2;
+        }
+        zeros(out[seal.text_len()..4096]);
+        keep(p, id, out);
+        return 0;
+    }
+    let got = whole(p.file, id, out[0..4096]);
+    if got < 0 {
+        return 0 - 1;
+    }
+    if got < 4096 {
+        p.kind = damaged();
+        return 0 - 2;
     }
     if crc.crc32_of(out[7..4096]) != commit.be(out, 3, 4) {
         return 0 - 2;
     }
     keep(p, id, out);
     return 0;
+}
+
+// Page `id` of `file` into `out` (4096 bytes): how many bytes the file has of it before it ends (4096: all), or -1 if the file could not be read.
+fn whole[&f, &o](file: &!f File, id: int, out: &!o [byte]) -> [file_read] int {
+    var got = 0;
+    while got < 4096 {
+        match file_pread(file, id * 4096 + got, out[got..4096]) {
+            Read::Got(n) => {
+                if n <= 0 {
+                    return got;
+                }
+                got = got + n;
+            }
+            Read::End => {
+                return got;
+            }
+            Read::Failed(e) => {
+                return 0 - 1;
+            }
+        }
+    }
+    return got;
 }
 
 // Where page `id` is in the cache (`bytes`), if it is there: so that a reader that only looks need not copy it. -1 if it is not (read it with `read_page`, which puts it there).
@@ -420,9 +616,34 @@ pub fn write_page[&q, &o](p: &!q Pager, id: int, page: &!o [byte]) -> [file_writ
     return 0;
 }
 
-// Put `page` in the file as page `id`, its CRC stamped here: a step (the crash hook counts it). 0, -1, or -3.
+// Put `page` in the file as page `id`, its CRC stamped here, or sealed (6ed X2): a step (the crash hook counts it). 0, -1, or -3. A sealed page whose
+// bytes past its room are not zeros is not written (-1): they would not come back.
 fn store[&q, &o](p: &!q Pager, id: int, page: &!o [byte]) -> [file_write] int {
-    build.put_be(page, 3, crc.crc32_of(page[7..4096]), 4);
+    if !p.sealed {
+        build.put_be(page, 3, crc.crc32_of(page[7..4096]), 4);
+        return put(p, id, page);
+    }
+    var t = seal.text_len();
+    while t < 4096 {
+        if int_of(page[t]) != 0 {
+            return 0 - 1;
+        }
+        t = t + 1;
+    }
+    var rc = 0;
+    region r {
+        let nonce = alloc_slice[r](seal.nonce_len(), byte_of(0));
+        next_nonce(p, nonce);
+        rc = seal.seal_page(contents(p.skw), contents(p.skb), p.kid, nonce, contents(p.fid), id, page[0..seal.text_len()], contents(p.sbuf));
+    }
+    if rc != seal.ok() {
+        return 0 - 1;
+    }
+    return put(p, id, contents(p.sbuf));
+}
+
+// `bytes` (4096) in the file as page `id`: a step. 0, -1, or -3.
+fn put[&q, &o](p: &!q Pager, id: int, page: &o [byte]) -> [file_write] int {
     if p.dead {
         return 0 - 3;
     }

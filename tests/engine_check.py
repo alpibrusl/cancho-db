@@ -5033,6 +5033,19 @@ def clocked(pg):
             raise SystemExit("engine_check: intervals and now(), %s: the engine says %r, PostgreSQL %r %r %r" % (sql, ans, err, oids, theirs))
 
 
+# ENGINE_CHECK_SEALED=1: the test program is build/sealed/enginecheck (docs/m3-engine.md 6ed X2), whose page file is sealed. What `erasure` must find in the
+# file it then must not find (nothing of a row is in a sealed file in the clear); what it must not find it still must not.
+SEALED = os.environ.get("ENGINE_CHECK_SEALED") == "1"
+
+
+def infile(x, data):
+    if SEALED:
+        if x in data:
+            raise SystemExit("engine_check: %r is in a sealed page file in the clear" % x)
+        return True
+    return x in data
+
+
 def erasure():
     """A DELETE keeps the row in the history (it is read AS OF before it); an erase of its key removes the row and its past, and two commits and a sweep later no byte of the page file holds it
     (docs/m3-engine.md 6c, 6n, D-M3-2). What was not erased is still there."""
@@ -5058,15 +5071,15 @@ def erasure():
 
         note(run_engine(path, ["create table er (k integer primary key, s text)", "insert into er values (1, '%s'), (2, '%s'), (3, '%s')" % (one, two, three), "!commit"]))
         data = open(path, "rb").read()
-        if one.encode() not in data or two.encode() not in data or three.encode() not in data:
+        if not infile(one.encode(), data) or not infile(two.encode(), data) or not infile(three.encode(), data):
             raise SystemExit("engine_check: the rows are not in the page file after a commit")
         # an update and a delete: what the rows were stays in the history, in the file and to AS OF
         newer = "THIRD-NEW-rezrov"
         note(run_engine(path, ["update er set s = 'CHANGED-VALUE-nitfol' where k = 1", "delete from er where k = 2", "update er set s = '%s' where k = 3" % newer] + settle))
         data = open(path, "rb").read()
-        if sorted(len(v) for v in salts.values()) != [2, 3, 3] or any(x not in data for v in salts.values() for x in v):
+        if sorted(len(v) for v in salts.values()) != [2, 3, 3] or any(not infile(x, data) for v in salts.values() for x in v):
             raise SystemExit("engine_check: the salts of the rows and of their past are not all in the page file (%s)" % sorted(len(v) for v in salts.values()))
-        if one.encode() not in data or two.encode() not in data:
+        if not infile(one.encode(), data) or not infile(two.encode(), data):
             raise SystemExit("engine_check: the history of an updated and of a deleted row is not in the page file")
         out = run_engine(path, ["!asof 2", "select s from er order by k", "!asof -", "select s from er order by k"])
         if texts(out[0]) != [one, two, three] or texts(out[1]) != ["CHANGED-VALUE-nitfol", newer]:
@@ -5080,12 +5093,12 @@ def erasure():
         for gone in (one, two, "CHANGED-VALUE-nitfol"):
             if gone.encode() in data:
                 raise SystemExit("engine_check: %s is still in the page file after its key was erased, two commits and a sweep" % gone)
-        if three.encode() not in data or newer.encode() not in data:
+        if not infile(three.encode(), data) or not infile(newer.encode(), data):
             raise SystemExit("engine_check: a row that was not erased, or its past, is gone from the page file")
         # and so are its salts: the key's and every version's; those of the row that was not erased are there
         for key, kept in ((b"[1]", False), (b"[2]", False), (b"[3]", True)):
             for x in salts[key]:
-                if (x in data) != kept:
+                if (infile(x, data) if kept else x in data) != kept:
                     raise SystemExit("engine_check: a salt of the row %s is %s the page file after the erase" % (key.decode(), "not in" if kept else "still in"))
         # the row that was not erased still has its past: what it held before its update is read AS OF before it
         out = run_engine(path, ["!asof 2", "select s from er order by k", "!asof 4", "select s from er order by k", "!asof -", "select s from er order by k"])
@@ -5093,7 +5106,7 @@ def erasure():
             raise SystemExit("engine_check: after the erase, AS OF and now read %s" % [texts(b) for b in out])
         # a dropped table keeps its history like a deleted row: its rows are read AS OF before the drop, until their keys are erased
         run_engine(path, ["drop table er"] + settle)
-        if three.encode() not in open(path, "rb").read():
+        if not infile(three.encode(), open(path, "rb").read()):
             raise SystemExit("engine_check: the history of a dropped table is not in the page file")
         out = run_engine(path, ["!asof 5", "select s from er order by k", "!asof 2", "select s from er order by k"])
         if texts(out[0]) != [newer] or texts(out[1]) != [three]:

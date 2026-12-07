@@ -22,11 +22,14 @@ import signal
 import subprocess
 import sys
 import tempfile
+import hashlib
 
 SERVER, HARNESS, EXPORT, KEYS = sys.argv[1:5]
 sys.argv = ["engine_wire.py", SERVER, HARNESS, "1", "1"]
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import engine_wire as ew  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+import seal as xr  # noqa: E402  (tools/seal.py: X1's independent reading of C2SP, not the engine's code)
 
 FAILED = []
 rng = random.Random(7)
@@ -163,6 +166,28 @@ with tempfile.TemporaryDirectory() as d:
     check("every page after the header names data key 1 in its first four bytes (%d pages)" % (len(data) // 4096 - 1),
           all(data[4096 * i:4096 * i + 4] == b"\0\0\0\1" for i in range(1, len(data) // 4096) if data[4096 * i:4096 * i + 4096] != bytes(4096)))
     check("nothing the server was given is in the sealed file: no planted value, no table name", b"planted" not in data and b"secretive" not in data)
+    # the file read by tools/seal.py alone: the KEK's fingerprint, the data key unwrapped from slot 0 with the slot's first 70 bytes as its context, and
+    # every page opened under the header's file id and its own number
+    kek = bytes.fromhex(open(K).read().strip())
+    slot = data[:2048]
+    fid = slot[17:33]
+    try:
+        dek = xr.unwrap_key(kek, 1, slot[:70], slot[74:146])
+    except xr.Refused:
+        dek = None
+    check("the independent reading: the header's fingerprint is SHA-256 of the KEK's domain and the KEK, and its data key unwraps", slot[33:65] == hashlib.sha256(b"cancho-db/kek/v1\0" + kek).digest() and dek is not None)
+    texts, shut = {}, []
+    for i in range(1, len(data) // 4096):
+        if data[4096 * i:4096 * i + 4096] != bytes(4096):
+            try:
+                texts[i] = xr.open_page(dek or bytes(32), fid, i, data[4096 * i:4096 * i + 4096])
+            except xr.Refused:
+                shut.append(i)
+    check("the independent reading opens every page (%d) under the header's file id and its own number" % len(texts), not shut and len(texts) > 20, shut[:5])
+    plain_text = b"".join(texts.values())
+    check("and what it opens holds the rows the server was given (the sealed file is the database, not noise)", b"planted00199" in plain_text and b"secretive" in plain_text)
+    nonces = [data[4096 * i + 4:4096 * i + 28] for i in range(1, len(data) // 4096) if data[4096 * i:4096 * i + 4096] != bytes(4096)]
+    check("every page has a nonce of its own: no two of the %d share one" % len(nonces), len(set(nonces)) == len(nonces))
 
     # ---- a plain file beside it, for the refusals that need one
     p, port = start(j("plain.db"))
@@ -190,8 +215,13 @@ with tempfile.TemporaryDirectory() as d:
     flip(both, 120)
     flip(both, 2048 + 120)
     refused("both header slots damaged", both, [PK], "engine-key-damaged")
+    tails = copy("tails.db")
+    flip(tails, 1000)
+    flip(tails, 2048 + 1000)
+    refused("a byte after the last key changed in both slots (no tag covers it: the slot must be zeros there)", tails, [PK], "engine-key-damaged")
     one = copy("one.db")
     flip(one, 120)
+    flip(one, 1000)
     got = start(one, PK)
     check("one header slot damaged: the other is the header, and the server starts", not isinstance(got[0], int), got)
     if not isinstance(got[0], int):
@@ -217,6 +247,8 @@ with tempfile.TemporaryDirectory() as d:
     p, port = start(j("twin.db"), PK)
     stop(p)
     tdata, tnamed = pages_of(j("twin.db"))
+    tnonces = set(tdata[4096 * i + 4:4096 * i + 28] for i in range(1, len(tdata) // 4096) if tdata[4096 * i:4096 * i + 4096] != bytes(4096))
+    check("two files under one key, written the same way, share no nonce", not (tnonces & set(nonces)), len(tnonces & set(nonces)))
     both_named = sorted(set(named) & set(tnamed))
     x = both_named[len(both_named) // 2]
     fo = copy("foreign.db")
@@ -235,15 +267,46 @@ with tempfile.TemporaryDirectory() as d:
     os.truncate(cut2, 4096 * last)
     refused("the file cut at the boundary before page %d" % last, cut2, [PK], "engine-damaged", status=5)
 
-    # ---- a statement that meets a page that does not open
-    st = copy("stmt.db")
-    leaf = max(named)
-    flip(st, 4096 * leaf + 1000)
-    r = subprocess.run([HARNESS, st, PK], input="select count(*) from secretive\nselect k from secretive where k = 150\n", capture_output=True, text=True, timeout=60)
-    check("a statement that meets a page that does not open is refused engine-page-unauthentic (the test program, which reads no page at start)",
-          "engine-page-unauthentic" in r.stdout and "planted" not in r.stdout, (r.returncode, r.stdout[:300], r.stderr[:200]))
+    # ---- a page that does not open, met by the test program: it reads the superblocks and the catalog when it starts, and the rest when a statement needs it.
+    # Half the pages a tree names, flipped, until a run whose start read none of them (the catalog is one page): that run's statements meet them
+    met = None
+    loaded = 0
+    for attempt in range(12):
+        st = copy("stmt.db")
+        for i in rng.sample(named, len(named) // 2):
+            flip(st, 4096 * i + 1000)
+        r = subprocess.run([HARNESS, st, PK], input="select count(*) from secretive\nselect k from secretive where k = 150\n", capture_output=True, text=True, timeout=60)
+        if r.returncode == 4 and r.stdout == "refused engine-page-unauthentic\n":
+            loaded += 1
+            continue
+        met = r
+        break
+    # a file the test program wrote and committed (its catalog the last page, as no sweep has freed one), cut inside that page: the start reads it short,
+    # which is a file cut, not a page that does not open
+    cs = j("cutstmt.db")
+    subprocess.run([HARNESS, cs, PK], input="create table c (k integer primary key)\ninsert into c values (1)\n!commit\n", capture_output=True, text=True, timeout=60)
+    os.truncate(cs, os.path.getsize(cs) - 2000)
+    r = subprocess.run([HARNESS, cs, PK], input="select k from c\n", capture_output=True, text=True, timeout=60)
+    check("a file cut inside its catalog page, read by the test program as it starts: damaged (status 5), not unauthentic (%s)" % r.stdout.split("\n")[0],
+          r.returncode == 5 and "unauthentic" not in r.stdout + r.stderr, (r.returncode, r.stdout[:200]))
+    allf = copy("allflip.db")
+    for i in named:
+        flip(allf, 4096 * i + 1000)
+    r = subprocess.run([HARNESS, allf, PK], input="select count(*) from secretive\n", capture_output=True, text=True, timeout=60)
+    check("every page a tree names flipped: the test program refuses engine-page-unauthentic as it starts (the catalog), status 4, and runs nothing",
+          r.returncode == 4 and r.stdout == "refused engine-page-unauthentic\n", (r.returncode, r.stdout[:200]))
+    check("a statement that meets a page that does not open is refused engine-page-unauthentic, and answers nothing of it",
+          met is not None and met.returncode == 0 and met.stdout.count("refused engine-page-unauthentic\n") == 2 and "err " not in met.stdout and "planted" not in met.stdout and "engine-damaged" not in met.stdout, met and (met.returncode, met.stdout[:300], met.stderr[:200]))
     r = subprocess.run([HARNESS, copy("h.db")], input="select count(*) from secretive\n", capture_output=True, text=True, timeout=60)
     check("the test program on a sealed file with no key: refused engine-key-missing, status 4", r.returncode == 4 and "engine-key-missing" in r.stderr, (r.returncode, r.stderr))
+
+    # a new sealed file stopped while its first commit was written (the test program's crash hook): its superblocks were never written, which is no page
+    # that did not open but a file that is not a database yet, as on a plain file
+    for n in (1, 2):
+        nf = j("new%d.db" % n)
+        subprocess.run([HARNESS, nf, str(n), "0", PK], input="create table t (k integer primary key)\n", capture_output=True, text=True, timeout=60)
+        r = subprocess.run([HARNESS, nf, PK], input="select k from t\n", capture_output=True, text=True, timeout=60)
+        check("a new sealed file stopped at step %d: not a page that did not open (%s)" % (n, r.stdout.split("\n")[0]), "unauthentic" not in r.stdout + r.stderr and r.returncode in (0, 5), (r.returncode, r.stdout[:200]))
 
     # ---- logexport
     st_, out, err = export(j("s.db"), "anchor", PK)
@@ -255,9 +318,9 @@ with tempfile.TemporaryDirectory() as d:
     export_refused("a key file that is a link", j("s.db"), ["pagekey=" + j("link.key")], "export-key-mode")
     export_refused("a key file that is not one", j("s.db"), ["pagekey=" + j("bad.key")], "export-key-unreadable")
     export_refused("both header slots damaged", both, [PK], "export-key-damaged")
-    export_refused("two pages swapped", sw, [PK], "export-page-unauthentic")
+    export_refused("every page a tree names with a bit flipped (anchor reads the log's head only)", allf, [PK], "export-page-unauthentic")
     st_, out, err = export(j("s.db"), "live", PK)
-    check("logexport live from the sealed file holds the rows", st_ == 0 and b"planted00042" in out, (st_, err))
+    check("logexport live from the sealed file holds the rows (in hexadecimal, as the dump writes values)", st_ == 0 and b"planted00042".hex().encode() in out, (st_, err))
     st_, out, err = export(j("s.db"), "pages", PK)
     cur, _ = pages_of(j("s.db"))
     same_pages = st_ == 0 and len(out) == len(cur) and out[:4096] == cur[:4096] and all(out[4096 * i:4096 * i + 4096] == cur[4096 * i:4096 * i + 4096] for i in range(3, len(cur) // 4096))

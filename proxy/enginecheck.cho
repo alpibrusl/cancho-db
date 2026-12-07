@@ -8,6 +8,7 @@ import cdb.stmt;
 import cdb.lower;
 import cdb.commit;
 import cdb.pager;
+import cdb.pagekey;
 import cdb.btree;
 import cdb.pstore;
 import cdb.exec;
@@ -28,7 +29,8 @@ import cdb.large;
 import cdb.temp;
 import cdb.cmsg;
 
-// `enginecheck PAGEFILE [CRASH TORN]`: the engine's statements (src/exec.cho, src/execw.cho) over a page file, for tests/engine_check.py. PAGEFILE is made if it is missing; the branch is slot 0 of its catalog. Standard
+// `enginecheck PAGEFILE [CRASH TORN] [pagekey=FILE]` (`pagekey=`: the page file sealed, docs/m3-engine.md 6ed X2; a refusal of the key is status 4 with
+// `engine: refused TAG` on standard error, as the server's): the engine's statements (src/exec.cho, src/execw.cho) over a page file, for tests/engine_check.py. PAGEFILE is made if it is missing; the branch is slot 0 of its catalog. Standard
 // input, a line each:
 //
 //     !commit        make the statements so far durable (src/pstore.cho)      -> `committed SEQ` or `err CODE`
@@ -322,7 +324,7 @@ fn run_sql[&h, &i, &z, &q, &s, &f, &r, &b](heap: &!h Heap, io: &!i Io, pg: &!z p
                 put_str(io, codes.sqlstate(drive.code(m)));
             } else {
                 put_str(io, "refused ");
-                put_str(io, drive.refusal(m));
+                put_str(io, pager.named(pg, drive.refusal(m)));
             }
             putchar(io, '\n');
             if o == drive.o_error() && flag[49 + 4096] == 1 && len(cmsg.text(w, drive.code(m))) > 0 {
@@ -551,7 +553,11 @@ fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, 
             if seq == pstore.no_database() {
                 seq = pstore.init(pg, exec.scratch(w));
             }
-            if seq < 0 {
+            if seq < 0 && pager.refusal(pg) == pager.unauthentic() {
+                // a sealed page that does not open (docs/m3-engine.md 6ed X2), as the server says it at start
+                put_str(io, "refused engine-page-unauthentic\n");
+                status = 4;
+            } else if seq < 0 {
                 put_str(io, "err ");
                 put_int(io, seq);
                 putchar(io, '\n');
@@ -977,9 +983,7 @@ fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, 
                         // which tree the statement runs on, and what it leaves, is the session's (src/session.cho)
                         let on = session.open(pg, w, fl[40..48], rs[cur]);
                         if on < 0 {
-                            put_str(io, "err ");
-                            put_int(io, on);
-                            putchar(io, '\n');
+                            put_err(io, pg, on);
                         } else {
                             let mode = session.mode(fl[40..48]);
                             var pl = 0 - 1;
@@ -1038,9 +1042,7 @@ fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, 
                                     put_str(io, "refused commit-too-large\n");
                                 }
                                 if nr < 0 {
-                                    put_str(io, "err ");
-                                    put_int(io, nr);
-                                    putchar(io, '\n');
+                                    put_err(io, pg, nr);
                                 } else {
                                     rs[cur] = nr;
                                 }
@@ -1295,6 +1297,41 @@ fn indexes_ok[&i, &z, &q](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, roo
     return status;
 }
 
+// A statement's tree error `code`, said: `err CODE`, or the refusal of a sealed page that did not open (docs/m3-engine.md 6ed X2), as the server says it.
+fn put_err[&i, &z](io: &!i Io, pg: &z pager.Pager, code: int) -> [io_write] int {
+    if (code == exec.damaged() || code == btree.err_bad()) && pager.refusal(pg) == pager.unauthentic() {
+        put_str(io, "refused engine-page-unauthentic\n");
+        return 0;
+    }
+    put_str(io, "err ");
+    put_int(io, code);
+    putchar(io, '\n');
+    return 0;
+}
+
+// Whether `word` is `pagekey=FILE` (6ed X2).
+fn is_pagekey[&w](word: &w [byte]) -> [] bool {
+    let lit = "pagekey=";
+    if len(word) <= len(lit) {
+        return false;
+    }
+    var i = 0;
+    while i < len(lit) {
+        if int_of(word[i]) != int_of(lit[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn refused_with[&i](io: &!i Io, tag: &static [byte]) -> [err_write] int {
+    io.error_all(io, "engine: refused ");
+    io.error_all(io, tag);
+    io.error_all(io, "\n");
+    return 4;
+}
+
 fn main(world: World) -> [] int {
     let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
     release(tty);
@@ -1306,96 +1343,128 @@ fn main(world: World) -> [] int {
     var status = 2;
     borrow fs as &fsr in {
         borrow args as &g in {
-            if arg_count(g) == 2 || arg_count(g) == 4 {
-                status = 3;
-                match open_new(fsr, arg(g, 1)) {
-                    Opened::Ok(nf) => {
-                        file_close(nf);
-                    }
-                    Opened::Failed(e) => {
-                    }
+            var sealing = 0;
+            if (arg_count(g) == 3 || arg_count(g) == 5) && is_pagekey(arg(g, arg_count(g) - 1)) {
+                sealing = 1;
+            }
+            let words = arg_count(g) - sealing;
+            region kr {
+                let kek = alloc_slice[kr](32, byte_of(0));
+                var kc = 0;
+                if sealing == 1 {
+                    kc = pagekey.read_kek(fsr, arg(g, words)[8..len(arg(g, words))], kek);
                 }
-                match open_rw(fsr, arg(g, 1)) {
-                    Opened::Failed(e) => {
-                        status = 4;
+                if (words == 2 || words == 4) && kc != 0 {
+                    borrow mut io as &!o1 in {
+                        status = refused_with(o1, pagekey.engine_tag(kc));
                     }
-                    Opened::Ok(rf) => {
-                        var f = rf;
-                        var size = 0;
-                        borrow mut f as &!fw in {
-                            match file_size(fw) {
-                                Done::Ok(n) => {
-                                    size = n;
-                                }
-                                Done::Failed(e) => {
-                                }
-                            }
+                } else if words == 2 || words == 4 {
+                    status = 3;
+                    match open_new(fsr, arg(g, 1)) {
+                        Opened::Ok(nf) => {
+                            file_close(nf);
                         }
-                        borrow mut heap as &!hh in {
-                            var pg = pager.new_pager(hh, f, size);
-                            if arg_count(g) == 4 {
-                                var crash = 0;
-                                var torn = 0;
-                                var i = 0;
-                                while i < len(arg(g, 2)) {
-                                    crash = crash * 10 + int_of(arg(g, 2)[i]) - '0';
-                                    i = i + 1;
-                                }
-                                i = 0;
-                                while i < len(arg(g, 3)) {
-                                    torn = torn * 10 + int_of(arg(g, 3)[i]) - '0';
-                                    i = i + 1;
-                                }
-                                borrow mut pg as &!cq in {
-                                    pager.set_crash(cq, crash, torn);
-                                }
-                            }
-                            var wk = exec.new_work(hh);
-                            var text = buffer.empty(hh, 4096);
-                            borrow mut io as &!oo in {
-                                text = read_stdin(hh, oo, text);
-                            }
-                            borrow text as &t in {
-                                borrow mut io as &!oo in {
-                                    borrow mut pg as &!pp in {
-                                        borrow mut wk as &!ww in {
-                                            // the seed of the salts (docs/m3-engine.md 6ag): 32 bytes from the system, kept nowhere
-                                            region sr {
-                                                let sd = alloc_slice[sr](32, byte_of(0));
-                                                match open_read(fsr, "/dev/urandom") {
-                                                    Opened::Ok(uf) => {
-                                                        var u = uf;
-                                                        borrow mut u as &!uw in {
-                                                            match file_read(uw, sd) {
-                                                                Read::Got(n) => {
-                                                                    if n == 32 {
-                                                                        exec.seed(ww, sd);
-                                                                    }
-                                                                }
-                                                                Read::End => {
-                                                                }
-                                                                Read::Failed(e) => {
-                                                                }
-                                                            }
-                                                        }
-                                                        file_close(u);
-                                                    }
-                                                    Opened::Failed(e) => {
-                                                    }
-                                                }
-                                            }
-                                            var subs = drive.new(hh);
-                                            borrow mut subs as &!sb in {
-                                                status = run(hh, oo, pp, ww, sb, buffer.bytes(t));
-                                            }
-                                            drive.free(hh, subs);
-                                        }
+                        Opened::Failed(e) => {
+                        }
+                    }
+                    match open_rw(fsr, arg(g, 1)) {
+                        Opened::Failed(e) => {
+                            status = 4;
+                        }
+                        Opened::Ok(rf) => {
+                            var f = rf;
+                            var size = 0;
+                            borrow mut f as &!fw in {
+                                match file_size(fw) {
+                                    Done::Ok(n) => {
+                                        size = n;
+                                    }
+                                    Done::Failed(e) => {
                                     }
                                 }
                             }
-                            buffer.drop(hh, text);
-                            exec.drop_work(hh, wk);
-                            pager.drop_pager(hh, pg);
+                            borrow mut heap as &!hh in {
+                                var pg = pager.new_pager(hh, f, size);
+                                var opened = pagekey.plain();
+                                borrow mut pg as &!kp in {
+                                    opened = pagekey.start(kp, kek[0..32 * sealing], fsr);
+                                }
+                                var z = 0;
+                                while z < 32 {
+                                    kek[z] = byte_of(0);
+                                    z = z + 1;
+                                }
+                                if opened < 0 {
+                                    borrow mut io as &!o2 in {
+                                        status = refused_with(o2, pagekey.engine_tag(opened));
+                                    }
+                                }
+                                if words == 4 {
+                                    var crash = 0;
+                                    var torn = 0;
+                                    var i = 0;
+                                    while i < len(arg(g, 2)) {
+                                        crash = crash * 10 + int_of(arg(g, 2)[i]) - '0';
+                                        i = i + 1;
+                                    }
+                                    i = 0;
+                                    while i < len(arg(g, 3)) {
+                                        torn = torn * 10 + int_of(arg(g, 3)[i]) - '0';
+                                        i = i + 1;
+                                    }
+                                    borrow mut pg as &!cq in {
+                                        pager.set_crash(cq, crash, torn);
+                                    }
+                                }
+                                var wk = exec.new_work(hh);
+                                var text = buffer.empty(hh, 4096);
+                                borrow mut io as &!oo in {
+                                    text = read_stdin(hh, oo, text);
+                                }
+                                borrow text as &t in {
+                                    borrow mut io as &!oo in {
+                                        borrow mut pg as &!pp in {
+                                            borrow mut wk as &!ww in {
+                                                // the seed of the salts (docs/m3-engine.md 6ag): 32 bytes from the system, kept nowhere
+                                                region sr {
+                                                    let sd = alloc_slice[sr](32, byte_of(0));
+                                                    match open_read(fsr, "/dev/urandom") {
+                                                        Opened::Ok(uf) => {
+                                                            var u = uf;
+                                                            borrow mut u as &!uw in {
+                                                                match file_read(uw, sd) {
+                                                                    Read::Got(n) => {
+                                                                        if n == 32 {
+                                                                            exec.seed(ww, sd);
+                                                                        }
+                                                                    }
+                                                                    Read::End => {
+                                                                    }
+                                                                    Read::Failed(e) => {
+                                                                    }
+                                                                }
+                                                            }
+                                                            file_close(u);
+                                                        }
+                                                        Opened::Failed(e) => {
+                                                        }
+                                                    }
+                                                }
+                                                var subs = drive.new(hh);
+                                                if opened >= 0 {
+                                                    borrow mut subs as &!sb in {
+                                                        status = run(hh, oo, pp, ww, sb, buffer.bytes(t));
+                                                    }
+                                                }
+                                                drive.free(hh, subs);
+                                            }
+                                        }
+                                    }
+                                }
+                                buffer.drop(hh, text);
+                                exec.drop_work(hh, wk);
+                                pager.drop_pager(hh, pg);
+                            }
                         }
                     }
                 }

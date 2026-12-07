@@ -1688,6 +1688,10 @@ def sync_failing(d):
         return
     plan = ["create table t (k integer primary key, v text)"] + ["insert into t values (%d, 'v%d')" % (k, k) for k in range(1, 6)] + ["select cancho_erase('t', '[2]')", "insert into t values (9, 'v9')"]
     odd, reached, later, unusable, n = [], 0, 0, [], 0
+    # on a sealed file (build/sealed/engine, docs/m3-engine.md 6ed X2) a new file's first sync is its header's, before any page: failed, the start is refused
+    # as a file that cannot be written (status 3), and the commit's syncs are one later
+    sealed = os.environ.get("ENGINE_CHECK_SEALED") == "1"
+    first = 2 if sealed else 1
     while n < 60:
         n += 1
         path, note = os.path.join(d, "sync%d.db" % n), os.path.join(d, "sync%d.calls" % n)
@@ -1731,7 +1735,7 @@ def sync_failing(d):
             odd.append((n, "calls after the one that failed", calls))
         if started and (said != ("58030", "cancho-db: the page file cannot be written", "closed") or status != 7):
             odd.append((n, "the statement under it", said, status))
-        if not started and said != 5:
+        if not started and said != (3 if sealed and n == 1 else 5):
             odd.append((n, "the start under it", said))
         # a start without the fault
         try:
@@ -1739,7 +1743,7 @@ def sync_failing(d):
         except SystemExit:
             unusable.append(n)
             again = STARTED[-1].wait(timeout=10)
-            if started or n != 1 or again != 5:
+            if started or n != first or again != 5:
                 odd.append((n, "does not start again", again))
             continue
         c = Client(srv.port)
@@ -1770,7 +1774,7 @@ def sync_failing(d):
           "is there and none but those and the one in flight (%d times the commit the client was told had failed was there: its second sync is the one that failed)" % (reached, later),
           not odd and reached >= 12 and later >= 1, odd[:4])
     check("a new file whose first sync failed is refused at every start after, not taken for an empty database (it has a catalog page and no superblock); no other is",
-          unusable == [1], unusable)
+          unusable == [first], unusable)
 
 
 def copying(d):

@@ -710,7 +710,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                         // the token does not allow it (6at): PostgreSQL's code for a privilege that is missing
                         p = wire.error(out, p, false, "42501", "cancho-db: refused ", drive.refusal(m));
                     } else if said == 0 && o != drive.o_ok() {
-                        p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", drive.refusal(m));
+                        p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", pager.named(pg, drive.refusal(m)));
                     } else {
                         failed = false;
                         if said == 0 && drive.has_rows(m) {

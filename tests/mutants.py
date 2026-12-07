@@ -1659,7 +1659,7 @@ BTREE = [
     ("btree: the right half of a split goes in the wrong place", "src/btree.cho", "            if split && e == ix {\n                wpos = put_int_entry(sc, wpos, w3(), seplen, rid);", "            if split && e == ix + 1 {\n                wpos = put_int_entry(sc, wpos, w3(), seplen, rid);"),
     ("btree: a leaf split promotes the wrong key", "src/btree.cho", "mv(sc, w3(), w1() + b + 3, sl);", "mv(sc, w3(), w1() + b + 2, sl);"),
     ("btree: an internal split promotes the wrong key", "src/btree.cho", "mv(sc, w3(), w1() + b + 1, kl);", "mv(sc, w3(), w1() + b, kl);"),
-    ("btree: a leaf may be made fuller than a page", "src/btree.cho", "    if 7 + total <= 4096 {\n        emit_at(sc, w2(), 1, ncount, w1(), total);", "    if 7 + total <= 4200 {\n        emit_at(sc, w2(), 1, ncount, w1(), total);"),
+    ("btree: a leaf may be made fuller than a page", "src/btree.cho", "    if 7 + total <= pager.room(p) {\n        emit_at(sc, w2(), 1, ncount, w1(), total);", "    if 7 + total <= 4200 {\n        emit_at(sc, w2(), 1, ncount, w1(), total);"),
     ("btree: the last entry of a leaf is not dropped from its parent", "src/btree.cho", "var removed = count == 1;", "var removed = count == 0;"),
     ("btree: a page with one child that is deleted stays", "src/btree.cho", "if removed && pcount == 0 {", "if false {"),
     # (`e = 1` there is an equivalent mutant: it copies one more entry, of zeros, past the count the page states, and the count is what is read)
@@ -1708,7 +1708,7 @@ def run_btree(cancho):
                 continue
             f.write_text(text.replace(old, new))
             exe = work / "btcheck"
-            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/btcheck.cho")] + [str(work / "src" / n) for n in ("btree.cho", "pager.cho", "pstore.cho", "commit.cho", "build.cho")] + ["-o", str(exe)],
+            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/btcheck.cho")] + [str(work / "src" / n) for n in ("btree.cho", "pager.cho", "seal.cho", "pagekey.cho", "pstore.cho", "commit.cho", "build.cho")] + ["-o", str(exe)],
                                capture_output=True, text=True)
             if b.returncode != 0:
                 print("BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]))
@@ -2214,7 +2214,7 @@ ENGINE = [
      '    if !found {\n        build.put_be(pg, o + 1, count + 1, 2);',
      '    if false {\n        build.put_be(pg, o + 1, count + 1, 2);'),
     ('in place: an entry that does not fit is written past the page', 'src/btree.cho',
-     '    if end - oldlen + newlen > o + 4096 {',
+     '    if end - oldlen + newlen > o + pager.room(p) {',
      '    if end - oldlen + newlen > o + 8192 {'),
     ('in place: a removed entry is still counted', 'src/btree.cho',
      '    build.put_be(pg, o + 1, count - 1, 2);',
@@ -5258,10 +5258,10 @@ EXPORT = [
     ('export: beside: a copy has no superblocks of the moment it began', 'proxy/logexport.cho', '                put_raw(io, first, 4096 * (id - 1), 4096 * id);\n            } else if id == 1 || id == 2 {', '                put_raw(io, buf, 0, 4096);\n            } else if id == 1 || id == 2 {'),
     ('export: beside: a copy has the superblock of the state before too', 'proxy/logexport.cho', '            if id == 1 + seq % 2 {', '            if id == 1 || id == 2 {'),
     ('export: beside: a copy stops before the end of the file', 'proxy/logexport.cho', '                } else if n == 0 && id > 2 {', '                } else if n == 0 && id > 2 || id > 1000 {'),
-    ('export: beside: a copy is given though a sweep was announced while it was read', 'proxy/logexport.cho', '                                    if sweeps_now(hh, fsr, arg(g, 1), contents(rw)) != swept {', '                                    if !paging && sweeps_now(hh, fsr, arg(g, 1), contents(rw)) != swept {'),
+    ('export: beside: a copy is given though a sweep was announced while it was read', 'proxy/logexport.cho', '                                        if sweeps_now(hh, fsr, arg(g, 1), contents(rw), kek[0..32 * sealing]) != swept {', '                                        if !paging && sweeps_now(hh, fsr, arg(g, 1), contents(rw), kek[0..32 * sealing]) != swept {'),
     ('export: beside: a commit made meanwhile is not noticed', 'proxy/logexport.cho',
-     'if sweeps_now(hh, fsr, arg(g, 1), contents(rw)) != swept {',
-     'if sweeps_now(hh, fsr, arg(g, 1), contents(rw)) < 0 {'),
+     'if sweeps_now(hh, fsr, arg(g, 1), contents(rw), kek[0..32 * sealing]) != swept {',
+     'if sweeps_now(hh, fsr, arg(g, 1), contents(rw), kek[0..32 * sealing]) < 0 {'),
     ("export: every fact is under the first commit's id", 'proxy/logexport.cho',
      '                if seq != of {',
      '                if of < 0 {'),
@@ -5296,8 +5296,8 @@ EXPORT = [
      '                        status = damaged();\n                    } else {\n                        var k = 0;',
      '                        total = done;\n                        lo[s] = hi[s];\n                    } else {\n                        var k = 0;'),
     ('export: a page file that is not one is an empty database', 'proxy/logexport.cho',
-     '} else if seq < 0 {\n                                            status = damaged();',
-     '} else if seq < 0 {\n                                            status = 0;'),
+     '} else if seq < 0 {\n                                                status = damaged();',
+     '} else if seq < 0 {\n                                                status = 0;'),
     ('export: the anchor counts one commit too few', 'proxy/logexport.cho',
      '    return commit.be(contents(w.cur), 0, 8) + 1;\n}',
      '    return commit.be(contents(w.cur), 0, 8);\n}'),
@@ -5623,7 +5623,7 @@ def run_export(cancho):
     """Each mutant is an export tool of its own, held against what the test assembles from the test program's output (build/enginecheck, not mutated here)."""
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in EXPORT if not only or only in m[0]]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "codes.cho", "otype.cho", "aggd.cho", "oagg.cho",
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "seal.cho", "pagekey.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "codes.cho", "otype.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "facts.cho", "token.cho", "ir.cho")
     survivors = []
     for label, rel, old, new in table:
@@ -5682,7 +5682,7 @@ def run_wire(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "seal.cho", "pagekey.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
@@ -5753,11 +5753,21 @@ SHADOW_ENGINE_TEEONLY = [
 ]
 
 # What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
-ENGINE_SRCS = ("lex", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
+ENGINE_SRCS = ("lex", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager", "seal", "pagekey",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "aggd", "oagg", "checks", "refs", "gencol",
                "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch",
                "front", "temp", "wipe", "drive", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "token", "revoke", "ir",
                "merge", "tlsio", "tlsid")
+
+# What the test program and the export tool are built from (as scripts/check.sh builds them), for SEALX.
+ENGINECHECK_SRCS = ("lex", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb",
+                   "json", "eval", "pager", "seal", "pagekey", "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via",
+                   "cmsg", "uniq", "execs", "aggd", "oagg", "checks", "refs", "gencol", "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes",
+                   "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch", "front", "temp", "wipe", "drive", "facts", "session",
+                   "token", "ir")
+LOGEXPORT_SRCS = ("lex", "parse", "stmt", "lower", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
+                 "seal", "pagekey", "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "codes",
+                 "otype", "aggd", "oagg", "checks", "refs", "gencol", "upsert", "execw", "execc", "execd", "answer", "facts", "token", "ir")
 
 
 def engine_sources():
@@ -5786,7 +5796,7 @@ SHADOW = [
     ("shadow-mode: the facts are searched the wrong way", "src/shadowmode.cho", "                } else if d < 0 {\n                    lo = mid + 1;", "                } else if d > 0 {\n                    lo = mid + 1;"),
     ("shadow-mode: the clock given is kept for every transaction after", "src/shadowmode.cho", "    contents(sub.si)[i_clock() + 2 * slot] = 0;\n    return contents(sub.si)[i_clock() + 2 * slot + 1];", "    return contents(sub.si)[i_clock() + 2 * slot + 1];"),
     ("shadow-mode: an implicit commit's notice is dropped", "src/serve.cho", "    if p > at && st[2] == 0 && shadowmode.noticed(sub, out, at) {", "    if p > at && st[2] == 0 && shadowmode.noticed(sub, out, at) && false {"),
-    ("shadow-mode: shadow with a key file is served", "proxy/engine.cho", "!pq_alone && !(shadow && words(g) >= 4) && (words(g) == 3", "!pq_alone && (words(g) == 3"),
+    ("shadow-mode: shadow with a key file is served", "proxy/engine.cho", "} else if pq >= 0 && !pq_alone && !(shadow && words(g) >= 4) && (words(g) == 3", "} else if pq >= 0 && !pq_alone && (words(g) == 3"),
     # (6dy J5d) several clients: crossed units counted beside the measure, a phantom ending the run, a commit the proxy failed, part of an exchange refused
     ("shadow-crowd: every unit is alone", "proxy/shadow.cho", "        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_open()] == 1 {",
      "        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_open()] == 1 && false {"),
@@ -5974,7 +5984,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "seal.cho", "pagekey.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -6234,6 +6244,100 @@ SEAL = [
 ]
 
 
+# Sealed page files (docs/m3-engine.md 6ed, slice X2): the pager's sealed mode (src/pager.cho, src/pstore.cho, src/btree.cho's room) and what starts a sealed file
+# (src/pagekey.cho, the server, the export tool, the test program and `keys pagekey`), each mutant judged by tests/engine_seal.py over the four programs built from it.
+SEALX = [
+    ("seal-pager: a page holds 4,096 bytes sealed too", "src/pager.cho", "    if p.sealed {\n        return seal.text_len();\n    }\n    return 4096;", "    return 4096;"),
+    ("seal-pager: a sealed file's pages are written in the clear", "src/pager.cho", "    if !p.sealed {\n        build.put_be(page, 3, crc.crc32_of(page[7..4096]), 4);", "    if true {\n        build.put_be(page, 3, crc.crc32_of(page[7..4096]), 4);"),
+    ("seal-pager: a page that does not open is read all the same", "src/pager.cho", "contents(p.sbuf), out[0..seal.text_len()]) != seal.ok() {", "contents(p.sbuf), out[0..seal.text_len()]) != seal.ok() && false {"),
+    ("seal-pager: a page that does not open is said damaged", "src/pager.cho", "            p.kind = unauthentic();\n            return 0 - 2;", "            p.kind = damaged();\n            return 0 - 2;"),
+    ("seal-pager: a sealed page cut short is said unauthentic", "src/pager.cho", "        if got < 4096 {\n            p.kind = damaged();\n            return 0 - 2;\n        }\n        if seal.open_page", "        if got < 4096 {\n            p.kind = unauthentic();\n            return 0 - 2;\n        }\n        if seal.open_page"),
+    ("seal-pager: every page is sealed under one nonce", "src/pager.cho", "    p.nctr = p.nctr + 1;\n    region r {", "    region r {"),
+    ("seal-pager: the nonces do not take the seed", "src/pager.cho", "        crypto.sha256_update(st, contents(p.nseed));\n", ""),
+    ("seal-pager: pages are bound to no file", "src/pager.cho", "            contents(p.fid)[i] = fid[i];\n", ""),
+    ("seal-pager: a page sealed is bound to another number", "src/pager.cho", "p.kid, nonce, contents(p.fid), id, page[0..seal.text_len()]", "p.kid, nonce, contents(p.fid), id + 1, page[0..seal.text_len()]"),
+    ("seal-pager: a superblock that does not open is a refusal", "src/pstore.cho", "    pager.forgive(p);\n    if best < 0 {", "    if best < 0 {"),
+    ("seal-pager: the test program says a statement's page that does not open as the tree's error", "proxy/enginecheck.cho", "if (code == exec.damaged() || code == btree.err_bad()) && pager.refusal(pg) == pager.unauthentic() {", "if (code == exec.damaged() || code == btree.err_bad()) && pager.refusal(pg) == pager.unauthentic() && false {"),
+    ("seal-pager: a leaf is filled to 4,096 bytes sealed", "src/btree.cho", "    if 7 + total <= pager.room(p) {\n        emit_at(sc, w2(), 1, ncount, w1(), total);", "    if 7 + total <= 4096 {\n        emit_at(sc, w2(), 1, ncount, w1(), total);"),
+    ("seal-pager: an internal page is filled to 4,096 bytes sealed", "src/btree.cho", "        if 7 + total <= pager.room(p) {\n            emit_at(sc, w2(), 2, ncount, w1(), total);", "        if 7 + total <= 4096 {\n            emit_at(sc, w2(), 2, ncount, w1(), total);"),
+    ("seal-pager: an entry changed in place may fill 4,096 bytes sealed", "src/btree.cho", "    if end - oldlen + newlen > o + pager.room(p) {", "    if end - oldlen + newlen > o + 4096 {"),
+    ("seal-start: a key file the group may read is taken", "src/pagekey.cho", "    if bits % 64 != 0 {", "    if bits % 8 != 0 {"),
+    ("seal-start: a key file of more than 64 digits is taken", "src/pagekey.cho", "        var ok = n == 64 || n == 65 && int_of(text[64]) == '\\n';", "        var ok = n >= 64;"),
+    ("seal-start: a sealed file with no key is opened as plain", "src/pagekey.cho", "            if marked {\n                code = key_missing();\n            }", ""),
+    ("seal-start: another key is said damaged", "src/pagekey.cho", "                    code = key_wrong();", "                    code = key_damaged();"),
+    ("seal-start: a header that does not open is said plain", "src/pagekey.cho", "                } else if marked && got1 > 0 {", "                } else if marked && got1 > 0 && false {"),
+    ("seal-start: a key on a plain file makes it a header", "src/pagekey.cho", "                } else if got1 > 0 {\n                    code = key_plain();", "                } else if got1 > 0 {\n                    code = unmade();"),
+    ("seal-start: the second slot is never the header", "src/pagekey.cho", "                if s1 > s0 {", "                if s1 > s0 && false {"),
+    ("seal-start: a slot is valid with bytes after its keys", "src/pagekey.cho", "        while t < slot_len() && !bad {", "        while t < slot_len() && !bad && false {"),
+    ("seal-start: the wrapped key's context is short of the slot's count", "src/pagekey.cho", "        rc = seal.wrap_key(kw, kb, 1, nonce, slot[0..context_len()], dek, wrapped);", "        rc = seal.wrap_key(kw, kb, 1, nonce, slot[0..context_len() - 1], dek, wrapped);"),
+    ("seal-start: a file opened by a reader is given a header", "src/pagekey.cho", "    let code = open(p, kek, fs);\n    if code != unmade() {\n        return code;\n    }", "    let code = open(p, kek, fs);\n    if code != unmade() && false {\n        return code;\n    }"),
+    ("seal-start: the server says a page that does not open at start with status 5", "proxy/engine.cho", "                io.error_all(io, \"engine: refused engine-page-unauthentic\\n\");\n                status = 4;", "                io.error_all(io, \"engine: refused engine-page-unauthentic\\n\");\n                status = 5;"),
+    ("seal-start: the server refuses a key at status 2", "proxy/engine.cho", "                        io.error_all(o1, \"\\n\");\n                    }\n                    status = 4;", "                        io.error_all(o1, \"\\n\");\n                    }\n                    status = 2;"),
+    ("seal-start: the server starts with the key refused", "proxy/engine.cho", "                                    if seeded && opened >= 0 {", "                                    if seeded {"),
+    ("seal-start: the export tool says a page that does not open damaged", "proxy/logexport.cho", "if status == damaged() && kind == pager.unauthentic() {", "if status == damaged() && kind == pager.unauthentic() && false {"),
+    ("seal-start: the export tool's second read is plain", "proxy/logexport.cho", "if pagekey.open(pp, kek, fs) >= 0 && pstore.load(", "if pstore.load("),
+    ("seal-start: the export tool takes a key it cannot read", "proxy/logexport.cho", "                    if kc != 0 {\n                        status = key_code() - kc;\n                        good = false;\n                    }", ""),
+    ("seal-start: the test program refuses a key at status 1", "proxy/enginecheck.cho", "    io.error_all(io, \"\\n\");\n    return 4;", "    io.error_all(io, \"\\n\");\n    return 1;"),
+    ("seal-start: keys pagekey makes a key the group may read", "proxy/keys.cho", "            if make_file(fs, path, 384, text) != 0 {\n                status = refuse(io, \"keys-write-failed\", \"the key file could not be made\");", "            if make_file(fs, path, 420, text) != 0 {\n                status = refuse(io, \"keys-write-failed\", \"the key file could not be made\");"),
+    ("seal-start: keys pagekey does not look before it writes", "proxy/keys.cho", "    if mode_of(fs, path) != 0 - 3 {\n        return refuse(io, \"keys-exists\", \"a file is there already, or its directory cannot be read: a key is never written over\");\n    }\n    var status = 0;\n    region r {\n        let kek", "    var status = 0;\n    region r {\n        let kek"),
+]
+
+
+def run_sealx(cancho):
+    """Each mutant of SEALX: the server, the test program, the export tool and the keys tool built from the mutated tree (two at once), judged by tests/engine_seal.py."""
+    import concurrent.futures
+    only = os.environ.get("MUTANT_ONLY")
+    table = [m for m in SEALX if not only or only in m[0]]
+    tls = tls_package(cancho)
+    sources = {
+        "engine": engine_sources(),
+        "enginecheck": ["proxy/enginecheck.cho"] + ["src/%s.cho" % n for n in ENGINECHECK_SRCS],
+        "logexport": ["proxy/logexport.cho"] + ["src/%s.cho" % n for n in LOGEXPORT_SRCS],
+        "keys": ["proxy/keys.cho"] + ["src/%s.cho" % n for n in ("commit", "build", "token", "login", "revoke")],
+    }
+
+    def one(mutant):
+        label, rel, old, new = mutant
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            shutil.copytree(ROOT / "src", work / "src")
+            shutil.copytree(ROOT / "proxy", work / "proxy")
+            f = work / rel
+            text = f.read_text()
+            if text.count(old) != 1:
+                return label, "STALE  %-48s original text occurs %d times" % (label, text.count(old)), True
+            f.write_text(text.replace(old, new))
+            exes = {}
+            for name, srcs in sources.items():
+                exe = work / name
+                if not any(rel == s for s in srcs):
+                    exes[name] = str(ROOT / "build" / name)
+                    continue
+                b = subprocess.run([cancho, "build", "--std"] + [str(work / s) for s in srcs] + (tls if name == "engine" else []) + ["-o", str(exe)], capture_output=True, text=True)
+                if b.returncode != 0:
+                    return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
+                exes[name] = str(exe)
+            try:
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_seal.py"), exes["engine"], exes["enginecheck"], exes["logexport"], exes["keys"]],
+                                   capture_output=True, text=True, timeout=900)
+                rc, out = r.returncode, r.stdout
+            except subprocess.TimeoutExpired:
+                rc, out = 1, "FAIL timed out"
+            if rc == 0:
+                return label, "SURVIVED %-46s every check of a sealed file passes" % label, True
+            first = [l for l in out.splitlines() if l.startswith("FAIL")]
+            return label, "killed   %-46s by %d check(s), e.g. %s" % (label, len(first), first[0][5:70] if first else "a crash"), False
+
+    survivors = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=int(os.environ.get("MUTANT_JOBS", "2"))) as pool:
+        for label, line, bad in pool.map(one, table):
+            print(line, flush=True)
+            if bad:
+                survivors.append(label)
+    print("%d mutants, %d not killed" % (len(table), len(survivors)))
+    return 1 if survivors else 0
+
+
 def run_seal(cancho):
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in SEAL if not only or only in m[0]]
@@ -6294,6 +6398,8 @@ def run(kind, cancho):
         return run_btree(cancho)
     if kind == "seal":
         return run_seal(cancho)
+    if kind == "sealx":
+        return run_sealx(cancho)
     if kind == "row":
         return run_row(cancho)
     if kind == "eval":
