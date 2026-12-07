@@ -1,6 +1,6 @@
 # M1, slice P3: the extended protocol
 
-Status: **designed; P3a built (section 7); P3b to P3d not.** Written against measurements (section 2, `scripts/measure_p3.py`) and against the proxy as it is after P2.
+Status: **designed; P3a built (section 7); P3b to P3d not.** *(Corrected 7 Dec 2026: P3b to P3d are built, section 8.)* Written against measurements (section 2, `scripts/measure_p3.py`) and against the proxy as it is after P2.
 The decisions (section 3) are recommendations; the slices (section 5) start when they are accepted.
 
 ## 1. What this adds, and why it is the last open M1 criterion

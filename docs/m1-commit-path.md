@@ -2,6 +2,7 @@
 
 > **Status: design, written before the code.** Companion to [`m1-proxy.md`](m1-proxy.md) (D6 to D11 and section 6 are the outline
 > this refines) and [`m1-lowering.md`](m1-lowering.md) (what P1 built). A claim that turns out false is corrected here, in place.
+> *(Since built: P2a to P2e, sections 5.1 to 5.11.)*
 
 P1 made the proxy refuse what the token forbids. It does not yet **write anything down**. P2 is where the project's central claim
 becomes true or false: *every transaction PostgreSQL commits through the proxy is in a signed, hash-chained log, and nothing is in
