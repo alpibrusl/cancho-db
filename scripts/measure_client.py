@@ -8,6 +8,9 @@ MIGRATIONS_DIR: `*.sql`, applied in name order, a statement at a time, as simple
 column of numbers and one of text both take). `soft`: the migrations with their CHECKs and REFERENCES taken out and `bigserial` written as an identity
 column, to see what is refused past them.
 
+A string that ends where more must follow (`where`, `and`, `limit`, a comma, ...) is a piece the client completes before it sends it: it is
+counted apart and not sent, as no server takes it.
+
 It prints counts by refusal, and with EX=n in the environment the first n statements of each. **The statements are the client's, which may be private:
 nothing of them is written anywhere by this script, and its output is not to be committed.** The counts are what a document quotes.
 """
@@ -43,6 +46,9 @@ def split(sql):
     return out
 
 
+PIECE = re.compile(r"(\b(where|and|or|not|limit|offset|by|from|join|on|select|set|values|then|else|when|in|union|all)|[(,=<>])\s*$", re.I)
+
+
 def soften(s):
     out, i = "", 0
     while i < len(s):
@@ -64,14 +70,18 @@ def soften(s):
 
 def main():
     migrations = [soften(s) if SOFT else s for f in sorted(glob.glob(os.path.join(MIGRATIONS, "*.sql"))) for s in split(open(f).read())]
-    queries, seen = [], set()
+    queries, pieces, seen = [], [], set()
     for m in re.finditer(r'"((?:[^"\\]|\\.)*)"', open(SOURCE).read()):
         s = " ".join(m.group(1).replace('\\"', '"').replace("\\n", " ").split())
         # a statement the client fills in before it sends it has `@` where its number goes: a number, as the parameters are placeholders
         s = s.replace("@", "1")
         if re.match(r"(select|insert|update|delete|with)\b", s, re.I) and len(s) > 12 and s not in seen:
             seen.add(s)
-            queries.append(s)
+            # a piece the client completes before it sends it (it ends where more must follow) is counted apart, not sent: no server takes it
+            if PIECE.search(s):
+                pieces.append(s)
+            else:
+                queries.append(s)
     tally, shown = collections.Counter(), collections.defaultdict(list)
 
     def note(kind, sql, ans):
@@ -98,6 +108,8 @@ def main():
         held = sum(v for (kd, k), v in tally.items() if kd == kind and k.startswith("23"))
         if held:
             print("%s: and %d stopped by a constraint, their parameters being placeholders" % (kind, held))
+        if kind == "query" and pieces:
+            print("query: and %d pieces the client completes before it sends them, not sent (each ends where more must follow)" % len(pieces))
     for (kind, k), n in sorted(tally.items(), key=lambda x: (x[0][0], -x[1])):
         if k != "ok":
             print("  %-9s %4d  %s" % (kind, n, k))

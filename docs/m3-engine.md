@@ -5425,6 +5425,11 @@ commits; the regular expression in a join and the function are answered (1 more 
 (2 scripts, 3 checks).)* *(With 6dt built, measured again: those 2 scripts pass all their checks, each with PostgreSQL's exit status; of the
 seven, only the 4 trigger checks of 1 script still fail. Measure (a) is unchanged: 56 of 56 migrations, 126 of 149 queries; measure (b) below
 is 1,599 of 1,599, so the join bound of decision 8 refuses none of its statements.)*
+*(Corrected at 7b41b5f, after 6dy J5e: "most of the 8 pieces" and "most of them pieces the client completes" are false: **all 8** of the statements
+measure (a) counted refused (5 `engine-unsupported`, 2 `syntax`, 1 `subquery`) are pieces, each ending where the client appends more. Completed as
+the client completes them and sent by the extended protocol on the client's schema, all 8 run (measured, by hand, with `build/engine` of 7b41b5f).
+`scripts/measure_client.py` now counts such a piece apart and does not send it; measured again: 56 of 56 migrations; **126 of 141** queries run, 15
+stopped by a constraint on the placeholder values, **none refused**, and 8 pieces not sent.)*
 (b) **Its own end-to-end check, with its database on the engine's server** (new, and the measure that counts): **1,592 of 1,599** checks
 pass; 1,599 of 1,599 against PostgreSQL 16 on the same machine. The 7 that fail are refused `engine-too-big`. *(Measured again with 6dh built, the engine at
 the commit that builds it: **1,599 of 1,599**.)*
