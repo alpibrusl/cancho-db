@@ -247,6 +247,11 @@ echo "== the engine's page file and B+tree (docs/m3-engine.md, M3a): against a m
 "$CANCHO" build --std proxy/btcheck.cho src/btree.cho src/pager.cho src/pstore.cho src/commit.cho src/build.cho -o build/btcheck
 quiet 2 python3 tests/btree_check.py build/btcheck
 quiet 2 python3 tests/pstore_check.py build/btcheck
+echo "== sealed pages (docs/m3-engine.md 6ed X1): src/seal.cho's XAES-256-GCM against C2SP's vectors (the accumulated million) and tools/seal.py, 10,000 pages each way, what must be refused"
+"$CANCHO" build --std proxy/sealcheck.cho src/seal.cho -o build/sealcheck
+quiet 2 python3 tests/seal_check.py build/sealcheck
+"$CANCHO" build --std scripts/measure_pagecipher.cho src/seal.cho -o build/measure_pagecipher
+quiet 1 build/measure_pagecipher build/no-such-file seal_page 100
 echo "== command lines";             python3 tests/cli_test.py vectors build/verify
 echo "== attenuation property";       python3 tests/properties.py 4000 1
 echo "== fuzz (three verifiers, no crash)"; python3 tests/fuzz.py vectors build/verify 3000 1
@@ -263,6 +268,7 @@ echo "== mutants, commit builder";  mutants a build "$CANCHO"
 echo "== mutants, log directory";  mutants a store "$CANCHO"
 echo "== mutants, B+tree, pages and superblocks";  mutants e btree "$CANCHO"
 echo "== mutants, the engine's rows";  mutants e row "$CANCHO"
+echo "== mutants, sealed pages";  mutants e seal "$CANCHO"
 echo "== mutants, the engine's expression evaluator";  mutants e eval "$CANCHO"
 # (the two longest groups are cut in slices, a shard each, every mutant in one: the engine's statements, each held to tests/engine_check.py on three seeds, in four;
 # the server's, each a server held to the whole of tests/engine_wire.py, in three)

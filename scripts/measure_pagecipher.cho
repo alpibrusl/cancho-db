@@ -1,19 +1,26 @@
 edition 9;
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
-// The cost of one page's worth of work, N times over (docs/m3-engine.md 6ed, "What it costs"): what a page of the engine costs today (its CRC-32, a
-// `pwrite` and a `pread` of 4 KiB) and what it would cost sealed and opened with `std`'s two AEADs. Run by scripts/measure_pagecipher.py, which times it.
+// The cost of one page's worth of work (docs/m3-engine.md 6ed, "What it costs", and "X1, as built"): what a page of the engine costs today (its
+// CRC-32, a `pwrite` and a `pread` of 4 KiB) and what it costs sealed and opened, with `std`'s two AEADs and with src/seal.cho. It times itself.
 //
-//     measure_pagecipher MODE N [FILE]
+//     cancho build --std scripts/measure_pagecipher.cho src/seal.cho -o build/measure_pagecipher
+//     build/measure_pagecipher FILE [MODE N]
 //
-// MODE: crc, copy, gcm_seal, gcm_open, gcm_sw_seal, gcm_sw_open, cc_seal, cc_open, prepare, xaes_seal, pwrite, pread (the last two on FILE, 64 MiB or
-// more). A sealed page is 4 bytes of key id and 24 of nonce in the clear, 4,052 of text and 16 of tag: 4,096. Prints a sum of what was computed, so that
-// nothing is left out by the compiler; an open that failed would change it.
+// With no MODE, every mode: the median of 7 runs of N pages (each mode's own N), in microseconds a page, with the clock's milliseconds (each run takes
+// 30 ms or more), and the sum of what was computed, so that nothing is left out by the compiler; an open that failed would change it. MODE and N run one
+// mode once and print its sum only. FILE is a file of 64 MiB or more that the pwrite and pread modes write and read (its contents are overwritten).
+//
+// MODE: crc, copy, gcm_seal, gcm_open, gcm_sw_seal, gcm_sw_open, cc_seal, cc_open, prepare, xaes_seal, seal_prepare, seal_page, open_page, pwrite,
+// pread. A sealed page is 4 bytes of key id and 24 of nonce in the clear, 4,052 of text and 16 of tag: 4,096. `xaes_seal` is the estimate 6ed section 5
+// made before src/seal.cho existed (two blocks by `std.aes`'s software path, a key prepared, the seal, 28 bytes of additional data); `seal_page` and
+// `open_page` are src/seal.cho's, with the 46 bytes of additional data of 6ed 3.4, a page in and a page out; `seal_prepare` is a data key prepared.
 import std.io;
 import std.crc;
 import std.gcm;
 import std.aes;
 import std.chacha20;
+import cdb.seal;
 
 fn same[&a](text: &a [byte], word: &static [byte]) -> [] bool {
     if len(text) != len(word) {
@@ -39,180 +46,342 @@ fn number[&a](text: &a [byte]) -> [] int {
     return v;
 }
 
+fn put_str[&i, &s](io: &!i Io, text: &s [byte]) -> [io_write] int {
+    var j = 0;
+    while j < len(text) {
+        putchar(io, int_of(text[j]));
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn put_int[&i](io: &!i Io, v0: int) -> [io_write] int {
+    var v = v0;
+    if v < 0 {
+        putchar(io, '-');
+        v = 0 - v;
+    }
+    var div = 1;
+    while v / div >= 10 {
+        div = div * 10;
+    }
+    while div > 0 {
+        putchar(io, '0' + v / div % 10);
+        div = div / 10;
+    }
+    return 0;
+}
+
+// The modes, in order, and each one's N.
+fn mode_name(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "crc";
+    }
+    if k == 1 {
+        return "copy";
+    }
+    if k == 2 {
+        return "gcm_seal";
+    }
+    if k == 3 {
+        return "gcm_open";
+    }
+    if k == 4 {
+        return "gcm_sw_seal";
+    }
+    if k == 5 {
+        return "gcm_sw_open";
+    }
+    if k == 6 {
+        return "cc_seal";
+    }
+    if k == 7 {
+        return "cc_open";
+    }
+    if k == 8 {
+        return "prepare";
+    }
+    if k == 9 {
+        return "xaes_seal";
+    }
+    if k == 10 {
+        return "seal_prepare";
+    }
+    if k == 11 {
+        return "seal_page";
+    }
+    if k == 12 {
+        return "open_page";
+    }
+    if k == 13 {
+        return "pwrite";
+    }
+    return "pread";
+}
+
+fn modes() -> [] int {
+    return 15;
+}
+
+fn mode_n(k: int) -> [] int {
+    if k == 1 {
+        return 2000000;
+    }
+    if k == 4 || k == 5 {
+        return 1000;
+    }
+    if k == 6 || k == 7 {
+        return 4000;
+    }
+    if k == 0 {
+        return 10000;
+    }
+    if k == 8 || k == 9 || k == 10 || k == 11 || k == 12 {
+        return 30000;
+    }
+    return 40000;
+}
+
+fn copy_page[&a, &b](to: &!a [byte], from: &b [byte]) -> [] int {
+    var j = 0;
+    while j < len(to) {
+        to[j] = from[j];
+        j = j + 1;
+    }
+    return 0;
+}
+
+// `n` pages of `mode`: the sum of what was computed (negative if a file call failed).
+fn run[&f, &p](fsr: &f Fs(""), path: &p [byte], mode: &static [byte], n: int) -> [fs_read(""), fs_write(""), file_read, file_write] int {
+    var sink = 0;
+    region r {
+        let page = alloc_slice[r](4096, byte_of(0));
+        let keep = alloc_slice[r](4096, byte_of(0));
+        let text = alloc_slice[r](4052, byte_of(0));
+        let key = alloc_slice[r](32, byte_of(7));
+        let dkey = alloc_slice[r](32, byte_of(0));
+        let nonce = alloc_slice[r](12, byte_of(1));
+        let xnonce = alloc_slice[r](24, byte_of(5));
+        let file_id = alloc_slice[r](16, byte_of(9));
+        let aad = alloc_slice[r](28, byte_of(2));
+        let ctx = alloc_slice[r](gcm.context_len(), 0);
+        let hw = alloc_slice[r](gcm.hw_len(), byte_of(0));
+        let skey = alloc_slice[r](aes.skey_len(), 0);
+        let kw = alloc_slice[r](seal.words_len(), 0);
+        let kb = alloc_slice[r](seal.bytes_len(), byte_of(0));
+        let blk = alloc_slice[r](16, byte_of(3));
+        let blo = alloc_slice[r](16, byte_of(0));
+        var i = 0;
+        while i < 4096 {
+            page[i] = byte_of(i * 7 % 251);
+            i = i + 1;
+        }
+        i = 0;
+        while i < 4052 {
+            text[i] = page[i];
+            i = i + 1;
+        }
+        gcm.prepare(key, ctx, hw);
+        aes.expand(key, skey);
+        seal.prepare(key, kw, kb);
+        let nr = aes.rounds(32);
+        if same(mode, "gcm_open") || same(mode, "gcm_sw_open") {
+            gcm.seal_in_place(ctx, hw, nonce, aad, page[28..4096]);
+        }
+        if same(mode, "cc_open") {
+            chacha20.seal_in_place(key, nonce, aad, page[28..4096]);
+        }
+        if same(mode, "open_page") {
+            seal.seal_page(kw, kb, 3, xnonce, file_id, 12345, text, page);
+        }
+        copy_page(keep, page);
+        if same(mode, "pwrite") || same(mode, "pread") {
+            match open_rw(fsr, path) {
+                Opened::Failed(e) => {
+                    sink = 0 - 1;
+                }
+                Opened::Ok(rf) => {
+                    var f = rf;
+                    borrow mut f as &!w in {
+                        var k = 0;
+                        while k < n {
+                            let at = k * 7919 % 16384 * 4096;
+                            if same(mode, "pwrite") {
+                                page[0] = byte_of(k % 256);
+                                match file_pwrite(w, at, page) {
+                                    Done::Ok(m) => {
+                                        sink = sink + m;
+                                    }
+                                    Done::Failed(e) => {
+                                        sink = 0 - 1;
+                                    }
+                                }
+                            } else {
+                                match file_pread(w, at, page) {
+                                    Read::Got(m) => {
+                                        sink = sink + m;
+                                    }
+                                    Read::End => {
+                                    }
+                                    Read::Failed(e) => {
+                                        sink = 0 - 1;
+                                    }
+                                }
+                            }
+                            k = k + 1;
+                        }
+                    }
+                    file_close(f);
+                }
+            }
+        } else {
+            var k = 0;
+            while k < n {
+                if !same(mode, "gcm_open") && !same(mode, "cc_open") && !same(mode, "gcm_sw_open") && !same(mode, "open_page") {
+                    nonce[0] = byte_of(k % 256);
+                    nonce[1] = byte_of(k / 256 % 256);
+                    xnonce[0] = byte_of(k % 256);
+                    xnonce[1] = byte_of(k / 256 % 256);
+                }
+                if same(mode, "crc") {
+                    sink = sink + crc.crc32_of(page[7..4096]);
+                } else if same(mode, "copy") {
+                    copy_page(page, keep);
+                } else if same(mode, "gcm_seal") {
+                    sink = sink + gcm.seal_in_place(ctx, hw, nonce, aad, page[28..4096]);
+                } else if same(mode, "gcm_sw_seal") {
+                    sink = sink + gcm.seal_in_place_software(ctx, nonce, aad, page[28..4096]);
+                } else if same(mode, "gcm_open") {
+                    copy_page(page, keep);
+                    sink = sink + gcm.open_in_place(ctx, hw, nonce[0..12], aad, page[28..4096]);
+                } else if same(mode, "gcm_sw_open") {
+                    copy_page(page, keep);
+                    sink = sink + gcm.open_in_place_software(ctx, nonce[0..12], aad, page[28..4096]);
+                } else if same(mode, "cc_seal") {
+                    sink = sink + chacha20.seal_in_place(key, nonce, aad, page[28..4096]);
+                } else if same(mode, "cc_open") {
+                    copy_page(page, keep);
+                    sink = sink + chacha20.open_in_place(key, nonce, aad, page[28..4096]);
+                } else if same(mode, "prepare") {
+                    sink = sink + gcm.prepare(dkey, ctx, hw);
+                } else if same(mode, "xaes_seal") {
+                    // a key derived for this write from the file key and 12 of the nonce's 24 bytes (two AES blocks), prepared, then the seal
+                    blk[4] = byte_of(k % 256);
+                    blk[1] = byte_of(1);
+                    aes.encrypt_block(nr, skey, blk, blo);
+                    var j = 0;
+                    while j < 16 {
+                        dkey[j] = blo[j];
+                        j = j + 1;
+                    }
+                    blk[1] = byte_of(2);
+                    aes.encrypt_block(nr, skey, blk, blo);
+                    j = 0;
+                    while j < 16 {
+                        dkey[16 + j] = blo[j];
+                        j = j + 1;
+                    }
+                    gcm.prepare(dkey, ctx, hw);
+                    sink = sink + gcm.seal_in_place(ctx, hw, nonce, aad, page[28..4096]);
+                } else if same(mode, "seal_prepare") {
+                    key[0] = byte_of(k % 256);
+                    sink = sink + seal.prepare(key, kw, kb);
+                } else if same(mode, "seal_page") {
+                    sink = sink + seal.seal_page(kw, kb, 3, xnonce, file_id, k, text, page);
+                } else if same(mode, "open_page") {
+                    sink = sink + seal.open_page(kw, kb, file_id, 12345, keep, text);
+                }
+                k = k + 1;
+            }
+        }
+        sink = sink + int_of(page[100]) + int_of(text[100]);
+    }
+    return sink;
+}
+
 fn main(world: World) -> [] int {
     let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
     release(tty);
     release(ffi);
     release(net);
-    release(clock);
     release(signals);
     release(exec);
-    var sink = 0;
     borrow fs as &fsr in {
         borrow args as &g in {
-            let mode = arg(g, 1);
-            let n = number(arg(g, 2));
-            region r {
-                let page = alloc_slice[r](4096, byte_of(0));
-                let keep = alloc_slice[r](4096, byte_of(0));
-                let key = alloc_slice[r](32, byte_of(7));
-                let dkey = alloc_slice[r](32, byte_of(0));
-                let nonce = alloc_slice[r](12, byte_of(1));
-                let aad = alloc_slice[r](28, byte_of(2));
-                let ctx = alloc_slice[r](gcm.context_len(), 0);
-                let hw = alloc_slice[r](gcm.hw_len(), byte_of(0));
-                let skey = alloc_slice[r](aes.skey_len(), 0);
-                let blk = alloc_slice[r](16, byte_of(3));
-                let blo = alloc_slice[r](16, byte_of(0));
-                var i = 0;
-                while i < 4096 {
-                    page[i] = byte_of(i * 7 % 251);
-                    i = i + 1;
-                }
-                gcm.prepare(key, ctx, hw);
-                aes.expand(key, skey);
-                let nr = aes.rounds(32);
-                // the sealed body: 4 key id + 24 nonce in clear, 4052 of text, 16 of tag
-                let body = page[28..4096];
-                if same(mode, "gcm_open") || same(mode, "gcm_sw_open") {
-                    gcm.seal_in_place(ctx, hw, nonce, aad, page[28..4096]);
-                }
-                if same(mode, "cc_open") {
-                    chacha20.seal_in_place(key, nonce, aad, page[28..4096]);
-                }
-                i = 0;
-                while i < 4096 {
-                    keep[i] = page[i];
-                    i = i + 1;
-                }
-                if same(mode, "pwrite") || same(mode, "pread") {
-                    match open_rw(fsr, arg(g, 3)) {
-                        Opened::Failed(e) => {
-                            sink = 0 - 1;
+            borrow clock as &c in {
+                borrow mut io as &!o in {
+                    if arg_count(g) > 3 {
+                        var k = 0;
+                        while k < modes() {
+                            if same(arg(g, 2), mode_name(k)) {
+                                put_str(o, "sum ");
+                                put_int(o, run(fsr, arg(g, 1), mode_name(k), number(arg(g, 3))));
+                            }
+                            k = k + 1;
                         }
-                        Opened::Ok(rf) => {
-                            var f = rf;
-                            borrow mut f as &!w in {
-                                var k = 0;
-                                while k < n {
-                                    let at = k * 7919 % 16384 * 4096;
-                                    if same(mode, "pwrite") {
-                                        page[0] = byte_of(k % 256);
-                                        match file_pwrite(w, at, page) {
-                                            Done::Ok(m) => {
-                                                sink = sink + m;
-                                            }
-                                            Done::Failed(e) => {
-                                                sink = 0 - 1;
-                                            }
-                                        }
-                                    } else {
-                                        match file_pread(w, at, page) {
-                                            Read::Got(m) => {
-                                                sink = sink + m;
-                                            }
-                                            Read::End => {
-                                            }
-                                            Read::Failed(e) => {
-                                                sink = 0 - 1;
-                                            }
-                                        }
-                                    }
-                                    k = k + 1;
+                        putchar(o, 10);
+                    } else {
+                        region r {
+                            let runs = alloc_slice[r](7, 0);
+                            var k = 0;
+                            while k < modes() {
+                                let n = mode_n(k);
+                                var sum = 0;
+                                var t = 0;
+                                while t < 7 {
+                                    let t0 = clock_ms(c);
+                                    sum = run(fsr, arg(g, 1), mode_name(k), n);
+                                    runs[t] = clock_ms(c) - t0;
+                                    t = t + 1;
                                 }
+                                // the median of the seven, by counting
+                                var med = 0;
+                                var a = 0;
+                                while a < 7 {
+                                    var below = 0;
+                                    var equal = 0;
+                                    var b = 0;
+                                    while b < 7 {
+                                        if runs[b] < runs[a] {
+                                            below = below + 1;
+                                        }
+                                        if runs[b] == runs[a] {
+                                            equal = equal + 1;
+                                        }
+                                        b = b + 1;
+                                    }
+                                    if below <= 3 && below + equal > 3 {
+                                        med = runs[a];
+                                    }
+                                    a = a + 1;
+                                }
+                                // nanoseconds a page, printed as microseconds with two decimals
+                                let ns = med * 1000000 / n;
+                                put_str(o, mode_name(k));
+                                put_str(o, " ");
+                                put_int(o, ns / 1000);
+                                putchar(o, '.');
+                                putchar(o, '0' + ns / 100 % 10);
+                                putchar(o, '0' + ns / 10 % 10);
+                                put_str(o, " us a page (n=");
+                                put_int(o, n);
+                                put_str(o, ", median of 7 runs of ");
+                                put_int(o, med);
+                                put_str(o, " ms, sum ");
+                                put_int(o, sum);
+                                put_str(o, ")");
+                                putchar(o, 10);
+                                k = k + 1;
                             }
-                            file_close(f);
                         }
-                    }
-                } else {
-                    var k = 0;
-                    while k < n {
-                        if !same(mode, "gcm_open") && !same(mode, "cc_open") && !same(mode, "gcm_sw_open") {
-                            nonce[0] = byte_of(k % 256);
-                            nonce[1] = byte_of(k / 256 % 256);
-                        }
-                        if same(mode, "crc") {
-                            sink = sink + crc.crc32_of(page[7..4096]);
-                        } else if same(mode, "copy") {
-                            var j = 0;
-                            while j < 4096 {
-                                page[j] = keep[j];
-                                j = j + 1;
-                            }
-                        } else if same(mode, "gcm_seal") {
-                            sink = sink + gcm.seal_in_place(ctx, hw, nonce, aad, page[28..4096]);
-                        } else if same(mode, "gcm_sw_seal") {
-                            sink = sink + gcm.seal_in_place_software(ctx, nonce, aad, page[28..4096]);
-                        } else if same(mode, "gcm_open") {
-                            var j = 0;
-                            while j < 4096 {
-                                page[j] = keep[j];
-                                j = j + 1;
-                            }
-                            sink = sink + gcm.open_in_place(ctx, hw, nonce[0..12], aad, page[28..4096]);
-                        } else if same(mode, "gcm_sw_open") {
-                            var j = 0;
-                            while j < 4096 {
-                                page[j] = keep[j];
-                                j = j + 1;
-                            }
-                            sink = sink + gcm.open_in_place_software(ctx, nonce[0..12], aad, page[28..4096]);
-                        } else if same(mode, "cc_seal") {
-                            sink = sink + chacha20.seal_in_place(key, nonce, aad, page[28..4096]);
-                        } else if same(mode, "cc_open") {
-                            var j = 0;
-                            while j < 4096 {
-                                page[j] = keep[j];
-                                j = j + 1;
-                            }
-                            sink = sink + chacha20.open_in_place(key, nonce, aad, page[28..4096]);
-                        } else if same(mode, "prepare") {
-                            sink = sink + gcm.prepare(dkey, ctx, hw);
-                        } else if same(mode, "xaes_seal") {
-                            // a key derived for this write from the file key and 12 of the nonce's 24 bytes (two AES blocks), prepared, then the seal
-                            blk[4] = byte_of(k % 256);
-                            blk[1] = byte_of(1);
-                            aes.encrypt_block(nr, skey, blk, blo);
-                            var j = 0;
-                            while j < 16 {
-                                dkey[j] = blo[j];
-                                j = j + 1;
-                            }
-                            blk[1] = byte_of(2);
-                            aes.encrypt_block(nr, skey, blk, blo);
-                            j = 0;
-                            while j < 16 {
-                                dkey[16 + j] = blo[j];
-                                j = j + 1;
-                            }
-                            gcm.prepare(dkey, ctx, hw);
-                            sink = sink + gcm.seal_in_place(ctx, hw, nonce, aad, page[28..4096]);
-                        }
-                        k = k + 1;
                     }
                 }
-                sink = sink + int_of(page[100]) + len(body) * 0;
             }
         }
     }
-    borrow mut io as &!o in {
-        var v = sink;
-        if v < 0 {
-            putchar(o, '-');
-            v = 0 - v;
-        }
-        var div = 1;
-        while v / div >= 10 {
-            div = div * 10;
-        }
-        while div > 0 {
-            putchar(o, '0' + v / div % 10);
-            div = div / 10;
-        }
-        putchar(o, 10);
-    }
     release(fs);
     release(args);
+    release(clock);
     release(io);
     release(heap);
     return 0;
