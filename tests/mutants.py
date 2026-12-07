@@ -6083,7 +6083,7 @@ def run(kind, cancho):
             else:
                 exe = work / "verify"
                 # all of src but the server, which is built with a package (docs/m3-engine.md 6bq) and by the engine's own mutants
-                sources = sorted(str(p) for p in (work / "src").glob("*.cho") if p.name not in ("serve.cho", "tlsio.cho", "tlsid.cho"))
+                sources = sorted(str(p) for p in (work / "src").glob("*.cho") if p.name not in ("serve.cho", "servein.cho", "shadowio.cho", "shadowload.cho", "tlsio.cho", "tlsid.cho"))
                 b = subprocess.run([cancho, "build", "--std"] + sources + ["-o", str(exe)],
                                    capture_output=True, text=True)
                 if b.returncode != 0:
