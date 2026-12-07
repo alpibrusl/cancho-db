@@ -9003,7 +9003,7 @@ not run; re-anchored on the new line with the same change and run, all three kil
 
 **Open.** A LEFT JOIN's (or any join's) table searched by its key, not read whole for each row (4: quadratic, refused past 2^28 of work) *(built for a stored table, 6dx)*; a write's `in` past 63 values; a correlated part, or a part with GROUP BY, HAVING, an aggregate, ORDER BY or LIMIT, past 48 values; a column
 cast on the left side (its ON is not quiet); a condition of a later table computed before the tables after it; the NOT EXISTS of the shape past 6do's
-1,000,000 visits (a room unkeyed by its OR); a join method but the nested loop. *(Corrected in place: a frame with a LEFT JOIN beside the rooms was
+1,000,000 visits (a room unkeyed by its OR) *(built since, 6dz: a room for each branch of the OR, each searched by its own key)*; a join method but the nested loop. *(Corrected in place: a frame with a LEFT JOIN beside the rooms was
 not listed here, and was refused `engine-unsupported` past 48 values until 4.)*
 
 **4. A frame with a LEFT JOIN (design, written after the rest of 6dw was built and before this code; a gap the coordinator measured).** *Measured at
@@ -9185,7 +9185,7 @@ first table's conditions are not looked at` (`where_static`, `lead_calm`); `cat:
 **Open.** A derived table's, a CTE's or a temporary table's rows searched by a key; a `boolean`, a time or a `bytea` key; an equality inside an OR, or a
 range, used to search; a key whose texts are longer than 32 KiB together; the join order as written (a large first table and a small later one cost N log
 M, where PostgreSQL may begin from the small one); the 16 MiB and 262,144 rows of the tables after the first; the NOT EXISTS of 6dw's shape past
-1,000,000 visits.
+1,000,000 visits *(built since, 6dz: `left` is answered at 100,000 rows)*.
 
 ## 6dy. M3j J5: the shadow run (design, written before the code)
 
@@ -10724,7 +10724,12 @@ scalar subquery (a count) is not split (6do 4 refuses a scalar's correlation tha
 **2. When it is taken (choice).** Only where the split can only help: no conjunct beside the OR is a key (else the room is keyed already, as
 today), at least one branch has a key (else every branch's room would be read whole, up to m times today's visits, so the part keeps today's single
 room), at most 4 branches (more: today's room), the subquery's rooms at most 8 and the statement's at most `vtab.max_tables` (16) with them (else
-today's room; a split of `in` takes two rooms a branch). A branch with no key is a room read whole for each row, as 6do's unkeyed room is, and
+today's room; a split of `in` takes two rooms a branch). *(Corrected as built: the bound that matters is the executor's, a join of at most 8
+tables (`exec.max_tables`), which `vtab`'s 16 never reaches; a statement whose four ORs were all cut was refused `engine-unsupported` (and with 10 tables
+`cannot-lower`, the lowering's scope) where one room each was answered. So an OR is cut only if the rooms of the statement so far, the frame's own
+tables, the branches' rooms and a reserve for the subqueries after it in the text (two tables for each EXISTS and `in (select`, one more for each
+UNION) are at most 8; the bound of 8 rooms a subquery follows from it and is not kept apart. A UNION's parts are still at most 4, counted as parts, not
+as rooms.)* A branch with no key is a room read whole for each row, as 6do's unkeyed room is, and
 counted against the same 1,000,000 visits; it has the rows of the unsplit room at most (its columns a subset of that room's, its own conjuncts
 filtering it), so past the bound it is refused `engine-too-big` as before.
 
@@ -10739,7 +10744,8 @@ its branch's own conjunct `b.a = null`, which keeps no row of the room. Integers
 reached only where the pass refuses (6do As built); what the pass answers with its text forms is not touched.
 
 **5. Where (choice).** `src/corr.cho` (1,789 lines; under 2,000 with this): `or_at` (the OR conjunct and its branches), `branch` (a branch's
-conjuncts), `has_key` (whether conjuncts hold a key, `room`'s rule), and the loop in `shape`. No other file, no IR, spec or verifier change; what is
+conjuncts), `has_key` (whether conjuncts hold a key, `room`'s rule), and the loop in `shape`. *(As built: `or_split`, `branches`, `branch`, `inside`,
+`has_key`, `opens`, `closes`, `later`; `src/corr.cho` is 1,999 lines.)* No other file, no IR, spec or verifier change; what is
 recorded is 6do 7's.
 
 **Not built (open).** An OR whose branches have no key, or more than 4; an OR inside a NOT (`not (a or b)` is one conjunct, not split); an OR in a
@@ -10759,14 +10765,64 @@ DELETE's WHERE (no room, 6do 9).
    with nulls on both sides; 6dw's shape beside a LEFT JOIN at 20,000 rows; by the extended protocol.
 2. *Refused on purpose*, each beside PostgreSQL's answer: an OR of branches none keyed past the 1,000,000 visits (`engine-too-big`, as before).
 3. *The cost*: `left`, `orex` and `ornotex` of `scripts/measure_keyjoin.py` at 5,000, 20,000 and 100,000 rows, before (above) and after.
-4. *Mutants* labelled `orkey:` and judged by `ENGINE_CHECK_ONLY=orkey`: every change above, each killed or retired as equivalent with its reason;
+4. *Mutants* labelled `orkey:` *(corrected: `anti:`, judged by `orkey` and then `correlated`)* and judged by `ENGINE_CHECK_ONLY=orkey`: every change above, each killed or retired as equivalent with its reason;
    the older mutants of the lines it moves re-anchored and run; every mutant's original text checked to occur exactly once in its file.
 
 *The gate before the code, measured at 7b41b5f* (`ENGINE_CHECK_ONLY=orkey PG_E2E_PORT=5602 python3 tests/engine_check.py build/enginecheck`, the
 build of 7b41b5f): 136 statements, of which 48 are refused (47 `engine-too-big`: every statement of the list at 3,000 and 20,000 rows but the
-`in`s at 3,000 and the null parameter; 1 `engine-unsupported`, the LEFT JOIN shape by parameters), so the gate fails; the other 88 are answered as
+`in`s at 3,000 and the null parameter; 1 `engine-unsupported`, the LEFT JOIN shape by parameters), so the gate fails; *(corrected as built: the
+`engine-unsupported` one used `$1` cast to `bigint` and to `integer`, which `src/ptype.cho` refuses at 7b41b5f and after, whatever the OR; it was
+written with `$2` for the `integer`, and the 48 are then all `engine-too-big`)* the other 88 are answered as
 PostgreSQL 16.15 answers them (the tables, the sizes 0 to 60 and the forms the bound does not reach). The one refused on purpose is refused
 `engine-too-big`, as it must stay.
+
+**As built.** Commits: the design (cddca91), the gate before the code (63a0161), the code with this part. In `src/corr.cho` (1,999 lines): `or_split`
+(1, 2: the OR conjunct, whether to cut it), `branches` (its branches, at the ORs of its own depth, not inside parentheses or a CASE ... END),
+`branch` (a branch's conjuncts: the others of the part, then its own cut at the ANDs, not a BETWEEN's), `inside` (parentheses that enclose a whole
+range, not a subquery's), `has_key` (`room`'s rule for a key), `opens` and `closes`, `later` (the reserve for the subqueries after it); in `shape`, a
+room for each branch where `or_split` cuts, and the place of an `in` the OR of its branches' CASEs. No other source file changed. What differs from
+the design is corrected where the design said it: the bound is the join's 8 tables (2); the functions' names (5); the mutants' label (gate 4); one
+statement of the gate (its measured count).
+
+*Found while building* (each a statement of the gate now): a statement with four such ORs was refused `engine-unsupported` (8 tables) or `cannot-lower`
+(10) once every OR was cut, where the build before answered it, which is why 2's bound is the join's and why the subqueries after are reserved; an
+EXISTS of a UNION whose first part was cut into four rooms was left whole at its second part (6do's bound of 4 parts was counted in rooms), now counted
+in parts; a later EXISTS of a UNION of four parts needs its 4 tables reserved, not 2 (`later` counts each UNION).
+
+**Measured.**
+
+1. `ENGINE_CHECK_ONLY=orkey PG_E2E_PORT=5602 python3 tests/engine_check.py build/enginecheck`: 148 statements as PostgreSQL 16.15 answers them, none
+   refused (rows 138, the tables' DDL 4, writes 6 with their facts 5 and one `F -`, which this list allows as the others do); 2 refused on purpose
+   (`engine-too-big`), each beside PostgreSQL's answer. The same list at 7b41b5f: 54 refused `engine-too-big` (the 48 of the gate before the code and 6 of
+   the 12 added while building). The other parts of the differential with this build, each `ok`: `correlated`, `insub`, `keyjoin`, `nested`, `shapes`,
+   `sibling`, `hard`, `subquery`, `catalog`, and seeds 1 to 3 of 3,000 statements.
+2. The cost (`PG_E2E_PORT=5602 MEASURE_ONLY=left,orex,ornotex python3 scripts/measure_keyjoin.py build/enginecheck 5000 20000 100000`, as before the
+   code; ms, engine / PostgreSQL 16.15; every answer PostgreSQL's; the build before measured again in the same hour beside it):
+
+   | N | left, 7b41b5f | left | orex, 7b41b5f | orex | ornotex, 7b41b5f | ornotex |
+   |---|---|---|---|---|---|---|
+   | 5,000 | 218.0 / 3.6 | 166.0 / 3.5 | 224.4 / 18.3 | 7.7 / 18.2 | 220.7 / 18.3 | 8.2 / 18.4 |
+   | 20,000 | 888.1 / 11.9 | 699.6 / 14.2 | **refused** / 72.7 | 27.5 / 76.9 | **refused** / 73.7 | 26.2 / 94.6 |
+   | 100,000 | **refused** / 63.0 | 4,312.3 / 80.1 | **refused** / 301.8 | 119.3 / 288.1 | **refused** / 289.3 | 121.9 / 290.3 |
+
+   (**refused** is `engine-too-big`.) An EXISTS or a NOT EXISTS of the OR now costs about 1.2 microseconds a row of `pal`, linear, two searches a row,
+   where it read the 100 rows of its room for each; PostgreSQL 16 plans it as a subplan for each row and is slower here. `left` is answered at 100,000
+   rows; its cost is not the NOT EXISTS's: the same statement without it, measured the same way, is 672.0 ms at 20,000 rows and 4,372.7 at 100,000
+   (6dw's `in` of a UNION and the LEFT JOIN; its growth past linear between 20,000 and 100,000 is open).
+3. Mutants (`PG_E2E_PORT=5602 MUTANT_FILES=src/corr.cho python3 tests/mutants.py engine $(which cancho)`): the 71 mutants of `src/corr.cho`, all killed:
+   19 labelled `anti:`, judged by `orkey` and then `correlated` (each change of 1 and 2: the split, each branch's room, the conjuncts beside the OR, the
+   cut at ANDs, a BETWEEN, a CASE, the parentheses, a branch's key either way round and at its first conjunct, no keyed branch, five branches, the
+   join's tables, an `in`'s two rooms, the reserve for the subqueries and the UNIONs after it, the OR of an `in`'s CASEs and its second room, a UNION's
+   parts counted as rooms), and the 52 older ones (`corr:`, `shape:`, `sib:`, `nest:`, `insub:`), none of whose original text moved; two of the `anti:`
+   lived at first and were met: `no branch need have a key` by two statements at 1,500 rows that one room answers within the bound and a room for each
+   branch would not; `a key beside the OR does not stop it` is equivalent and retired, with its reason in `tests/mutants.py` (each branch's room is then
+   keyed by that same key: the cost changes, no answer). Every mutant's original text occurs exactly once in its file (3,118 checked, none stale).
+
+**Open.** An OR none of whose branches has a key (one room read whole, as before); more than four branches; an OR under a NOT; a branch's key that is
+an expression of the outer row; a key inside a CASE's condition that `eq_at` does not see (`case ... end = p.id` is no key; `p.id = case ... end`
+is); an OR in a correlated scalar subquery, or in an UPDATE's or DELETE's WHERE; the reserve counts every subquery after it in the text, so a
+statement with many may keep an OR whole that it could have cut; a split whose rooms together pass the room's 262,144 rows or 16 MiB; one
+parameter cast to two types in one statement (`src/ptype.cho`, refused before and after); `left`'s cost past 20,000 rows, which is not this section's.
 
 ## 7. Taking over, safely
 

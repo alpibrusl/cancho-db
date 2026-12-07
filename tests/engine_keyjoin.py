@@ -268,23 +268,50 @@ def or_lists(P):
            None, "5000"), "set"),
         (P("select p.id from opal p where p.id <= $1::bigint and not exists (select 1 from omute m where (m.a = $2::bigint and m.b = p.id) or (m.a = p.id and m.b = $2::bigint)) "
            "order by p.id limit 50", "100", "1"), "order"),
-        # 6dw's shape beside a LEFT JOIN, the NOT EXISTS an OR, at 20,000 rows and by parameters
+        # 6dw's shape beside a LEFT JOIN, the NOT EXISTS an OR, at 20,000 rows and by parameters (one parameter cast to two types is refused
+        # `engine-unsupported` by src/ptype.cho, before 6dz and after: `$2` is the `integer` one)
         ("select p.id, coalesce(v.a, -1) from opal p left join othree v on v.b = p.id where p.id <= 20000 and (p.id = 1 or (p.id in (select h.c - 1 from othree h "
          "where h.a = 1) and not %s)) order by p.id limit 100" % OR_E, "order"),
         (P("select p.id, coalesce(v.a, -1) from opal p left join othree v on v.b = p.id where p.id <= 20000 and (p.id = $1::bigint or (p.id in (select h.c - 1 "
-           "from othree h where h.a = $1::integer) and not exists (select 1 from omute m where (m.a = $1::bigint and m.b = p.id) or (m.a = p.id and "
-           "m.b = $1::bigint)))) order by p.id limit 100", "1"), "order"),
+           "from othree h where h.a = $2::integer) and not exists (select 1 from omute m where (m.a = $1::bigint and m.b = p.id) or (m.a = p.id and "
+           "m.b = $1::bigint)))) order by p.id limit 100", "1", "1"), "order"),
         # not split: a CASE whose OR is inside it; an OR none of whose branches has a key; more than four branches
         ("select count(*) from opal p where p.id <= 1000 and exists (select 1 from omute m where case when m.a = 1 or m.a = 11 then m.b = p.id else false end)", "set"),
         ("select count(*) from opal p where p.id <= 1000 and exists (select 1 from omute m where m.c > p.sm or m.t > p.nick)", "set"),
+        # no branch keyed: one room read whole, within the bound at 1,500 rows, where a room for each branch would pass it (6dz 2)
+        ("select count(*) from opal p where p.id <= 1500 and exists (select 1 from omute m where m.c > p.id or m.k > p.id)", "set"),
+        ("select count(*) from opal p where p.id <= 1500 and not exists (select 1 from omute m where m.c > p.sm or m.k > p.alt)", "set"),
+        # a later EXISTS of a UNION of four parts: the OR before it keeps one room, so the join's 8 tables hold both
+        ("select count(*) from opal p where p.id <= 60 and exists (select 1 from omute m where m.b = p.id or m.a = p.id or m.c = p.sm or m.t = p.nick) and "
+         "exists (select 1 from omute m where m.b = p.id union select 1 from othree h where h.b = p.id union select 1 from othree h where h.c = p.alt union "
+         "select 1 from omute m where m.k = p.id)", "set"),
         ("select count(*) from opal p where p.id <= 600 and exists (select 1 from omute m where m.b = p.id or m.a = p.id or m.c = p.sm or m.t = p.nick or "
          "m.b = p.alt)", "set"),
+        # the branches' forms: a BETWEEN in one, the OR in three parentheses, an OR inside a CASE that is a key's side, four branches each keyed, an OR
+        # inside a branch (that conjunct no key), an OR under a NOT (not cut)
+        ("select count(*) from opal p where exists (select 1 from omute m where (m.a between 1 and 1 and m.b = p.id) or (m.a = p.id and m.b between 1 and 1))", "set"),
+        ("select count(*) from opal p where not exists (select 1 from omute m where (((m.a = 1 and m.b = p.id) or ((m.a = p.id) and (m.b = 1)))))", "set"),
+        ("select count(*) from opal p where exists (select 1 from omute m where p.id = case when m.a = 1 or m.a = 11 then m.b else m.a end or (m.a = p.id and m.b = 1))", "set"),
+        ("select count(*) from opal p where not exists (select 1 from omute m where m.b = p.id or m.a = p.id or m.c = p.sm or m.t = p.nick)", "set"),
+        ("select count(*) from opal p where exists (select 1 from omute m where p.id = m.b or p.alt = m.a)", "set"),
+        # an EXISTS of a UNION of two parts, the first of four branches
+        ("select count(*) from opal p where exists (select 1 from omute m where m.b = p.id or m.a = p.id or m.c = p.sm or m.t = p.nick union "
+         "select 1 from othree h where h.b = p.alt)", "set"),
+        ("select count(*) from opal p where p.id <= 1000 and exists (select 1 from omute m where (m.a = 1 and (m.b = p.id or m.b = p.alt)) or (m.a = p.id and m.b = 1))", "set"),
+        ("select count(*) from opal p where p.id <= 60 and exists (select 1 from omute m where not ((m.a = 1 and m.b = p.id) or (m.a = p.id and m.b = 1)) and m.c = p.sm)", "set"),
+        # rooms for twelve branches, then an `in` of four whose eight rooms would pass the statement's 16: that one takes a single pair, as before
+        ("select count(*) from opal p where p.id <= 60 and not exists (select 1 from omute m where m.b = p.id or m.a = p.id or m.c = p.sm or m.t = p.nick) "
+         "and not exists (select 1 from othree h where h.b = p.id or h.c = p.id or h.a = p.sm or h.b = p.alt) and not exists (select 1 from omute m where "
+         "m.b = p.alt or m.a = p.alt or m.c = p.id or m.t = p.nick) and p.id not in (select m.b from omute m where m.a = p.id or m.c = p.sm or m.t = p.nick "
+         "or m.b = p.alt)", "set"),
         # a key beside the OR: the room keyed by it, as before
         ("select count(*) from opal p where exists (select 1 from omute m where m.b = p.id and (m.a = 1 or m.a = p.alt))", "set"),
     ]
     unsup = [
         # no branch keyed, past 6do's 1,000,000 visits: engine-too-big, as before
         ("select count(*) from opal p where exists (select 1 from omute m where m.c > p.id or m.a > p.alt)", None, "engine-too-big"),
+        # five branches, each keyed: past the four a split takes, the single room, past the bound as before
+        ("select count(*) from opal p where exists (select 1 from omute m where m.b = p.id or m.a = p.id or m.c = p.sm or m.t = p.nick or m.b = p.alt)", None, "engine-too-big"),
     ]
     return fixed, unsup
 
