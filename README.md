@@ -19,7 +19,7 @@ It comes in two forms that write the same log:
 | M0 Spec and verifier | **Built.** Four specs, 467 golden vectors, three verifiers (cancho, Python, Go) that agree on every one. |
 | M1 The proxy | **Built.** psql and five drivers connect with a capability token as the password; every statement is checked before PostgreSQL sees it. |
 | M2 Branches and replay | **Built.** Row-change capture, branches, `AS OF`, a checked merge, the replay verifier (L3a), erasure. |
-| M3 The engine | **Mostly built and served.** What is not: the shadow run that moves an existing PostgreSQL database onto it. |
+| M3 The engine | **Mostly built and served.** What is not: taking over a database PostgreSQL holds. The shadow run that does it is built in parts (the proxy's tee, the comparator, the load: J5a to J5e, and the clock defaults, 6ea); the end-to-end suites have not yet been run under it (J5f). |
 | M4 PostgreSQL removed | **Started, client by client.** One sibling project runs on the engine; a second is being measured. |
 
 ### The engine
@@ -79,7 +79,7 @@ transaction):
 
 How it is held to that: a differential against PostgreSQL (random histories of 3,000 statements on several seeds, over a
 thousand fixed statements, and a list of what is refused on purpose with PostgreSQL's answer beside it), the crash and
-fault tests, and over 2,000 mutants. Each mutant is a deliberate fault that some test must catch.
+fault tests, and over 3,000 mutants. Each mutant is a deliberate fault that some test must catch.
 
 **Drivers on the engine alone:** psql, psycopg2, psycopg 3 and pg8000; asyncpg not yet (it reads the types of a statement's parameters, which the
 engine does not infer). Through the proxy, all five.
@@ -139,7 +139,8 @@ private):
   database to an engine of its own and reports where they differ (J5b), holding each commit's images to PostgreSQL's and giving the
   engine PostgreSQL's `now()` (J5c, the engine's `shadow` word and `cdb.image_root`), with several clients at once, their crossed
   units compared and counted apart and a commit PostgreSQL failed replayed as rolled back (J5d), and from a database not empty, by a
-  load of what PostgreSQL holds into a new engine, with a new run after an end (J5e, `resync=` and `every=`); the eight end-to-end
+  load of what PostgreSQL holds into a new engine, with a new run after an end (J5e, `resync=` and `every=`), a column whose default
+  reads the clock loaded and its inserts compared (6ea); the eight end-to-end
   suites run under it, `divergent=0` in six of them and in the other two only the engine's description of a parameter with no type,
   which is open (J5f, C297); a sibling's workload for 24 hours is not run).
 
@@ -202,7 +203,8 @@ takes one root, read when it starts (6dv). A password for `read:*,write:*` on `m
 `cancho-hooks` takes (6at, 6dv).
 
 Trailing options: `tls=DIRECTORY` (a `chain.pem` and `key.pem`), `places=N` (connections at once), `logins=challenge`
-(only a login by challenge: no password that carries the key). Without a root file there is no login; without a signing
+(only a login by challenge: no password that carries the key), `deletes=erase` (every statement that removes or writes over a
+row erases that row's past, as `cancho_erase` does; 6du). Without a root file there is no login; without a signing
 key nothing is recorded. The rest are in [`proxy/engine.cho`](proxy/engine.cho).
 
 A driver that should keep its key goes through the sidecar, on the agent's machine:
@@ -233,7 +235,7 @@ reads the attestations yet; the cancho and Go verifiers follow.
 ## Verify a log
 
 ```console
-$ cancho build --std src/commit.cho src/verify.cho -o verify
+$ cancho build --std src/commit.cho src/l1.cho src/token.cho src/ir.cho src/l2.cho src/verify.cho -o verify
 $ ./verify vectors/ok_chain3.log
 ok commits=3 branches=1
 $ ./verify vectors/seq_skips.log
@@ -254,6 +256,7 @@ effects are shown to be what the statements do: a server that hides a write pass
 
 ```console
 $ proxy 5440 127.0.0.1 5432 main $ROOT postgres postgres ./log ./signing.key   # listen port, upstream, first branch, root key, role, database, log directory, signing key
+$ proxy 5440 127.0.0.1 5432 main $ROOT postgres postgres ./log ./signing.key shadow=5441   # and a copy of every client's bytes for the comparator, build/shadow (6dy)
 $ PGPASSWORD=$(python3 tools/mint.py password) psql -h 127.0.0.1 -p 5440 -U agent -d main -c 'select 1'
 $ PGPASSWORD=... psql -h 127.0.0.1 -p 5440 -U agent -d main -c "select cancho_fork('feature')"   # the database name is the branch
 ```
