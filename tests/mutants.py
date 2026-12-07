@@ -3905,7 +3905,7 @@ ENGINE = [
     ("corr: LIMIT 2 is LIMIT 1", 'src/corr.cho', "int_of(sql[toks[4 * (lim + 1) + 1]]) == '1';", "int_of(sql[toks[4 * (lim + 1) + 1]]) >= '1';"),
     ("corr: an EXISTS's LIMIT 0 keeps its rows", 'src/corr.cho', "int_of(sql[toks[4 * (lim + 1) + 1]]) != '0';", "int_of(sql[toks[4 * (lim + 1) + 1]]) >= '0';"),
     ("corr: DESC is ascending", 'src/corr.cho', '                desc = true;\n                oe1 = oe1 - 1;', '                oe1 = oe1 - 1;'),
-    ("corr: an `in`'s null is false", 'src/corr.cho', '.\\"#m\\" is not null then null::boolean else false end)");', '.\\"#m\\" is not null then false else false end)");'),
+    ("corr: an `in`'s null is false", 'src/corr.cho', '" then null::boolean else false end)");', '" then false else false end)");'),
     ("corr: an `in`'s second room is keyed by its item", 'src/corr.cho', '        if kind == k_in() && two == 0 {\n            keyed = true;', '        if kind == k_in() {\n            keyed = true;'),
     ("corr: a null left side of `in` meets no null", 'src/corr.cho', '\n            put(et, st, ".\\"#n\\" or (");', '\n            put(et, st, ".\\"#n\\" and (");'),
     ("corr: a count of no rows is null", 'src/corr.cho', '            if rooms[0] / 4096 == 1 {', '            if false {'),
@@ -3916,7 +3916,7 @@ ENGINE = [
     ("corr: the kept conjuncts are dropped", 'src/corr.cho', '                if o == 0 {\n                    if wh {', '                if false {\n                    if wh {'),
     ("corr: a value's key of two rows is answered", 'src/corr.cho', '        if c == 0 && one && !ordered {', '        if false {'),
     ("corr: a tie in the order is answered", 'src/corr.cho', '            if exec.same(x, xa, xz - xa, y, ya, yz - ya) {', '            if false {'),
-    ("corr: a room is not marked semi", 'src/corr.cho', '\n        var fl = vtab.semi();', '\n        var fl = 0;'),
+    ("corr: a room is not marked semi", 'src/corr.cho', 'oe0 >= 0);\n        if ck < 0 {\n            return ck;\n        }\n        var fl = vtab.semi();', 'oe0 >= 0);\n        if ck < 0 {\n            return ck;\n        }\n        var fl = 0;'),
     ("corr: the semi join reads every row", 'src/probe.cho', '        contents(w.pos)[t + 3] = contents(w.pos)[t + 2];', ''),
     ("corr: a keyed room is read whole", 'src/probe.cho', '    if fl / vtab.keyed() % 2 == 1 {', '    if false {'),
     ("corr: the bound is not kept", 'src/probe.cho', '    if !vtab.visit(contents(w.vti), hi - lo + 1) {', '    if false {'),
@@ -4225,13 +4225,10 @@ ENGINE = [
     ("insub: the UNION's parts are run again as parts", 'src/corr.cho', '            rooms[0] = rk;\n            nr = 1;\n            pa = c;', '            rooms[0] = rk;\n            nr = 1;'),
     ("insub: a GROUP BY or a HAVING is a part's WHERE", 'src/corr.cho', '            if pcl[2] >= 0 || pcl[3] >= 0 || pcl[4] >= 0 || pcl[5] >= 0 || pcl[6] >= 0 {\n                return 0 - 1;', '            if pcl[4] >= 0 || pcl[5] >= 0 || pcl[6] >= 0 {\n                return 0 - 1;'),
     ("insub: a UNION's ORDER BY and LIMIT are dropped", 'src/corr.cho', '            if pcl[2] >= 0 || pcl[3] >= 0 || pcl[4] >= 0 || pcl[5] >= 0 || pcl[6] >= 0 {\n                return 0 - 1;', '            if pcl[2] >= 0 || pcl[3] >= 0 {\n                return 0 - 1;'),
-    ('insub: the first room is not met by equality', 'src/corr.cho', '                put(et, st, ".\\"#k\\" = (");\n                put_raw(et, st, sql, toks, n, x0, x1);\n                put(et, st, ") ");', '                put(et, st, ".\\"#k\\" >= (");\n                put_raw(et, st, sql, toks, n, x0, x1);\n                put(et, st, ") ");'),
-    ('insub: a null among the values is met only by a null', 'src/corr.cho', '                put(et, st, ".\\"#n\\" or (");\n                put_raw(et, st, sql, toks, n, x0, x1);\n                put(et, st, ") is null) ");', '                put(et, st, ".\\"#n\\" and (");\n                put_raw(et, st, sql, toks, n, x0, x1);\n                put(et, st, ") is null) ");'),
-    ('insub: the parts are joined by UNION ALL', 'src/corr.cho', '                if p > 0 {\n                    put(et, st, " union ");', '                if p > 0 {\n                    put(et, st, " union all ");'),
-    ('insub: the first room keeps the nulls', 'src/corr.cho', '                if two == 0 {\n                    put_raw(et, st, sql, toks, n, pt[7 * p + 1], pt[7 * p + 2]);\n                    put(et, st, ") is not null");', '                if two == 0 {\n                    put_raw(et, st, sql, toks, n, pt[7 * p + 1], pt[7 * p + 2]);\n                    put(et, st, ") is not null or true");'),
-    ('insub: the second room says whether a value is there', 'src/corr.cho', '                    put(et, st, ") is null) as \\"#n\\", true as \\"#m\\" from ");\n                }\n                put_raw(et, st, sql, toks, n, pt[7 * p + 2] + 1, pt[7 * p + 3]);', '                    put(et, st, ") is not null) as \\"#n\\", true as \\"#m\\" from ");\n                }\n                put_raw(et, st, sql, toks, n, pt[7 * p + 2] + 1, pt[7 * p + 3]);'),
-    ("insub: a part's WHERE is dropped", 'src/corr.cho', '                    put(et, st, " where (");\n                    put_raw(et, st, sql, toks, n, pt[7 * p + 4] + 1, pt[7 * p + 5]);\n                    put(et, st, ")");', '                    put(et, st, " where (true");\n                    put(et, st, ")");'),
-    ('insub: the first room is never keyed', 'src/corr.cho', '            let ck = check(w, num, two == 0, false, false);', '            let ck = check(w, num, false, false, false);'),
+    ('insub: the first room is not met by equality', 'src/corr.cho', '        put(et, st, ".\\"#k\\" = (");\n        put_raw(et, st, sql, toks, n, x0, x1);\n        put(et, st, ") ");', '        put(et, st, ".\\"#k\\" >= (");\n        put_raw(et, st, sql, toks, n, x0, x1);\n        put(et, st, ") ");'),
+    ('insub: the parts are joined by UNION ALL', 'src/corr.cho', '            if p > 0 {\n                put(et, st, " union ");', '            if p > 0 {\n                put(et, st, " union all ");'),
+    ("insub: a part's WHERE is dropped", 'src/corr.cho', '                put(et, st, " where (");\n                put_raw(et, st, sql, toks, n, pt[7 * p + 4] + 1, pt[7 * p + 5]);\n                put(et, st, ")");', '                put(et, st, " where (true");\n                put(et, st, ")");'),
+    ('insub: the first room is never keyed', 'src/corr.cho', '        let ck = check(w, num, true, false, false);\n        if ck < 0 {\n            return ck;\n        }\n        var fl', '        let ck = check(w, num, false, false, false);\n        if ck < 0 {\n            return ck;\n        }\n        var fl'),
     # 4: a CASE is quiet (src/execs.cho quiet), so a frame joined to the rooms beside a LEFT JOIN is taken
     ("insub: a CASE is not quiet", 'src/execs.cho', '|| to_text || co || tag == 9 || tag == 4 && quiet_call(e, at);', '|| to_text || co || tag == 4 && quiet_call(e, at);'),
     ("insub: a CASE is quiet whatever its parts", 'src/execs.cho', '        if end > at {\n            at = end;\n        } else if !ok || n < 1 {', '        if tag == 9 {\n            return true;\n        } else if end > at {\n            at = end;\n        } else if !ok || n < 1 {'),
@@ -4300,10 +4297,28 @@ ENGINE = [
     ('anti: an `in` after it is not counted', 'src/corr.cho', ' || kw(sql, toks, j, n, "in") && is(sql, toks, j + 1, n, \'(\') && kw(sql, toks, j + 2, n, "select") {', ' {'),
     ('anti: a UNION after it is not counted', 'src/corr.cho', '        } else if kw(sql, toks, j, n, "union") {\n            m = m + 1;', '        } else if kw(sql, toks, j, n, "union") {\n            m = m + 0;'),
     ('anti: the branches of an `in` are and-ed', 'src/corr.cho', 'put(et, st, " or ");\n                }\n                put(et, st, "(case when ");', 'put(et, st, " and ");\n                }\n                put(et, st, "(case when ");'),
-    ("anti: an `in`'s null room is its first branch's", 'src/corr.cho', '                put_name(et, st, w, rooms[p] / 64 % 64);', '                put_name(et, st, w, rooms[0] / 64 % 64);'),
+    ("anti: an `in`'s null room is its first branch's", 'src/corr.cho', '                let db = rooms[p] / 64 % 64;', '                let db = rooms[0] / 64 % 64;'),
     ("anti: a branch's first conjunct is not looked at", 'src/corr.cho', '                    if has_key(sql, toks, n, cj2, nj - 1, m, inner, onm) {', '                    if has_key(sql, toks, n, cj2, nj, m, inner, onm) {'),
     ('anti: a key the other way round is none', 'src/corr.cho', ' || ro == 0 && rown && lo > 0 && !lown {\n                return true;', ' {\n                return true;'),
     ('anti: four parts of a UNION count its rooms', 'src/corr.cho', '            if pz < c && kind != k_exists() || np >= 4 {', '            if pz < c && kind != k_exists() || nr >= 4 {'),
+    # 6eb: a joined table read along its leaves (src/execs.cho join_load), and an `in`'s UNION in one room, its nulls taken out (src/corr.cho in_union,
+    # src/vtab.cho drop_nulls), the place's second WHEN a constant (corr.shape). Retired with the code they changed, gone: 'insub: a null among the values
+    # is met only by a null' (`DB`'s ON), 'insub: the first room keeps the nulls' (`DA`'s `is not null`: `left: the nulls stay in the room` is its
+    # successor), 'insub: the second room says whether a value is there' (`DB`'s SELECT).
+    ('left: the walk takes again the key it answered', 'src/execs.cho', 'contents(w.key)[0..kl], false, contents(w.key2), contents(w.cur), contents(w.leaf), contents(w.lst));', 'contents(w.key)[0..kl], true, contents(w.key2), contents(w.cur), contents(w.leaf), contents(w.lst));'),
+    ("left: a joined table's walk begins on the leaf left before", 'src/execs.cho', '        // (docs/m3-engine.md 6eb 1)\n        contents(w.lst)[0] = 0;', '        // (docs/m3-engine.md 6eb 1)\n        contents(w.lst)[0] = contents(w.lst)[0];'),
+    ('left: the nulls stay in the room', 'src/vtab.cho', '        if int_of(vt[a]) != 0 {\n            vi[head() + f + kept] = to;', '        if true {\n            vi[head() + f + kept] = to;'),
+    ('left: a row kept is found where it was', 'src/vtab.cho', '            vi[head() + f + kept] = to;', '            vi[head() + f + kept] = a;'),
+    ('left: no null is said to have been taken', 'src/vtab.cho', '    vi[8 + 8 * k + 1] = kept;\n    return nr - kept;', '    vi[8 + 8 * k + 1] = kept;\n    return 0;'),
+    ('left: the room keeps its count', 'src/vtab.cho', '    vi[2] = f + kept;\n    vi[1] = to;\n    vi[8 + 8 * k + 1] = kept;', '    vi[2] = f + kept;\n    vi[1] = to;\n    vi[8 + 8 * k + 1] = nr;'),
+    ('left: the nulls are not taken out', 'src/corr.cho', '        let nulls = vtab.drop_nulls(contents(w.vti), contents(w.vt));', '        let nulls = 0;'),
+    ('left: a value is always there', 'src/corr.cho', '        let all = vtab.rows(contents(w.vti), num);', '        let all = 1;'),
+    ('left: a null among the values is a null left side', 'src/corr.cho', '            out = num + 64 * 63;', '            out = num + 64 * 62;'),
+    ('left: no value is a value', 'src/corr.cho', '        } else if all > 0 {\n            out = num + 64 * 62;', '        } else if all >= 0 {\n            out = num + 64 * 62;'),
+    ('left: a null among the values is not said', 'src/corr.cho', '                if db == 63 {\n                    put(et, st, "true");', '                if db == 63 {\n                    put(et, st, "false");'),
+    ('left: a null left side is not said', 'src/corr.cho', '                    put(et, st, ") is null");\n                } else if db == 61 {', '                    put(et, st, ") is not null");\n                } else if db == 61 {'),
+    ('left: no value says null', 'src/corr.cho', '                } else if db == 61 {\n                    put(et, st, "false");', '                } else if db == 61 {\n                    put(et, st, "true");'),
+    ('left: the constants are read as rooms', 'src/corr.cho', '                if db == 63 {\n                    put(et, st, "true");\n                } else if db == 62 {', '                if db == 99 {\n                    put(et, st, "true");\n                } else if db == 99 {'),
     # (equivalent, measured and retired, every statement of 6dz and of 6do agreeing:
     # - 'a key beside the OR does not stop it' (`|| has_key(... cj, 0, nj ...)` dropped): the OR is then cut although a conjunct beside it is a key; every
     #   branch's room is keyed by that same conjunct (`room` takes the first key, and the conjuncts beside the OR come first), so each row still costs a
@@ -5974,6 +5989,15 @@ def run_engine(cancho):
                 # an OR's branches as rooms (docs/m3-engine.md 6dz) are judged by their part of the differential, then by the correlated part, which they change
                 for part in ("orkey", "correlated"):
                     r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=1500, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY=part))
+                    if r.returncode != 0:
+                        first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                        return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("left: "):
+                # an `in` of a UNION in one room, and a joined table read along its leaves (docs/m3-engine.md 6eb), judged by its part of the differential,
+                # then by 6dw's, whose `in`s of a UNION it changes
+                for part in ("left", "insub"):
+                    r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=2400, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY=part))
                     if r.returncode != 0:
                         first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
                         return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False

@@ -19,6 +19,12 @@ both are compared. Nothing else is asserted: it is the table the design note rea
   orex    6dz: `exists` of `mute2` (100 pairs, past the 48 values of the text forms, so a room) whose WHERE is an OR of two conjunctions, each
           binding a column of `mute2` to `pal.id`, counted
   ornotex 6dz: the same `not exists` alone, counted
+  leftnx  6eb: `left` without its NOT EXISTS: the `in` of a UNION beside the LEFT JOIN
+  inunion 6eb: the `in` of a UNION alone, `pal` with no LEFT JOIN and no NOT EXISTS, counted
+  upart   6eb: the UNION's first part alone, counted (the self-join of `crew`)
+  union   6eb: the UNION alone, counted
+  uload   6eb: `crew` read as a join's second table and no row of the first kept: what reading it costs
+  uscan   6eb: `crew` read whole, counted
 
 MEASURE_ONLY=left,orex (names joined by commas) runs those statements only.
 """
@@ -40,6 +46,13 @@ UNION = ("select m2.id from crew m1 join crew m2 on m1.team = m2.team where m1.i
 STMTS = [
     ("left", "select p.id, coalesce(v.tone, -1), coalesce(v.hue, '-') from pal p left join look v on v.id = p.id where (p.id = 1 or (p.id in (" + UNION + ") "
      + NOTEX + ")) order by p.id limit 200"),
+    ("leftnx", "select p.id, coalesce(v.tone, -1), coalesce(v.hue, '-') from pal p left join look v on v.id = p.id where (p.id = 1 or (p.id in ("
+     + UNION + "))) order by p.id limit 200"),
+    ("inunion", "select count(*) from pal p where p.id in (" + UNION + ")"),
+    ("upart", "select count(*) from crew m1 join crew m2 on m1.team = m2.team where m1.id = 1"),
+    ("union", "select count(*) from (" + UNION + ") u"),
+    ("uload", "select count(*) from pal m1 join crew m2 on true where m1.id = 0"),
+    ("uscan", "select count(*) from crew"),
     ("lplain", "select count(*), count(v.id), max(coalesce(v.tone, 0)) from pal p left join look v on v.id = p.id"),
     ("inner", "select count(*), max(v.tone) from pal p join look v on v.id = p.id"),
     ("comma", "select count(*) from pal p, look v where v.id = p.id"),
