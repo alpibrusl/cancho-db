@@ -12247,6 +12247,83 @@ section. Claim C299.
 timing test of the seal and the open; whether a page that does not open is told from one that is all zeros (a freed page, 6aw) before the tag is
 checked, which X2's sweep needs.
 
+### X2, refined before its code
+
+*Written before X2's code, as 8 asks; each line a choice unless it says read. What X2 builds is "X2, as built" below, when it is.*
+
+**The pager (3.1).** `cdb.pager` gains a sealed mode, set once after the header is read (`pager.seal_on`): the data key prepared (`cdb.seal`), its id,
+the file id, and a seed of 32 bytes for nonces. In it, `store` seals the first 4,052 bytes of the page it is given into a buffer of 4,096 and writes
+that; `read_page` reads 4,096, opens them into the first 4,052 bytes of `out` and zeroes the last 44. Nothing above changes its buffers: the cache, the
+path in `scratch` and every page in memory stay 4,096 bytes wide; only what the tree puts in a page is bounded by **`pager.room(p)`**, 4,096 plain and
+4,052 sealed. Read (`grep -n 4096 src/btree.cho`): of the tree's 41 uses of 4096, three bound what a page holds (`put_in_place`'s "fits", a leaf's and
+an internal page's `7 + total <= 4096`); the others are the width of a buffer. Those three become `pager.room(p)`, with no change of answer on a plain
+file. The superblock (27 bytes), the catalog page (71) and the parts of large values (entries of at most 800) fit as they are.
+
+**The CRC (Q5).** On a sealed page the tag is the check: `store` stamps no CRC (bytes 3 to 6 are written zero) and `read_page` checks none. On a plain
+file nothing changes.
+
+**The nonce (3.3).** `SHA-256("cancho-db/nonce/v1" || 0x00 || seed || counter (u64))`, its first 24 bytes, the counter going up from 1 with each page
+sealed; the seed 32 bytes of `/dev/urandom` read at start for it alone (not the salts' seed, 6ag: different bytes, and a domain of its own). A test's
+`!seed` sets the salts only: never the nonces, so that two runs over one file never seal under the same nonce.
+
+**Page 0 (3.6, made exact).** Two slots of 2,048 bytes at 0 and 2,048. A slot: the magic `CHODBPK1` (8), its sequence (u64), the cipher (1 byte, 1:
+XAES-256-GCM), the file id (16), the KEK's fingerprint (32), the id of the data key pages are sealed with (u32), the count of wrapped keys (1 byte, 1 to
+4), then for each its id (u32) and the 72 bytes of `seal.wrap_key`; the rest zeros. The *context* of each wrapped key (its additional data after its id,
+X1) is the slot's first 70 bytes, so each key's tag also covers the magic, the sequence, the cipher, the file id, the fingerprint, the current id and the
+count. A slot is **valid** under a KEK when its magic is there, its cipher is 1, its fingerprint is the KEK's, the current id is one of its keys, every
+key unwraps and the bytes after the last key are zeros; the valid slot with the greater sequence is the header. X2 writes one data key, id 1, and both
+slots with sequence 1 (X4 writes others).
+
+**Starting (refusals in this order, each said on standard error as `engine: refused TAG`, nothing listened on).** The key file first:
+`engine-key-mode` if its mode lets the group or others in or it is a link (read with `dir_mode`, as `build/keys` reads a private key, 6dv);
+`engine-key-unreadable` if it is not there, cannot be read, or is not 64 lowercase hexadecimal digits and at most a newline. Then page 0:
+
+| the file | no `pagekey=` | `pagekey=` |
+|---|---|---|
+| empty (0 bytes) | plain, as today | **sealed**: a header made (a file id and a data key from `/dev/urandom`), written, synced, before anything else |
+| 4,096 bytes or fewer, no slot valid and none with another key's fingerprint (a header torn while it was first written: nothing else was) | plain (as today, an empty file) | sealed: the header made again |
+| page 0 has the magic in a slot | `engine-key-missing` | the valid slot; none: `engine-key-wrong` if a slot with the magic has another fingerprint, else `engine-key-damaged` |
+| page 0 has no magic in either slot, longer than 4,096 | plain, as today | `engine-key-plain` |
+
+Then the trees, as today: the sweep at start reads every page a tree or a superblock names (read: `src/pstore.cho` `mark_all`), so **every page of the
+file is opened before the server listens**. A page whose tag does not match is `engine-page-unauthentic`: the pager keeps the kind of the last page it
+could not read (`pager.refusal`), since the tree turns every bad read into one code (read: `src/btree.cho` `fail`). A page that is short (the file cut)
+stays `engine-damaged`. A superblock that does not open is one that is not current, as a torn one is today (D-M3-3): the other is used, and that is not
+a refusal. While serving, a statement that meets a page that does not open is refused `engine-page-unauthentic` instead of `engine-damaged` (the
+server's answer reads the pager's kind).
+
+**The status.** **4** for every refusal of this section at start, the tag saying which. Read (`proxy/engine.cho` header): 2 is usage, 3 a file or port
+that cannot be opened, 5 a page file that is not a database, 7 a failed commit. 4 is free, and a refusal about the key or the file's authenticity
+is neither a usage nor a damaged database: an operator's script can tell "give it the right key" from "the file is broken". A file cut short stays 5
+(`engine-damaged`, now said on standard error too).
+
+**The KEK in memory.** Read into a region of its own, used to choose the slot and unwrap the data key, overwritten with zeros before the region ends:
+before the server listens.
+
+**`logexport`.** `pagekey=FILE` as its last word, the same reading and the same table, with the tags `export-key-missing`, `export-key-plain`,
+`export-key-wrong`, `export-key-mode`, `export-key-unreadable`, `export-key-damaged` and `export-page-unauthentic` (status 1, as its other refusals;
+`export-key-plain`, `export-key-damaged` and `export-page-unauthentic` are added to 8's list, which did not say what a damaged header or a bad page is
+in the export). **`pages` needs the key too** (a refinement of 8, which said "to export anything but `pages`"): the copy reads the superblock it copies
+and the sweeps' count of its race check (6bn), both in sealed pages; it copies page 0 and every page as they are in the file, so the backup stays sealed
+and opens under the same KEK. Its read of the file a second time (`sweeps_now`) is sealed the same way. Its authority gains `dir_read` (the key file's
+mode), which `tests/authority.sh` pins.
+
+**`build/keys pagekey FILE`.** 32 bytes of `/dev/urandom` as 64 hexadecimal digits and a newline, in a file made new with mode 0600, never over one
+that is there (`keys-exists`), synced with its directory: `keys root`'s way with a private key.
+
+**Tests (written before the code, and shown failing).** `tests/engine_seal.py build/engine build/enginecheck build/logexport build/keys`: `keys
+pagekey`; a sealed server written, stopped, started again; each refusal of the table, each at status 4 with its tag and no `listening`; **a page swapped
+with another of the file, a page of another file sealed under the same key put at the same number, one bit flipped at offsets through a page (the key
+id, the nonce, the ciphertext, the tag): `engine-page-unauthentic`**; the file cut inside a named page and at a page boundary: `engine-damaged`, status
+5; the same in `logexport`; `logexport pages` copying the sealed bytes, and a server started on the copy; **the needle test**: through `enginecheck`, 600
+rows of planted values in a table of a planted name, half erased, a commit and a sweep, then no planted value, no table name and no salt (`!rows`)
+anywhere in the sealed file, and the same on a plain file must find the live half's values, the name and the salts. **Everything that runs on a
+plain file runs sealed**, through wrappers `build/sealed/{engine,enginecheck,logexport}` that add `pagekey=` (a cancho program has no `getenv`, so the
+tests' own command lines are unchanged): the differential (`tests/engine_check.py`, one seed), the crash test with torn writes at every step
+(`tests/engine_crash.py`, C156), `tests/engine_wire.py` (copying, reclaiming, disk full, the export beside a writing server), `tests/engine_erase.py`
+and `tests/btree_check.py`'s page sizes left as they are (it drives the pager plainly). **Cost**: `scripts/measure_commit.py` with the server sealed and
+not, the same run. **Mutants** for every new line a test reaches (`seal-pager:` and `seal-start:`).
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:
