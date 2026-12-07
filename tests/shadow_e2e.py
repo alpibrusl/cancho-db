@@ -37,7 +37,7 @@ from pgtee import ensure_database  # noqa: E402
 PROXY, SHADOW, ENGINE, HARNESS = sys.argv[1:5]
 # (the parts to run: the arguments after the four programs, else $SHADOW_PARTS, else every part; tests/mutants.py passes $SHADOW_PARTS on, 6dy J5e)
 PARTS = sys.argv[5:] or os.environ.get("SHADOW_PARTS", "").split() or ["refused", "agree", "images", "clock", "crossed", "failed", "adversary", "bytes", "crash", "load", "sequence", "unloadable", "again",
-                         "default", "quiet"]
+                         "default", "calls", "quiet"]
 PG_PORT = int(os.environ.get("PG_E2E_PORT", "5532"))
 BASE = os.environ.get("E2E_DB", "cdb_e2e")
 SEEDS = [int(x) for x in os.environ.get("SHADOW_SEEDS", "1 2 3").split()]
@@ -107,8 +107,11 @@ def fresh_db():
 
 
 class Proxy:
-    def __init__(self, shadow=True, setup=None):
-        self.db = fresh_db()
+    def __init__(self, shadow=True, setup=None, db=None):
+        # (6dy J5f) `db`: a database an earlier proxy used, with its log's commits in `cdb.mark`
+        if db:
+            RUNS[0] += 1
+        self.db = db or fresh_db()
         if setup:
             # (6dy J5e) what PostgreSQL holds before the proxy starts: made in it directly, as a database that is not empty is
             setup(self.db)
@@ -262,10 +265,10 @@ def Query(sql): return msg(b"Q", cs(sql))
 class Client:
     """`got` is every byte received after the password request; `units` how many ReadyForQuery `I` it was sent after its login."""
 
-    def __init__(self, port):
+    def __init__(self, port, db="main"):
         self.s = socket.create_connection(("127.0.0.1", port), timeout=120)
         self.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        body = struct.pack(">I", 196608) + b"user\0agent\0database\0main\0\0"
+        body = struct.pack(">I", 196608) + b"user\0agent\0database\0" + db.encode() + b"\0\0"
         self.s.sendall(struct.pack(">I", len(body) + 4) + body)
         self.buf = b""
         while len(self.buf) < 5 or len(self.buf) < 1 + struct.unpack(">I", self.buf[1:5])[0]:
@@ -1826,11 +1829,170 @@ def part_default():
     sh.finish()
 
 
+
+def part_calls():
+    """6dy J5f: what the suites showed the comparator did not do. The proxy's own calls (an erase given, a fork counted, a merge ending the run); a
+    load that gives way to a session waiting on its lock; a snapshot's place that is this log's when `cdb.mark` holds another's; the unnamed
+    statement a unit parsed before the run started."""
+    # the calls
+    px = Proxy()
+    sh = Shadow(px, words=["every=0", "resync=all"])
+    sh.wait_started()
+    c = Client(px.port)
+    for sql in ("create table ce (k text primary key, v integer)", "insert into ce values ('a', 1), ('b', 2)", "select cancho_erase('ce', '[\"a\"]')",
+                "select k, v from ce order by k", "select cancho_fork('ce_side')", "insert into ce values ('c', 3)", "select k, v from ce order by k"):
+        c.q(sql)
+    side = Client(px.port, "ce_side")
+    side.q("insert into ce values ('d', 4)")
+    side.close()
+    merged = c.q("select cancho_merge('ce_side')")
+    check("calls: the merge is answered through the proxy", any(m[0] == "C" for m in merged), merged)
+    ran2 = sh.wait_run(2, 60)
+    c.q("select k, v from ce order by k")
+    c.close()
+    sh.wait_ended(c.units, 60)
+    time.sleep(1.5)
+    px.stop()
+    sh.finish()
+    f = sh.fields()
+    print("     calls: %s" % sh.counts().decode(errors="replace").splitlines()[:2])
+    check("calls: the erase, the fork and the merge counted `call`, none compared, nothing divergent", f.get("call") == "3" and f.get("divergent") == "0", (f, sh.stderr()[-400:]))
+    check("calls: the erase given to the engine (the rows read after it agreed), the merge's commit ends run 1 `shadow-merge`, and run 2's load agrees",
+          int(f.get("agreed", "0")) >= 5 and b"run 1 ended shadow-merge" in sh.stderr() and ran2, (f, sh.stderr()[-400:]))
+    # a load that gives way: a table of 200,000 rows, a session that takes its lock while the comparator reads it
+    def big(db):
+        pg("create table lk (k integer primary key, v text); insert into lk select g, 'v' || g from generate_series(1, 200000) g", db)
+    px = Proxy(setup=big)
+    sh = Shadow(px, words=["every=1"])
+    reading = wait_for(lambda: "fetch 100 from cdb_shadow_load" in pg("select query from pg_stat_activity where datname = '%s'" % px.db).stdout, 60)
+    t0 = time.time()
+    r = subprocess.run(["psql", "-h", "127.0.0.1", "-p", str(PG_PORT), "-U", "postgres", "-d", px.db, "-v", "ON_ERROR_STOP=1", "-c", "set lock_timeout = '3s'",
+                        "-c", "begin", "-c", "lock table lk in access exclusive mode", "-c", "commit"], capture_output=True, text=True)
+    took = time.time() - t0
+    check("load-lock: a session that waits on the load's lock has it in under 3 s (%.2f s)" % took, reading and r.returncode == 0, (reading, r.stderr[-300:]))
+    ran = sh.wait_run(1, 120)
+    check("load-lock: the run is not started, `load-lock`, and run 1 starts at the next try", b"not started shadow-unloadable load-lock" in sh.stderr() and ran,
+          sh.stderr()[-400:])
+    px.stop()
+    sh.finish()
+    # another log's commits in cdb.mark: a proxy with a log of its own made six, then a proxy with a fresh log on the same database
+    first = Proxy(shadow=False)
+    c = Client(first.port)
+    c.q("create table cm (k integer primary key, v text)")
+    for k in range(6):
+        c.q("insert into cm values (%d, 'first')" % k)
+    c.close()
+    first.stop()
+    px = Proxy(db=first.db)
+    sh = Shadow(px, words=["every=0"])
+    sh.wait_started()
+    c = Client(px.port)
+    for sql in ("insert into cm values (10, 'second')", "insert into cm values (11, 'second')", "select k, v from cm order by k"):
+        c.q(sql)
+    c.close()
+    sh.wait_ended(c.units, 60)
+    time.sleep(1.5)
+    px.stop()
+    sh.finish()
+    f = sh.fields()
+    check("marks: on a database another log wrote to, a fresh log's first commits are replayed and the rows after them agree (agreed=%s)" % f.get("agreed"),
+          f.get("divergent") == "0" and f.get("in-load") == "0" and int(f.get("agreed", "0")) >= 3, (f, sh.stderr()[-400:]))
+    # the unnamed statement a unit parsed before the run started, bound in the next run's first unit
+    px = Proxy()
+    sh = Shadow(px, words=["every=0", "resync=all"])
+    sh.wait_started()
+    c, c2 = Client(px.port), Client(px.port)
+    c.q("create table cu (k integer primary key, v text)")
+    c.q("insert into cu values (1, 'one')")
+    c.run(Parse("", "select v from cu where k = $1::integer"), Describe(b"S"), Sync())
+    c2.q("update cu set v = initcap(v) where k = 1")
+    ran2 = sh.wait_run(2, 60)
+    bound = c.run(Bind("", "", ["1"]), Execute(), Sync())
+    # a unit that parses one, and then one that binds it again: given, as the run's engine has it
+    c.ext("select v from cu where k = $1::integer", ["1"])
+    c.run(Bind("", "", ["1"]), Describe(b"P"), Execute(), Sync())
+    went_on = b"run 2 ended" not in sh.stderr()
+    # an insert parsed before a run and bound in it: a write the engine was not given ends the run
+    c.run(Parse("", "insert into cu values ($1::integer, 'two')"), Describe(b"S"), Sync())
+    c2.q("update cu set v = initcap(v) where k = 1")
+    ran3 = sh.wait_run(3, 60)
+    c.run(Bind("", "", ["2"]), Execute(), Sync())
+    c.close()
+    c2.close()
+    sh.wait_ended(c.units + c2.units, 60)
+    time.sleep(1.5)
+    px.stop()
+    sh.finish()
+    f = sh.fields()
+    check("unnamed: a unit that binds a statement parsed before the run is not given (unseen=%s), nothing divergent, the units after it agreed" % f.get("unseen"),
+          ran2 and any(m[0] == "D" for m in bound) and went_on and f.get("divergent") == "0" and f.get("unseen") == "2" and int(f.get("agreed", "0")) >= 2,
+          (f, sh.stderr()[-400:]))
+    check("unnamed: an insert so bound ends the run, `shadow-unseen-write`", ran3 and b"run 3 ended shadow-unseen-write" in sh.stderr(), sh.stderr()[-400:])
+
+
+SUITES = (("proxy", "build/verify build/verify-go"), ("ext", "build/verify"), ("erase", "build/verify build/verify-go"), ("fork", "build/verify build/verify-go"),
+          ("merge", "build/verify build/verify-go"), ("asof", "build/verify build/verify-go"), ("l3a", None), ("drivers", "build/verify"))
+SUMMED = ("units", "crossed", "statements", "compared", "agreed", "divergent", "engine-refused", "proxy-answered", "not-compared", "call", "images-compared",
+          "images-agreed", "images-gone", "runs", "loads", "unloadable", "in-load", "unseen")
+
+
+def part_suites():
+    """6dy J5f, gate 5's first run: the eight end-to-end suites, each with a comparator on every proxy it starts ($SHADOW_SUITE, tools/pgtee.py) and a
+    database of its own. Each suite passes as without one; every comparator ends 0, or 3 having said `shadow-tee` alone (a proxy the suite starts
+    to see it refused, which never opens its tee); no divergence but the description of a parameter with no type (the engine's, open, 6da). Not
+    among the default parts: it takes minutes."""
+    built = Path(PROXY).resolve().parent
+    for suite, verifiers in SUITES:
+        where = WORK / ("suite-" + suite)
+        where.mkdir()
+        db = "%s_sui_%s" % (BASE, suite)
+        pg("drop database if exists %s with (force)" % db)
+        DBS.append(db)
+        env = dict(os.environ, SHADOW_SUITE=str(where), E2E_DB=db, PG_E2E_PORT=str(PG_PORT), SHADOW_BIN=str(Path(SHADOW).resolve()), SHADOW_ENGINE=str(Path(ENGINE).resolve()))
+        if verifiers:
+            env["E2E_VERIFIERS"] = " ".join(str(built / Path(v).name) for v in verifiers.split())
+        argv = [sys.executable, str(ROOT_DIR / "tests" / ("%s_e2e.py" % suite)), str(Path(PROXY).resolve())]
+        if suite == "l3a":
+            argv += ["%s %s" % (sys.executable, ROOT_DIR / "tools" / "l3a.py"), str(built / "l3averify")]
+        t0 = time.time()
+        r = subprocess.run(argv, capture_output=True, text=True, cwd=ROOT_DIR, env=env, timeout=1800)
+        secs = time.time() - t0
+        check("suites, %s: passes with a comparator on each of its proxies" % suite, r.returncode == 0, (r.stdout + r.stderr)[-600:])
+        sums = dict((k, 0) for k in SUMMED)
+        tags, ends, divergences, bad = {}, {}, [], []
+        subs = sorted(where.iterdir())
+        for sub in subs:
+            err = (sub / "shadow.err").read_bytes().decode(errors="replace")
+            status = (sub / "status").read_text().strip() if (sub / "status").exists() else "-"
+            if not (status == "0" or status == "3" and err.strip() == "shadow: shadow-tee"):
+                bad.append((sub.name, status, err[-200:]))
+            for line in err.splitlines():
+                m = re.match(r"shadow: run \d+ (ended [a-z-]+|not started [a-z-]+ [a-z0-9-]+)$", line)
+                if m:
+                    ends[m.group(1)] = ends.get(m.group(1), 0) + 1
+                if line.startswith("engine-divergence "):
+                    divergences.append(line)
+            counts = (sub / "report" / "shadow.counts").read_text() if (sub / "report" / "shadow.counts").exists() else ""
+            body = " ".join(l for l in counts.splitlines() if not l.startswith("fp "))
+            for k in SUMMED:
+                m = re.search(r"(?:^|[\s(])%s=(\d+)" % re.escape(k), body)
+                if m:
+                    sums[k] += int(m.group(1))
+            m = re.search(r"engine-refused=\d+ \(([^)]*)\)", body)
+            for tag, n in re.findall(r"([a-z0-9-]+):(\d+)", m.group(1) if m else ""):
+                tags[tag] = tags.get(tag, 0) + int(n)
+        print("     suites, %s: %.1f s, %d comparators; %s; refused by the engine %s; ends %s" % (suite, secs, len(subs), " ".join("%s=%d" % kv for kv in sums.items()),
+              dict((k, v) for k, v in tags.items() if v), ends))
+        check("suites, %s: every comparator ended 0, or 3 having said `shadow-tee` alone" % suite, subs and not bad, bad[:3])
+        other = [d for d in divergences if " reason=description " not in d]
+        check("suites, %s: no divergence but the open one (a parameter's description, 6da; %d of those)" % (suite, len(divergences) - len(other)), not other, other[:3])
+
+
 for part in PARTS:
     try:
         {"agree": part_agree, "images": part_images, "clock": part_clock, "crossed": part_crossed, "failed": part_failed, "adversary": part_adversary, "bytes": part_bytes,
          "crash": part_crash, "quiet": part_quiet, "refused": part_refused, "load": part_load, "sequence": part_sequence, "unloadable": part_unloadable,
-         "again": part_again, "default": part_default}[part]()
+         "again": part_again, "default": part_default, "calls": part_calls, "suites": part_suites}[part]()
     except Exception as e:  # noqa: BLE001
         check("%s: runs to its end" % part, False, repr(e))
 

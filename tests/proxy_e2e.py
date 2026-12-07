@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "tools"))
-from pgtee import Tee, ensure_database  # noqa: E402
+from pgtee import Tee, ensure_database, proxy_popen  # noqa: E402
 
 PG_PORT = int(os.environ.get("PG_E2E_PORT", "5532"))
 DB = os.environ.get("E2E_DB", "cdb_e2e")        # the database the proxy is pointed at: a mutant run gives each worker its own
@@ -89,7 +89,7 @@ def start_proxy(listen, upstream_port, branch="main"):
     _runs[0] += 1
     logdir = Path(_scratch, "log%d" % _runs[0])
     logdir.mkdir()
-    p = subprocess.Popen([PROXY, str(listen), "127.0.0.1", str(upstream_port), branch, ROOT, "postgres", DB, str(logdir), str(Path(_scratch, "key"))],
+    p = proxy_popen([PROXY, str(listen), "127.0.0.1", str(upstream_port), branch, ROOT, "postgres", DB, str(logdir), str(Path(_scratch, "key"))],
                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     for _ in range(100):
         try:
@@ -615,7 +615,7 @@ def _log_with(n, branch=b"main"):
 
 def start_logged(ldir, keyfile, branch="main", wait=True, upstream=None, preexec=None):
     port = free_port()
-    p = subprocess.Popen([PROXY, str(port), "127.0.0.1", str(upstream or PG_PORT), branch, ROOT, "postgres", DB, str(ldir), str(keyfile)],
+    p = proxy_popen([PROXY, str(port), "127.0.0.1", str(upstream or PG_PORT), branch, ROOT, "postgres", DB, str(ldir), str(keyfile)],
                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, preexec_fn=preexec)
     if not wait:
         return p, port

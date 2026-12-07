@@ -397,7 +397,8 @@ fn is_clock[&s, &t](text: &s [byte], toks: &t [int], k: int) -> [] bool {
     return word(text, toks, k, "now") || word(text, toks, k, "current_timestamp") || word(text, toks, k, "current_date") || word(text, toks, k, "current_time") || word(text, toks, k, "localtimestamp") || word(text, toks, k, "localtime") || word(text, toks, k, "transaction_timestamp") || word(text, toks, k, "statement_timestamp") || word(text, toks, k, "clock_timestamp");
 }
 
-// What a text says of itself, over all its statements: 1 it names the clock, 2 it has `as of`, 4 it lexes. `toks` as `statements` filled it.
+// What a text says of itself, over all its statements: 1 it names the clock, 2 it has `as of`, 4 it lexes; and a call of the proxy's own (6dy
+// J5f): 8 `cancho_fork(`, 16 `cancho_merge(`, 32 `cancho_erase(`. `toks` as `statements` filled it.
 pub fn text_flags[&s, &t](text: &s [byte], toks: &!t [int]) -> [] int {
     let ns = statements(text, toks);
     if ns < 0 {
@@ -412,6 +413,15 @@ pub fn text_flags[&s, &t](text: &s [byte], toks: &!t [int]) -> [] int {
         }
         if k + 1 < n && word(text, toks, k, "as") && word(text, toks, k + 1, "of") {
             f = f | 2;
+        }
+        if k + 1 < n && punct(text, toks, k + 1, '(') {
+            if word(text, toks, k, "cancho_fork") {
+                f = f | 8;
+            } else if word(text, toks, k, "cancho_merge") {
+                f = f | 16;
+            } else if word(text, toks, k, "cancho_erase") {
+                f = f | 32;
+            }
         }
         k = k + 1;
     }

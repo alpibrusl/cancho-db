@@ -252,6 +252,12 @@ fn snapshot[&t, &s, &c, &x, &b](tab: &!t conns.Table, sh: &!s sio.Sh, clk: &c Cl
             return lost(sh, tagb);
         }
         g[sm.g_ord()] = number(contents(sh.en), x[0], x[1]);
+        // the commits past the log's place the snapshot saw, by id: `cdb.mark` may hold another log's commits at the same places (6dy J5f)
+        g[sm.g_lsnap()] = g[sm.g_lastc()];
+        let ml = marks(tab, sh, clk, pg, tagb);
+        if ml != 0 {
+            return ml;
+        }
         // the definitions: the query's text is made of four pieces
         let ms = contents(sh.ms);
         var e = rep.ps(ms, 5, defs_a());
@@ -287,6 +293,80 @@ fn snapshot[&t, &s, &c, &x, &b](tab: &!t conns.Table, sh: &!s sio.Sh, clk: &c Cl
         }
     }
     return put_tag(tagb, "sequence-moving");
+}
+
+// The first eight bytes of the id of each commit in `cdb.mark` past `g_lsnap`, into `lm` (`g_marks` of them): 0, or a tag's length
+// (`load-marks` when there are more than `marks_max`).
+fn marks[&t, &s, &c, &b](tab: &!t conns.Table, sh: &!s sio.Sh, clk: &c Clock, pg: int, tagb: &!b [byte]) -> [conn_read, conn_write, poll, clock] int {
+    let g = contents(sh.g);
+    var e = rep.ps(contents(sh.ms), 5, "select encode(substr(commit_id, 1, 8), 'hex') from cdb.mark where ord > ");
+    e = rep.pn(contents(sh.ms), e, g[sm.g_lsnap()]);
+    e = rep.ps(contents(sh.ms), e, " limit ");
+    e = rep.pn(contents(sh.ms), e, sm.marks_max() + 1);
+    contents(sh.ms)[e] = byte_of(0);
+    if ask(tab, sh, clk, pg, head(sh, 0, 'Q', e + 1)) != 0 {
+        return lost(sh, tagb);
+    }
+    let en = contents(sh.en);
+    let lm = contents(sh.lm);
+    let el = g[sm.g_elen()];
+    var m = 0;
+    var at = 0;
+    while at >= 0 && at < el {
+        let n = compare.next(en[0..el], at);
+        if n > 0 && int_of(en[at]) == 'D' && at + 11 + 16 <= n && compare.be(en, at + 7, 4) == 16 {
+            if m == sm.marks_max() {
+                return put_tag(tagb, "load-marks");
+            }
+            lm[2 * m] = hex_int(en, at + 11);
+            lm[2 * m + 1] = hex_int(en, at + 19);
+            m = m + 1;
+        }
+        at = n;
+    }
+    g[sm.g_marks()] = m;
+    return 0;
+}
+
+// Eight hexadecimal digits at `at` as the integer of their four bytes.
+fn hex_int[&b](b: &b [byte], at: int) -> [] int {
+    var v = 0;
+    var i = 0;
+    while i < 8 {
+        let c = int_of(b[at + i]);
+        var d = 0;
+        if c >= '0' && c <= '9' {
+            d = c - '0';
+        } else if c >= 'a' && c <= 'f' {
+            d = c - 'a' + 10;
+        }
+        v = v * 16 + d;
+        i = i + 1;
+    }
+    return v;
+}
+
+// Whether the commit that ended slot `p`'s unit (its **C**) is in the last load: at most the snapshot's place, and either read before the snapshot
+// was taken or one whose id the snapshot saw (6dy J5f: a place alone may be another log's).
+pub fn in_load[&s](sh: &s sio.Sh, p: int) -> [] bool {
+    let g = contents(sh.g);
+    let st = contents(sh.st);
+    let c = st[p + sm.s_cidx()];
+    if c < 0 || c > g[sm.g_ord()] {
+        return false;
+    }
+    if c <= g[sm.g_lsnap()] {
+        return true;
+    }
+    let lm = contents(sh.lm);
+    var m = 0;
+    while m < g[sm.g_marks()] {
+        if lm[2 * m] == st[p + sm.s_cid()] && lm[2 * m + 1] == st[p + sm.s_cid() + 1] {
+            return true;
+        }
+        m = m + 1;
+    }
+    return false;
 }
 
 // PostgreSQL answered with an error (`pg-error`) or is lost (`shadow-pg`).
@@ -400,6 +480,17 @@ fn rows[&t, &s, &c, &i, &b](tab: &!t conns.Table, sh: &!s sio.Sh, clk: &c Clock,
     // (`fb`: a fetch's answer, kept while the engine is given its rows)
     if true {
         while more && tl == 0 {
+            // a session that waits on a lock the load holds (a proxy installing its capture, a `drop table`): the load gives way, and the run is not
+            // started, `load-lock` (6dy J5f; `pg_locks`, as `pg_stat_activity` is read once a transaction)
+            if clock_ms(clk) >= contents(sh.g)[sm.g_lchk()] {
+                contents(sh.g)[sm.g_lchk()] = clock_ms(clk) + lock_every();
+                if query(tab, sh, clk, pg, "select 1 from pg_locks where not granted and pg_backend_pid() = any(pg_blocking_pids(pid)) limit 1") != 0 {
+                    return lost(sh, tagb);
+                }
+                if has_row(sh) {
+                    return put_tag(tagb, "load-lock");
+                }
+            }
             if query(tab, sh, clk, pg, "fetch 100 from cdb_shadow_load") != 0 {
                 return lost(sh, tagb);
             }
@@ -445,6 +536,25 @@ fn rows[&t, &s, &c, &i, &b](tab: &!t conns.Table, sh: &!s sio.Sh, clk: &c Clock,
         }
     }
     return tl;
+}
+
+// How often the load asks whether a session waits on it (ms): a proxy waits five seconds on its capture's locks before it gives up (6dy J5f).
+fn lock_every() -> [] int {
+    return 250;
+}
+
+// Whether the answer in `en` has a DataRow.
+fn has_row[&s](sh: &s sio.Sh) -> [] bool {
+    let en = contents(sh.en);
+    let e = contents(sh.g)[sm.g_elen()];
+    var at = 0;
+    while at >= 0 && at < e {
+        if int_of(en[at]) == 'D' {
+            return true;
+        }
+        at = compare.next(en[0..e], at);
+    }
+    return false;
 }
 
 // One insert of the `k` DataRows of `fb[first..last]` (other messages among them are passed over): Parse, Bind of their values as they came, Execute,
