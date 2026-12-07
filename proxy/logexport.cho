@@ -5,6 +5,7 @@ edition 9;
 import std.io;
 import cdb.commit;
 import cdb.pager;
+import cdb.pagekey;
 import cdb.btree;
 import cdb.pstore;
 import cdb.exec;
@@ -16,7 +17,7 @@ import cdb.large;
 
 // The log out of a page file, for someone else to keep (docs/m3-engine.md 6av):
 //
-//     logexport PAGEFILE WHAT [UPTO [FROM]]
+//     logexport PAGEFILE WHAT [UPTO [FROM]] [pagekey=FILE]
 //
 // writes one thing to the standard output, in the form the verifiers read, and nothing anywhere else:
 //
@@ -38,6 +39,11 @@ import cdb.large;
 // It opens PAGEFILE to read and never writes to it. A server may be writing the file meanwhile: commits do not disturb a reader, a sweep may (it frees pages for
 // the commits after it to write again), and the server says in the tree when one is coming. If that happened while this program read, what it wrote is not to be believed, and it
 // says so (`refused export-raced`, status 1). Status 0: the output is whole. Status 2: usage. Every other refusal is status 1 with its tag on the error stream.
+//
+// `pagekey=FILE` (docs/m3-engine.md 6ed, slice X2): a sealed page file is read under the KEK in FILE, as the server reads it; without it a sealed file is refused
+// (`export-key-missing`), and so is a key on a plain file, another key, a key file the group or others may read, one that is not a key, a header that does not
+// open (`export-key-plain`, `-wrong`, `-mode`, `-unreadable`, `-damaged`) and a page that does not (`export-page-unauthentic`). `pages` copies the sealed
+// pages as they are, page 0 with them: the copy opens under the same KEK.
 
 fn digit(v: int) -> [] int {
     if v < 10 {
@@ -108,6 +114,22 @@ fn same[&a](text: &a [byte], word: &static [byte]) -> [] bool {
     return true;
 }
 
+// Whether `word` is `pagekey=FILE` (6ed X2).
+fn is_pagekey[&w](word: &w [byte]) -> [] bool {
+    let lit = "pagekey=";
+    if len(word) <= len(lit) {
+        return false;
+    }
+    var i = 0;
+    while i < len(lit) {
+        if int_of(word[i]) != int_of(lit[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
 // What can go wrong, each with its tag (`rule`).
 fn usage() -> [] int {
     return 2;
@@ -141,7 +163,22 @@ fn archived() -> [] int {
     return 9;
 }
 
+// A refusal of the key (6ed X2): `key_code() - pagekey`'s code (1 to 7).
+fn key_code() -> [] int {
+    return 10;
+}
+
+fn unauthentic() -> [] int {
+    return 20;
+}
+
 fn rule(code: int) -> [] &static [byte] {
+    if code > key_code() && code < unauthentic() {
+        return pagekey.export_tag(key_code() - code);
+    }
+    if code == unauthentic() {
+        return "export-page-unauthentic";
+    }
     if code == usage() {
         return "export-usage";
     }
@@ -854,7 +891,7 @@ fn sweeps_of[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_
 }
 
 // The same number as a pager that has read nothing of the file sees it now, in the state the file is in now; or a negative number.
-fn sweeps_now[&h, &f, &p, &r](heap: &!h Heap, fs: &f Fs(""), path: &p [byte], roots: &!r [int]) -> [heap, fs_read(""), file_read] int {
+fn sweeps_now[&h, &f, &p, &r, &k](heap: &!h Heap, fs: &f Fs(""), path: &p [byte], roots: &!r [int], kek: &k [byte]) -> [heap, fs_read(""), file_read] int {
     var n = 0 - 1;
     match open_read(fs, path) {
         Opened::Failed(e) => {
@@ -875,7 +912,7 @@ fn sweeps_now[&h, &f, &p, &r](heap: &!h Heap, fs: &f Fs(""), path: &p [byte], ro
             var wk = exec.new_work(heap);
             borrow mut pg as &!pp in {
                 borrow mut wk as &!ww in {
-                    if pstore.load(pp, exec.scratch(ww), roots) >= 0 {
+                    if pagekey.open(pp, kek, fs) >= 0 && pstore.load(pp, exec.scratch(ww), roots) >= 0 {
                         n = sweeps_of(pp, ww, roots[0]);
                     }
                 }
@@ -900,99 +937,135 @@ fn main(world: World) -> [] int {
         borrow args as &g in {
             var upto = 0 - 1;
             var from = 0;
-            var good = arg_count(g) >= 3 && arg_count(g) <= 5;
-            if good && arg_count(g) >= 4 {
+            // `pagekey=FILE` as the last word (6ed X2): the words before it are the command line
+            var sealing = 0;
+            if arg_count(g) >= 4 && arg_count(g) <= 6 && is_pagekey(arg(g, arg_count(g) - 1)) {
+                sealing = 1;
+            }
+            let n = arg_count(g) - sealing;
+            var good = n >= 3 && n <= 5;
+            if good && n >= 4 {
                 upto = number(arg(g, 3));
                 good = upto >= 0;
             }
-            if good && arg_count(g) == 5 {
+            if good && n == 5 {
                 from = number(arg(g, 4));
                 good = from >= 0 && (same(arg(g, 2), "log") || same(arg(g, 2), "facts") || same(arg(g, 2), "stmts"));
             }
             if good {
-                good = (same(arg(g, 2), "anchor") || same(arg(g, 2), "sweeps") || same(arg(g, 2), "usage") || same(arg(g, 2), "floor")) && arg_count(g) == 3 || same(arg(g, 2), "log") || same(arg(g, 2), "facts") || same(arg(g, 2), "live") || same(arg(g, 2), "stmts") || (same(arg(g, 2), "tokens") || same(arg(g, 2), "attest")) && arg_count(g) == 3 || same(arg(g, 2), "pages") && arg_count(g) == 3;
+                good = (same(arg(g, 2), "anchor") || same(arg(g, 2), "sweeps") || same(arg(g, 2), "usage") || same(arg(g, 2), "floor")) && n == 3 || same(arg(g, 2), "log") || same(arg(g, 2), "facts") || same(arg(g, 2), "live") || same(arg(g, 2), "stmts") || (same(arg(g, 2), "tokens") || same(arg(g, 2), "attest")) && n == 3 || same(arg(g, 2), "pages") && n == 3;
             }
-            if good {
-                status = no_file();
-                match open_read(fsr, arg(g, 1)) {
-                    Opened::Failed(e) => {
+            region kr {
+                // the KEK, overwritten before anything is written
+                let kek = alloc_slice[kr](32, byte_of(0));
+                if good && sealing == 1 {
+                    let kc = pagekey.read_kek(fsr, arg(g, n)[8..len(arg(g, n))], kek);
+                    if kc != 0 {
+                        status = key_code() - kc;
+                        good = false;
                     }
-                    Opened::Ok(rf) => {
-                        var f = rf;
-                        var size = 0;
-                        borrow mut f as &!fw in {
-                            match file_size(fw) {
-                                Done::Ok(n) => {
-                                    size = n;
-                                }
-                                Done::Failed(e) => {
+                }
+                if good {
+                    status = no_file();
+                    match open_read(fsr, arg(g, 1)) {
+                        Opened::Failed(e) => {
+                        }
+                        Opened::Ok(rf) => {
+                            var f = rf;
+                            var size = 0;
+                            borrow mut f as &!fw in {
+                                match file_size(fw) {
+                                    Done::Ok(n) => {
+                                        size = n;
+                                    }
+                                    Done::Failed(e) => {
+                                    }
                                 }
                             }
-                        }
-                        borrow mut heap as &!hh in {
-                            var pg = pager.new_pager(hh, f, size);
-                            var wk = exec.new_work(hh);
-                            var roots = box_slice(hh, 16, 0);
-                            var seq = 0 - 1;
-                            var swept = 0 - 1;
-                            // for a copy of the file (`pages`, docs/m3-engine.md 6bn): the two superblocks as they are before anything else is read
-                            let paging = same(arg(g, 2), "pages");
-                            var first = box_slice(hh, 8192, byte_of(0));
-                            borrow mut roots as &!rw in {
-                                borrow mut pg as &!pp in {
-                                    borrow mut wk as &!ww in {
-                                        var early = 0;
-                                        if paging {
-                                            borrow mut first as &!fw in {
-                                                if pager.raw(pp, 1, contents(fw)[0..4096]) < 0 || pager.raw(pp, 2, contents(fw)[4096..8192]) < 0 {
-                                                    early = 0 - 1;
-                                                }
-                                            }
-                                        }
-                                        seq = pstore.load(pp, exec.scratch(ww), contents(rw));
-                                        if seq == pstore.no_database() {
-                                            status = no_database();
-                                        } else if seq < 0 {
-                                            status = damaged();
-                                        } else {
-                                            swept = sweeps_of(pp, ww, contents(rw)[0]);
-                                            if swept < 0 || early < 0 {
-                                                status = damaged();
-                                            } else if paging {
-                                                borrow mut io as &!oo in {
-                                                    borrow first as &fr in {
-                                                        status = pages(oo, pp, contents(fr), seq);
+                            borrow mut heap as &!hh in {
+                                var pg = pager.new_pager(hh, f, size);
+                                var wk = exec.new_work(hh);
+                                var roots = box_slice(hh, 16, 0);
+                                var seq = 0 - 1;
+                                var swept = 0 - 1;
+                                // for a copy of the file (`pages`, docs/m3-engine.md 6bn): the two superblocks as they are before anything else is read
+                                let paging = same(arg(g, 2), "pages");
+                                var first = box_slice(hh, 8192, byte_of(0));
+                                var kind = pager.no_refusal();
+                                borrow mut roots as &!rw in {
+                                    borrow mut pg as &!pp in {
+                                        borrow mut wk as &!ww in {
+                                            // page 0 (6ed X2): plain, sealed, or a refusal
+                                            let opened = pagekey.open(pp, kek[0..32 * sealing], fsr);
+                                            var early = 0;
+                                            if paging {
+                                                borrow mut first as &!fw in {
+                                                    if pager.raw(pp, 1, contents(fw)[0..4096]) < 0 || pager.raw(pp, 2, contents(fw)[4096..8192]) < 0 {
+                                                        early = 0 - 1;
                                                     }
                                                 }
+                                            }
+                                            if opened < 0 {
+                                                seq = 0 - 1;
+                                                status = key_code() - opened;
                                             } else {
-                                                borrow mut io as &!oo in {
-                                                    status = export(oo, pp, ww, contents(rw), arg(g, 2), upto, from, swept);
+                                                seq = pstore.load(pp, exec.scratch(ww), contents(rw));
+                                            }
+                                            if opened < 0 {
+                                            } else if seq == pstore.no_database() {
+                                                status = no_database();
+                                            } else if seq < 0 {
+                                                status = damaged();
+                                            } else {
+                                                swept = sweeps_of(pp, ww, contents(rw)[0]);
+                                                if swept < 0 || early < 0 {
+                                                    status = damaged();
+                                                } else if paging {
+                                                    borrow mut io as &!oo in {
+                                                        borrow first as &fr in {
+                                                            status = pages(oo, pp, contents(fr), seq);
+                                                        }
+                                                    }
+                                                } else {
+                                                    borrow mut io as &!oo in {
+                                                        status = export(oo, pp, ww, contents(rw), arg(g, 2), upto, from, swept);
+                                                    }
                                                 }
                                             }
                                         }
+                                        kind = pager.refusal(pp);
+                                    }
+                                    if swept >= 0 && status != usage() {
+                                        // pages are written again only after a sweep has freed them, and the commit before a sweep raises a number in the tree
+                                        // (docs/m3-engine.md 6az): if it is not what it was when this program began, a page it read may have been another's
+                                        if sweeps_now(hh, fsr, arg(g, 1), contents(rw), kek[0..32 * sealing]) != swept {
+                                            status = raced();
+                                        }
                                     }
                                 }
-                                if swept >= 0 && status != usage() {
-                                    // pages are written again only after a sweep has freed them, and the commit before a sweep raises a number in the tree
-                                    // (docs/m3-engine.md 6az): if it is not what it was when this program began, a page it read may have been another's
-                                    if sweeps_now(hh, fsr, arg(g, 1), contents(rw)) != swept {
-                                        status = raced();
-                                    }
+                                if status == damaged() && kind == pager.unauthentic() {
+                                    // a sealed page that did not open: someone changed the file
+                                    status = unauthentic();
                                 }
+                                unbox_slice(hh, roots);
+                                unbox_slice(hh, first);
+                                exec.drop_work(hh, wk);
+                                pager.drop_pager(hh, pg);
                             }
-                            unbox_slice(hh, roots);
-                            unbox_slice(hh, first);
-                            exec.drop_work(hh, wk);
-                            pager.drop_pager(hh, pg);
                         }
                     }
+                }
+                var z = 0;
+                while z < 32 {
+                    kek[z] = byte_of(0);
+                    z = z + 1;
                 }
             }
         }
     }
     borrow mut io as &!oo in {
         if status == usage() {
-            io.error_all(oo, "usage: logexport PAGEFILE anchor|log|facts|tokens|stmts|attest|live|sweeps|floor|usage [UPTO [FROM]]\n");
+            io.error_all(oo, "usage: logexport PAGEFILE anchor|log|facts|tokens|stmts|attest|live|sweeps|floor|usage|pages [UPTO [FROM]] [pagekey=FILE]\n");
         }
         if status != 0 {
             io.error_all(oo, "refused ");

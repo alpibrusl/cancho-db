@@ -267,7 +267,7 @@ fn put_in_place[&q, &k, &v](p: &!q pager.Pager, root: int, key: &k [byte], vbyte
         oldlen = leaf_next(pg, at) - at;
     }
     let newlen = 3 + len(key) + len(vbytes);
-    if end - oldlen + newlen > o + 4096 {
+    if end - oldlen + newlen > o + pager.room(p) {
         return 0 - 1;
     }
     // the entries after this one move to where they now begin
@@ -549,7 +549,7 @@ fn climb[&q, &s](p: &!q pager.Pager, sc: &!s [byte], d: int, cid0: int, split0: 
             ncount = count + 1;
         }
         let total = wpos - w1();
-        if 7 + total <= 4096 {
+        if 7 + total <= pager.room(p) {
             emit_at(sc, w2(), 2, ncount, w1(), total);
             let id = new_page(p, sc, w2(), was(sc, level));
             if id < 0 {
@@ -648,7 +648,7 @@ pub fn put[&q, &s, &k, &v](p: &!q pager.Pager, sc: &!s [byte], root: int, key: &
     }
     let total = wpos - w1();
     let ncount = count + added;
-    if 7 + total <= 4096 {
+    if 7 + total <= pager.room(p) {
         emit_at(sc, w2(), 1, ncount, w1(), total);
         let id = new_page(p, sc, w2(), was(sc, d));
         if id < 0 {

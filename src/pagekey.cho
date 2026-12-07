@@ -1,0 +1,501 @@
+edition 9;
+module cdb.pagekey;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+import std.crypto;
+import cdb.seal;
+import cdb.pager;
+import cdb.commit;
+import cdb.build;
+
+// The key of a sealed page file (docs/m3-engine.md 6ed, slice X2): the operator's key file (`pagekey=FILE`, the KEK), and page 0, the header that holds the
+// data key wrapped under it. Page 0 is two slots of 2,048 bytes; a slot is
+//
+//     0   the magic `CHODBPK1`                 8
+//     8   its sequence (u64)                   8
+//     16  the cipher (1: XAES-256-GCM)         1
+//     17  the file's id                        16
+//     33  the KEK's fingerprint                32   SHA-256("cancho-db/kek/v1" || 0x00 || KEK)
+//     65  the id of the data key pages use     4
+//     69  how many wrapped keys (1 to 4)       1
+//     70  each key: its id (u32), and the 72 bytes of `seal.wrap_key` with the slot's first 70 bytes as its context
+//
+// and zeros after the last key. A slot is valid under a KEK when all of that holds and every key unwraps; the valid slot of the greater sequence is the header.
+
+pub fn plain() -> [] int {
+    return 0;
+}
+
+pub fn sealed() -> [] int {
+    return 1;
+}
+
+pub fn key_missing() -> [] int {
+    return 0 - 1;
+}
+
+pub fn key_plain() -> [] int {
+    return 0 - 2;
+}
+
+pub fn key_wrong() -> [] int {
+    return 0 - 3;
+}
+
+pub fn key_damaged() -> [] int {
+    return 0 - 4;
+}
+
+pub fn key_mode() -> [] int {
+    return 0 - 5;
+}
+
+pub fn key_unreadable() -> [] int {
+    return 0 - 6;
+}
+
+// The header could not be read or written, or the system gave no random bytes.
+pub fn failed() -> [] int {
+    return 0 - 7;
+}
+
+// The server's tag for a refusal of this module (and of a page that does not open).
+pub fn engine_tag(code: int) -> [] &static [byte] {
+    if code == key_missing() {
+        return "engine-key-missing";
+    }
+    if code == key_plain() {
+        return "engine-key-plain";
+    }
+    if code == key_wrong() {
+        return "engine-key-wrong";
+    }
+    if code == key_damaged() {
+        return "engine-key-damaged";
+    }
+    if code == key_mode() {
+        return "engine-key-mode";
+    }
+    if code == key_unreadable() {
+        return "engine-key-unreadable";
+    }
+    return "engine-io";
+}
+
+// The export tool's.
+pub fn export_tag(code: int) -> [] &static [byte] {
+    if code == key_missing() {
+        return "export-key-missing";
+    }
+    if code == key_plain() {
+        return "export-key-plain";
+    }
+    if code == key_wrong() {
+        return "export-key-wrong";
+    }
+    if code == key_damaged() {
+        return "export-key-damaged";
+    }
+    if code == key_mode() {
+        return "export-key-mode";
+    }
+    if code == key_unreadable() {
+        return "export-key-unreadable";
+    }
+    return "export-no-file";
+}
+
+fn slot_len() -> [] int {
+    return 2048;
+}
+
+fn context_len() -> [] int {
+    return 70;
+}
+
+fn entry_len() -> [] int {
+    return 76;
+}
+
+fn magic() -> [] &static [byte] {
+    return "CHODBPK1";
+}
+
+// ---------------------------------------------------------------- the key file
+
+fn name_at[&p](path: &p [byte]) -> [] int {
+    var i = len(path);
+    while i > 0 && int_of(path[i - 1]) != '/' {
+        i = i - 1;
+    }
+    return i;
+}
+
+fn dir_of[&p](path: &p [byte]) -> [] &p [byte] {
+    let at = name_at(path);
+    if at == 0 {
+        return ".";
+    }
+    if at == 1 {
+        return path[0..1];
+    }
+    return path[0..at - 1];
+}
+
+fn hexval(c: int) -> [] int {
+    if c >= '0' && c <= '9' {
+        return c - '0';
+    }
+    if c >= 'a' && c <= 'f' {
+        return c - 'a' + 10;
+    }
+    return 0 - 1;
+}
+
+// The KEK the file `path` holds, into `out` (32 bytes): 0; `key_mode()` if the group or others may read or write the file, or it is a link (`dir_mode` follows
+// none, and a link's bits are all set); `key_unreadable()` if it is not there, cannot be read, or is not 64 lowercase hexadecimal digits and at most a newline.
+pub fn read_kek[&f, &p, &o](fs: &f Fs(""), path: &p [byte], out: &!o [byte]) -> [fs_read(""), dir_read, file_read] int {
+    var bits = 0 - 1;
+    match open_dir(fs, dir_of(path)) {
+        DirOpened::Ok(dh) => {
+            let d = dh;
+            borrow d as &dr in {
+                match dir_mode(dr, path[name_at(path)..len(path)]) {
+                    Done::Ok(b) => {
+                        bits = b;
+                    }
+                    Done::Failed(e) => {
+                    }
+                }
+            }
+            dir_close(d);
+        }
+        DirOpened::Failed(e) => {
+        }
+    }
+    if bits < 0 || len(out) != 32 {
+        return key_unreadable();
+    }
+    if bits % 64 != 0 {
+        return key_mode();
+    }
+    var n = 0 - 1;
+    region r {
+        let text = alloc_slice[r](80, byte_of(0));
+        match open_read(fs, path) {
+            Opened::Ok(kf) => {
+                var file = kf;
+                borrow mut file as &!fw in {
+                    n = 0;
+                    var going = true;
+                    while going && n >= 0 {
+                        if n == len(text) {
+                            n = 0 - 1;
+                        } else {
+                            match file_read(fw, text[n..len(text)]) {
+                                Read::Got(k) => {
+                                    n = n + k;
+                                }
+                                Read::End => {
+                                    going = false;
+                                }
+                                Read::Failed(e) => {
+                                    n = 0 - 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                file_close(file);
+            }
+            Opened::Failed(e) => {
+            }
+        }
+        var ok = n == 64 || n == 65 && int_of(text[64]) == '\n';
+        var i = 0;
+        while i < 32 && ok {
+            let hi = hexval(int_of(text[2 * i]));
+            let lo = hexval(int_of(text[2 * i + 1]));
+            ok = hi >= 0 && lo >= 0;
+            out[i] = byte_of(hi * 16 + lo & 255);
+            i = i + 1;
+        }
+        zeros(text);
+        if !ok {
+            n = 0 - 1;
+        }
+    }
+    if n < 0 {
+        zeros(out);
+        return key_unreadable();
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------- page 0
+
+fn zeros[&o](b: &!o [byte]) -> [] int {
+    var i = 0;
+    while i < len(b) {
+        b[i] = byte_of(0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn same[&a, &b](x: &a [byte], y: &b [byte]) -> [] bool {
+    if len(x) != len(y) {
+        return false;
+    }
+    var d = 0;
+    var i = 0;
+    while i < len(x) {
+        d = d | int_of(x[i]) ^ int_of(y[i]);
+        i = i + 1;
+    }
+    return d == 0;
+}
+
+fn fingerprint[&k, &o](kek: &k [byte], out: &!o [byte]) -> [] int {
+    region r {
+        let st = alloc_slice[r](crypto.sha256_state_len(), 0);
+        let nul = alloc_slice[r](1, byte_of(0));
+        crypto.sha256_init(st);
+        crypto.sha256_update(st, "cancho-db/kek/v1");
+        crypto.sha256_update(st, nul);
+        crypto.sha256_update(st, kek);
+        crypto.sha256_final(st, out);
+    }
+    return 0;
+}
+
+fn has_magic[&s](slot: &s [byte]) -> [] bool {
+    return same(slot[0..8], magic());
+}
+
+// Whether a slot with the magic was written under another KEK than the one whose fingerprint is `fp`.
+fn other_key[&s, &f](slot: &s [byte], fp: &f [byte]) -> [] bool {
+    return has_magic(slot) && int_of(slot[16]) == 1 && !same(slot[33..65], fp);
+}
+
+// A slot under the KEK prepared in `kw`, `kb` (fingerprint `fp`): its sequence if it is valid, with the data key it names into `dek`, its id into `info[0]` and
+// the file's id into `fid`; else -1.
+fn slot_open[&w, &b, &f, &s, &d, &i, &x](kw: &w [int], kb: &b [byte], fp: &f [byte], slot: &s [byte], dek: &!d [byte], info: &!i [int], fid: &!x [byte]) -> [] int {
+    if !has_magic(slot) || int_of(slot[16]) != 1 || !same(slot[33..65], fp) {
+        return 0 - 1;
+    }
+    let seq = commit.be(slot, 8, 8);
+    let cur = commit.be(slot, 65, 4);
+    let count = int_of(slot[69]);
+    if seq < 0 || count < 1 || count > 4 {
+        return 0 - 1;
+    }
+    var found = false;
+    var bad = false;
+    region r {
+        let k = alloc_slice[r](seal.key_len(), byte_of(0));
+        var e = 0;
+        while e < count && !bad {
+            let at = context_len() + entry_len() * e;
+            let id = commit.be(slot, at, 4);
+            if seal.unwrap_key(kw, kb, id, slot[0..context_len()], slot[at + 4..at + entry_len()], k) != seal.ok() {
+                bad = true;
+            } else if id == cur {
+                found = true;
+                var j = 0;
+                while j < seal.key_len() {
+                    dek[j] = k[j];
+                    j = j + 1;
+                }
+            }
+            e = e + 1;
+        }
+        zeros(k);
+        var t = context_len() + entry_len() * count;
+        while t < slot_len() && !bad {
+            if int_of(slot[t]) != 0 {
+                bad = true;
+            }
+            t = t + 1;
+        }
+    }
+    if bad || !found {
+        return 0 - 1;
+    }
+    info[0] = cur;
+    var j = 0;
+    while j < seal.file_id_len() {
+        fid[j] = slot[17 + j];
+        j = j + 1;
+    }
+    return seq;
+}
+
+// `n` bytes from the system into `out`: whether there were.
+fn random[&f, &o](fs: &f Fs(""), out: &!o [byte]) -> [fs_read(""), file_read] bool {
+    var ok = false;
+    match open_read(fs, "/dev/urandom") {
+        Opened::Ok(uf) => {
+            var u = uf;
+            borrow mut u as &!uw in {
+                var n = 0;
+                var going = true;
+                while going && n < len(out) {
+                    match file_read(uw, out[n..len(out)]) {
+                        Read::Got(k) => {
+                            n = n + k;
+                            going = k > 0;
+                        }
+                        Read::End => {
+                            going = false;
+                        }
+                        Read::Failed(e) => {
+                            going = false;
+                        }
+                    }
+                }
+                ok = n == len(out);
+            }
+            file_close(u);
+        }
+        Opened::Failed(e) => {
+        }
+    }
+    return ok;
+}
+
+// A new header into `page` (4096 bytes): both slots, sequence 1, one data key of id 1 (`dek`) wrapped under the KEK prepared in `kw`, `kb`, in the file `fid`.
+fn make_header[&w, &b, &f, &d, &x, &n, &o](kw: &w [int], kb: &b [byte], fp: &f [byte], dek: &d [byte], fid: &x [byte], nonce: &n [byte], page: &!o [byte]) -> [] int {
+    zeros(page);
+    var rc = 0;
+    region r {
+        let slot = alloc_slice[r](slot_len(), byte_of(0));
+        let wrapped = alloc_slice[r](seal.wrapped_len(), byte_of(0));
+        var i = 0;
+        while i < 8 {
+            slot[i] = magic()[i];
+            i = i + 1;
+        }
+        build.put_be(slot, 8, 1, 8);
+        slot[16] = byte_of(1);
+        i = 0;
+        while i < 16 {
+            slot[17 + i] = fid[i];
+            i = i + 1;
+        }
+        i = 0;
+        while i < 32 {
+            slot[33 + i] = fp[i];
+            i = i + 1;
+        }
+        build.put_be(slot, 65, 1, 4);
+        slot[69] = byte_of(1);
+        build.put_be(slot, 70, 1, 4);
+        rc = seal.wrap_key(kw, kb, 1, nonce, slot[0..context_len()], dek, wrapped);
+        i = 0;
+        while i < seal.wrapped_len() {
+            slot[74 + i] = wrapped[i];
+            i = i + 1;
+        }
+        i = 0;
+        while i < slot_len() {
+            page[i] = slot[i];
+            page[slot_len() + i] = slot[i];
+            i = i + 1;
+        }
+    }
+    return rc;
+}
+
+// A file of at most one page with no header under the KEK (empty, or a header torn as it was first written: nothing else was): a writer gives it one
+// (`start`), a reader reads it as plain.
+pub fn unmade() -> [] int {
+    return 2;
+}
+
+// The page file `p` opened as page 0 says (6ed X2, the table of "Starting"), under the KEK `kek` (none: no `pagekey=`), for a reader: `plain()` (nothing
+// changes), `sealed()` (the pager seals and opens from here on), `unmade()`, or a refusal (`key_missing()`, `key_plain()`, `key_wrong()`,
+// `key_damaged()`, `failed()`). Nothing of the KEK or of the data key is left in memory this allocated.
+pub fn open[&q, &k, &f](p: &!q pager.Pager, kek: &k [byte], fs: &f Fs("")) -> [fs_read(""), file_read] int {
+    var code = failed();
+    region r {
+        let page = alloc_slice[r](4096, byte_of(0));
+        let next = alloc_slice[r](4096, byte_of(0));
+        let got0 = pager.raw(p, 0, page);
+        let got1 = pager.raw(p, 1, next);
+        let marked = has_magic(page[0..slot_len()]) || has_magic(page[slot_len()..4096]);
+        if got0 < 0 || got1 < 0 {
+            code = failed();
+        } else if len(kek) == 0 {
+            code = plain();
+            if marked {
+                code = key_missing();
+            }
+        } else {
+            let kw = alloc_slice[r](seal.words_len(), 0);
+            let kb = alloc_slice[r](seal.bytes_len(), byte_of(0));
+            let fp = alloc_slice[r](32, byte_of(0));
+            let dek = alloc_slice[r](seal.key_len(), byte_of(0));
+            let dek2 = alloc_slice[r](seal.key_len(), byte_of(0));
+            let fid = alloc_slice[r](seal.file_id_len(), byte_of(0));
+            let fid2 = alloc_slice[r](seal.file_id_len(), byte_of(0));
+            let info = alloc_slice[r](2, 0);
+            let nseed = alloc_slice[r](32, byte_of(0));
+            fingerprint(kek, fp);
+            if !random(fs, nseed) || seal.prepare(kek, kw, kb) != seal.ok() {
+                code = failed();
+            } else {
+                let s0 = slot_open(kw, kb, fp, page[0..slot_len()], dek, info[0..1], fid);
+                let s1 = slot_open(kw, kb, fp, page[slot_len()..4096], dek2, info[1..2], fid2);
+                var on = 0 - 1;
+                if s1 > s0 {
+                    on = pager.seal_on(p, dek2, info[1], fid2, nseed);
+                } else if s0 >= 0 {
+                    on = pager.seal_on(p, dek, info[0], fid, nseed);
+                } else if other_key(page[0..slot_len()], fp) || other_key(page[slot_len()..4096], fp) {
+                    code = key_wrong();
+                } else if marked && got1 > 0 {
+                    code = key_damaged();
+                } else if got1 > 0 {
+                    code = key_plain();
+                } else {
+                    code = unmade();
+                }
+                if on == 0 {
+                    code = sealed();
+                }
+            }
+            zeros(nseed);
+            seal.forget(kw, kb);
+            zeros(dek);
+            zeros(dek2);
+        }
+    }
+    return code;
+}
+
+// As `open`, for the server and the test program: a file `unmade()` is given a header (a file id and a data key from `/dev/urandom`, written and synced
+// before anything else) and is sealed.
+pub fn start[&q, &k, &f](p: &!q pager.Pager, kek: &k [byte], fs: &f Fs("")) -> [fs_read(""), file_read, file_write] int {
+    let code = open(p, kek, fs);
+    if code != unmade() {
+        return code;
+    }
+    var made = failed();
+    region r {
+        let kw = alloc_slice[r](seal.words_len(), 0);
+        let kb = alloc_slice[r](seal.bytes_len(), byte_of(0));
+        let fp = alloc_slice[r](32, byte_of(0));
+        let page = alloc_slice[r](4096, byte_of(0));
+        // the nonces' seed, the file id, the data key and the wrapping nonce
+        let fresh = alloc_slice[r](32 + 16 + 32 + 24, byte_of(0));
+        fingerprint(kek, fp);
+        if random(fs, fresh) && seal.prepare(kek, kw, kb) == seal.ok() && make_header(kw, kb, fp, fresh[48..80], fresh[32..48], fresh[80..104], page) == seal.ok() && pager.put_header(p, page) == 0 && pager.seal_on(p, fresh[48..80], 1, fresh[32..48], fresh[0..32]) == 0 {
+            made = sealed();
+        }
+        seal.forget(kw, kb);
+        zeros(fresh);
+    }
+    return made;
+}

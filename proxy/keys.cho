@@ -23,10 +23,10 @@ import cdb.revoke;
 // made new with mode 0600, and the token's id to standard error. KIND is read, write, ddl, call or nondet (or r, w, d, c, n). `--from` adds a block to the token of
 // a password, signed by its last key: a token that can only narrow, minted without the root's key. `revoke` adds an entry to the root's list of revoked tokens
 // (docs/spec/token.md section 3) after checking every entry already there under the root. A private key, and a password file given to `--from`, whose mode lets
-// the group or others in is refused. Status 0; 1 a refusal, with its tag on standard error; 2 a command line it does not take. No key is written to either stream.
+// the group or others in is refused. `pagekey` makes the key of sealed page files (docs/m3-engine.md 6ed X2), new, with mode 0600. Status 0; 1 a refusal, with its tag on standard error; 2 a command line it does not take. No key is written to either stream.
 
 fn usage_text() -> [] &static [byte] {
-    return "usage: keys root PRIVATE PUBLIC\n       keys mint (--key PRIVATE | --from PASSWORDFILE) --grants KIND:TARGET[,...] (--expires-in SECONDS | --expires-at MS | --no-expiry) [--database PATTERN] [--principal HEX] [--out FILE]\n       keys revoke --key PRIVATE --list FILE (--id HEX | --password-file FILE) [--since MS]\n";
+    return "usage: keys root PRIVATE PUBLIC\n       keys mint (--key PRIVATE | --from PASSWORDFILE) --grants KIND:TARGET[,...] (--expires-in SECONDS | --expires-at MS | --no-expiry) [--database PATTERN] [--principal HEX] [--out FILE]\n       keys revoke --key PRIVATE --list FILE (--id HEX | --password-file FILE) [--since MS]\n       keys pagekey FILE\n";
 }
 
 // A refusal: its tag and why, one line on standard error. Status 1.
@@ -535,6 +535,43 @@ fn cmd_root[&i, &f, &g](io: &!i Io, fs: &f Fs(""), args: &g Args) -> [err_write,
     return status;
 }
 
+// ---------------------------------------------------------------- pagekey
+
+// A key for sealed page files (docs/m3-engine.md 6ed, slice X2): 32 bytes of the system's as 64 hexadecimal digits and a newline, in a file made new with mode
+// 0600, as a root's private key is.
+fn cmd_pagekey[&i, &f, &g](io: &!i Io, fs: &f Fs(""), args: &g Args) -> [err_write, fs_read(""), dir_read, dir_write, file_read, file_write, args] int {
+    if arg_count(args) != 3 {
+        return usage(io, "pagekey takes one path");
+    }
+    let path = arg(args, 2);
+    if len(base_of(path)) == 0 {
+        return usage(io, "the path of a file");
+    }
+    if mode_of(fs, path) != 0 - 3 {
+        return refuse(io, "keys-exists", "a file is there already, or its directory cannot be read: a key is never written over");
+    }
+    var status = 0;
+    region r {
+        let kek = alloc_slice[r](32, byte_of(0));
+        let text = alloc_slice[r](65, byte_of(10));
+        if !random(fs, kek) {
+            status = refuse(io, "keys-no-random", "/dev/urandom gave no 32 bytes");
+        } else {
+            hex_into(kek, text, 0);
+            if make_file(fs, path, 384, text) != 0 {
+                status = refuse(io, "keys-write-failed", "the key file could not be made");
+            }
+        }
+        var z = 0;
+        while z < 64 {
+            kek[z / 2] = byte_of(0);
+            text[z] = byte_of(0);
+            z = z + 1;
+        }
+    }
+    return status;
+}
+
 // ---------------------------------------------------------------- mint
 
 fn kind_of[&t](word: &t [byte]) -> [] int {
@@ -931,8 +968,10 @@ fn main(world: World) -> [] int {
                         status = cmd_mint(o, fr, g, k);
                     } else if same(arg(g, 1), "revoke") {
                         status = cmd_revoke(o, fr, g, k);
+                    } else if same(arg(g, 1), "pagekey") {
+                        status = cmd_pagekey(o, fr, g);
                     } else {
-                        status = usage(o, "the command is root, mint or revoke");
+                        status = usage(o, "the command is root, mint, revoke or pagekey");
                     }
                 }
             }

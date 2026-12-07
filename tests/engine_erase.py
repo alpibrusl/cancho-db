@@ -333,7 +333,11 @@ def main():
               [l for l in out if l.startswith(("refused", "err"))][:3])
         data = open(path, "rb").read()
         inner = sum(1 for p in range(len(data) // 4096) if data[p * 4096] == 2)
-        check("the tree has internal pages (%d of them), so keys have been copied up" % inner, inner >= 3, inner)
+        if os.environ.get("ENGINE_CHECK_SEALED") == "1":
+            # a sealed file (docs/m3-engine.md 6ed X2) does not show a page's type: the same rows of the same seed have them on a plain file
+            check("the tree's pages are sealed: no page shows its type (the plain run of this seed shows the internal pages)", inner == 0, inner)
+        else:
+            check("the tree has internal pages (%d of them), so keys have been copied up" % inner, inner >= 3, inner)
         gone = sorted(rng.sample(range(n), n // 2))
         lines = ["!log " + KEY]
         if SEED % 2 == 0:

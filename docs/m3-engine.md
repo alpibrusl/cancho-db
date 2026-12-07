@@ -11476,7 +11476,7 @@ path in `scratch` and every page in memory stay 4,096 bytes wide; only what the 
 an internal page's `7 + total <= 4096`); the others are the width of a buffer. Those three become `pager.room(p)`, with no change of answer on a plain
 file. The superblock (27 bytes), the catalog page (71) and the parts of large values (entries of at most 800) fit as they are.
 
-**The CRC (Q5).** On a sealed page the tag is the check: `store` stamps no CRC (bytes 3 to 6 are written zero) and `read_page` checks none. On a plain
+**The CRC (Q5).** On a sealed page the tag is the check: `store` stamps no CRC (~~bytes 3 to 6 are written zero~~ corrected as built: bytes 3 to 6 are left as the tree had them, inside the ciphertext, where nothing reads them) and `read_page` checks none. On a plain
 file nothing changes.
 
 **The nonce (3.3).** `SHA-256("cancho-db/nonce/v1" || 0x00 || seed || counter (u64))`, its first 24 bytes, the counter going up from 1 with each page
@@ -11540,6 +11540,106 @@ tests' own command lines are unchanged): the differential (`tests/engine_check.p
 (`tests/engine_crash.py`, C156), `tests/engine_wire.py` (copying, reclaiming, disk full, the export beside a writing server), `tests/engine_erase.py`
 and `tests/btree_check.py`'s page sizes left as they are (it drives the pager plainly). **Cost**: `scripts/measure_commit.py` with the server sealed and
 not, the same run. **Mutants** for every new line a test reaches (`seal-pager:` and `seal-start:`).
+
+### X2, as built
+
+**What there is.** `src/pagekey.cho` (module `cdb.pagekey`: the key file, page 0's two slots, and the table of "Starting"), the pager's sealed mode in
+`src/pager.cho` (`seal_on`, `room`, `is_sealed`, `refusal` and `named`, `forgive`, `put_header`; `store` and `read_page` seal and open), the tree's
+three fill checks on `pager.room(p)` in `src/btree.cho`, `pagekey=FILE` on `build/engine`, `build/enginecheck` and `build/logexport`, `build/keys
+pagekey FILE`, `tests/engine_seal.py` (written before the code and shown failing, commit 09acd67: its first check, `keys pagekey`, was a usage),
+`tests/sealed.sh` (the wrappers `build/sealed/{engine,enginecheck,logexport}`, made by `scripts/check.sh`) and 33 mutants (`tests/mutants.py sealx`).
+Encryption is off unless `pagekey=` is given (9, Q2): a plain file is written and read exactly as before (`tests/btree_check.py`, `pstore_check.py`,
+`engine_check.py`, `engine_crash.py`, `engine_wire.py` pass on it unchanged).
+
+**Where it departs from the refinement above (each a choice made while building, or a fact found):**
+
+- *Bytes 3 to 6 of a sealed page* are not written zero: the plaintext's header bytes are inside the ciphertext, whatever they hold, and nothing reads
+  them; a line that zeroed them would be one no test could tell from its absence.
+- *The kind of the last page that did not open* is not cleared at each window. It is cleared (`pager.forgive`) after the superblocks are read
+  (`pstore.load`, and `supers` in a sweep), since a superblock that does not open is one that is not current (D-M3-3), not a refusal: without that, a new
+  sealed file stopped before its first superblock was written (its pages 1 and 2 never written, a hole of zeros) was refused `engine-page-unauthentic`
+  where a plain one is `err -102` (found by `tests/engine_crash.py` on a sealed file, and now a check of `tests/engine_seal.py`).
+- *A reader and a writer.* `pagekey.open` reads page 0 and decides (it has no `file_write`: the export tool's authority stays without it); a file
+  of at most one page with no header under the KEK is `unmade()`, which `pagekey.start` (the server and the test program) gives a header and the export
+  tool reads as plain (and so refuses `export-no-database`, as an empty file).
+- *The header is written and synced before any page*, a sync of its own: a header lost while the first commit's pages were already in the file would
+  leave a file longer than a page with no magic, which the next start would refuse `engine-key-plain`. So a new sealed file's first sync is the
+  header's; a failure there refuses the start with status 3 (`engine: refused engine-io`, the file cannot be written), and `tests/engine_wire.py`'s
+  test of a sync made to fail counts the commit's syncs one later on a sealed file (`ENGINE_CHECK_SEALED=1`).
+- *The test program reads the superblocks and the catalog when it starts* (read: `proxy/enginecheck.cho`, `run`, `pstore.load` before the first line).
+  A catalog that does not open is refused there, `refused engine-page-unauthentic` and status 4, as the server's start; a statement's page that does not
+  open is `refused engine-page-unauthentic` where it was `err -16` (the tree's code). The test as first written flipped one page and expected a
+  statement to meet it: the page was not on that statement's path. It now flips a random half of the named pages until a start reads none of them (the
+  first try, at seed 7), and flips all of them for the refusal at start.
+- *The export tool's `anchor` reads the log's head and no more*, so the swapped pages the test first gave it were never read; the test now gives it the
+  file with every named page flipped. And `live` writes values in hexadecimal: the test looked for the plain bytes. Both were mistakes of the test, found
+  by running it against the code, and corrected in it.
+- *A statement's refusal through the server* reads the pager's kind (`pager.named`), as planned; the export tool turns `export-damaged` into
+  `export-page-unauthentic` the same way; the server at start says `engine: refused engine-damaged` on standard error with status 5 (it said nothing
+  before).
+- *The suites on a sealed file:* what `tests/engine_check.py`'s `erasure` and `tests/engine_erase.py` must find in the file in the clear they cannot on a
+  sealed one; with `ENGINE_CHECK_SEALED=1` a value they must find is instead one that must not be there at all, and the erase test's count of internal
+  pages (byte 0 of a page) is that no page shows its type.
+
+**Refusals (each with its tag, none new beyond 8's list and those named above):** at start, status 4: `engine-key-missing`, `-plain`, `-wrong`, `-mode`,
+`-unreadable`, `-damaged`, `engine-page-unauthentic`; status 5 `engine-damaged`; status 3 `engine-io` (the header could not be written, or the system gave
+no random bytes). The export tool, status 1: `export-key-missing`, `-plain`, `-wrong`, `-mode`, `-unreadable`, `-damaged`, `export-page-unauthentic`.
+`keys pagekey`: `keys-exists`, `keys-no-random`, `keys-write-failed`, `keys-usage`.
+
+**The status, 4 (the choice asked for).** 2 is a usage, 3 a file or port that cannot be opened, 5 a page file that is not a database, 7 a commit that
+failed (read: `proxy/engine.cho`'s header). A key refused or a file whose pages are not authentic is none of these: not a mistake of the command line,
+not a file the system will not open, and not "damaged", which an operator answers by restoring a copy. With 4 a script can tell "give it the right key,
+or find out who changed the file" from the rest without reading standard error.
+
+**The gate, measured.** `python3 tests/engine_seal.py build/engine build/enginecheck build/logexport build/keys`: **69 checks, all passing**, in about
+35 s: `keys pagekey` (mode 0600, 65 bytes, never over a file, two keys not equal); a sealed server written, stopped, started, its 200 rows back; page 0
+the magic in both slots; every page after it naming data key 1; **the file read by `tools/seal.py` alone (X1's independent reading, not the engine's code): the header's
+fingerprint, the data key unwrapped with the slot's first 70 bytes as its context, every page opened under the header's file id and its own number, and
+the rows in what it opens**; **no two of its pages (71 not zeros, of 1,911) share a nonce, and no nonce is shared with a second file under the same
+key**; no planted value or table name in the file, where the plain file beside it has them; 19 refusals at start (each with its tag, status
+4, nothing listened on), among them **two pages swapped, a page of the twin file at its own number, a bit flipped in the key id, either half of the nonce,
+the ciphertext, its last byte, the tag and its last byte (two pages each)**, both slots' bytes after their keys changed; one slot damaged is not a refusal;
+a header torn as it was first written (a file of 1,000 zeros) is made again; the file cut inside a page and at a boundary: `engine-damaged`, status 5;
+through the test program, a start that meets a page that does not open, two statements that do (each refused, no `err`), a file cut inside its
+catalog page (status 5, `err -102`, not unauthentic), a sealed file with no key, a new sealed file stopped at steps 1 and 2; the export tool's seven refusals, `anchor` and `live` with the key, **`pages` copying page 0 and every page after the superblocks byte for
+byte** (and a server started on the copy answering the rows); and **the needle test**: 600 rows, 300 erased, two commits and a sweep: on the plain file
+the 300 live values, the table's name and the salts are found; on the sealed file none of the 600 values, no name and none of the 600 salts.
+
+**Everything that runs on a plain file, run on a sealed one** (`build/sealed/*`, each also run plain, all passing):
+`ENGINE_CHECK_SEALED=1 python3 tests/engine_check.py build/sealed/enginecheck 3000 1` (the differential against PostgreSQL 16: the same counts as the plain
+run, `PostgreSQL answers 59 that the engine refuses, of 1768`), `python3 tests/engine_crash.py build/sealed/enginecheck` (174 steps, 348 crashes with
+writes torn at 0 and 100 bytes; C156 on a sealed file), `ENGINE_CHECK_SEALED=1 python3 tests/engine_erase.py build/sealed/enginecheck 1`,
+`ENGINE_CHECK_SEALED=1 LOGEXPORT=build/sealed/logexport python3 tests/engine_wire.py build/sealed/engine build/sealed/enginecheck 1500 1 ...` (the
+server against the test program, kills, copying beside a writing server, reclaiming, a full disk, a sync made to fail at each place, the three verifiers).
+`tests/btree_check.py` drives the pager plainly and is left as it was.
+
+**Mutants.** `python3 tests/mutants.py sealx cancho`: **33 mutants, 0 not killed** (each judged by `tests/engine_seal.py` over the four programs built
+from the mutated tree): the pager's room, a page written in the clear, a page that does not open read all the same or said damaged, a page cut short said
+unauthentic, one nonce for every page and nonces without their seed, pages bound to no file or to another number, a superblock that does not open taken
+for a refusal, the test program's statement error left as the tree's, each of the tree's three fill checks at 4,096; the key file's mode and length, a
+sealed file opened without its key, another key said damaged, a damaged header said plain, a key on a plain file made a header, the second slot never
+chosen, bytes after the keys taken, the wrapped key's context one byte short, a reader writing a header, the server's statuses and a server that starts
+with its key refused, the export tool's unauthentic page, its second read plain and a key it cannot read taken, the test program's status, `keys
+pagekey`'s mode and its look before it writes. Three were killed only once the test was made stronger, and the test is the stronger for it: pages bound
+to no file survived until the test read the file with `tools/seal.py` (a page of the twin file under a mutant that binds no file id was refused anyway,
+by the pages it names, not by its tag); a page cut short said unauthentic survived until the test program met a cut catalog (a file cut at its end
+loses pages the server's start never reads: its `next` ends before them); and the test program's refusal survived while the test asked for one of two
+statements to be refused. Two were dropped as not reachable by a test, and their lines kept: the zeroing of the 44 bytes past a sealed page's room as it
+is read (the tree reads no further than its count; the line keeps the cache what the file holds), and the server's `pager.named` for a statement's page
+(the server's start reads every page into its cache of 8,192, so a statement meets a page from the file only in a file larger than the cache: open, for
+X2's soak). Not mutated, as no test can tell them from their absence: the overwriting of the KEK, of the data key and of the nonces' seed; the guard that refuses to seal a page whose bytes past its room are not zeros (the tree never gives one:
+the three fill checks are mutated instead); the header's sync (a sync's failure is mutated through `tests/engine_wire.py`'s fault, not here).
+
+**The cost, measured.** `python3 scripts/measure_commit.py build/engine 300` and `python3 scripts/measure_commit.py build/sealed/engine 300`, alternated,
+three runs each, load average 1.8 to 1.9 on 4 shared processors: a durable commit **0.61 to 0.66 ms plain and 0.59 to 0.85 ms sealed** without the
+log, **1.01 to 1.56 ms and 0.96 to 1.32 ms** with it. The difference is inside the noise of the runs: 2 commits of a few pages each, at about 2 µs a page
+sealed (X1), is some 10 µs against two `fsync`s. No claim of a smaller or a larger cost is made from these numbers; the claim is that sealing adds nothing
+this measure can see.
+
+**Open, for X3 and after.** Rotating the KEK (rewrapping, a slot of a greater sequence: the layout has room for 4 keys and the reader takes the greater
+valid sequence, written by nothing yet); a new data key for new pages (X4: the reader already names a page's key by its id, but `seal_on` takes one); a
+plain file made sealed (X2b); a timing test of the seal (X1's open item); and the X2 refinement's "nothing listened on" for a refusal made while serving
+(a statement is refused; the server goes on serving the pages that do open: a choice to revisit if an operator would rather it stop).
 
 ## 7. Taking over, safely
 

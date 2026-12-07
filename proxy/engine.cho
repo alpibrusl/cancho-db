@@ -2,6 +2,7 @@ edition 9;
 
 import std.io;
 import cdb.pager;
+import cdb.pagekey;
 import cdb.pstore;
 import cdb.exec;
 import cdb.drive;
@@ -17,7 +18,11 @@ import tls;
 
 // The engine's server (docs/m3-engine.md 6al): PostgreSQL's protocol in front of the engine, with no PostgreSQL behind it.
 //
-//     engine PAGEFILE PORT [KEYFILE [ROOTFILE [IDLE_MS WRITE_MS [REVOKEDFILE]]]] [tls=DIRECTORY] [places=N] [logins=challenge] [deletes=erase] [shadow] [check-purge]
+//     engine PAGEFILE PORT [KEYFILE [ROOTFILE [IDLE_MS WRITE_MS [REVOKEDFILE]]]] [tls=DIRECTORY] [places=N] [logins=challenge] [deletes=erase] [shadow] [pagekey=FILE] [check-purge]
+//
+// `pagekey=FILE` (docs/m3-engine.md 6ed, slice X2): FILE holds the KEK, 64 hexadecimal digits (`keys pagekey`), mode 0600; the page file is sealed under a data
+// key that page 0 holds wrapped under it (src/pagekey.cho), and made so if it is empty. Without it a sealed file is refused. A refusal about the key or a page
+// that does not open is status 4, with `engine: refused TAG` on standard error, before anything is listened on.
 //
 // `deletes=erase` (docs/m3-engine.md 6du): every statement that writes over or removes a row erases that row's past, and every commit that did so is made twice and the
 // file purged before it is answered, as `cancho_erase` is: no byte of what it removed or wrote over is left in the page file.
@@ -36,7 +41,8 @@ import tls;
 // token as its password (docs/m3-engine.md 6at); `-` or nothing: no login. KEYFILE: 64 hexadecimal digits, the seed of the key that signs the log; with it every commit that changed rows is
 // recorded in the page file with what it wrote (docs/m3-engine.md 6as), without it nothing is recorded. IDLE_MS: how long a transaction may idle while another connection waits for it (default 30000); WRITE_MS:
 // how long a client may take none of its answer, or not finish its startup (default 10000). It writes `listening` to standard error when it is, and ends when the listener fails or the page
-// file cannot be committed. Status 2: usage; 3: the file or the port cannot be opened; 5: the page file is not a database; 7: a commit of the page file failed.
+// file cannot be committed. Status 2: usage; 3: the file or the port cannot be opened; 4: the key or the file's authenticity refused (`pagekey=`, 6ed X2);
+// 5: the page file is not a database (`engine: refused engine-damaged`); 7: a commit of the page file failed.
 
 fn hexval(c: int) -> [] int {
     if c >= '0' && c <= '9' {
@@ -140,7 +146,12 @@ fn listen_on[&h, &n, &o, &k, &z, &q, &b, &y, &j, &f, &e, &d, &s](heap: &!h Heap,
             if seq >= 0 && serve.branches_load(pg, w, rs, gs) < 0 {
                 seq = 0 - 1;
             }
-            if seq < 0 {
+            if seq < 0 && pager.refusal(pg) == pager.unauthentic() {
+                // a sealed page that does not open (6ed X2): not a file cut short, a file someone changed
+                io.error_all(io, "engine: refused engine-page-unauthentic\n");
+                status = 4;
+            } else if seq < 0 {
+                io.error_all(io, "engine: refused engine-damaged\n");
                 status = 5;
             } else {
                 gs[layout.g_seq()] = seq;
@@ -267,7 +278,7 @@ fn begins[&w](word: &w [byte], lit: &static [byte]) -> [] bool {
 
 // Whether a word is one of the options that come after the words that have a place: `tls=DIRECTORY` (6bq), `places=N` (6bt).
 fn is_option[&w](word: &w [byte]) -> [] bool {
-    return begins(word, "tls=") || begins(word, "places=") || bytes_equal(word, "logins=challenge") || bytes_equal(word, "deletes=erase") || bytes_equal(word, "shadow");
+    return begins(word, "tls=") || begins(word, "places=") || bytes_equal(word, "logins=challenge") || bytes_equal(word, "deletes=erase") || bytes_equal(word, "shadow") || begins(word, "pagekey=");
 }
 
 fn bytes_equal[&w](word: &w [byte], lit: &static [byte]) -> [] bool {
@@ -417,6 +428,15 @@ fn main(world: World) -> [] int {
             region kr {
                 let keyseed = alloc_slice[kr](32, byte_of(0));
                 let rootkey = alloc_slice[kr](32, byte_of(0));
+                // the KEK (6ed X2), read before the page file is opened (a refusal makes no file) and overwritten before anything is listened on
+                let kek = alloc_slice[kr](32, byte_of(0));
+                var sealing = 0;
+                var kc = 0;
+                let kw = option_at(g, "pagekey=");
+                if kw >= 0 {
+                    sealing = 1;
+                    kc = pagekey.read_kek(fsr, arg(g, kw)[8..len(arg(g, kw))], kek);
+                }
                 if words(g) >= 4 {
                     keyed = 0 - 1;
                     if hex_file(fsr, arg(g, 3), keyseed) {
@@ -430,7 +450,14 @@ fn main(world: World) -> [] int {
                         rooted = 1;
                     }
                 }
-                if !(shadow && words(g) >= 4) && (words(g) == 3 || words(g) == 4 || words(g) == 5 || words(g) == 7 || words(g) == 8 && rooted == 1) && number_of(arg(g, 2)) > 0 && number_of(arg(g, 2)) < 65536 && idle_ms > 0 && write_ms > 0 && keyed >= 0 && rooted >= 0 && places(g) > 0 {
+                if !(shadow && words(g) >= 4) && (words(g) == 3 || words(g) == 4 || words(g) == 5 || words(g) == 7 || words(g) == 8 && rooted == 1) && number_of(arg(g, 2)) > 0 && number_of(arg(g, 2)) < 65536 && idle_ms > 0 && write_ms > 0 && keyed >= 0 && rooted >= 0 && places(g) > 0 && kc != 0 {
+                    borrow mut io as &!o1 in {
+                        io.error_all(o1, "engine: refused ");
+                        io.error_all(o1, pagekey.engine_tag(kc));
+                        io.error_all(o1, "\n");
+                    }
+                    status = 4;
+                } else if !(shadow && words(g) >= 4) && (words(g) == 3 || words(g) == 4 || words(g) == 5 || words(g) == 7 || words(g) == 8 && rooted == 1) && number_of(arg(g, 2)) > 0 && number_of(arg(g, 2)) < 65536 && idle_ms > 0 && write_ms > 0 && keyed >= 0 && rooted >= 0 && places(g) > 0 {
                     status = 3;
                     match open_new(fsr, arg(g, 1)) {
                         Opened::Ok(nf) => {
@@ -456,6 +483,27 @@ fn main(world: World) -> [] int {
                             }
                             borrow mut heap as &!hh in {
                                 var pg = pager.new_pager(hh, f, size);
+                                // page 0 (6ed X2): plain, sealed, or a refusal
+                                var opened = pagekey.plain();
+                                borrow mut pg as &!kp in {
+                                    opened = pagekey.start(kp, kek[0..32 * sealing], fsr);
+                                }
+                                var z = 0;
+                                while z < 32 {
+                                    kek[z] = byte_of(0);
+                                    z = z + 1;
+                                }
+                                if opened < 0 {
+                                    borrow mut io as &!o2 in {
+                                        io.error_all(o2, "engine: refused ");
+                                        io.error_all(o2, pagekey.engine_tag(opened));
+                                        io.error_all(o2, "\n");
+                                    }
+                                    status = 4;
+                                    if opened == pagekey.failed() {
+                                        status = 3;
+                                    }
+                                }
                                 var wk = exec.new_work(hh);
                                 var subs = drive.new(hh);
                                 if shadow {
@@ -488,7 +536,7 @@ fn main(world: World) -> [] int {
                                             }
                                         }
                                     }
-                                    if seeded {
+                                    if seeded && opened >= 0 {
                                         borrow mut io as &!oo in {
                                             borrow mut pg as &!pp in {
                                                 borrow mut subs as &!sb in {
