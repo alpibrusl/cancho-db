@@ -13,11 +13,11 @@ for f in verify names x509 key; do TLS_PKG="$TLS_PKG $CANCHO_REPO/packages/x509/
 export TLS_PKG
 mkdir -p build
 
-# What to run: `all` (the default: everything, as before), `checks` (everything but the mutants), or one shard of the mutants, `mutants-a` to `mutants-k`
-# (CI runs the twelve parts as twelve jobs at once, .github/workflows/ci.yml). A shard builds what the mutants are held against and runs the short checks, and
+# What to run: `all` (the default: everything, as before), `checks` (everything but the mutants), or one shard of the mutants, `mutants-a` to `mutants-p`
+# (CI runs the seventeen parts as seventeen jobs at once, .github/workflows/ci.yml). A shard builds what the mutants are held against and runs the short checks, and
 # leaves out the long ones, which the `checks` part runs.
 PART=${1:-all}
-case "$PART" in all|checks|mutants-a|mutants-b|mutants-c|mutants-d|mutants-e|mutants-f|mutants-g|mutants-h|mutants-i|mutants-j|mutants-k) ;; *) echo "usage: check.sh [all|checks|mutants-a|mutants-b|mutants-c|mutants-d|mutants-e|mutants-f|mutants-g|mutants-h|mutants-i|mutants-j|mutants-k]" >&2; exit 2 ;; esac
+case "$PART" in all|checks|mutants-a|mutants-b|mutants-c|mutants-d|mutants-e|mutants-f|mutants-g|mutants-h|mutants-i|mutants-j|mutants-k|mutants-l|mutants-m|mutants-n|mutants-o|mutants-p) ;; *) echo "usage: check.sh [all|checks|mutants-a|mutants-b|mutants-c|mutants-d|mutants-e|mutants-f|mutants-g|mutants-h|mutants-i|mutants-j|mutants-k]" >&2; exit 2 ;; esac
 long() { case "$PART" in mutants-*) return 1 ;; *) return 0 ;; esac; }
 
 # run a command, keep ITS exit status (a pipe into tail would hide it in sh), and show its last N lines; on failure show all.
@@ -48,7 +48,7 @@ mutants() {
     fi
 }
 
-echo "== the parts of this script are the jobs CI runs"; for p in checks mutants-a mutants-b mutants-c mutants-d mutants-e mutants-f mutants-g mutants-h mutants-i mutants-j mutants-k; do grep -q "^ *- $p\$" .github/workflows/ci.yml || { echo "ci.yml has no job for $p" >&2; exit 1; }; done; [ "$(grep -c '^ *- \(checks\|mutants-[a-z]\)$' .github/workflows/ci.yml)" = 12 ] || { echo "ci.yml names a part this script does not have" >&2; exit 1; }
+echo "== the parts of this script are the jobs CI runs"; for p in checks mutants-a mutants-b mutants-c mutants-d mutants-e mutants-f mutants-g mutants-h mutants-i mutants-j mutants-k mutants-l mutants-m mutants-n mutants-o mutants-p; do grep -q "^ *- $p\$" .github/workflows/ci.yml || { echo "ci.yml has no job for $p" >&2; exit 1; }; done; [ "$(grep -c '^ *- \(checks\|mutants-[a-z]\)$' .github/workflows/ci.yml)" = 17 ] || { echo "ci.yml names a part this script does not have" >&2; exit 1; }
 echo "== formatting";                "$CANCHO" fmt --check src
 echo "== vectors are reproducible";  rm -rf build/vectors && python3 tools/gen_vectors.py build/vectors >/dev/null && diff -r vectors build/vectors
 echo "== the landing page (docs/index.html, served by Pages from branch main, folder /docs): its counts are current"; python3 scripts/site.py --check
@@ -68,7 +68,7 @@ echo "== authority";                 sh tests/authority.sh
 echo "== vectors, python verifier";  python3 tests/run_vectors.py vectors -- python3 tools/verify.py
 echo "== vectors, cancho verifier";  python3 tests/run_vectors.py vectors -- build/verify
 echo "== vectors, go verifier";      python3 tests/run_vectors.py vectors -- build/verify-go
-echo "== the proxy builds";          "$CANCHO" build --std proxy/proxy.cho src/commit.cho src/token.cho src/login.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/ir.cho src/guard.cho src/snapshot.cho src/build.cho src/store.cho src/l1.cho src/upstream.cho src/shared.cho src/commitpath.cho src/catalog.cho src/extended.cho src/capture_sql.cho src/state.cho src/fork.cho src/forkpath.cho src/erase.cho src/asof.cho src/tee.cho -o build/proxy
+echo "== the proxy builds";          "$CANCHO" build --std proxy/proxy.cho src/commit.cho src/token.cho src/login.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/ir.cho src/guard.cho src/snapshot.cho src/build.cho src/store.cho src/l1.cho src/upstream.cho src/shared.cho src/commitpath.cho src/catalog.cho src/extended.cho src/capture_sql.cho src/state.cho src/fork.cho src/forkpath.cho src/erase.cho src/asof.cho src/tee.cho src/teeonly.cho -o build/proxy
 echo "== the proxy end to end (psql, a real PostgreSQL)"
 sh scripts/pg_throwaway.sh start 5593
 trap 'sh scripts/pg_throwaway.sh stop 5593' EXIT
@@ -270,10 +270,12 @@ echo "== mutants, the engine's rows";  mutants e row "$CANCHO"
 echo "== mutants, the engine's expression evaluator";  mutants e eval "$CANCHO"
 # (the two longest groups are cut in slices, a shard each, every mutant in one: the engine's statements, each held to tests/engine_check.py on three seeds, in four;
 # the server's, each a server held to the whole of tests/engine_wire.py, in three)
-echo "== mutants, the engine's statements, the first quarter";  MUTANT_SLICE=0/4 mutants b engine "$CANCHO"
-echo "== mutants, the engine's statements, the second quarter";  MUTANT_SLICE=1/4 mutants g engine "$CANCHO"
-echo "== mutants, the engine's statements, the third quarter";  MUTANT_SLICE=2/4 mutants h engine "$CANCHO"
-echo "== mutants, the engine's statements, the fourth quarter";  MUTANT_SLICE=3/4 mutants i engine "$CANCHO"
+echo "== mutants, the engine's statements, the first sixth";  MUTANT_SLICE=0/6 mutants b engine "$CANCHO"
+echo "== mutants, the engine's statements, the second sixth";  MUTANT_SLICE=1/6 mutants g engine "$CANCHO"
+echo "== mutants, the engine's statements, the third sixth";  MUTANT_SLICE=2/6 mutants h engine "$CANCHO"
+echo "== mutants, the engine's statements, the fourth sixth";  MUTANT_SLICE=3/6 mutants i engine "$CANCHO"
+echo "== mutants, the engine's statements, the fifth sixth";  MUTANT_SLICE=4/6 mutants l engine "$CANCHO"
+echo "== mutants, the engine's statements, the sixth sixth";  MUTANT_SLICE=5/6 mutants m engine "$CANCHO"
 echo "== mutants, the engine's server, the first third";  MUTANT_SLICE=0/3 mutants c wire "$CANCHO"
 echo "== mutants, the engine's server, the second third"; MUTANT_SLICE=1/3 mutants f wire "$CANCHO"
 echo "== mutants, the engine's server, the third third"; MUTANT_SLICE=2/3 mutants j wire "$CANCHO"
@@ -281,7 +283,10 @@ echo "== mutants, the engine's server, the third third"; MUTANT_SLICE=2/3 mutant
 echo "== mutants, the export tool";  mutants k export "$CANCHO"
 echo "== mutants, the sidecar";  mutants k sidecar "$CANCHO"
 echo "== mutants, the keys tool";  mutants k keys "$CANCHO"
-echo "== mutants, the shadow run's comparator";  mutants k shadow "$CANCHO"
+echo "== mutants, the shadow run's comparator, the first quarter";  MUTANT_SLICE=0/4 mutants k shadow "$CANCHO"
+echo "== mutants, the shadow run's comparator, the second quarter";  MUTANT_SLICE=1/4 mutants n shadow "$CANCHO"
+echo "== mutants, the shadow run's comparator, the third quarter";  MUTANT_SLICE=2/4 mutants o shadow "$CANCHO"
+echo "== mutants, the shadow run's comparator, the fourth quarter";  MUTANT_SLICE=3/4 mutants p shadow "$CANCHO"
 echo "== mutants, capture SQL and cdb.fork";  mutants e sql "$CANCHO"
 echo "== mutants, L3a verifier";  mutants e l3a "$CANCHO"
 echo "== mutants, L3a verifier in cancho";  mutants e l3a-cho "$CANCHO"

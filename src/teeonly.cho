@@ -1,0 +1,1350 @@
+edition 9;
+module cdb.teeonly;
+
+import std.conns;
+import std.io;
+import std.bytes;
+import std.option;
+import cdb.commit;
+import cdb.login;
+import cdb.upstream;
+import cdb.capture_sql;
+import cdb.tee;
+
+// The proxy's tee-only mode (docs/m3-engine.md "6dy J5g: the tee-only proxy"): every message of a client is forwarded to PostgreSQL as it is, with
+// no guard, no rendering, no capability and no log, and copied to the comparator as the tee does (6dy J5a). PostgreSQL's own login decides who may
+// connect: the client's startup message is sent on unchanged and the exchange that follows is relayed both ways. **C** is made from what the
+// capture says of the client's backend (J5g 4), asked on a connection of the proxy's own (the observer) at each unit's end, before its
+// ReadyForQuery is relayed; a client is held from a Query or a Sync until that ReadyForQuery (J5g 5).
+//
+// One thread, one poller, every connection in one `std.conns` table, as the normal proxy. Each slot's ints, `stride()` of them in `To.st`:
+//
+//     0   what the slot is: 0 free, 1 a client sending its startup message, 2 a client paired, 3 PostgreSQL's side of a pair
+//     1   the other side's slot, or -1
+//     2   (client) bytes in its message buffer
+//     3   bytes waiting to be written to this slot's connection
+//     4   what the slot is watched for (0, 1 read, 2 write, 3 both)
+//     5   (client) 1 while held: a Query or Sync forwarded and its ReadyForQuery not yet relayed
+//     6   (client) 0 before PostgreSQL's AuthenticationOk, 1 followed, 2 unfollowed (U sent)
+//     7   (server) the bytes of the current message's header held (0 to 5)
+//     8   (server) the bytes of the current message's body still to come
+//     9   (server) 1 while the current message is held whole (R, K, Z, G, W), 0 while it streams
+//     10  (client) the backend's pid (BackendKeyData)
+//     11  (client) L: the last xid of its backend accounted for, or -1 before it is known
+//     12  (client) 1 while COPY from the client is in progress (after CopyInResponse or CopyBothResponse)
+//     13  (client) the bytes of a message longer than the buffer still to be passed on as they come
+//     14  (client) 1 once the login's ReadyForQuery was relayed
+//     15  (client) the clock when it connected (ms)
+//     16  (client) 1 once it sent a Parse with a name
+//     17  (client) the status of its last ReadyForQuery
+
+pub fn stride() -> [] int {
+    return 18;
+}
+
+pub fn max_clients() -> [] int {
+    return 64;
+}
+
+fn slots() -> [] int {
+    return 2 * max_clients() + 8;
+}
+
+// A client's message buffer: a message longer than it is passed on as it comes and its client unfollowed (J5g 7).
+pub fn cmax() -> [] int {
+    return 262144;
+}
+
+// What may wait to be written to one connection; a read is made only while the other side's room holds a whole chunk.
+fn pmax() -> [] int {
+    return 262144;
+}
+
+fn chunk() -> [] int {
+    return 65536;
+}
+
+// A held server message (R, K, Z, G, W) and a startup message: at most this long.
+fn hmax() -> [] int {
+    return 10000;
+}
+
+fn hello_ms() -> [] int {
+    return 10000;
+}
+
+fn observe_ms() -> [] int {
+    return 5000;
+}
+
+pub res struct To {
+    poller: Poller,
+    events: Box[[int]],
+    st: Box[[int]],
+    cb: Box[[byte]],
+    pd: Box[[byte]],
+    hb: Box[[byte]],
+    rb: Box[[byte]],
+    ob: Box[[byte]],
+    an: Box[[byte]],
+    // [0] the observer's slot, [1] 1 once the observer failed, [2] the clock (ms) of this pass
+    aux: Box[[int]],
+    // the configured database's name
+    db: Box[[byte]],
+    tq: Box[[byte]],
+    ti: Box[[int]],
+}
+
+// ------------------------------------------------------------------------------------------------ the observer (J5g 2 and 4)
+
+// The mode's own statements, run after sql/capture.sql at each start (J5g 2); each can be run again.
+pub fn extras() -> [] int {
+    return 12;
+}
+
+pub fn extra(i: int) -> [] &static [byte] {
+    if i == 0 {
+        return "alter table cdb.delta add column if not exists pid integer default pg_backend_pid()";
+    }
+    if i == 1 {
+        return "alter table cdb.delta add column if not exists xat bigint default (extract(epoch from now()) * 1000000)::bigint";
+    }
+    if i == 2 {
+        return "create index if not exists delta_pid on cdb.delta (pid, xid)";
+    }
+    if i == 3 {
+        return "create table if not exists cdb.tx (pid integer not null, xid bigint not null, xat bigint not null)";
+    }
+    if i == 4 {
+        return "create index if not exists tx_pid on cdb.tx (pid, xid)";
+    }
+    if i == 5 {
+        return "create or replace function cdb.on_tx() returns event_trigger language plpgsql security definer set search_path = pg_catalog, pg_temp as $$ begin insert into cdb.tx values (pg_backend_pid(), txid_current(), (extract(epoch from now()) * 1000000)::bigint); end $$";
+    }
+    if i == 6 {
+        return "drop event trigger if exists cdb_tx";
+    }
+    if i == 7 {
+        return "create event trigger cdb_tx on ddl_command_end execute function cdb.on_tx()";
+    }
+    if i == 8 {
+        return "create or replace function cdb.image_root_x(p_x bigint) returns text language sql stable as $f$ with d as (select sch, tbl, pk, seq, old_row, new_row from cdb.delta where xid = p_x), n as (select tbl, pk, (array_agg(old_row::text order by seq))[1] as o, (array_agg(new_row::text order by seq desc))[1] as nw from d group by sch, tbl, pk), f as (select convert_to(tbl, 'UTF8') as t, sha256(pk) as h, o, nw from n where not (o is null and nw is null) and o is distinct from nw) select case when exists (select 1 from d where d.pk is null) then null else encode(sha256(convert_to('cancho-db/shadow/images/v1', 'UTF8') || decode('00', 'hex') || convert_to(coalesce((select string_agg(case when o is null then '0' when nw is null then '2' else '1' end || ':' || encode(t, 'hex') || ':' || encode(h, 'hex') || ':' || coalesce(encode(sha256(convert_to(o, 'UTF8')), 'hex'), '-') || ':' || coalesce(encode(sha256(convert_to(nw, 'UTF8')), 'hex'), '-'), ' ' order by t, h) from f), ''), 'UTF8')), 'hex') end $f$";
+    }
+    if i == 9 {
+        return "alter function cdb.capture() security definer set search_path = pg_catalog, pg_temp";
+    }
+    if i == 10 {
+        return "alter function cdb.on_ddl() security definer set search_path = pg_catalog, pg_temp";
+    }
+    return "alter function cdb.on_drop() security definer set search_path = pg_catalog, pg_temp";
+}
+
+// Send `text` as a Query on the observer and read up to its ReadyForQuery into `an`: the bytes, or -1 (lost, silent, too much, or an error).
+fn ask[&t, &a](tab: &!t conns.Table, slot: int, an: &!a [byte], text: &static [byte]) -> [conn_read, conn_write, poll] int {
+    return ask_b(tab, slot, an, text);
+}
+
+fn ask_b[&t, &a, &x](tab: &!t conns.Table, slot: int, an: &!a [byte], text: &x [byte]) -> [conn_read, conn_write, poll] int {
+    var ok = false;
+    region r {
+        let q = alloc_slice[r](len(text) + 6, byte_of(0));
+        q[0] = byte_of('Q');
+        put32(q, 1, len(text) + 5);
+        var i = 0;
+        while i < len(text) {
+            q[5 + i] = text[i];
+            i = i + 1;
+        }
+        ok = upstream.write_all(tab, slot, q);
+    }
+    if !ok {
+        return 0 - 1;
+    }
+    let n = upstream.read_until_ready(tab, slot, an, observe_ms());
+    if n < 0 {
+        return 0 - 1;
+    }
+    var at = 0;
+    while at + 5 <= n {
+        if int_of(an[at]) == 'E' {
+            return 0 - 1;
+        }
+        at = at + 1 + commit.be(an, at + 1, 4);
+    }
+    return n;
+}
+
+fn put32[&b](b: &!b [byte], at: int, v: int) -> [] int {
+    b[at] = byte_of(v / 16777216 % 256);
+    b[at + 1] = byte_of(v / 65536 % 256);
+    b[at + 2] = byte_of(v / 256 % 256);
+    b[at + 3] = byte_of(v % 256);
+    return at + 4;
+}
+
+// Column `col` of the first DataRow in `an[0..n]` as a number: -1 if there is none, it is null or it is not a number.
+fn number_at[&a](an: &a [byte], n: int, col: int) -> [] int {
+    var at = 0;
+    while at + 5 <= n {
+        let ln = commit.be(an, at + 1, 4);
+        if int_of(an[at]) == 'D' && at + 7 <= n {
+            var q = at + 7;
+            var c = 0;
+            while c < commit.be(an, at + 5, 2) && q + 4 <= at + 1 + ln {
+                let fl = commit.be(an, q, 4);
+                if c == col {
+                    if fl == 4294967295 || fl < 1 || fl > 19 || q + 4 + fl > at + 1 + ln {
+                        return 0 - 1;
+                    }
+                    var v = 0;
+                    var i = 0;
+                    while i < fl {
+                        let d = int_of(an[q + 4 + i]);
+                        if d < '0' || d > '9' {
+                            return 0 - 1;
+                        }
+                        v = v * 10 + d - '0';
+                        i = i + 1;
+                    }
+                    return v;
+                }
+                if fl == 4294967295 {
+                    q = q + 4;
+                } else {
+                    q = q + 4 + fl;
+                }
+                c = c + 1;
+            }
+            return 0 - 1;
+        }
+        at = at + 1 + ln;
+    }
+    return 0 - 1;
+}
+
+// The first DataRow's first column is not null: `cdb.untrackable()` named a table. Answers where its text starts, or -1.
+fn first_text[&a](an: &a [byte], n: int) -> [] int {
+    var at = 0;
+    while at + 5 <= n {
+        let ln = commit.be(an, at + 1, 4);
+        if int_of(an[at]) == 'D' && at + 11 <= n {
+            let cl = commit.be(an, at + 7, 4);
+            if cl <= 0 || at + 11 + cl > n {
+                return 0 - 1;
+            }
+            return at + 11;
+        }
+        at = at + 1 + ln;
+    }
+    return 0 - 1;
+}
+
+// Install the capture and the mode's statements on the observer (J5g 1): 0, 1 with a table the capture cannot track (its names from
+// `an[first_text..]`), 10 + i for statement i of sql/capture.sql, 100 + i for the mode's statement i, -1 lost.
+pub fn install[&t, &a](tab: &!t conns.Table, slot: int, an: &!a [byte]) -> [conn_read, conn_write, poll] int {
+    var i = 0;
+    while i < capture_sql.count() {
+        if ask(tab, slot, an, capture_sql.stmt(i)) < 0 {
+            return 10 + i;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < extras() {
+        if ask(tab, slot, an, extra(i)) < 0 {
+            return 100 + i;
+        }
+        i = i + 1;
+    }
+    let n = ask(tab, slot, an, "select cdb.untrackable()");
+    if n < 0 {
+        return 0 - 1;
+    }
+    if first_text(an, n) >= 0 {
+        return 1;
+    }
+    if ask(tab, slot, an, "select cdb.track_all()") < 0 {
+        return 0 - 1;
+    }
+    return 0;
+}
+
+// The text `cdb.untrackable()` answered, for the refusal at the start.
+pub fn untrackable_text[&a](an: &a [byte]) -> [] (int, int) {
+    let at = first_text(an, len(an));
+    if at < 0 {
+        return (0, 0);
+    }
+    var e = at + commit.be(an, at - 4, 4);
+    if e > len(an) {
+        e = len(an);
+    }
+    return (at, e);
+}
+
+// The observer lost: the tee is closed with its tag, and no client is held for it again until a comparator connects (J5g 4).
+fn lost[&c](core: &!c To) -> [] int {
+    contents(core.aux)[1] = 1;
+    tee.observer_lost(contents(core.ti));
+    return 0;
+}
+
+fn attached[&c](core: &c To) -> [] bool {
+    let ti = contents(core.ti);
+    return ti[0] == 1 && ti[1] > 0 && contents(core.aux)[1] == 0;
+}
+
+// The snapshot's xmin - 1 and xmax - 1: L for a client inside a unit and between units (J5g 4). (-1, -1) when lost.
+fn horizon[&t, &c](tab: &!t conns.Table, core: &!c To) -> [conn_read, conn_write, poll] (int, int) {
+    let an = contents(core.an);
+    let n = ask(tab, contents(core.aux)[0], an, "select txid_snapshot_xmin(s) - 1, txid_snapshot_xmax(s) - 1 from txid_current_snapshot() s");
+    if n < 0 {
+        lost(core);
+        return (0 - 1, 0 - 1);
+    }
+    let a = number_at(an, n, 0);
+    let b = number_at(an, n, 1);
+    if a < 0 || b < 0 {
+        lost(core);
+        return (0 - 1, 0 - 1);
+    }
+    return (a, b);
+}
+
+// The end of client `k`'s unit (a ReadyForQuery `I`, not yet relayed): the transactions its backend made since L, as a C (J5g 4).
+fn observe[&t, &c](tab: &!t conns.Table, core: &!c To, k: int) -> [conn_read, conn_write, poll] int {
+    let st = contents(core.st);
+    let p = stride() * k;
+    if st[p + 11] < 0 || st[p + 10] <= 0 {
+        return 0;
+    }
+    var n = 0 - 1;
+    region r {
+        let q = alloc_slice[r](600, byte_of(0));
+        var e = text_in(q, 0, "select max(x), count(distinct x), (array_agg(t order by x desc))[1] from (select xid as x, xat as t from cdb.delta where pid = ");
+        e = number_in(q, e, st[p + 10]);
+        e = text_in(q, e, " and xid > ");
+        e = number_in(q, e, st[p + 11]);
+        e = text_in(q, e, " union all select xid, xat from cdb.tx where pid = ");
+        e = number_in(q, e, st[p + 10]);
+        e = text_in(q, e, " and xid > ");
+        e = number_in(q, e, st[p + 11]);
+        e = text_in(q, e, ") s");
+        n = ask_b(tab, contents(core.aux)[0], contents(core.an), q[0..e]);
+    }
+    if n < 0 {
+        lost(core);
+        return 0 - 1;
+    }
+    let an = contents(core.an);
+    let x = number_at(an, n, 0);
+    let many = number_at(an, n, 1);
+    let at = number_at(an, n, 2);
+    if x <= 0 || many < 1 {
+        return 0;
+    }
+    st[p + 11] = x;
+    region r {
+        let id = alloc_slice[r](32, byte_of(0));
+        id[0] = byte_of(1);
+        if many > 1 {
+            id[0] = byte_of(2);
+        }
+        var j = 0;
+        while j < 8 {
+            id[8 + j] = byte_of(x / pow256(7 - j) % 256);
+            j = j + 1;
+        }
+        tee.committed(contents(core.tq), contents(core.ti), k, x, id, true, 2, at);
+    }
+    return 0;
+}
+
+fn pow256(n: int) -> [] int {
+    var v = 1;
+    var i = 0;
+    while i < n {
+        v = v * 256;
+        i = i + 1;
+    }
+    return v;
+}
+
+fn text_in[&q](q: &!q [byte], at: int, text: &static [byte]) -> [] int {
+    var i = 0;
+    while i < len(text) && at + i < len(q) {
+        q[at + i] = text[i];
+        i = i + 1;
+    }
+    return at + i;
+}
+
+fn number_in[&q](q: &!q [byte], at: int, v: int) -> [] int {
+    var d = 1;
+    while d * 10 <= v {
+        d = d * 10;
+    }
+    var e = at;
+    var x = v;
+    if x < 0 {
+        x = 0;
+    }
+    while d >= 1 && e < len(q) {
+        q[e] = byte_of('0' + x / d % 10);
+        e = e + 1;
+        d = d / 10;
+    }
+    return e;
+}
+
+// ------------------------------------------------------------------------------------------------ sending
+
+// Queue `data` for slot `k`'s connection, writing what the kernel takes at once: false if it cannot be held (the pair is then closed).
+fn send[&t, &c, &d](tab: &!t conns.Table, core: &!c To, k: int, data: &d [byte]) -> [conn_write] bool {
+    let st = contents(core.st);
+    let pd = contents(core.pd);
+    let p = stride() * k;
+    var at = 0;
+    if st[p + 3] == 0 {
+        match conns.write(tab, k, data) {
+            Sent::Wrote(n) => {
+                at = n;
+            }
+            Sent::Again => {
+            }
+            Sent::Failed(e) => {
+                return false;
+            }
+        }
+    }
+    if at >= len(data) {
+        return true;
+    }
+    if st[p + 3] + len(data) - at > pmax() {
+        return false;
+    }
+    let base = k * pmax();
+    var i = at;
+    while i < len(data) {
+        pd[base + st[p + 3] + i - at] = data[i];
+        i = i + 1;
+    }
+    st[p + 3] = st[p + 3] + len(data) - at;
+    return true;
+}
+
+// Slot `k` can be written: what waits for it.
+fn drain[&t, &c](tab: &!t conns.Table, core: &!c To, k: int) -> [conn_write] bool {
+    let st = contents(core.st);
+    let pd = contents(core.pd);
+    let p = stride() * k;
+    let base = k * pmax();
+    if st[p + 3] == 0 {
+        return true;
+    }
+    match conns.write(tab, k, pd[base..base + st[p + 3]]) {
+        Sent::Wrote(n) => {
+            var i = n;
+            while i < st[p + 3] {
+                pd[base + i - n] = pd[base + i];
+                i = i + 1;
+            }
+            st[p + 3] = st[p + 3] - n;
+        }
+        Sent::Again => {
+        }
+        Sent::Failed(e) => {
+            return false;
+        }
+    }
+    return true;
+}
+
+// What slot `k` should be watched for, and the poller told when it changed.
+fn rearm[&t, &c](tab: &!t conns.Table, core: &!c To, k: int) -> [poll] int {
+    let st = contents(core.st);
+    let p = stride() * k;
+    if st[p] == 0 {
+        return 0;
+    }
+    var want = 0;
+    let o = st[p + 1];
+    if st[p] == 1 {
+        want = 1;
+    } else if st[p] == 2 {
+        if st[p + 5] == 0 && st[p + 2] < cmax() && (o < 0 || pmax() - st[stride() * o + 3] >= chunk()) {
+            want = 1;
+        }
+    } else if st[p] == 3 {
+        if o >= 0 && pmax() - st[stride() * o + 3] >= chunk() + hmax() + 16 {
+            want = 1;
+        }
+    }
+    if st[p + 3] > 0 {
+        want = want + 2;
+    }
+    if want != st[p + 4] {
+        conns.rewatch(tab, core.poller, k, k + 1, want);
+        st[p + 4] = want;
+    }
+    return 0;
+}
+
+// Close slot `k` and the other side of its pair; a followed client's going is said to the tee (X).
+fn close_pair[&t, &c](tab: &!t conns.Table, core: &!c To, k: int) -> [] int {
+    let st = contents(core.st);
+    let p = stride() * k;
+    if st[p] == 0 {
+        return 0;
+    }
+    var client = k;
+    if st[p] == 3 {
+        client = st[p + 1];
+    }
+    let o = st[p + 1];
+    if client >= 0 && st[stride() * client] == 2 && st[stride() * client + 6] >= 1 {
+        tee.mark(contents(core.tq), contents(core.ti), 'X', client);
+    }
+    conns.close(tab, k);
+    clear(st, k);
+    if o >= 0 && st[stride() * o] != 0 {
+        conns.close(tab, o);
+        clear(st, o);
+    }
+    return 0;
+}
+
+fn clear[&s](st: &!s [int], k: int) -> [] int {
+    let p = stride() * k;
+    var i = 0;
+    while i < stride() {
+        st[p + i] = 0;
+        i = i + 1;
+    }
+    st[p + 1] = 0 - 1;
+    st[p + 11] = 0 - 1;
+    return 0;
+}
+
+// Refuse client `k` with a FATAL ErrorResponse (its tag in the message), and close it.
+fn refuse[&t, &c](tab: &!t conns.Table, core: &!c To, k: int, sqlstate: &static [byte], tag: &static [byte], text: &static [byte]) -> [conn_write] int {
+    region r {
+        let buf = alloc_slice[r](640, byte_of(0));
+        let n = login.error_response(buf, "FATAL", sqlstate, tag, text);
+        conns.write(tab, k, buf[0..n]);
+    }
+    close_pair(tab, core, k);
+    return 0;
+}
+
+// ------------------------------------------------------------------------------------------------ the client's side
+
+// Take what client `k` sent from its buffer: its startup message, or whole messages to forward (J5g 3, 5, 7).
+fn client_advance[&h, &c, &n](heap: &!h Heap, tab: conns.Table, core: &!c To, net: &n Net(""), host: &n [byte], port: int, k: int) -> [heap, net_out(""), conn_write, poll] conns.Table {
+    var table = tab;
+    let st = contents(core.st);
+    let cb = contents(core.cb);
+    let p = stride() * k;
+    let base = k * cmax();
+    var at = 0;
+    var going = true;
+    while going && st[p] != 0 && st[p + 5] == 0 && at < st[p + 2] {
+        let have = st[p + 2] - at;
+        let o = st[p + 1];
+        if st[p] == 1 {
+            going = false;
+            if have >= 4 {
+                let ln = commit.be(cb, base + at, 4);
+                if ln < 8 || ln > hmax() {
+                    borrow mut table as &!tw in {
+                        refuse(tw, core, k, "08P01", "tee-only-protocol", "a startup message the proxy does not take");
+                    }
+                } else if have >= ln {
+                    let code = commit.be(cb, base + at + 4, 4);
+                    if (code == 80877103 || code == 80877104) && ln == 8 {
+                        // no TLS and no GSS encryption between client and proxy (J5g 3): `N`, and the startup message follows
+                        region r {
+                            let nb = alloc_slice[r](1, byte_of('N'));
+                            borrow mut table as &!tw in {
+                                send(tw, core, k, nb);
+                            }
+                        }
+                        at = at + ln;
+                        going = true;
+                    } else if code == 80877102 && ln == 16 {
+                        table = cancel(heap, table, core, net, host, port, k, base + at);
+                    } else if code == 196608 {
+                        let (t1, ok) = pair(heap, table, core, net, host, port, k, base + at, ln);
+                        table = t1;
+                        if ok {
+                            at = at + ln;
+                            going = true;
+                        }
+                    } else {
+                        borrow mut table as &!tw in {
+                            refuse(tw, core, k, "08P01", "tee-only-protocol", "a startup message the proxy does not take");
+                        }
+                    }
+                }
+            }
+        } else if st[p + 13] > 0 {
+            // the rest of a message longer than the buffer, passed on as it comes
+            var take = have;
+            if take > st[p + 13] {
+                take = st[p + 13];
+            }
+            borrow mut table as &!tw in {
+                if !send(tw, core, o, cb[base + at..base + at + take]) {
+                    close_pair(tw, core, k);
+                }
+            }
+            st[p + 13] = st[p + 13] - take;
+            at = at + take;
+        } else if have < 5 {
+            going = false;
+        } else {
+            let ty = int_of(cb[base + at]);
+            let ln = commit.be(cb, base + at + 1, 4);
+            if ln < 4 {
+                borrow mut table as &!tw in {
+                    refuse(tw, core, k, "08P01", "tee-only-protocol", "a message of a length the protocol does not have");
+                }
+                going = false;
+            } else if ln + 1 > cmax() {
+                // longer than the buffer: unfollowed, and passed on as it comes (J5g 7)
+                unfollow(core, k);
+                borrow mut table as &!tw in {
+                    if !send(tw, core, o, cb[base + at..base + st[p + 2]]) {
+                        close_pair(tw, core, k);
+                    }
+                }
+                st[p + 13] = ln + 1 - have;
+                at = st[p + 2];
+            } else if have < ln + 1 {
+                going = false;
+            } else {
+                if ty == 'd' || ty == 'c' || ty == 'f' || ty == 'F' {
+                    unfollow(core, k);
+                }
+                if st[p + 6] == 1 {
+                    // every message of a followed client, whole, to the tee (6dy J5a: M)
+                    tee.put(contents(core.tq), contents(core.ti), 'M', k, cb[base + at..base + at + ln + 1]);
+                }
+                if ty == 'P' && ln > 4 && int_of(cb[base + at + 5]) != 0 {
+                    st[p + 16] = 1;
+                }
+                borrow mut table as &!tw in {
+                    if !send(tw, core, o, cb[base + at..base + at + ln + 1]) {
+                        close_pair(tw, core, k);
+                    }
+                }
+                if (ty == 'Q' || ty == 'S') && st[p + 6] >= 1 && st[p + 12] == 0 {
+                    st[p + 5] = 1;
+                }
+                at = at + ln + 1;
+            }
+        }
+    }
+    if st[p] != 0 && at > 0 {
+        let left = st[p + 2] - at;
+        var i = 0;
+        while i < left {
+            cb[base + i] = cb[base + at + i];
+            i = i + 1;
+        }
+        st[p + 2] = left;
+    }
+    return table;
+}
+
+// A client that is no longer followed: U once, and only C and X after it (J5g 7).
+fn unfollow[&c](core: &!c To, k: int) -> [] int {
+    let st = contents(core.st);
+    let p = stride() * k;
+    if st[p + 6] == 1 {
+        tee.mark(contents(core.tq), contents(core.ti), 'U', k);
+        st[p + 6] = 2;
+    }
+    return 0;
+}
+
+// The startup message's `database`, or its `user` when there is none (as PostgreSQL defaults it), is the configured database.
+fn database_ok[&b, &d](cb: &b [byte], at: int, ln: int, db: &d [byte]) -> [] bool {
+    var q = at + 8;
+    var user_at = 0 - 1;
+    var user_len = 0;
+    while q < at + ln && int_of(cb[q]) != 0 {
+        let ks = q;
+        while q < at + ln && int_of(cb[q]) != 0 {
+            q = q + 1;
+        }
+        let kl = q - ks;
+        q = q + 1;
+        let vs = q;
+        while q < at + ln && int_of(cb[q]) != 0 {
+            q = q + 1;
+        }
+        if q >= at + ln {
+            return false;
+        }
+        let vl = q - vs;
+        q = q + 1;
+        if bytes.equal(cb[ks..ks + kl], "database") {
+            return bytes.equal(cb[vs..vs + vl], db);
+        }
+        if bytes.equal(cb[ks..ks + kl], "user") {
+            user_at = vs;
+            user_len = vl;
+        }
+    }
+    return user_at >= 0 && bytes.equal(cb[user_at..user_at + user_len], db);
+}
+
+// Open PostgreSQL's side for client `k` and send it the client's startup message unchanged (J5g 3). False if the client was refused.
+fn pair[&h, &c, &n](heap: &!h Heap, tab: conns.Table, core: &!c To, net: &n Net(""), host: &n [byte], port: int, k: int, at: int, ln: int) -> [heap, net_out(""), conn_write, poll] (conns.Table, bool) {
+    var table = tab;
+    let st = contents(core.st);
+    let cb = contents(core.cb);
+    if !database_ok(cb, at, ln, contents(core.db)) {
+        borrow mut table as &!tw in {
+            refuse(tw, core, k, "3D000", "tee-only-database", "the proxy serves one database, not this one");
+        }
+        return (table, false);
+    }
+    var ok = false;
+    match tcp_connect(net, host, port) {
+        Dialed::Ok(server) => {
+            let (t1, b) = conns.put(heap, table, server);
+            table = t1;
+            borrow mut table as &!tw in {
+                if b < 0 || b >= slots() {
+                    if b >= 0 {
+                        conns.close(tw, b);
+                    }
+                    refuse(tw, core, k, "53300", "tee-only-full", "the proxy holds as many connections as it can");
+                } else if conns.nonblocking(tw, b) != 0 || conns.nodelay(tw, b) != 0 || conns.watch(tw, core.poller, b, b + 1, 0) != 0 {
+                    conns.close(tw, b);
+                    refuse(tw, core, k, "08006", "upstream-unavailable", "cannot reach the database");
+                } else {
+                    clear(st, b);
+                    st[stride() * b] = 3;
+                    st[stride() * b + 1] = k;
+                    st[stride() * k] = 2;
+                    st[stride() * k + 1] = b;
+                    ok = send(tw, core, b, cb[at..at + ln]);
+                    if !ok {
+                        close_pair(tw, core, k);
+                    }
+                }
+            }
+        }
+        Dialed::Failed(e) => {
+            borrow mut table as &!tw in {
+                refuse(tw, core, k, "08006", "upstream-unavailable", "cannot reach the database");
+            }
+        }
+    }
+    return (table, ok);
+}
+
+// A CancelRequest: sent to PostgreSQL on a connection of its own, and both closed (J5g 3).
+fn cancel[&h, &c, &n](heap: &!h Heap, tab: conns.Table, core: &!c To, net: &n Net(""), host: &n [byte], port: int, k: int, at: int) -> [heap, net_out(""), conn_write] conns.Table {
+    var table = tab;
+    match tcp_connect(net, host, port) {
+        Dialed::Ok(server) => {
+            let (t1, b) = conns.put(heap, table, server);
+            table = t1;
+            if b >= 0 {
+                borrow mut table as &!tw in {
+                    upstream.write_all(tw, b, contents(core.cb)[at..at + 16]);
+                    conns.close(tw, b);
+                }
+            }
+        }
+        Dialed::Failed(e) => {
+        }
+    }
+    borrow mut table as &!tw in {
+        close_pair(tw, core, k);
+    }
+    return table;
+}
+
+// ------------------------------------------------------------------------------------------------ PostgreSQL's side
+
+fn held_type(t: int) -> [] bool {
+    return t == 'R' || t == 'K' || t == 'Z' || t == 'G' || t == 'W';
+}
+
+// Append `data` to the output being built in `ob` at `e`.
+fn out[&o, &d](ob: &!o [byte], e: int, data: &d [byte]) -> [] int {
+    var i = 0;
+    while i < len(data) {
+        ob[e + i] = data[i];
+        i = i + 1;
+    }
+    return e + len(data);
+}
+
+// A message held whole (R, K, Z, G, W) in `hb`, for client `k`, about to be put at `e` in the output: what it says is acted on. Answers where
+// the tee's A of this chunk starts (-1: nothing of it is copied), moved to `e` when the client becomes followed or a C is made before a
+// ReadyForQuery.
+fn act[&t, &c](tab: &!t conns.Table, core: &!c To, k: int, s: int, e: int, astart: int) -> [conn_read, conn_write, poll] int {
+    let st = contents(core.st);
+    let hb = contents(core.hb);
+    let ob = contents(core.ob);
+    let p = stride() * k;
+    let hbase = s * hmax();
+    let ty = int_of(hb[hbase]);
+    var a = astart;
+    if ty == 'R' && commit.be(hb, hbase + 5, 4) == 0 && st[p + 6] == 0 {
+        // AuthenticationOk: the client is followed from this message (J5g 3); O, and A from here
+        st[p + 6] = 1;
+        tee.opened(contents(core.tq), contents(core.ti), k, 0, 0, 0);
+        a = e;
+    } else if ty == 'K' && commit.be(hb, hbase + 1, 4) >= 12 {
+        st[p + 10] = commit.be(hb, hbase + 5, 4);
+    } else if ty == 'G' || ty == 'W' {
+        // COPY from the client: its data is read while it is held (J5g 5)
+        st[p + 12] = 1;
+        st[p + 5] = 0;
+    } else if ty == 'Z' {
+        let status = int_of(hb[hbase + 5]);
+        st[p + 12] = 0;
+        if st[p + 14] == 0 {
+            st[p + 14] = 1;
+            if attached(core) {
+                let (lo, hi) = horizon(tab, core);
+                if lo >= 0 {
+                    st[p + 11] = hi;
+                }
+            }
+        } else if status == 'I' && st[p + 6] >= 1 && attached(core) {
+            // the unit's end, not yet relayed: A of what came before it, then its C (J5g 4)
+            if a >= 0 && e > a {
+                tee.put(contents(core.tq), contents(core.ti), 'A', k, ob[a..e]);
+            }
+            if a >= 0 {
+                a = e;
+            }
+            observe(tab, core, k);
+        }
+        st[p + 17] = status;
+    }
+    return a;
+}
+
+// PostgreSQL's side `s` of client `k` sent `rb[0..n]`: its messages are walked, those held whole acted on, and everything relayed to the client
+// as it came, its followed part copied to the tee (A).
+fn relay[&t, &c](tab: &!t conns.Table, core: &!c To, s: int, n: int) -> [conn_read, conn_write, poll] bool {
+    let st = contents(core.st);
+    let rb = contents(core.rb);
+    let ob = contents(core.ob);
+    let hb = contents(core.hb);
+    let ps = stride() * s;
+    let k = st[ps + 1];
+    let p = stride() * k;
+    let hbase = s * hmax();
+    var e = 0;
+    var a = 0;
+    if st[p + 6] != 1 {
+        a = 0 - 1;
+    }
+    var i = 0;
+    while i < n {
+        if st[ps + 7] < 5 {
+            hb[hbase + st[ps + 7]] = rb[i];
+            st[ps + 7] = st[ps + 7] + 1;
+            i = i + 1;
+            if st[ps + 7] == 5 {
+                let ln = commit.be(hb, hbase + 1, 4);
+                if ln < 4 {
+                    return false;
+                }
+                st[ps + 8] = ln - 4;
+                st[ps + 9] = 0;
+                if held_type(int_of(hb[hbase])) {
+                    if ln + 1 > hmax() {
+                        return false;
+                    }
+                    st[ps + 9] = 1;
+                } else {
+                    e = out(ob, e, hb[hbase..hbase + 5]);
+                }
+            }
+        } else if st[ps + 9] == 1 {
+            let got = 1 + commit.be(hb, hbase + 1, 4) - st[ps + 8];
+            hb[hbase + got] = rb[i];
+            st[ps + 8] = st[ps + 8] - 1;
+            i = i + 1;
+        } else {
+            var take = n - i;
+            if take > st[ps + 8] {
+                take = st[ps + 8];
+            }
+            e = out(ob, e, rb[i..i + take]);
+            st[ps + 8] = st[ps + 8] - take;
+            i = i + take;
+        }
+        if st[ps + 7] == 5 && st[ps + 8] == 0 {
+            if st[ps + 9] == 1 {
+                let whole = 1 + commit.be(hb, hbase + 1, 4);
+                a = act(tab, core, k, s, e, a);
+                if int_of(hb[hbase]) == 'Z' && st[p + 5] == 1 {
+                    st[p + 5] = 2;
+                }
+                e = out(ob, e, hb[hbase..hbase + whole]);
+            }
+            st[ps + 7] = 0;
+            st[ps + 9] = 0;
+        }
+    }
+    if a >= 0 && e > a {
+        tee.put(contents(core.tq), contents(core.ti), 'A', k, ob[a..e]);
+    }
+    if e > 0 && !send(tab, core, k, ob[0..e]) {
+        return false;
+    }
+    if st[p + 5] == 2 {
+        // its ReadyForQuery relayed: the client is read again (J5g 5)
+        st[p + 5] = 0;
+    }
+    return true;
+}
+
+// ------------------------------------------------------------------------------------------------ the loop
+
+fn accept_all[&h, &l, &c, &k](heap: &!h Heap, tab: conns.Table, listener: &!l Listener, core: &!c To, clk: &k Clock) -> [heap, conn_accept, conn_write, poll, clock] conns.Table {
+    let st = contents(core.st);
+    var table = tab;
+    var more = true;
+    while more {
+        match tcp_accept(listener) {
+            Accepted::Ok(client) => {
+                var held = 0;
+                borrow table as &tt in {
+                    held = conns.live(tt);
+                }
+                let (t1, a) = conns.put(heap, table, client);
+                table = t1;
+                if a >= 0 {
+                    borrow mut table as &!ct in {
+                        if a >= slots() || !is_loopback(ct, a) {
+                            conns.close(ct, a);
+                        } else {
+                            clear(st, a);
+                            st[stride() * a] = 1;
+                            st[stride() * a + 15] = clock_ms(clk);
+                            if conns.nonblocking(ct, a) != 0 || conns.nodelay(ct, a) != 0 || conns.watch(ct, core.poller, a, a + 1, 1) != 0 {
+                                conns.close(ct, a);
+                                clear(st, a);
+                            } else {
+                                st[stride() * a + 4] = 1;
+                                if held + 2 > 2 * max_clients() + 1 {
+                                    refuse(ct, core, a, "53300", "tee-only-full", "the proxy holds as many connections as it can");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Accepted::Again => {
+                more = false;
+            }
+            Accepted::Failed(e) => {
+                more = false;
+            }
+        }
+    }
+    return table;
+}
+
+fn is_loopback[&t](tab: &!t conns.Table, slot: int) -> [] bool {
+    match conns.peer(tab, slot) {
+        conns.Peered::Known(who) => {
+            return login.is_loopback(who);
+        }
+        conns.Peered::Unavailable(e) => {
+            return false;
+        }
+    }
+}
+
+// Slot `k` is ready (`readiness`: 1 read, 2 write).
+fn step[&h, &c, &n](heap: &!h Heap, tab: conns.Table, core: &!c To, net: &n Net(""), host: &n [byte], port: int, k: int, readiness: int) -> [heap, net_out(""), conn_read, conn_write, poll] conns.Table {
+    var table = tab;
+    let st = contents(core.st);
+    let p = stride() * k;
+    if readiness / 2 % 2 == 1 && st[p] != 0 {
+        borrow mut table as &!tw in {
+            if !drain(tw, core, k) {
+                close_pair(tw, core, k);
+            }
+        }
+    }
+    if readiness % 2 == 1 && st[p] != 0 {
+        if st[p] == 1 || st[p] == 2 {
+            let base = k * cmax();
+            var got = 0;
+            borrow mut table as &!tw in {
+                match conns.read(tw, k, contents(core.cb)[base + st[p + 2]..base + cmax()]) {
+                    Received::Data(g) => {
+                        got = g;
+                    }
+                    Received::End => {
+                        close_pair(tw, core, k);
+                    }
+                    Received::Again => {
+                    }
+                    Received::Failed(e) => {
+                        close_pair(tw, core, k);
+                    }
+                }
+            }
+            if got > 0 {
+                st[p + 2] = st[p + 2] + got;
+                table = client_advance(heap, table, core, net, host, port, k);
+            }
+        } else if st[p] == 3 {
+            var got = 0;
+            borrow mut table as &!tw in {
+                match conns.read(tw, k, contents(core.rb)[0..chunk()]) {
+                    Received::Data(g) => {
+                        got = g;
+                    }
+                    Received::End => {
+                        close_pair(tw, core, k);
+                    }
+                    Received::Again => {
+                    }
+                    Received::Failed(e) => {
+                        close_pair(tw, core, k);
+                    }
+                }
+                if got > 0 && !relay(tw, core, k, got) {
+                    close_pair(tw, core, k);
+                }
+            }
+            let c = st[p + 1];
+            if got > 0 && st[p] == 3 && c >= 0 && st[stride() * c + 5] == 0 && st[stride() * c + 2] > 0 {
+                // released: what the client sent meanwhile
+                table = client_advance(heap, table, core, net, host, port, c);
+            }
+        }
+    }
+    borrow mut table as &!tw in {
+        rearm(tw, core, k);
+        if st[p] != 0 && st[p + 1] >= 0 {
+            rearm(tw, core, st[p + 1]);
+        }
+    }
+    return table;
+}
+
+// A comparator connected: H, and an O for every followed client, its L given (J5g 4: xmin - 1 for one inside a unit), U for one unfollowed.
+fn greet[&t, &c](tab: &!t conns.Table, core: &!c To) -> [conn_read, conn_write, poll] int {
+    let ti = contents(core.ti);
+    if ti[7] != 1 {
+        return 0;
+    }
+    ti[7] = 0;
+    contents(core.aux)[1] = 0;
+    tee.hello_tee_only(contents(core.tq), ti);
+    let (lo, hi) = horizon(tab, core);
+    if lo < 0 {
+        return 0;
+    }
+    let st = contents(core.st);
+    var k = 0;
+    while k < slots() {
+        let p = stride() * k;
+        if st[p] == 2 && st[p + 6] >= 1 {
+            var flags = 0;
+            if st[p + 5] != 0 || st[p + 17] != 'I' {
+                flags = 1;
+            }
+            if st[p + 16] == 1 {
+                flags = flags + 2;
+            }
+            st[p + 11] = hi;
+            if flags % 2 == 1 {
+                st[p + 11] = lo;
+            }
+            tee.opened(contents(core.tq), ti, k, 1, flags, 0);
+            if st[p + 6] == 2 {
+                tee.mark(contents(core.tq), ti, 'U', k);
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// A client that has not finished its startup message in `hello_ms()` is closed.
+fn sweep[&t, &c, &k](tab: &!t conns.Table, core: &!c To, clk: &k Clock) -> [clock] int {
+    let st = contents(core.st);
+    let now = clock_ms(clk);
+    var k = 0;
+    while k < slots() {
+        if st[stride() * k] == 1 && now - st[stride() * k + 15] > hello_ms() {
+            close_pair(tab, core, k);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn tee_after[&t, &c, &k, &o](io: &!o Io, tt: &!t conns.Table, core: &!c To, clk: &k Clock) -> [err_write, conn_write, poll, clock] int {
+    let ti = contents(core.ti);
+    if ti[1] > 0 {
+        tee.flush(tt, core.poller, contents(core.tq), ti, clock_ms(clk));
+    }
+    var i = 0;
+    while i < tee.tags() {
+        while ti[8 + i] > 0 {
+            io.error_all(io, "proxy: tee ");
+            io.error_all(io, tee.tag(i));
+            io.error_all(io, "\n");
+            ti[8 + i] = ti[8 + i] - 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn refuse_start[&o](io: &!o Io, what: &static [byte]) -> [err_write] int {
+    io.error_all(io, "proxy: ");
+    io.error_all(io, what);
+    io.error_all(io, "\n");
+    return 0;
+}
+
+// The mode (J5g 1): the observer opened and the capture installed, then the listeners, `listening tee-only`, and the loop. The status: 0, 3 a
+// listener not opened, 4 no poller, 6 PostgreSQL not reached, 7 the capture not installed.
+pub fn serve[&h, &n, &k, &o, &d](heap: &!h Heap, io: &!o Io, net: &n Net(""), clk: &k Clock, host: &n [byte], listen_port: int, server_port: int, user: &d [byte], db: &d [byte], shadow_port: int) -> [heap, io_write, err_write, conn_accept, conn_read, conn_write, net_out(""), net_in(""), poll, clock] int {
+    match poller_new() {
+        Polling::Ok(pl) => {
+            var core = To { poller: pl, events: box_slice(heap, 128, 0), st: box_slice(heap, stride() * slots() + stride(), 0), cb: box_slice(heap, cmax() * slots(), byte_of(0)), pd: box_slice(heap, pmax() * slots(), byte_of(0)), hb: box_slice(heap, hmax() * slots(), byte_of(0)), rb: box_slice(heap, chunk(), byte_of(0)), ob: box_slice(heap, chunk() + 2 * hmax(), byte_of(0)), an: box_slice(heap, 65536, byte_of(0)), aux: box_slice(heap, 4, 0), db: box_slice(heap, len(db), byte_of(0)), tq: box_slice(heap, tee.queue_size(), byte_of(0)), ti: box_slice(heap, tee.ints(), 0) };
+            var status = 0;
+            borrow mut core as &!cw in {
+                let d = contents(cw.db);
+                var i = 0;
+                while i < len(db) {
+                    d[i] = db[i];
+                    i = i + 1;
+                }
+                let st = contents(cw.st);
+                i = 0;
+                while i < slots() {
+                    clear(st, i);
+                    i = i + 1;
+                }
+            }
+            var tab = conns.empty(heap, 64);
+            var teet = conns.empty(heap, 2);
+            // the observer: the configured role and database, trust, as the normal proxy's own connection (J5g 1)
+            match tcp_connect(net, host, server_port) {
+                Dialed::Ok(server) => {
+                    let (t1, b) = conns.put(heap, tab, server);
+                    tab = t1;
+                    borrow mut core as &!cw in {
+                        contents(cw.aux)[0] = b;
+                        borrow mut tab as &!tw in {
+                            status = observer_login(tw, cw, b, user, db);
+                        }
+                    }
+                }
+                Dialed::Failed(e) => {
+                    status = 6;
+                }
+            }
+            if status == 6 {
+                refuse_start(io, "tee-only-upstream: PostgreSQL could not be reached or did not let the proxy log in");
+            } else {
+                var ir = 0;
+                borrow mut core as &!cw in {
+                    borrow mut tab as &!tw in {
+                        ir = install(tw, contents(cw.aux)[0], contents(cw.an));
+                    }
+                    if ir == 1 {
+                        let (s, e) = untrackable_text(contents(cw.an));
+                        io.error_all(io, "proxy: tee-only-capture: these tables cannot be tracked by the row-delta capture (a primary key is needed, and partitioned tables are not supported): ");
+                        io.error_all(io, contents(cw.an)[s..e]);
+                        io.error_all(io, "\n");
+                    } else if ir != 0 {
+                        refuse_start(io, "tee-only-capture: the row-delta capture could not be installed (creating its event triggers needs a superuser upstream role)");
+                    }
+                }
+                if ir != 0 {
+                    status = 7;
+                }
+            }
+            if status == 0 {
+                status = listen_and_run(heap, io, net, clk, host, server_port, listen_port, shadow_port, tab, teet, core);
+            } else {
+                conns.drop(heap, tab);
+                conns.drop(heap, teet);
+                drop_core(heap, core);
+            }
+            return status;
+        }
+        Polling::Failed(e) => {
+            return 4;
+        }
+    }
+}
+
+fn observer_login[&t, &c, &d](tab: &!t conns.Table, core: &!c To, b: int, user: &d [byte], db: &d [byte]) -> [conn_read, conn_write, poll] int {
+    if b < 0 {
+        return 6;
+    }
+    var ok = false;
+    region r {
+        let msg = alloc_slice[r](1024, byte_of(0));
+        var at = 8;
+        at = upstream.put_cstr(msg, at, "user");
+        at = upstream.put_cstr(msg, at, user);
+        at = upstream.put_cstr(msg, at, "database");
+        at = upstream.put_cstr(msg, at, db);
+        at = upstream.put_cstr(msg, at, "application_name");
+        at = upstream.put_cstr(msg, at, "cancho-db-tee-only");
+        msg[at] = byte_of(0);
+        at = at + 1;
+        put32(msg, 0, at);
+        put32(msg, 4, 196608);
+        ok = upstream.write_all(tab, b, msg[0..at]);
+    }
+    if !ok {
+        return 6;
+    }
+    let an = contents(core.an);
+    let n = upstream.read_until_ready(tab, b, an, 30000);
+    if n < 9 || int_of(an[0]) != 'R' || commit.be(an, 5, 4) != 0 {
+        return 6;
+    }
+    var at = 0;
+    while at + 5 <= n {
+        if int_of(an[at]) == 'E' {
+            return 6;
+        }
+        at = at + 1 + commit.be(an, at + 1, 4);
+    }
+    return 0;
+}
+
+fn drop_core[&h](heap: &!h Heap, core: To) -> [heap] int {
+    let To { poller, events, st, cb, pd, hb, rb, ob, an, aux, db, tq, ti } = core;
+    poller_close(poller);
+    unbox_slice(heap, events);
+    unbox_slice(heap, st);
+    unbox_slice(heap, cb);
+    unbox_slice(heap, pd);
+    unbox_slice(heap, hb);
+    unbox_slice(heap, rb);
+    unbox_slice(heap, ob);
+    unbox_slice(heap, an);
+    unbox_slice(heap, aux);
+    unbox_slice(heap, db);
+    unbox_slice(heap, tq);
+    unbox_slice(heap, ti);
+    return 0;
+}
+
+fn listen_and_run[&h, &n, &k, &o](heap: &!h Heap, io: &!o Io, net: &n Net(""), clk: &k Clock, host: &n [byte], server_port: int, listen_port: int, shadow_port: int, tab0: conns.Table, teet0: conns.Table, core0: To) -> [heap, io_write, err_write, conn_accept, conn_read, conn_write, net_out(""), net_in(""), poll, clock] int {
+    var tab = tab0;
+    var teet = teet0;
+    var core = core0;
+    var status = 3;
+    match tcp_listen(net, listen_port, 1024, 0) {
+        Listening::Ok(l) => {
+            var listener = l;
+            var teel = tee.listen_if(net, shadow_port);
+            var missing = false;
+            borrow teel as &tr in {
+                missing = option.is_none(tr);
+            }
+            if missing {
+                io.error_all(io, "proxy: shadow listener: tee-listen\n");
+            } else {
+                borrow mut listener as &!lh in {
+                    listener_nonblocking(lh);
+                    borrow mut core as &!cw in {
+                        poller_add_listener(cw.poller, lh, 0);
+                        teel = tee.watch_listener(teel, cw.poller);
+                    }
+                    io.write_all(io, "listening tee-only\n");
+                    match flush_out(io) {
+                        Done::Ok(z) => {
+                        }
+                        Done::Failed(e) => {
+                        }
+                    }
+                    io.error_all(io, "proxy: tee-only: no guard, no capability, no log; for shadowing only\n");
+                    status = 0;
+                    var going = true;
+                    while going {
+                        var ready = 0 - 1;
+                        borrow mut core as &!cw in {
+                            ready = poller_wait(cw.poller, contents(cw.events), 1000);
+                        }
+                        if ready < 0 {
+                            going = false;
+                            status = 4;
+                        }
+                        var j = 0;
+                        while j < ready {
+                            var token = 0 - 1;
+                            var readiness = 0;
+                            borrow core as &cr in {
+                                token = contents(cr.events)[2 * j];
+                                readiness = contents(cr.events)[2 * j + 1];
+                            }
+                            borrow mut core as &!cw in {
+                                if token == 0 {
+                                    tab = accept_all(heap, tab, lh, cw, clk);
+                                } else if token == tee.token_listener() {
+                                    let (o1, t1) = tee.take(heap, teel, teet, cw.poller, contents(cw.ti));
+                                    teel = o1;
+                                    teet = t1;
+                                    borrow mut tab as &!tw in {
+                                        greet(tw, cw);
+                                    }
+                                } else if token == tee.token_conn() {
+                                    borrow mut teet as &!tt in {
+                                        tee.event(tt, contents(cw.ti), readiness);
+                                    }
+                                } else if token > 0 && token <= slots() && token - 1 != contents(cw.aux)[0] {
+                                    tab = step(heap, tab, cw, net, host, server_port, token - 1, readiness);
+                                }
+                                if tee.pressing(contents(cw.tq), contents(cw.ti)) {
+                                    borrow mut teet as &!tt in {
+                                        tee_after(io, tt, cw, clk);
+                                    }
+                                }
+                            }
+                            j = j + 1;
+                        }
+                        borrow mut core as &!cw in {
+                            borrow mut tab as &!tw in {
+                                sweep(tw, cw, clk);
+                            }
+                            borrow mut teet as &!tt in {
+                                tee_after(io, tt, cw, clk);
+                            }
+                        }
+                    }
+                }
+            }
+            tee.close_listener(teel);
+            listener_close(listener);
+        }
+        Listening::Failed(e) => {
+            io.error_all(io, "proxy: listen: the listen port cannot be opened\n");
+            status = 3;
+        }
+    }
+    conns.drop(heap, tab);
+    conns.drop(heap, teet);
+    drop_core(heap, core);
+    return status;
+}

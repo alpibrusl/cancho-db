@@ -222,6 +222,21 @@ pub fn clock_query[&q](q: &!q [byte], now: int) -> [] int {
 }
 
 // `select cdb.image_root('\x<id>')` as a simple Query into `q`, `id` the commit's 32 bytes: its length.
+// (6dy J5g 8) The question for the root of the images of the transaction `xid`, from the tee-only proxy's capture: its length.
+pub fn root_query_x[&q](q: &!q [byte], xid: int) -> [] int {
+    var e = put(q, 5, "select cdb.image_root_x(");
+    var d = 1;
+    while d * 10 <= xid {
+        d = d * 10;
+    }
+    while d >= 1 {
+        q[e] = byte_of('0' + xid / d % 10);
+        e = e + 1;
+        d = d / 10;
+    }
+    return shut(q, put(q, e, ")"));
+}
+
 pub fn root_query[&q, &i](q: &!q [byte], id: &i [byte]) -> [] int {
     let digits = "0123456789abcdef";
     var e = put(q, 5, "select cdb.image_root('\\x");

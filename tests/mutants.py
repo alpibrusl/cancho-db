@@ -589,6 +589,27 @@ PROXY = [
     ("shadow-default: a time of 16 digits is not read", 'src/commitpath.cho', '            if cl <= 0 || cl > 18 || at + 4 + cl > len(si) {', '            if cl <= 0 || cl > 15 || at + 4 + cl > len(si) {'),
     ("shadow-default: the tee is never attached for the commit path", 'src/tee.cho', 'pub fn attached[&i](ti: &i [int]) -> [] bool {\n    return ti[0] == 1;', 'pub fn attached[&i](ti: &i [int]) -> [] bool {\n    return ti[0] == 2;'),
     ("shadow-default: C's flag is always 1", 'src/tee.cho', '            b[41] = byte_of(nowf);', '            b[41] = byte_of(1);'),
+    # ---- the tee-only proxy (docs/m3-engine.md 6dy J5g), judged by tests/shadow_e2e.py's part `teeonly` (the runner sends `tee-only:` labels there)
+    ("tee-only: no C is made", "src/teeonly.cho", "    if x <= 0 || many < 1 {\n        return 0;\n    }", "    if true {\n        return 0;\n    }"),
+    ("tee-only: C says one transaction when the unit made several", "src/teeonly.cho", "        if many > 1 {\n            id[0] = byte_of(2);", "        if many > 9 {\n            id[0] = byte_of(2);"),
+    ("tee-only: L is not moved past the xids found", "src/teeonly.cho", "    st[p + 11] = x;\n", ""),
+    ("tee-only: a client is not held after a Query or Sync", "src/teeonly.cho", "                    st[p + 5] = 1;\n", "                    st[p + 5] = 0;\n"),
+    ("tee-only: the hold is never released", "src/teeonly.cho", "                if int_of(hb[hbase]) == 'Z' && st[p + 5] == 1 {", "                if false {"),
+    ("tee-only: AuthenticationOk does not make the client followed", "src/teeonly.cho", "        st[p + 6] = 1;\n        tee.opened(", "        st[p + 6] = 0;\n        tee.opened("),
+    ("tee-only: COPY does not unfollow the client", "src/teeonly.cho", "                if ty == 'd' || ty == 'c' || ty == 'f' || ty == 'F' {", "                if ty == 'F' {"),
+    ("tee-only: a message longer than the buffer leaves its client followed", "src/teeonly.cho", "                // longer than the buffer: unfollowed, and passed on as it comes (J5g 7)\n                unfollow(core, k);\n", ""),
+    ("tee-only: the database is not checked", "src/teeonly.cho", "    if !database_ok(cb, at, ln, contents(core.db)) {", "    if false {"),
+    ("tee-only: SSLRequest is not answered N", "src/teeonly.cho", "let nb = alloc_slice[r](1, byte_of('N'));", "let nb = alloc_slice[r](1, byte_of('S'));"),
+    ("tee-only: the C's time is not given", "src/teeonly.cho", "        tee.committed(contents(core.tq), contents(core.ti), k, x, id, true, 2, at);", "        tee.committed(contents(core.tq), contents(core.ti), k, x, id, true, 0, at);"),
+    ("tee-only: a client paired before is given L = 0", "src/teeonly.cho", "            st[p + 11] = hi;\n            if flags % 2 == 1 {", "            st[p + 11] = 0;\n            if flags % 2 == 1 {"),
+    ("tee-only: a client inside a unit at the greeting is said between units", "src/teeonly.cho", "            if st[p + 5] != 0 || st[p + 17] != 'I' {\n                flags = 1;", "            if st[p + 5] != 0 || st[p + 17] != 'I' {\n                flags = 0;"),
+    ("tee-only: the first line does not say the mode", "src/teeonly.cho", 'io.write_all(io, "listening tee-only\\n");', 'io.write_all(io, "listening\\n");'),
+    ("tee-only: the capture is not run as its owner", "src/teeonly.cho", '        return "alter function cdb.capture() security definer set search_path = pg_catalog, pg_temp";', '        return "alter function cdb.capture() security invoker";'),
+    ("tee-only: definitions make no C", "src/teeonly.cho", '        return "create event trigger cdb_tx on ddl_command_end execute function cdb.on_tx()";', '        return "create event trigger cdb_tx on sql_drop execute function cdb.on_tx()";'),
+    ("tee-only: a delta row does not say its backend", "src/teeonly.cho", "add column if not exists pid integer default pg_backend_pid()", "add column if not exists pid integer"),
+    ("tee-only: the observer's loss is not said", "src/tee.cho", "        note(ti, 6);\n", ""),
+    ("tee-only: H says CHODBTE1", "src/tee.cho", '        let magic = "CHODBTO1";', '        let magic = "CHODBTE1";'),
+    ("tee-only: tee-only without shadow= is a usage error", "proxy/proxy.cho", "                if n == 7 && i == 6 || n == 8", "                if n == 6 && i == 6 || n == 8"),
 ]
 
 def run_proxy(cancho):
@@ -625,14 +646,18 @@ def run_proxy(cancho):
                 exe = work / "proxy_mutant"
                 b = subprocess.run([cancho, "build", "--std", str(work / "proxy/proxy.cho"), str(work / "src/commit.cho"),
                                     str(work / "src/token.cho"), str(work / "src/login.cho")]
-                                   + [str(work / "src" / n) for n in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "ir.cho", "guard.cho", "snapshot.cho", "build.cho", "store.cho", "l1.cho", "upstream.cho", "shared.cho", "commitpath.cho", "catalog.cho", "extended.cho", "capture_sql.cho", "state.cho", "fork.cho", "forkpath.cho", "erase.cho", "asof.cho", "tee.cho")]
+                                   + [str(work / "src" / n) for n in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "ir.cho", "guard.cho", "snapshot.cho", "build.cho", "store.cho", "l1.cho", "upstream.cho", "shared.cho", "commitpath.cho", "catalog.cho", "extended.cho", "capture_sql.cho", "state.cho", "fork.cho", "forkpath.cho", "erase.cho", "asof.cho", "tee.cho", "teeonly.cho")]
                                    + ["-o", str(exe)], capture_output=True, text=True)
                 if b.returncode != 0:
                     return label, "BROKEN %-52s does not build: %s" % (label, b.stderr.strip()[:160]), False
                 try:
                     judge = "ext_e2e.py" if label.startswith("ext:") else "changes_e2e.py" if label.startswith("chg:") else "fork_e2e.py" if label.startswith("fork:") else "asof_e2e.py" if label.startswith("asof:") else "merge_e2e.py" if label.startswith("merge:") else "erase_e2e.py" if label.startswith("erase:") else "erase_branch_e2e.py" if label.startswith("erase-branch:") else "install_retry_e2e.py" if label.startswith("install:") else "tee_e2e.py" if label.startswith("tee:") or label.startswith("shadow-default:") else "proxy_e2e.py"
-                    r = subprocess.run([sys.executable, str(work / "tests" / judge), str(exe)], capture_output=True,
-                                       text=True, timeout=600, env=dict(os.environ, E2E_DB=db))
+                    argv, env, secs = [sys.executable, str(work / "tests" / judge), str(exe)], dict(os.environ, E2E_DB=db), 600
+                    if label.startswith("tee-only:"):
+                        # (docs/m3-engine.md 6dy J5g) the tee-only proxy is judged by tests/shadow_e2e.py's part `teeonly`, with the comparator and engine built
+                        argv = [sys.executable, str(work / "tests/shadow_e2e.py"), str(exe), str(ROOT / "build/shadow"), str(ROOT / "build/engine"), str(ROOT / "build/enginecheck")]
+                        env, secs = dict(env, SHADOW_PARTS="teeonly"), 1800
+                    r = subprocess.run(argv, capture_output=True, text=True, timeout=secs, env=env)
                     out, code = r.stdout + r.stderr, r.returncode
                 except subprocess.TimeoutExpired:
                     out, code = "timed out", 1
@@ -5686,6 +5711,13 @@ SHADOW_ENGINE = [
      "            if has_old {\n                il = row.image(contents(w.ctx)[64..64 + dl], old, contents(w.chg)[at + 4..rows_size()]);\n            } else {\n                il = row.image(contents(w.ctx)[64..64 + dl], new, contents(w.chg)[at + 4..rows_size()]);\n            }"),
 ]
 
+# (6dy J5g) The adversarial engines of the tee-only proxy's gate: shapes the normal proxy's guard refuses, so no run through it could catch them; built
+# by tests/shadow_e2e.py (`teeonly`) as `engine_tadv%d`, each with the reason the comparator must give.
+SHADOW_ENGINE_TEEONLY = [
+    ("shadow-engine-teeonly: rows: an UPDATE's RETURNING reads the row before", "src/execw.cho", "                        let rr = exec.ret_row(w, contents(w.nrow)[0..ra]);",
+     "                        let rr = exec.ret_row(w, contents(w.cur)[0..rl]);"),
+]
+
 # What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
 ENGINE_SRCS = ("lex", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "aggd", "oagg", "checks", "refs", "gencol",
@@ -5782,6 +5814,20 @@ SHADOW = [
     ('shadow-suite: a unit that parses an unnamed statement does not clear fresh', 'proxy/shadow.cho', '                if un == 1 {\n                    st[p + sm.s_fresh()] = 0;', '                if false {\n                    st[p + sm.s_fresh()] = 0;'),
     ('shadow-suite: a Bind of the unnamed statement is not seen', 'proxy/shadow.cho', '            if i + 1 < n && int_of(ms[i + 1]) == 0 {\n                return 2;', '            if i + 1 < n && int_of(ms[i + 1]) == 0 {\n                return 0;'),
     ('shadow-suite: a write so bound does not end the run', 'proxy/shadow.cho', '                        if st[p + sm.s_cwrote()] == 1 {\n                            end_run(con, tw, sh, child, pages, name, sm.e_unseen_write());', '                        if false {\n                            end_run(con, tw, sh, child, pages, name, sm.e_unseen_write());'),
+    # ---- the comparator of the tee-only proxy (docs/m3-engine.md 6dy J5g 8), judged by part `teeonly`
+    ("tee-only: the tee-only proxy's H is not taken", "proxy/shadow.cho", '                if same8(tb, a, "CHODBTO1") {\n                    g[sm.g_tonly()] = 1;', '                if false {\n                    g[sm.g_tonly()] = 1;'),
+    ("tee-only: a U leaves the client followed", "proxy/shadow.cho", "                    st[p + sm.s_unseen()] = 2;\n                    st[p + sm.s_open()] = 0;", "                    st[p + sm.s_open()] = 0;"),
+    ("tee-only: an unfollowed client is not counted", "proxy/shadow.cho", "                    g[sm.g_unfollowed()] = g[sm.g_unfollowed()] + 1;\n", ""),
+    ("tee-only: images asked by the commit's id", "proxy/shadow.cho", "        if g[sm.g_tonly()] == 1 {\n            q = im.root_query_x(", "        if false {\n            q = im.root_query_x("),
+    ("tee-only: several transactions' images compared", "proxy/shadow.cho", "st[p + sm.s_cid()] / 16777216 != 1 {", "st[p + sm.s_cid()] / 16777216 > 9 {"),
+    ("tee-only: an xid in progress at the snapshot is in the load", "src/shadowload.cho", "        if g[sm.g_xip() + i] == x {\n            return false;", "        if false {\n            return false;"),
+    ("tee-only: an xid past the snapshot is in the load", "src/shadowload.cho", "    if x <= 0 || g[sm.g_xmax()] <= 0 || x >= g[sm.g_xmax()] {", "    if x <= 0 || g[sm.g_xmax()] <= 0 {"),
+    ("tee-only: the snapshot's xids in progress are not read", "src/shadowload.cho", "                g[sm.g_xip() + g[sm.g_nxip()]] = v;\n                g[sm.g_nxip()] = g[sm.g_nxip()] + 1;\n", ""),
+    # retired, not reached by the gate (6dy J5g, as built, open): without the snapshot's xids nothing is ever in the load, which is what every unit of the
+    # gate needs; a unit is in the load only when its commit falls between a run being asked for and its snapshot, which no test makes at a chosen
+    # moment (the open item of 6dy J5e). The xids in progress and past xmax are each killed by part `teeonly` (the two mutants above).
+    # ("tee-only: the load's snapshot is the log's", "src/shadowload.cho", "        if g[sm.g_tonly()] == 1 {\n            // (6dy J5g 8)", "        if false {\n            // (6dy J5g 8)"),
+    ("tee-only: the root asked is of the next xid", "src/shadowimg.cho", '    return shut(q, put(q, e, ")"));\n}\n\npub fn root_query[', '    return shut(q, put(q, e, " + 1)"));\n}\n\npub fn root_query['),
 ]
 
 SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho", "src/shadowmap.cho", "src/shadowimg.cho", "src/shadowrep.cho", "src/shadowio.cho", "src/shadowload.cho")
@@ -5794,6 +5840,15 @@ def run_shadow(cancho):
     import queue
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in SHADOW if not only or only in m[0]]
+    # the group is cut in slices as the server's is (run_wire), each mutant being a whole run of tests/shadow_e2e.py: MUTANT_SLICE=K/N keeps every N-th
+    # mutant from the K-th (the adversarial engines are built in each slice)
+    part = os.environ.get("MUTANT_SLICE")
+    if part:
+        k, n = (int(x) for x in part.split("/"))
+        if not 0 <= k < n:
+            print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
+            return 1
+        table = table[k::n]
     port = os.environ.get("PG_E2E_PORT", "5532")
     workers = int(os.environ.get("MUTANT_JOBS", "3"))
     dbs = queue.Queue()
@@ -5802,8 +5857,8 @@ def run_shadow(cancho):
     # $SHADOW_ADVERSARIES, a directory where they were built before (as tests/shadow_e2e.py takes it), saves their builds
     have = os.environ.get("SHADOW_ADVERSARIES")
     adv = Path(have) if have else Path(tempfile.mkdtemp())
-    for i, (label, rel, old, new) in enumerate(SHADOW_ENGINE):
-        if have and (adv / ("engine_adv%d" % i)).exists() and (ROOT / rel).read_text().count(old) == 1:
+    for i, (label, rel, old, new), name in [(i, m, "engine_adv%d" % i) for i, m in enumerate(SHADOW_ENGINE)] + [(i, m, "engine_tadv%d" % i) for i, m in enumerate(SHADOW_ENGINE_TEEONLY)]:
+        if have and (adv / name).exists() and (ROOT / rel).read_text().count(old) == 1:
             continue
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -5815,7 +5870,7 @@ def run_shadow(cancho):
                 print("STALE  %-48s original text occurs %d times" % (label, text.count(old)))
                 return 1
             f.write_text(text.replace(old, new))
-            b = subprocess.run([cancho, "build", "--std"] + [str(work / s) for s in engine_sources()] + tls_package(cancho) + ["-o", str(adv / ("engine_adv%d" % i))],
+            b = subprocess.run([cancho, "build", "--std"] + [str(work / s) for s in engine_sources()] + tls_package(cancho) + ["-o", str(adv / name)],
                                capture_output=True, text=True)
             if b.returncode != 0:
                 print("BROKEN %-48s does not build: %s" % (label, b.stderr.strip()[:160]))

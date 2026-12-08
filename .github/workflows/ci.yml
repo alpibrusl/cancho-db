@@ -35,6 +35,11 @@ jobs:
           - mutants-i
           - mutants-j
           - mutants-k
+          - mutants-l
+          - mutants-m
+          - mutants-n
+          - mutants-o
+          - mutants-p
     steps:
       - uses: actions/checkout@v4
         with:

@@ -10899,6 +10899,259 @@ text occurs exactly once in its file (3,116 checked, none stale; the table has 3
 - *The load holds its locks until it ends*: it gives way only between two `fetch`es, and a lock it waits for itself (a `declare` on a table a
   proxy's capture holds) is PostgreSQL's deadlock detector's (a second, `deadlock_timeout`); not measured past the suites.
 - One machine.
+### 6dy J5g: the tee-only proxy (refined before its code)
+
+*Written before the code. Each statement is a choice (marked), a read (with the file), measured (with its command), or open. It adds a mode to
+the proxy; nothing here changes what a proxy started without the mode does.*
+
+**Why.** A shadow run compares the engine with PostgreSQL only on what reaches PostgreSQL through the proxy, and the proxy's guard
+(`src/guard.cho`) refuses many statements the engine answers. An application whose statements the guard refuses cannot be shadowed at all: it
+cannot run through the proxy. The owner chose a mode for shadowing only: the proxy forwards every message of the client to PostgreSQL as it is,
+with no guard, no rendering, no capability and no log, and copies the traffic to the comparator as the tee does today (6dy J5a).
+
+**What was measured first** (the probes are not committed; PostgreSQL 16.15 of `scripts/pg_throwaway.sh` on port 5606, the binaries of bd3335c):
+
+- *The engine answers the shapes the guard refuses* (`psql` of each of 22 statements against PostgreSQL and against `build/engine PAGES 5617
+  places=8 shadow`, the rows and tags of each compared as text): `create table` with `serial` and `default now()`, correlated `exists` and
+  `not exists`, a scalar subquery, `in (select ...)`, `union`, `union all`, `with`, `insert`, `update` and `delete ... returning`, `on conflict do
+  nothing`, `on conflict (k) do update` of a key that exists and of one that does not, `insert ... select`, and `on conflict` that draws from a
+  sequence and inserts nothing: **the same rows and tags for each of the 22**; only the engine's own shadow notices differ.
+- *The normal proxy refuses 17 of the 22* (`psql` with a capability token against `build/proxy` of bd3335c): `create table` with them
+  `unsupported-statement`, the subqueries `subquery`, `union` `set-operation`, `with` `unsupported-statement`, `returning` `returning`,
+  `on conflict` `on-conflict`, `insert ... select` `insert-select`, and the statements on the table it did not let be made.
+- *The capture's event trigger* sends the client a NOTICE (`trigger "cdb_ins" ... does not exist, skipping`) on `create table`; the comparator
+  does not compare notices (read: `src/compare.cho` compares rows, tags, SQLSTATEs and statuses).
+- *What a transaction's rows say of its backend*: with `pid integer default pg_backend_pid()` and `xat bigint default (extract(epoch from now()) *
+  1000000)::bigint` added to `cdb.delta` and an index on `(pid, xid)`, the delta rows of a transaction carry its backend, its xid and its
+  `now()`; the question `select d.xid, d.xat, (select max(xid) from cdb.delta where pid = P and xid > L) from cdb.delta d where d.pid = P and d.xid
+  > L order by d.xid limit 1` takes 0.111 ms median, 0.134 at the 95th percentile, over 3,000 asks on a loopback connection with 2,000 rows in
+  `cdb.delta` (`select 1` 0.049 ms on the same connection).
+- *An application's role that is not a superuser* cannot write through the capture as it is: `create table` and `insert` by a role `tapp` with the
+  capture installed fail `permission denied for schema cdb`. With `cdb.capture()`, `cdb.on_ddl()` and `cdb.on_drop()` made `security definer`
+  with `search_path = pg_catalog, pg_temp`, the same role's `create table`, `insert ... returning`, `update`, `delete`, `on conflict` and `drop
+  table` work and their delta rows carry its backend, xid and time.
+
+**1. Starting it (choice).** `proxy <listen port> <upstream host> <upstream port> <upstream user> <upstream database> shadow=PORT tee-only`:
+seven words, `tee-only` the last.
+
+- `tee-only` anywhere else, or with another number of words (it appended to the normal eleven, say), is refused `proxy: tee-only-usage`, status 2;
+  `tee-only` without `shadow=` (six words, the sixth `tee-only`) is refused `proxy: tee-only-needs-shadow`, status 2: **the mode cannot be had
+  without a comparator's port**, and a normal command line with a word added does not reach it. `shadow=` malformed stays `shadow-port`, status 2.
+- No root key, log directory or signing key is taken: there is no log to sign and no token to check. A normal start is unchanged.
+- The first line on standard output is `listening tee-only` (the normal proxy's is `listening`), and standard error says once `proxy: tee-only:
+  no guard, no capability, no log; for shadowing only`. **The mode is said where a start is seen**, so it cannot be mistaken for the proxy.
+- Before it listens it opens one connection of its own to PostgreSQL (the *observer*: the upstream user and database, trust, as the normal proxy's
+  catalog connection) and installs the capture (`sql/capture.sql`, as the normal proxy does) and then the mode's own statements (2 below). A table
+  the capture cannot track stops the start as it does the normal proxy's (status 7, `proxy: tee-only-capture: ...`); PostgreSQL not there
+  `proxy: tee-only-upstream`, status 6.
+
+**2. What it adds to PostgreSQL (choice; the statements are run at each start and can be run again).** `alter table cdb.delta add column if not
+exists pid integer default pg_backend_pid()`, `... xat bigint default (extract(epoch from now()) * 1000000)::bigint`, an index on `(pid, xid)`;
+a table `cdb.tx (pid integer, xid bigint, xat bigint)` with an event trigger on `ddl_command_end` that inserts the backend, `txid_current()` and the
+time into it, so a definition says which transaction made it; `cdb.image_root_x(x bigint)`, `cdb.image_root`'s body with `xid = x` for
+`commit_id = p_commit`; and the three capture functions made `security definer` (measured above: what lets an application's own role write
+through the capture). The rows of `cdb.delta` that the mode makes have no `commit_id` and no `ord`: no commit of the log names them.
+
+**3. Client authentication: passed through (choice).** The proxy has no login of its own in this mode. The client's startup message is read whole
+(at most 10,000 bytes) and sent to PostgreSQL **unchanged**, on a new connection; from then every byte of the exchange is relayed both ways as it
+comes, so PostgreSQL's `pg_hba.conf` and its methods (trust, password, md5, SCRAM-SHA-256) decide, and **a driver logs in with its usual
+PostgreSQL user and password**, unchanged. The authentication messages are never copied to the tee (no password or its proof reaches the
+comparator). The tee's **O** and its **A** start with the `AuthenticationOk` (`R`, code 0).
+
+- *Refused by the proxy, each with its tag* (an `ErrorResponse` of severity `FATAL` and the connection closed): a startup message of a protocol
+  other than 3.0, or malformed, or longer than 10,000 bytes, `tee-only-protocol` (08P01); a database other than the configured one (the
+  `database` parameter, or the user's name when it is absent, as PostgreSQL defaults it) `tee-only-database` (3D000); a 65th client
+  `tee-only-full` (53300); PostgreSQL not reached `upstream-unavailable` (08006). A client not on the loopback is closed, as by the normal proxy.
+- *TLS.* The proxy answers `SSLRequest` and `GSSENCRequest` with `N`, as today (read: `proxy/proxy.cho` `hello_progress`; the proxy has no TLS
+  between client and proxy), and reads the startup message that follows. A driver set to `sslmode=require` is refused by its own library; TLS in
+  this mode is **open**, as it is for the normal proxy.
+- *CancelRequest* (16 bytes) is sent to PostgreSQL on a new connection of its own and both are closed: PostgreSQL's own key decides.
+
+**4. The C record without a commit path (choice).** The mode has no commit of its own, so **C** is made from what PostgreSQL's capture says of
+the client's backend. Its `pid` is the `BackendKeyData` PostgreSQL sends at login (read by the proxy from the relayed bytes). For each client the
+proxy keeps `L`, the last xid of its backend it has accounted for.
+
+- *When.* At each `ReadyForQuery` of status `I` (a unit's end, 6dy J5b) relayed to a followed client while a comparator is attached, **before
+  that ReadyForQuery is relayed**, the proxy asks on the observer, blocking: the smallest and largest xid past `L` of that backend in `cdb.delta`
+  and `cdb.tx`, how many distinct, and the largest's time. While the ReadyForQuery has not been relayed the client cannot begin another
+  transaction, so every xid found is the unit's. `L` becomes the largest found.
+- *What it says.* No xid: no **C** (the unit wrote nothing the capture or the definitions' trigger saw). One or more: **C** with `index` the
+  largest xid, `wrote` 1, byte 41 = 2 and bytes 42 to 49 its `now()` in microseconds (6ea's flag: the transaction's time, for the tee only), the id's
+  first byte 1, or **2 when the unit made several transactions** (a Query of `begin; ...; commit; begin; ...; commit`), the comparator then counting
+  its images `images-unknown`, and bytes 8 to 15 of the id the largest xid. The **6ea clock** is so given to every unit that wrote; **sequence
+  draws** are not recorded (below).
+- *How `wrote` is known for a statement no one analysed*: by its effect, not its text. A transaction that changed a tracked table has delta rows;
+  one that made, altered or dropped a definition has a row in `cdb.tx`. A transaction that wrote only to a table the capture does not track
+  (another schema, a temporary table) or only drew from a sequence is seen as one that did not write: **open**, as below.
+- *`L` at the start of a connection and at greeting.* At the connection's first `ReadyForQuery` (the login's) the proxy asks the observer for
+  `txid_snapshot_xmax(txid_current_snapshot()) - 1` and keeps it as `L`, only while a comparator is attached; when a comparator connects, every
+  followed client between units is given that value, and one inside a unit `txid_snapshot_xmin(...) - 1` (its transaction may have an xid
+  already; the comparator counts such a client unseen, 6dy J5e).
+- *The cost* is one blocking question on a loopback connection at each unit's end, and none without a comparator attached (measured above: 0.11
+  ms; the cost per statement is measured after the code, 9 below). *Corrected in place, as built:* the statement's median moved 0.16 to 0.46 ms
+  with a comparator attached, more than the question alone (0.11 ms); none without (at most 0.029 ms); "6dy J5g, as built", the cost.
+- *The observer fails* (closed, an error, silent for 5 s): the tee is closed with the tag `tee-observer` and the clients are served on, unshadowed.
+
+**5. Order: one exchange at a time (choice).** The tee's units are cut from its order (6dy J5b), so a client's next statement must not reach
+PostgreSQL before its last unit's **C**. After the proxy forwards a `Query` or a `Sync`, it reads nothing more of that client until the
+ReadyForQuery that answers it has been relayed; what the client sent meanwhile waits in the kernel or in the proxy's buffer. The exception is
+`COPY ... from stdin`: after PostgreSQL's `CopyInResponse` (`G`) or `CopyBothResponse` (`W`) the client's data is read.
+
+**6. The extended protocol (choice).** Every message is forwarded unchanged and copied to the tee as **M**, as from the normal proxy: unnamed and
+named statements and portals reach PostgreSQL and the engine as the client sent them. The comparator treats them as it does today: a statement
+prepared by name in a unit given to a load makes its client unseen (6dy J5e). `Flush` (`H`) is forwarded and does not hold the client.
+
+**7. COPY, function calls and what cannot be followed: passed, the client unfollowed (choice).** `CopyData`, `CopyDone`, `CopyFail` (`d`, `c`,
+`f`) and `FunctionCall` (`F`) from a client, and a message of more than 256 KiB (the proxy's buffer for a client), are forwarded (the application
+keeps working; the large message streamed) and **the client is unfollowed** from then: a new record **U** (no payload) says so, and from it only
+**C** and **X** are sent for that slot. The comparator counts it `unfollowed`, takes the client as unseen (6dy J5e: `s_unseen` 2) and drops what it
+held of its unit; a write it makes past the load then ends the run `shadow-unseen-write`, as an unseen client's does. Refusing them was the other
+way; it was not chosen, since the application would fail where it does not fail without the proxy.
+
+**8. The comparator in this mode (choice).** **H** says `CHODBTO1` and 0 (the normal proxy's `CHODBTE1` and its log's commits), and the comparator
+takes the mode from it. Requires `pg=` as today for images.
+
+- *Images*: for a **C** that wrote, `select cdb.image_root_x(<xid>)`, compared as `cdb.image_root`'s answer is (6dy J5c).
+- *In the load*: the load's snapshot is `txid_current_snapshot()` (in place of `max(ord)` of `cdb.mark`), kept as its `xmin`, `xmax` and up to 64
+  xids in progress; more is `shadow-unloadable load-snapshot`. A unit is in the load when its **C**'s xid is visible in that snapshot (below
+  `xmin`, or below `xmax` and not in progress). A unit with no **C** is never in the load. The check that ends a run when an unseen client writes
+  past the load is the same visibility.
+- *Everything else* (units, replays, answers, the clock, crossed units, the counts) is as for the normal proxy's tee.
+
+**9. What the proxy no longer does in this mode (choice).** No guard, no rendering, no capability token, no log and no signature, no two-phase
+commit, no erasure, branches, forks, merges or `AS OF` (a `cancho_*` name is PostgreSQL's to refuse). **The mode is for shadowing only**: nothing
+it forwards is recorded, and every claim of the log (C287 and before) is a claim about the normal proxy only.
+
+**10. The cost (method chosen now, measured after the code).** `PG_PORT=... TEE_KINDS=insert,update,txn python3 scripts/measure_shadow.py` with its
+`TEE_ONLY=1` (6dy J5a's half of that script: a stub that reads every record, attached for half the rounds; the name predates this mode and is not it)
+run on the normal proxy and on the tee-only proxy, the same statements: the medians of each and how far a comparator's attachment moves them.
+
+**11. Its gate, written before the code** (`tests/shadow_e2e.py`, a new part `teeonly`; the runner and tests for it extended, no new file):
+
+1. *Through the tee-only proxy*, a database made empty: the 22 statements' shapes (tables `pal`, `crew`, `seat`, `mute`, made through the proxy with
+   `serial` and `default now()`), simple protocol and then extended (Parse, Bind, Describe, Execute, Sync of each), then three clients at once each
+   on its own keys, then a reader. The report: `divergent=0`, the run not ended, `proxy-answered=0`, `not-compared=0`, `unfollowed=0`, every
+   statement agreed (alone or crossed), every **C** that wrote given its clock and its images agreed. The client's bytes the same with and without a
+   comparator.
+2. *An adversarial engine* (a mutant of the engine of `tests/mutants.py`'s new list `SHADOW_ENGINE_TEEONLY`: an `UPDATE ... RETURNING` that answers
+   the row before), run under the same workload: `engine-divergence reason=rows`. It is not reached by the normal proxy (its guard refuses
+   `returning`), which is why it has its own list.
+3. *The normal proxy still refuses* each of the guard's shapes of 1 with its tag (`subquery`, `set-operation`, `returning`, `on-conflict`,
+   `insert-select`, `unsupported-statement`).
+4. *The start*: `tee-only` without `shadow=` `tee-only-needs-shadow` (2); appended to a normal command line `tee-only-usage` (2); the first line
+   `listening tee-only`. *The login*: a role with a password through `pg_hba.conf` (`scram-sha-256`) logs in through the proxy with `psql` and
+   its password, and a wrong one is refused by PostgreSQL (28P01) through it; a wrong database `tee-only-database`.
+5. *COPY*: a client's `copy ... from stdin` works through the proxy and the comparator counts it `unfollowed=1`.
+6. *Mutants* labelled `tee-only:` of the proxy's mode, its capture statements and the comparator's, each killed or retired with its reason;
+   older mutants whose text moves re-anchored and run again; every mutant's original text once in its file.
+
+**Where (choice).** A new `src/teeonly.cho` (the mode's relay, its C, its statements), called from `proxy/proxy.cho`'s `main`; `src/tee.cho` (the
+`CHODBTO1` hello, the tag `tee-observer`); `proxy/shadow.cho`, `src/shadowmap.cho`, `src/shadowload.cho`, `src/shadowimg.cho`, `src/shadowrep.cho`
+for the comparator. No file of the engine changes. `scripts/check.sh`'s proxy build and `tests/mutants.py`'s lists of the proxy's sources gain the
+new file.
+
+**Open.**
+
+- *Sequence draws* are not recorded: a unit that draws from a sequence crossed with another that draws from it can draw other values on the
+  engine (`crossed-differed`, and `shadow-crossed-images` when it wrote them). Alone units draw in PostgreSQL's order.
+- *Writes the capture does not see* (another schema, a temporary table, `truncate`, a sequence alone) make no **C**.
+- *TLS between client and proxy*, as for the normal proxy.
+- *`cdb.delta` grows* with every write while the mode runs: nothing removes a row no commit names.
+- *A client in pipeline mode* is held at each Sync (5): correct, slower.
+
+### 6dy J5g, as built
+
+**As built.** Commits (first made on bd3335c, then moved onto 6dy J5f, f1a510c): the refinement above (bd2dfca, then f31e232), the gate before
+the code (964a913, then 7c58741: against the binaries of bd3335c, part `teeonly`
+failed 5 checks and stopped at its first connection: the three start refusals not said, no run, nothing listening), the code with the mutants
+(the commit after it), and this page (with it). `src/teeonly.cho` (1,350 lines, new): the mode's relay, its observer, its C and its statements;
+`proxy/proxy.cho` (1,817) reads the seven words and calls it; `src/tee.cho` (494) `hello_tee_only`, `observer_lost` and the tag `tee-observer`;
+`proxy/shadow.cho` (1,873) H, U and the images' question; `src/shadowmap.cho` (604) the snapshot's globals; `src/shadowload.cho` (679) the
+snapshot read and the in-load test by xid; `src/shadowimg.cho` (251) `root_query_x`; `src/shadowrep.cho` (249) `unfollowed=`. No file of the
+engine changed; no file over 2,000 lines, none split. `scripts/check.sh`'s and `tests/authority.sh`'s proxy lines and `tests/mutants.py`'s proxy
+build gain `src/teeonly.cho`; the proxy's authority is unchanged (`tests/authority.sh`, read: the same effects). What differs from the refinement:
+
+- *Two in-load tests, one for each proxy (choice, made when this was moved onto 6dy J5f).* 6dy J5f decides whether a unit's commit is in the
+  load by the log: at most the snapshot's place in `cdb.mark`, and either read before the snapshot was taken or one whose commit id the snapshot
+  saw (`g_lastc`, `g_lsnap`, `g_marks`). The tee-only proxy has no log and no `cdb.mark`; its C's index is the transaction's xid, so the test is the
+  snapshot's own: below `xmax` and not among the xids in progress. Both are one function, `shadowload.in_load(sh, p)`: H's `CHODBTO1` sets
+  `g_tonly`, and with it the load reads `txid_current_snapshot()` and not `cdb.mark`, and `in_load` asks `xid_in_load`; without it, 6dy J5f's
+  test as it was. A run never mixes the two (H is read once, before the first run). J5f's globals keep 74 to 78; this mode's are 79 to 147
+  (`globals()` 148).
+- *What is relayed, and when.* PostgreSQL's bytes are relayed as they come, a message's header held until it is whole and the five kinds the proxy
+  reads (`R`, `K`, `Z`, `G`, `W`) held whole (at most 10,000 bytes, else the pair is closed); a ReadyForQuery is relayed after its C. A client is
+  read only while the other side's queue (256 KiB) has room for a read (64 KiB), so neither side can make the proxy hold more.
+- *The observer's question* is one: `select max(x), count(distinct x), (array_agg(t order by x desc))[1] from (... cdb.delta where pid = P and xid
+  > L union all ... cdb.tx ...) s`. It sees committed rows only: a transaction still open at the ReadyForQuery (`T`, `E`) is not a unit's end.
+- *A table full* is refused `tee-only-full` (53300) once the proxy's table holds 2 x 64 + 1 connections, not at "the 65th client" exactly.
+- *Cases added to the gate after its commit* (in the code's commit), each written for a mutant that lived or for a choice the gate did not reach:
+  a client paired before the comparator, between units, whose table and row are in the load and whose next writes are followed (L at the
+  greeting); thirty Queries sent at once, each its own transaction (the hold; two at once did not kill its mutant: the observer sees committed rows
+  only, so only a later transaction committed before the earlier one's end is seen, which thirty make likely and two did not); a client inside a
+  transaction when the comparator connects, with another transaction committed after its xid was given, so that the load's snapshot has it in
+  progress below `xmax` (without that write its xid was `xmax` itself, and the xids in progress were never read); the observer's backend ended
+  (`tee-observer`, the client served on); a Query of two transactions (`images-unknown=1`); a message of 300,000 bytes (unfollowed); `sslmode=require`
+  (the `N`; with `prefer` libpq retries without TLS, so a wrong answer lived). Part `teeonly`'s images are now held equal to the transactions that
+  wrote rows plus the four definitions, not at least them. The edit of `pg_hba.conf` is made under a lock file (`tests/mutants.py` runs several
+  copies of the test on one server, and two at once raced: two mutants were first killed by the race, run again and killed by their own checks).
+- *`scripts/measure_shadow.py`* takes `TEE_PROXY=tee-only` (its `TEE_ONLY=1` is older and only runs the tee's part alone).
+
+**Measured.** `PG_E2E_PORT=5606 SHADOW_ADVERSARIES=<dir> SHADOW_PARTS=teeonly python3 tests/shadow_e2e.py build/proxy build/shadow build/engine
+build/enginecheck`: 43 checks, all passed. The main run: 168 statements through the tee-only proxy (the client paired before, the four definitions
+with `serial` and `default now()`, the 22 shapes by the simple protocol and 13 by the extended one, thirty Queries at once, three clients at
+once on their own keys with `returning`, upserts, `insert ... select`, subqueries and `with` in transactions, and a reader), 132 units, every
+statement compared and agreed (78 alone, 90 crossed), `divergent=0`, `proxy-answered=0`, `engine-refused=0`, `not-compared=0`,
+`crossed-differed=0`, `unfollowed=0`, the run not ended; every transaction that wrote rows and every definition one C, its images compared and
+agreed and its clock given (`images-compared` = `clocks`). The client's bytes the same with and without a comparator (the reads of the clock
+column left out). The adversarial engine (an `UPDATE ... RETURNING` that answers the row before) said `engine-divergence reason=rows` and ended
+its run. The normal proxy still refuses each of the 17 shapes by its tag. A role with a password through `scram-sha-256` logs in with `psql` and
+writes through the capture; a wrong password is PostgreSQL's 28P01; `sslmode=require` says the server does not support SSL; another database
+`tee-only-database`. COPY works and its client is unfollowed; so is the client of a message of 300,000 bytes; their writes end the run
+`shadow-unseen-write`, as does the commit of a client inside a transaction at the comparator's arrival.
+
+**The cost, measured.** `for m in normal tee-only; do PG_PORT=5606 TEE_ONLY=1 TEE_PROXY=$m TEE_KINDS=point,insert,update,txn python3
+scripts/measure_shadow.py build/proxy build/engine; done`, run twice (one client, 8,000 repetitions of each statement in rounds of 100, A B B A, the
+disk out; ms; the median of A, the stub comparator attached, and how far it moved from B, none attached; run 1 / run 2):
+
+| statement | today's tee: A | moved | tee-only: B, none | tee-only: A | moved |
+|---|---|---|---|---|---|
+| point | 1.441 / 1.246 | +0.069 / -0.014 | 0.106 / 0.106 | 0.267 / 0.286 | +0.161 / +0.179 |
+| insert | 2.740 / 2.441 | -0.069 / +0.082 | 0.385 / 0.468 | 0.691 / 0.923 | +0.307 / +0.455 |
+| update | 2.908 / 3.045 | -0.005 / +0.005 | 0.758 / 0.856 | 1.063 / 1.236 | +0.305 / +0.380 |
+| txn | 7.700 / 7.597 | +0.002 / -0.086 | 1.694 / 1.640 | 2.099 / 1.977 | +0.405 / +0.337 |
+
+The controls (no comparator in either half) moved no median by more than 0.074 ms (today's tee) and 0.029 ms (tee-only). So the refinement's
+expectation (4 above) is corrected, there and here: **the tee-only mode moves the median by 0.16 to 0.46 ms when a comparator is attached** (today's tee: under 0.1 ms),
+the observer's question asked at every ReadyForQuery of a client while a comparator is attached, one round trip to PostgreSQL before the
+ReadyForQuery is relayed. The script says so: "the tee MOVED A MEDIAN BY 0.1 ms OR MORE". The proxy itself costs far less in this mode (no guard,
+no rendering, no log): with the stub attached the tee-only medians stay below today's proxy's with none (0.27 against 1.25 ms for a point read; 2.0
+against 7.6 for a transaction). The comparator's records: 4,197,700 bytes against today's 5,057,700. One client, one machine shared with other work.
+
+**Mutants.** `PG_E2E_PORT=5606 MUTANT_JOBS=2 SHADOW_ADVERSARIES=<dir, emptied first> MUTANT_ONLY='tee-only:' python3 tests/mutants.py proxy
+$(which cancho)` (the runner now sends `tee-only:` labels to part `teeonly` of `tests/shadow_e2e.py`): 20 written, 20 killed: two after the
+cases above were added (the hold; the `N`), two run again after the `pg_hba.conf` race (several transactions said one; and, of the comparator's,
+a U that leaves its client followed). `... SHADOW_PARTS=teeonly ... tests/mutants.py shadow ...`: 10 written, 9 killed (one, the xids in
+progress not read, after the case above), **one retired**: the load's snapshot taken as the log's, not reached (nothing is then ever in the load,
+which is what every unit of the gate needs; a unit is in the load only when its commit falls between a run asked for and its snapshot, which no
+test makes at a chosen moment, 6dy J5e's open item). Three older mutants whose text this moved, re-anchored where needed and run again
+(`SHADOW_PARTS='load sequence'`), all killed: `shadow-load: the snapshot's place in the log is not kept`, `... an unseen client's write does not
+end the run` (re-anchored: its comparison is `sm.in_load` now) and `... a unit that ended while the run was asked for is replayed`. Every mutant's
+original text occurs exactly once in its file (3,143 checked, every list of `tests/mutants.py`). `python3 tests/mutants.py cho $(which
+cancho)`: 153 mutants, 0 not killed. Moved onto 6dy J5f: the in-load test by xid went to `src/shadowload.cho`
+(`xid_in_load`), and its two mutants were re-anchored there; the 20 `tee-only:` proxy mutants and the 9 of the comparator were run again on the
+moved code, all killed, and so were J5f's and J5e's whose code this touched (`shadow-load: the snapshot's place in the log is not kept` and
+`shadow-suite: the snapshot's commits past the log's place are not kept` by `sequence`, `... an unseen client's write does not end the run` and
+`... a unit that ended while the run was asked for is replayed` by `load`, `shadow-suite: a commit past the log's place is in the load by its place
+alone` by `calls`); every mutant's original text occurs exactly once (3,190 checked, none stale); parts `teeonly`, `load`, `sequence` and `calls`
+all passed (43 checks of `teeonly`).
+
+**Open.**
+
+- *A unit in the load* by the snapshot's xids: built and not reached by the gate (the retired mutant above).
+- *Sequence draws* are not recorded; crossed units that draw from one sequence can differ (refinement, open).
+- *Writes the capture does not see* (another schema, a temporary table, `truncate`, a sequence alone) make no C; `cdb.delta` grows while the mode
+  runs; TLS between client and proxy; the cost with several clients and on a machine not shared. One machine.
+
 ## 6dz. A correlated EXISTS whose WHERE is an OR: a room for each branch, each searched by its own key (design, written before the code)
 
 *Design, written before the code. Each statement is a choice (marked), a read (with the file), or measured (with its command), or open.*

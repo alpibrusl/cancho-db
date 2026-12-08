@@ -159,6 +159,7 @@ pub fn report_text[&t, &g, &b, &i, &r, &q, &h, &f](t: &!t [byte], g: &g [int], f
     p = kv(t, p, " unloadable", g[sm.g_unloadable()]);
     p = kv(t, p, " in-load", g[sm.g_inload()]);
     p = kv(t, p, " unseen", g[sm.g_unseen()]);
+    p = kv(t, p, " unfollowed", g[sm.g_unfollowed()]);
     p = ps(t, p, "\n");
     // at most ten fingerprints, the largest engine time first
     region r {
