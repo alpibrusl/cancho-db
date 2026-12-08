@@ -110,6 +110,14 @@ def main(argv):
         else:
             shutil.move(video, out)
         narration.srt(caps, start["epoch"] - video_t0, os.path.splitext(out)[0] + ".srt")
+        # where each act starts in the video, and the run's own facts the cards may quote (demo/clips.py)
+        offset = start["epoch"] - video_t0
+        forks = [float(e["text"].split(" in ")[1].split()[0]) for e in events if e["kind"] == "say" and e.get("agent") == "owner"
+                 and e.get("text", "").startswith("forked ")]
+        verified = [e.get("line") for e in events if e["kind"] == "commits"]
+        with open(os.path.splitext(out)[0] + ".acts.json", "w") as f:
+            json.dump({"acts": [{"title": e["title"], "at": round(offset + e["t"], 3)} for e in events if e["kind"] == "act"],
+                       "end": round(offset + events[-1]["t"], 3), "fork_ms": forks, "verified": verified[-1] if verified else None}, f, indent=1)
         print("recorded %s with %d captions, and %s (the run ended %s)" % (out, len(caps), os.path.splitext(out)[0] + ".srt", ok))
         return 0 if ok == "ok" else 1
     if not args.voice_cmd:
