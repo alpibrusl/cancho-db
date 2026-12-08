@@ -5901,7 +5901,7 @@ def run_shadow(cancho):
                         return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
                 try:
                     r = subprocess.run([sys.executable, str(work / "tests/shadow_e2e.py"), str(ROOT / "build/proxy"), str(exe), str(engine), str(ROOT / "build/enginecheck")],
-                                       capture_output=True, text=True, timeout=3600, env=dict(os.environ, E2E_DB=db, SHADOW_ADVERSARIES=str(adv), PG_E2E_PORT=port))
+                                       capture_output=True, text=True, timeout=3600, env=dict(os.environ, E2E_DB=db, SHADOW_ADVERSARIES=str(adv), PG_E2E_PORT=port, SHADOW_FAIL_FAST=os.environ.get("SHADOW_FAIL_FAST", "1")))
                     rc, out = r.returncode, r.stdout + r.stderr
                 except subprocess.TimeoutExpired:
                     rc, out = 1, "FAIL timed out"

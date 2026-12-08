@@ -3336,7 +3336,9 @@ count of rows.
 
 **7. Gates.** `tests/tee_e2e.py` (the tee, against a stub `tests/tee_stub.py`) and `tests/shadow_e2e.py` (`build/proxy`, `build/shadow`, `build/engine`,
 `build/enginecheck`, PostgreSQL of `scripts/pg_throwaway.sh`), run by `scripts/check.sh`. `$SHADOW_PARTS` names parts, `$SHADOW_ADVERSARIES` a
-directory of adversarial engines built once (it reuses one whenever its mutant's text is still in its file: empty it after a change). Parts: `agree`,
+directory of adversarial engines built once (it reuses one whenever its mutant's text is still in its file: empty it after a change), and
+`$SHADOW_FAIL_FAST=1` stops the test at its first failed check. `tests/mutants.py` sets it for every shadow mutant, since one failed check kills a
+mutant: a quarter of them takes 2,274 s with it and 4,544 s without (`SHADOW_FAIL_FAST=1 sh scripts/check.sh mutants-p`, then `=0`). Parts: `agree`,
 `adversary`, `bytes`, `crash`, `quiet`, `refused` (J5b); `images`, `clock` (J5c); `crossed`, `failed` (J5d); `load`, `sequence`, `unloadable`,
 `again` (J5e); `calls` (J5f); `default` (6ea); `teeonly` (J5g); and `suites` (J5f), on its own line of `scripts/check.sh`. Each must be able to fail:
 adversarial engines (`shadow-engine:`) each give their reason, and every mutant of the tee (`tee:`), the comparator (`shadow:`, `shadow-crowd:`,
