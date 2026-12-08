@@ -206,7 +206,7 @@ Whether the commit exists, belongs to the branch, and is what the data was read 
 
 ## 8. Version 3: constants are payloads
 
-**Status: specified, with vectors and three verifiers; the proxy does not write it yet.** The design is [`../m2g-erasure.md`](../m2g-erasure.md) D-E7 (Q14). Versions 1 and 2 are unchanged and keep their stores.
+**Status: specified, with vectors and three verifiers; the proxy does not write it yet.** *(Corrected 7 Dec 2026: the proxy writes it since E3c ([`../m2g-erasure.md`](../m2g-erasure.md) section 6c, `src/commitpath.cho` `build.stmt3`), and so does the engine (`src/facts.cho`).)* The design is [`../m2g-erasure.md`](../m2g-erasure.md) D-E7 (Q14). Versions 1 and 2 are unchanged and keep their stores.
 
 *Why.* A `Const` holds a value in clear in the statement store, and the statement id in the log hashes it unsalted, so a literal that a person could guess is recoverable from the log alone, and a statement cannot be erased without making L2 refuse the commit that cites it (m2g-erasure.md section 2b).
 

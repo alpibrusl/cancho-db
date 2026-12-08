@@ -2,7 +2,9 @@
 
 > **Status: design, written before the code.** Companion to [`m1-proxy.md`](m1-proxy.md) (D4, section 7). The decisions here
 > are not yet measured against a parser; the gate in section 6 is how they get measured, and a claim that turns out false is
-> corrected in place.
+> corrected in place. *(Corrected 7 Dec 2026: built, P1a to P1d-2, section 7; measured as sections 3.1, 4.2 and 5.3 say, by
+> hand-written cases and the differentials against PostgreSQL (`tests/lex_diff.py`, `tests/parse_diff.py`, `tests/stmt_diff.py`,
+> `tests/ddl_diff.py`, `tests/lower_diff.py`) rather than the one corpus file of section 6, which was not made.)*
 
 P1 gives the proxy eyes: it reads each `Query` message, lowers its statements to the IR of [`spec/ir.md`](spec/ir.md),
 infers their effects, checks them against the token, and only then lets anything reach PostgreSQL.

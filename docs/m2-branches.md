@@ -1,6 +1,6 @@
 # M2: branches, `AS OF`, checked merge, row deltas and replay
 
-**Status: design, with the measurements it rests on (section 3). M2a (section 5) is built: the spec of facts, `changes` and `state` ([`spec/state.md`](spec/state.md)), `src/state.cho` and `tools/state.py`, with golden cases and 20 mutants; nothing else is.** M1's last slice is merged ([`m1-extended.md`](m1-extended.md)
+**Status: design, with the measurements it rests on (section 3). M2a (section 5) is built: the spec of facts, `changes` and `state` ([`spec/state.md`](spec/state.md)), `src/state.cho` and `tools/state.py`, with golden cases and 20 mutants; nothing else is.** *(Corrected 7 Dec 2026: M2b to M2f are built since, sections 8, 9, 11, 12, 14, 16, 17 and 19 to 21; erasure, M2g, is [`m2g-erasure.md`](m2g-erasure.md).)* M1's last slice is merged ([`m1-extended.md`](m1-extended.md)
 section 8). This document is written before the code, as the project's practice is: a claim that turns out false is corrected in place, in this file, with the PR
 that corrected it.
 
@@ -322,7 +322,7 @@ refused and leaves nothing; a restart chains the next commit from the recovered 
 
 **Not yet:** branches (M2c), `AS OF`, merge, L3 replay; and an independent reading of `spec/state.md` (D13).
 
-## 10. M2c: branches (design; nothing here is built)
+## 10. M2c: branches (design; nothing here is built; *built since, sections 11 and 12*)
 
 M2c turns the one branch the proxy serves (a command-line argument) into several, and a connection chooses its branch. It is two PRs: **M2c-1** is the refactor (a table of branches, a branch per connection,
 `search_path`, a schema snapshot per branch) and changes no behaviour of the one branch; **M2c-2** adds the fork.

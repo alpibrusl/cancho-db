@@ -1,6 +1,6 @@
 # M3, the engine: design
 
-Status: **design, nothing built.** Written before any engine code, as `docs/design.md` requires. Claims are measured where they can be (section 4) and say what they leave out. Open questions are answered at a
+Status: **design, nothing built.** *(Corrected 7 Dec 2026: true when this page began; M3a to M3i and J1 to J4, J6's server and J5a to J5e are built since, sections 6b to 6ea; what the engine does not do yet is listed in the README.)* Written before any engine code, as `docs/design.md` requires. Claims are measured where they can be (section 4) and say what they leave out. Open questions are answered at a
 recommended default so the work can start; each is the owner's to overturn (section 8).
 
 M3 in [`design.md`](design.md): *cancho storage (single writer, WAL, B-tree or LSM) and an executor for the SQL subset, behind per-feature flags. Exit: the differential suite passes on the declared subset; crash
@@ -102,13 +102,13 @@ flush, a real SSD with a volatile write cache can be slower or faster, and a spi
 | **M3a** (built, below) | the page file, superblocks, the COW B+tree (bytes to bytes), fork (a slot made the same tree) | gates 1 and 2 on the tree alone, with the crash-point module; gate 3 and the page cache are not in it |
 | **M3b** (the sweep built, 6c; the delta tree comes with the rows in M3c/M3d) | the zeroing and reuse of freed pages; the delta store as a tree; recovery from a log ahead of the superblock | gate 2 with the log; `AS OF`-style reconstruction equals the model |
 | **M3c** (built, 6d and 6h) | tables, the row encoding and image (D-M3-6), the catalog of tables inside the engine, `create table` and `drop table` | the image equals `to_jsonb` for every supported type, on the corpus |
-| **M3d** (built, 6f to 6h; the delta tree is not) | the executor for `insert`, `update`, `delete` and `select ... where <key> = <constant>`, and the engine's `changes` | gate 4 for these; `changes` equals the capture's |
+| **M3d** (built, 6f to 6h; the delta tree is not *(built since: the history is entries in the branch's tree, 6n and 6o)*) | the executor for `insert`, `update`, `delete` and `select ... where <key> = <constant>`, and the engine's `changes` | gate 4 for these; `changes` equals the capture's |
 | **M3e** (built, 6h) | predicates on any column, range scans on the key, `order by`, `limit`, `offset`, `distinct`, `in`, `case`, `cast`, `like` | gate 4 |
 | **M3f** (built, 6i and 6j: `count`, `sum`, `min`, `max`) | aggregates and `group by`, `having` | gate 4 |
 | **M3g** (built, 6k and 6l: nested loop; inner and left) | joins (nested loop first) | gate 4 |
-| **M3h** (built, 6q and 6r: `add column`; an index is a recorded name, no tree is built) | `alter table`, `create index` (an index is a second tree) | gate 4 on the catalog after each |
-| **M3i** (6n and 6o: the history, `AS OF`, a fork and an erase are built in the engine and its harness; merge and the proxy's functions are not) | native `cancho_fork`, `AS OF`, `cancho_merge`, `cancho_erase` on the engine | the existing fork, as-of, merge and erase end-to-end suites pass on it |
-| **M3j** (designed as seven slices, 6s; *corrected in 6dy:* J1 to J4 are built (6v, 6am, 6af to 6ah) and J6's server (6al and after), J5 is designed in 6dy and not built) | the shadow run, then a database option to serve from the engine | gate 5, then the full gate on the engine for one database |
+| **M3h** (built, 6q and 6r: `add column`; an index is a recorded name, no tree is built *(indexes are built since, 6bo, and held unique, C211)*) | `alter table`, `create index` (an index is a second tree) | gate 4 on the catalog after each |
+| **M3i** (6n and 6o: the history, `AS OF`, a fork and an erase are built in the engine and its harness; merge and the proxy's functions are not *(built since on the engine's server: `cancho_fork` and `cancho_merge` 6dc and 6dd, `AS OF` 6be, `cancho_erase` 6bf)*) | native `cancho_fork`, `AS OF`, `cancho_merge`, `cancho_erase` on the engine | the existing fork, as-of, merge and erase end-to-end suites pass on it |
+| **M3j** (designed as seven slices, 6s; *corrected in 6dy:* J1 to J4 are built (6v, 6am, 6af to 6ah) and J6's server (6al and after), J5 is designed in 6dy and not built; *corrected 7 Dec 2026:* J5a to J5f are built since, 6dy; a sibling's workload for 24 hours is not run) | the shadow run, then a database option to serve from the engine | gate 5, then the full gate on the engine for one database |
 
 ## 6b. M3a, built
 
@@ -11429,7 +11429,7 @@ The risk table of `design.md` says the largest risk is losing data, and the miti
 * **Q6. Platforms.** *Durability claims for Linux only*, as the language's own documents say.
 * **Q7. Directory layout.** *One directory* beside the log directory: `pages`, `super`, `deltas/`; opened and locked as the log directory is (`flock` on `super`).
 * **Q8. Can PostgreSQL and the engine run together?** *Yes, in shadow mode* (section 7); that is how the engine is trusted. *(As designed in 6dy: PostgreSQL behind the proxy, and the engine's server behind a comparator the proxy copies to.)*
-* **Q9. A page size.** *4 KiB*; a row or key that does not fit one page is refused (`engine-row-too-large`) until overflow pages are designed, which is not in M3.
+* **Q9. A page size.** *4 KiB*; a row or key that does not fit one page is refused (`engine-row-too-large`) until overflow pages are designed, which is not in M3. *(Corrected 7 Dec 2026: the tag is `engine-too-big` (`src/codes.cho`; there is no `engine-row-too-large`), and since 6dh a text over 512 bytes is stored out of line, up to 65,535 bytes (`src/large.cho`); a row whose values are more than 64 KiB together is still refused.)*
 
 ## 9. What this page does not show
 
