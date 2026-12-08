@@ -4,6 +4,8 @@ module cdb.row;
 import cdb.commit;
 import cdb.build;
 import cdb.time;
+import cdb.json;
+import cdb.jsonb;
 
 // Rows of the engine (docs/m3-engine.md D-M3-5 and D-M3-6, slice M3c): how a table is described, how a row and its key are stored, and the two texts the facts are made of: the row's *image*, which is
 // byte for byte what PostgreSQL's `to_jsonb(row)::text` gives, and the *plain key*, which is `jsonb_build_array(<key columns>)::text`. Pure functions on bytes.
@@ -11,7 +13,8 @@ import cdb.time;
 // A table definition: `u16` column count, then for each column its type (`u8`), its place in the primary key (`u8`: 0 if it is not part of it, else 1 for the first key column, 2 for the second...) and its
 // name (`u16` length and bytes).
 // Types: 1 `bigint`, 5 `integer`, 6 `smallint` (all three stored as one 64-bit value, which must be in the type's range), 2 `boolean`, 3 text (`text`, `varchar`), 4 `bytea`,
-// 7 `timestamp` and 8 `timestamptz` (docs/m3-engine.md 6bp: stored as the integers are, the microseconds since 2000-01-01, of a year from 1 to 9999).
+// 7 `timestamp` and 8 `timestamptz` (docs/m3-engine.md 6bp: stored as the integers are, the microseconds since 2000-01-01, of a year from 1 to 9999), 16 `json`
+// (docs/m3-engine.md 6ec: stored as a text is, the text it was given, which is JSON).
 // A stored row: for each column in order a tag, 0 for null or the column's storage tag (1 for the three integer types, else the type), then the value: integer 8 bytes (two's complement, big-endian), boolean 1 byte, text and bytea a `u16` length and the bytes.
 // A stored key: for each key column in key order, integer as 8 bytes big-endian with the sign bit flipped, boolean as 1 byte, text and bytea as the bytes with each 0x00 written 0x00 0xFF and then 0x00 0x00:
 // so keys compare as their values do, column by column.
@@ -64,8 +67,8 @@ pub fn t_interval() -> [] int {
     return 15;
 }
 
-// `json` and `jsonb` (docs/m3-engine.md 6dm 1): values of the evaluator, a text in the arena (a `jsonb` one its canonical text). No column is of either: an
-// answer's is sent as its text, never stored.
+// `json` and `jsonb` (docs/m3-engine.md 6dm 1): values of the evaluator, a text in the arena (a `jsonb` one its canonical text), sent as their text. A column
+// may be of `json` (6ec), stored as a text; none is of `jsonb`.
 pub fn t_json() -> [] int {
     return 16;
 }
@@ -115,10 +118,13 @@ pub fn is_time(ty: int) -> [] bool {
     return ty == 7 || ty == 8;
 }
 
-// The tag a value of type `ty` is stored with.
+// The tag a value of type `ty` is stored with: a `json` is stored as a text (6ec).
 pub fn storage_tag(ty: int) -> [] int {
     if ty == 5 || ty == 6 || ty == 7 || ty == 8 {
         return 1;
+    }
+    if ty == 16 {
+        return 3;
     }
     return ty;
 }
@@ -160,7 +166,7 @@ pub fn max_columns() -> [] int {
     return 64;
 }
 
-// The number of columns of the definition `def`, or -1 if it is not a well formed definition (a count of 1 to 64, known types (the catalogue's two among them, 6dt), key places that are 1..k each once, names of at least one byte, no bytes over).
+// The number of columns of the definition `def`, or -1 if it is not a well formed definition (a count of 1 to 64, known types (the catalogue's two among them, 6dt), key places that are 1..k each once, no `json` in the key (6ec), names of at least one byte, no bytes over).
 pub fn columns[&d](def: &d [byte]) -> [] int {
     if len(def) < 2 {
         return 0 - 1;
@@ -180,7 +186,7 @@ pub fn columns[&d](def: &d [byte]) -> [] int {
         let ty = int_of(def[at]);
         let pk = int_of(def[at + 1]);
         let nl = commit.be(def, at + 2, 2);
-        if (ty < 1 || ty > 8) && ty != 18 && ty != 19 || nl < 1 || at + 4 + nl > len(def) || pk > n {
+        if (ty < 1 || ty > 8) && ty != 16 && ty != 18 && ty != 19 || nl < 1 || at + 4 + nl > len(def) || pk > n || ty == 16 && pk > 0 {
             return 0 - 1;
         }
         if pk > 0 {
@@ -311,6 +317,9 @@ pub fn row_ok_as[&d, &r](def: &d [byte], row: &r [byte], staged: bool) -> [] boo
             return false;
         } else if tag == 1 && !int_fits(col_type(def, i), int_at(row, at + 1)) {
             return false;
+        } else if tag == 3 && col_type(def, i) == 16 && json.valid(row, at + 3, l - 3) != 0 {
+            // a `json` column holds JSON the image can be made of (6ec)
+            return false;
         }
         at = at + l;
         i = i + 1;
@@ -374,6 +383,30 @@ fn json_string[&o, &t](out: &!o [byte], at: int, text: &t [byte]) -> [] int {
     return put1(out, w, '"');
 }
 
+// A `json` column's value as `to_jsonb` writes it (6ec): the canonical text of `jsonb`, made in `out` after a copy of the text, then moved to `at`. Where it
+// ends, or -1 (it does not fit, or it is a value `jsonb.canonical` does not write).
+fn json_image[&o, &t](out: &!o [byte], at: int, text: &t [byte]) -> [] int {
+    let n = len(text);
+    if at < 0 || at + n > len(out) || json.valid(text, 0, n) != 0 {
+        return 0 - 1;
+    }
+    var i = 0;
+    while i < n {
+        out[at + i] = text[i];
+        i = i + 1;
+    }
+    let end = jsonb.canonical(out, at, n, at + n, len(out));
+    if end < 0 {
+        return 0 - 1;
+    }
+    i = at + n;
+    while i < end {
+        out[i - n] = out[i];
+        i = i + 1;
+    }
+    return end - n;
+}
+
 // The 64-bit integer stored in the 8 bytes at `at`, in decimal.
 fn json_int[&o, &r](out: &!o [byte], at: int, row: &r [byte], vat: int) -> [] int {
     let v = int_at(row, vat);
@@ -430,6 +463,9 @@ fn json_value[&o, &r](out: &!o [byte], at: int, row: &r [byte], vat: int, ty: in
         return puts(out, at, "false");
     }
     let n = commit.be(row, vat + 1, 2);
+    if tag == 3 && ty == 16 {
+        return json_image(out, at, row[vat + 3..vat + 3 + n]);
+    }
     if tag == 3 {
         return json_string(out, at, row[vat + 3..vat + 3 + n]);
     }

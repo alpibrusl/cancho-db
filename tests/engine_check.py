@@ -36,6 +36,7 @@ import engine_nested  # noqa: E402  (what they found after 6dr, docs/m3-engine.m
 import engine_catalog  # noqa: E402  (a read-only catalogue, docs/m3-engine.md 6dt)
 import engine_insub  # noqa: E402  (an `in` subquery of more than a few dozen rows, docs/m3-engine.md 6dw)
 import engine_keyjoin  # noqa: E402  (a joined table searched by its key, docs/m3-engine.md 6dx)
+import engine_jcol  # noqa: E402  (a json column, docs/m3-engine.md 6ec)
 
 EXE = sys.argv[1]
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 1500
@@ -4359,6 +4360,9 @@ JSONFIXED = [
     (P("select json_build_object('a', $1::int, 'b', $2::text, 'c', lower($3))", "5", "AbC", "DeF"), "set"),
     (P("select (select b from jt1 where k = $1), (select count(*) from jt2 where p = $1) + (select count(*) from jt2 where k = $1)", "1"), "set"),
 ]
+# a json key of an ORDER BY, a GROUP BY or a DISTINCT: 42883, as PostgreSQL raises it before any row; `count` of a json (docs/m3-engine.md 6ec 4)
+JSONFIXED += [("select '{}'::json from jt1 order by 1", "order"), ("select json_build_object('k', k) from jt1 group by 1", "order"),
+              ("select distinct json_build_object('k', 1) from jt1", "order"), ("select count(json_build_object('k', k)) from jt1", "set")]
 # each text of jt4 read as json and as jsonb, row by row
 JSONFIXED += [("select k, j::json from jt4 where k = %d" % (i + 1), "set") for i in range(len(JSONTEXTS))]
 JSONFIXED += [("select k, j::jsonb from jt4 where k = %d" % (i + 1), "set") for i in range(len(JSONTEXTS))]
@@ -4380,11 +4384,7 @@ JSONUNSUP = [
     ("select k from jt1 order by b nulls first", None),
     ("select (select 'x'::text from jt1 where k = 1)", None),
     ("select (select (max(k))::text from jt1)", None),
-    ("create table jx (k bigint primary key, j json)", None),
     ("create table jx (k bigint primary key, j jsonb)", None),
-    ("select '{}'::json from jt1 order by 1", "42883"),
-    ("select json_build_object('k', k) from jt1 group by 1", "42883"),
-    ("select distinct json_build_object('k', 1) from jt1", "42883"),
     ("select distinct '[1]'::json", "42883"),
     ("select json_build_object('k', k) from jt1 union select json_build_object('k', 1)", "42883"),
     ("select json_build_object('k', k) from jt1 union all select json_build_object('k', 1)", None),
@@ -4397,7 +4397,6 @@ JSONUNSUP = [
     ("select json_agg('x' order by k) from jt1", "42804"),
     ("select json_agg(b order by p) from jt2", None),
     ("select json_agg(json_build_object('k', k) order by json_build_object('k', k)) from jt1", "42883"),
-    ("select count(json_build_object('k', k)) from jt1", None),
     ("select '\"\\u0000\"'::json", None),
     ("select '\"\\ud800\"'::json", None),
     ("select '\"\\u0000\"'::jsonb", "22P05"),
@@ -5406,6 +5405,15 @@ def main():
             print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
         if jfails:
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (jfails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
+    if os.environ.get("ENGINE_CHECK_ONLY") == "jcol":
+        # (6ec's part alone, which its mutants are judged by: tests/mutants.py)
+        cfails, notes = engine_jcol.jcol(pg, sys.modules[__name__])
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if cfails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (cfails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
     if os.environ.get("ENGINE_CHECK_ONLY") == "nextval":

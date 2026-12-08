@@ -83,7 +83,7 @@ quiet 3 python3 tests/install_retry_e2e.py build/proxy
 echo "== cancho_erase on a branch, and the extended protocol's refusal"
 E2E_VERIFIERS="build/verify build/verify-go" quiet 3 python3 tests/erase_branch_e2e.py build/proxy
 echo "== the engine's rows against PostgreSQL (docs/m3-engine.md, M3c): the image is to_jsonb's, the plain key jsonb_build_array's, the stored keys in key order"
-"$CANCHO" build --std proxy/rowcheck.cho src/time.cho src/row.cho src/state.cho src/commit.cho src/build.cho -o build/rowcheck
+"$CANCHO" build --std proxy/rowcheck.cho src/time.cho src/jsonb.cho src/json.cho src/row.cho src/state.cho src/commit.cho src/build.cho -o build/rowcheck
 quiet 2 python3 tests/row_check.py build/rowcheck
 echo "== times and their texts (docs/m3-engine.md 6bp): read and written as PostgreSQL does in UTC, held to Python's datetime"
 "$CANCHO" build --std proxy/timecheck.cho src/time.cho -o build/timecheck
@@ -105,6 +105,8 @@ echo "== a correlated EXISTS whose WHERE is an OR (docs/m3-engine.md 6dz): a roo
 ENGINE_CHECK_ONLY=orkey quiet 3 python3 tests/engine_check.py build/enginecheck
 echo "== an \`in\` of a UNION in one room beside a LEFT JOIN (docs/m3-engine.md 6eb): nulls, two widths, four in a statement, outer tables of 0 to 100,000 rows, against PostgreSQL"
 ENGINE_CHECK_ONLY=left quiet 3 python3 tests/engine_check.py build/enginecheck
+echo "== a \`json\` column against PostgreSQL (docs/m3-engine.md 6ec): stored as written, validated on every write, 42883 for its keys and 42704 for its index, the catalogue, AS OF"
+ENGINE_CHECK_ONLY=jcol quiet 3 python3 tests/engine_check.py build/enginecheck
 echo "== large values against PostgreSQL (docs/m3-engine.md 6dh): texts of 0 to 60,000 bytes through every statement; what goes out of the page file with the versions that let it go; the past and a fork"
 quiet 3 python3 tests/engine_large.py build/enginecheck 400 1
 quiet 3 python3 tests/engine_large.py build/enginecheck 400 2

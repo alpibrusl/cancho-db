@@ -97,6 +97,10 @@ fn staged[&q, &x, &k](w: &!q exec.Work, e: &x [byte], at: int, kinds: &k [int], 
         exec.note(w, contents(w.ws)[b + 2] - 1);
         return 0 - 1;
     }
+    if contents(w.ws)[b] == row.t_json() {
+        // a `json` is stored as its text (docs/m3-engine.md 6ec)
+        contents(w.ws)[b] = row.t_text();
+    }
     let f = exec.enc(contents(w.tmp)[0..65536], fill, contents(w.ws), b, contents(w.ar));
     if f == 0 - 1 {
         return exec.too_big();

@@ -18,6 +18,7 @@ import cdb.checks;
 import cdb.refs;
 import cdb.gencol;
 import cdb.interval;
+import cdb.codes;
 
 // Statements that change what a table is, or empties it, and tell the log each row they touch (docs/m3-engine.md 6ao, 6ar). The engine's own forms: no IR.
 
@@ -301,6 +302,13 @@ pub fn create_index[&q, &z, &x, &s, &t, &n, &k](p: &!z pager.Pager, w: &!q exec.
                 found = true;
                 if i < index.max_cols() {
                     contents(w.ixb)[i] = byte_of(c);
+                }
+                if row.col_type(contents(w.ctx)[64..64 + dl], c) == row.t_json() {
+                    // no btree operator class for `json` (42704, docs/m3-engine.md 6ec 4); with IF NOT EXISTS, which the error comes before, not answered
+                    if iflags / 2 % 2 == 1 {
+                        return exec.unsupported();
+                    }
+                    exec.note(w, codes.e_no_opclass());
                 }
             }
             c = c + 1;

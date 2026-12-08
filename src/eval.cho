@@ -536,15 +536,18 @@ fn convert[&w, &a, &i](ws: &!w [int], v: int, to: int, explicit: bool, ar: &!a [
 }
 
 // Whether a value of type `from` may be stored in a column of type `to` (PostgreSQL's assignment conversions among these types: a literal into anything, an integer into another integer type, anything into
-// text).
+// text, a `jsonb` into `json`).
 pub fn assignable(from: int, to: int) -> [] bool {
-    return from == to || from == 0 || is_int(from) && is_int(to) || is_time(from) && is_time(to) || to == 3;
+    return from == to || from == 0 || is_int(from) && is_int(to) || is_time(from) && is_time(to) || to == 3 || from == 17 && to == 16;
 }
 
 // Give the value at `v` the type `to` of the column it is to be stored in. 0, and the value may now be an error value (state 2: text that is not a number, an integer out of the column's range) even if it
 // was a constant, which the caller tells from a row's error by the constant mark it read before; `mismatch()` (42804) if there is no such conversion; `unsupported()`.
 pub fn assign[&w, &a, &i](ws: &!w [int], v: int, to: int, ar: &!a [byte], info: &!i [int]) -> [] int {
     let from = ws[v];
+    if to == 16 {
+        return json.assign(ws, v, ar, info);
+    }
     if from == to {
         return 0;
     }

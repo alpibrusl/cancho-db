@@ -1750,6 +1750,17 @@ ROW = [
     ("row: a value of another type than its column is taken", "src/row.cho", "        } else if tag != storage_tag(col_type(def, i)) {\n            return false;", "        } else if false {\n            return false;"),
     ("row: a smallint column takes any integer", "src/row.cho", "        return v >= 0 - 32768 && v <= 32767;", "        return true;"),
     ("row: an integer column takes any integer", "src/row.cho", "        return v >= 0 - 2147483648 && v <= 2147483647;", "        return true;"),
+    # a `json` column (docs/m3-engine.md 6ec): its definition, its validity and its image, to_jsonb's
+    # (equivalent, not written: the image's text not checked for JSON again, since `image` is made only of a row `row_ok` took, which checks each json
+    # value; the check is kept so that a row read wrong reaches no panic)
+    ('row: a json column is no definition', 'src/row.cho', '        if (ty < 1 || ty > 8) && ty != 16 && ty != 18', '        if (ty < 1 || ty > 8) && ty != 18'),
+    ('row: a json key column is a definition', 'src/row.cho', ' || pk > n || ty == 16 && pk > 0 {', ' || pk > n {'),
+    ('row: a json is stored with its own tag', 'src/row.cho', '    if ty == 16 {\n        return 3;\n    }', ''),
+    ('row: a json column holds any text', 'src/row.cho', '        } else if tag == 3 && col_type(def, i) == 16 && json.valid(row, at + 3, l - 3) != 0 {', '        } else if false {'),
+    ('row: a json is imaged as a text', 'src/row.cho', '    if tag == 3 && ty == 16 {\n        return json_image(out, at, row[vat + 3..vat + 3 + n]);\n    }', ''),
+    ('row: a json image is not canonical', 'src/row.cho', '    let end = jsonb.canonical(out, at, n, at + n, len(out));\n    if end < 0 {\n        return 0 - 1;\n    }\n    i = at + n;\n    while i < end {\n        out[i - n] = out[i];\n        i = i + 1;\n    }\n    return end - n;', '    return at + n;'),
+    ('row: a json image ends past its text', 'src/row.cho', '    return end - n;\n}', '    return end;\n}'),
+    ("row: a json image keeps the text's first byte", 'src/row.cho', '    i = at + n;\n    while i < end {\n        out[i - n] = out[i];', '    i = at + n + 1;\n    while i < end {\n        out[i - n] = out[i];'),
 ]
 
 
@@ -1769,7 +1780,7 @@ def run_row(cancho):
                 continue
             f.write_text(text.replace(old, new))
             exe = work / "rowcheck"
-            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/rowcheck.cho")] + [str(work / "src" / x) for x in ("time.cho", "row.cho", "state.cho", "commit.cho", "build.cho")] + ["-o", str(exe)],
+            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/rowcheck.cho")] + [str(work / "src" / x) for x in ("time.cho", "jsonb.cho", "json.cho", "row.cho", "state.cho", "commit.cho", "build.cho")] + ["-o", str(exe)],
                                capture_output=True, text=True)
             if b.returncode != 0:
                 print("BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]))
@@ -3909,6 +3920,43 @@ ENGINE = [
     ("json: a cast call's name is its first token's", 'src/pass.cho', '        if subq.is_column(sql, toks, a, cs, n) {\n            nt = cs - 1;', '        if subq.is_column(sql, toks, a, cs, n) {\n            nt = a;'),
     ("json: any cast is named as its operand", 'src/pass.cho', '        if e != f {\n            return 0 - 1;\n        }', ''),
     ("json: a json value read back is a text", 'src/subq.cho', '        // a json value\'s text, read back as one (docs/m3-engine.md 6dm 1)\n        return "json";', '        return "text";'),
+    # a `json` column (docs/m3-engine.md 6ec): judged by its part of the differential (ENGINE_CHECK_ONLY=jcol), which runs alone
+    # (equivalent, not written: a null or a literal's error given to `jsonb.canonical` after `convert`, since `convert` leaves either with an empty text, whose
+    # canonical text is written, so the answer is the same)
+    ('jcol: json is no column type', 'src/execc.cho', "        } else if code == 13 {\n            // `json` (docs/m3-engine.md 6ec); `jsonb` is no column's type\n            ty = row.t_json();", "        } else if code == 13 {\n            // `json` (docs/m3-engine.md 6ec); `jsonb` is no column's type\n            ty = row.t_text();"),
+    ('jcol: a json default stays json', 'src/execc.cho', '                    if ty == row.t_json() {\n                        // (stored as its text, 6ec)\n                        contents(w.ws)[b] = row.t_text();\n                    }', ''),
+    ('jcol: a table key of json is taken', 'src/execc.cho', '        if int_of(contents(w.ent)[oa]) == row.t_json() && int_of(contents(w.ent)[oa + 1]) != 0 {', '        if false {'),
+    ('jcol: a table unique of json is taken', 'src/execc.cho', '            if ent_type(w, int_of(contents(w.ua)[at + 1 + j])) == row.t_json() {', '            if false {'),
+    ("jcol: a unique's second column is not read", 'src/execc.cho', '            if ent_type(w, int_of(contents(w.ua)[at + 1 + j])) == row.t_json() {', '            if ent_type(w, int_of(contents(w.ua)[at + 1])) == row.t_json() {'),
+    ("jcol: the column's type is its neighbour's", 'src/execc.cho', '    while k < c {\n        oa = oa + 4 + commit.be(contents(w.ent), oa + 2, 2);', '    while k < c - 1 {\n        oa = oa + 4 + commit.be(contents(w.ent), oa + 2, 2);'),
+    ("jcol: the table's keys are not looked at", 'src/execc.cho', '    json_keyed(w, nc);\n', ''),
+    ('jcol: an index of json is taken', 'src/execd.cho', '                if row.col_type(contents(w.ctx)[64..64 + dl], c) == row.t_json() {', '                if false {'),
+    ('jcol: an index if not exists of json is noted', 'src/execd.cho', '                    if iflags / 2 % 2 == 1 {\n                        return exec.unsupported();\n                    }\n                    exec.note(w, codes.e_no_opclass());', '                    exec.note(w, codes.e_no_opclass());'),
+    ('jcol: no opclass is 42883', 'src/codes.cho', '    if code == e_no_opclass() {\n        return "42704";', '    if code == e_no_opclass() {\n        return "42883";'),
+    ('jcol: a jsonb is not assigned to json', 'src/eval.cho', ' || to == 3 || from == 17 && to == 16;', ' || to == 3;'),
+    ('jcol: json is assigned as anything', 'src/eval.cho', '    if to == 16 {\n        return json.assign(ws, v, ar, info);\n    }', ''),
+    ('jcol: a text is assigned to json', 'src/json.cho', '    if from != 0 && !is_json(from) {\n        return 0 - 6;\n    }', '    if from != 0 && !is_json(from) && from != 3 {\n        return 0 - 6;\n    }'),
+    ('jcol: a jsonb is stored as jsonb', 'src/json.cho', '    let r = convert(ws, v, 16, true, ar, info);\n    ws[v + 4] = constant;', '    let r = convert(ws, v, ws[v], true, ar, info);\n    ws[v + 4] = constant;'),
+    ("jcol: a constant's error is the statement's", 'src/json.cho', '    ws[v + 4] = 0;\n    let r = convert(ws, v, 16, true, ar, info);', '    let r = convert(ws, v, 16, true, ar, info);'),
+    ("jcol: a literal's failure is passed over", 'src/json.cho', '    if r < 0 || ws[v + 1] != 0 {\n        return r;\n    }\n    if jsonb.canonical', '    if ws[v + 1] != 0 {\n        return r;\n    }\n    if jsonb.canonical'),
+    ('jcol: a value with no image is stored', 'src/json.cho', '    if jsonb.canonical(ar, ws[v + 2], ws[v + 3], info[0], len(ar)) < 0 {\n        return unsupported();\n    }', ''),
+    ('jcol: a staged json stays json', 'src/execw.cho', '    if contents(w.ws)[b] == row.t_json() {\n        // a `json` is stored as its text (docs/m3-engine.md 6ec)\n        contents(w.ws)[b] = row.t_text();\n    }', ''),
+    ('jcol: a generated json stays json', 'src/gencol.cho', '        if contents(w.ws)[b] == row.t_json() {\n            // (a `json` is stored as its text, docs/m3-engine.md 6ec)\n            contents(w.ws)[b] = row.t_text();\n        }', ''),
+    ("jcol: the catalogue's data type is text", 'src/isch.cho', '        return "timestamp with time zone";\n    }\n    if ty == row.t_json() {\n        return "json";', '        return "timestamp with time zone";\n    }\n    if false {\n        return "json";'),
+    ("jcol: the catalogue's udt is text", 'src/isch.cho', '        return "timestamptz";\n    }\n    if ty == row.t_json() {\n        return "json";', '        return "timestamptz";\n    }\n    if false {\n        return "json";'),
+    ('jcol: a json default is not said', 'src/isch.cho', '        } else if tag == 3 && (ty == row.t_text() || ty == row.t_json()) {', '        } else if tag == 3 && ty == row.t_text() {'),
+    ('jcol: a json default is said bare', 'src/isch.cho', '            if ty == row.t_json() || !bare_like(s) {', '            if !bare_like(s) {'),
+    ('jcol: a json default is said as text', 'src/isch.cho', '                    l = put_s(t, l, "\'::json");', '                    l = put_s(t, l, "\'::text");'),
+    ('jcol: a distinct json is answered', 'src/otype.cho', '        if distinct && contents(w.pos)[exec.p_itype() + i] == row.t_json() {', '        if false {'),
+    ('jcol: an order by an item of json is answered', 'src/otype.cho', '        if slot < w.nitems && contents(w.pos)[exec.p_itype() + slot] == row.t_json() {', '        if false {'),
+    ('jcol: an order by the last item is not looked at', 'src/otype.cho', '        if slot < w.nitems && contents(w.pos)[exec.p_itype() + slot] == row.t_json() {', '        if slot < w.nitems - 1 && contents(w.pos)[exec.p_itype() + slot] == row.t_json() {'),
+    ('jcol: a group by json is answered', 'src/otype.cho', '        if contents(w.pos)[exec.p_gtype() + i] == row.t_json() {', '        if false {'),
+    ("jcol: a select's keys are not looked at", 'src/execs.cho', '    otype.keys(w, distinct, 0);\n', ''),
+    ("jcol: a grouped select's keys are not looked at", 'src/execs.cho', '    otype.keys(w, distinct, ng);\n', ''),
+    ('jcol: an order by an expression of json is answered', 'src/execs.cho', '            } else if contents(w.ws)[b] == row.t_json() {\n                // (no order for `json`: 42883, docs/m3-engine.md 6ec 4)\n                exec.note(w, 5);', '            } else if false {\n                exec.note(w, 5);'),
+    ('jcol: a grouped order by json is answered', 'src/execs.cho', '        } else if contents(w.ws)[b] == row.t_json() {\n            exec.note(w, 5);', '        } else if false {\n            exec.note(w, 5);'),
+    ('jcol: count distinct of json is answered', 'src/execs.cho', '            } else if apart && contents(w.ws)[b] == row.t_json() {', '            } else if false {'),
+    ('jcol: count of json is refused', 'src/execs.cho', '                            if k >= ng && contents(w.pos)[exec.p_agg() + 8 * (k - ng) + 2] == 1 && contents(w.ws)[b] == row.t_json() {', '                            if false {'),
     # correlated subqueries as joins against the room, an `in` that is any SELECT (docs/m3-engine.md 6do): judged by their part of the differential
     # (ENGINE_CHECK_ONLY=correlated)
     # (equivalent, not written, each built and run beside the build on the gate's tables: a grouped frame's items taken (the room's column is not grouped, and
@@ -6025,6 +6073,13 @@ def run_engine(cancho):
             if label.startswith("json: "):
                 # building JSON (docs/m3-engine.md 6dm) is judged by its part of the differential, which runs alone
                 r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="json"))
+                if r.returncode != 0:
+                    first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                    return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("jcol: "):
+                # a `json` column (docs/m3-engine.md 6ec) is judged by its part of the differential, which runs alone
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="jcol"))
                 if r.returncode != 0:
                     first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
                     return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False

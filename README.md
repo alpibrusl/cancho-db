@@ -48,6 +48,8 @@ transaction):
   - building JSON: `json_build_object`, `json_agg` with its own `order by`, the casts `::json` and `::jsonb` (a `jsonb` value in
     PostgreSQL's canonical text), `json::text`, `jsonb_pretty`, `lower` and `upper` (ASCII letters, the C locale), all of them composed with
     scalar subqueries and `coalesce`; scalar subqueries added, multiplied and compared with each other;
+  - `json` columns: stored as written, checked on every write (`22P02` for a text that is not JSON), PostgreSQL's `42883` for a key of one
+    and `42704` for an index of one (6ec);
   - `returning`, `on conflict do nothing` and `do update` by the key, `truncate`, `alter table add column` and `rename`;
   - indexes, unique ones too, used by `select`, `update` and `delete`;
   - identity columns, `serial` and sequences;
@@ -94,9 +96,10 @@ the engine. Its later checks are to be counted again.
 - a correlated subquery in `from` (`lateral`), `with recursive`, two CTEs that write, `intersect` and `except`, window functions;
 - a table joined with itself `AS OF` a commit, `string_agg(distinct ...)`, a `sum(distinct ...)` of `bigint`, and a correlated scalar subquery
   whose body holds further subqueries (6dl);
-- a `json` or `jsonb` column, `jsonb` compared, sorted or grouped, `json_agg` with no `order by`, `json_build_object` of an interval or a bytea,
+- a `jsonb` column, `jsonb` compared, sorted or grouped, `json_agg` with no `order by`, `json_build_object` of an interval or a bytea,
   JSON operators (`->`, `->>`, `@>`) and the other JSON functions, `lower` and `upper` beyond ASCII, `nulls first` and `nulls last` in a
-  statement's `order by` (6dm);
+  statement's `order by` (6dm); a `json` column read by `insert ... select` or a temporary table, `in` or `union` of one (6ec);
+- `drop table if exists`;
 - `on conflict do update` by a unique index other than the key, or in an `insert ... select`;
 - a reference of several columns, `on update` actions;
 - a temporary table other than `create temp table ... as select` (columns written, `on commit delete rows`), written to, or joined

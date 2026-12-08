@@ -2260,10 +2260,11 @@ ms.
 Everything here is measured against PostgreSQL 16.15 (a UTF8 database with the C locale, the session in UTC); a differing answer of 18.7 in CI is a note
 (`JSONPINNED`), not a change of the engine.
 
-**1. `json` and `jsonb` are values the evaluator computes, not column types (choice).** Types 16 and 17 (`row.t_json`, `row.t_jsonb`), a text in the arena:
-a `json` value is its text as written or built; a `jsonb` value is always **its canonical text**, PostgreSQL's output of it. A column of either type is
-refused `engine-unsupported`; `exec.enc` refuses them, so neither is a key of an ORDER BY, GROUP BY, DISTINCT or UNION, a derived table's column, or an
-aggregate's argument but `json_agg`'s. Into a text column it is its text. An answered item is written as its text, described as `json` (114) or `jsonb`
+**1. `json` and `jsonb` are values the evaluator computes (choice).** Types 16 and 17 (`row.t_json`, `row.t_jsonb`), a text in the arena: a `json` value
+is its text as written or built; a `jsonb` value is always **its canonical text**, PostgreSQL's output of it. A column of `json` is 6ec's; a column of
+`jsonb` is refused `engine-unsupported`. `exec.enc` refuses both, so neither is a key of a UNION, a derived table's column, or an aggregate's argument but
+`json_agg`'s and `count`'s; a `json` key of an ORDER BY, GROUP BY or DISTINCT is `42883` before any row, as PostgreSQL's (6ec 4), a `jsonb` one is
+refused. Into a text column it is its text. An answered item is written as its text, described as `json` (114) or `jsonb`
 (3802), size -1. A scalar subquery of one is bound back as `($n::json)` or `($n::jsonb)`. `json` compared, `greatest`, `least` is `42883`, as PostgreSQL's;
 `jsonb` compared, in arithmetic or LIKE, and `in` of either, are refused `engine-unsupported` (`jsonb`'s operators are its own). A `json` beside a text in
 `||` is joined as text (6dr 4a); a `jsonb` there is refused.
@@ -2309,8 +2310,8 @@ correlations, written into the text as a CASE over the keys. *The bound*: that S
 **12. Records and the server.** The functions are `Call`s, a cast a `Cast` with no effect; no IR, spec or verifier change. RowDescription gives 114 and 3802;
 a `Parse` declaring `json` is `parameter-types` (6cz) and `$1::json` is described as `text` (6da). Code: `src/json.cho`, `src/jsonb.cho`, `src/oagg.cho`.
 
-**Measured.** `tests/engine_check.py`: `JSONFIXED`, **160 statements on five tables, none refused, each answer PostgreSQL 16's** (one table of 30 texts read
-as `json` and `jsonb` row by row); `JSONUNSUP`, **52 refused on purpose beside PostgreSQL 16's answer**; `JSONPINNED`, 5; `ENGINE_CHECK_ONLY=json`. The
+**Measured.** `tests/engine_check.py`: `JSONFIXED`, **164 statements on five tables, none refused, each answer PostgreSQL 16's** (one table of 30 texts read
+as `json` and `jsonb` row by row); `JSONUNSUP`, **47 refused on purpose beside PostgreSQL 16's answer**; `JSONPINNED`, 5; `ENGINE_CHECK_ONLY=json`. The
 random histories put JSON SELECTs in after a SELECT (stream `SEED * 547 + 29`), the rest of each history unchanged. `tests/engine_wire.py` (`jsons`),
 `tests/engine_log.py` (`jsoned`, effects exact, L2 and L3a). 88 mutants, all killed; 8 equivalent ones are written down as not written.
 
@@ -2319,7 +2320,7 @@ random histories put JSON SELECTs in after a SELECT (stream `SEED * 547 + 29`), 
 ms; an ORDER BY of `lower(coalesce(s, ''))` 19.1 ms against 16.3 ms of the column. `json_agg` of objects over all 10,000 rows is refused `engine-too-big`
 in 6.3 ms.
 
-**Not built.** A `json` or `jsonb` column; `jsonb` compared, sorted, grouped or made distinct; `json_agg` with no ORDER BY or with DISTINCT;
+**Not built.** A `jsonb` column; `jsonb` compared, sorted, grouped or made distinct; `json_agg` with no ORDER BY or with DISTINCT;
 `json_build_object` of an interval, a bytea, a parameter of no type, or more than 100 arguments; the JSON operators (`->`, `->>`, `@>`, `-`, `||`) and the
 other JSON functions; `\u0000` and a lone surrogate; nesting past 100, a `jsonb` object of more than 1,024 members open at once; `lower` and `upper` beyond
 ASCII; `nulls first` and `nulls last` in a statement's ORDER BY.
@@ -3840,6 +3841,82 @@ make it cheaper (at 100,000, `limit 49` 152.9 ms against 154.2 whole). 6do's roo
 **Open.** `left` within 10 times PostgreSQL: the cost of a row read (a page read, its salts, the row's check, a copy), a matter for the scan; the pass's
 run of the first part, wasted where the values pass the text forms; 6do's room of an `in` of one SELECT still computes `DA` and `DB` (not measured); the
 room's 262,144 rows, passed at 200,000; 6dz's reserve still counting two tables for an `in (select` of a UNION.
+
+## 6ec. A `json` column
+
+*Each statement is a choice (marked), a read (with the file), measured (with its command), or open.*
+
+**Why.** A schema that declares `tags json` was refused whole (`engine-unsupported`): 6dm made `json` a value the evaluator computes, never a column's
+type. PostgreSQL 16 is the reference here as everywhere.
+
+**Measured first** (`psql` against PostgreSQL 16.15, a UTF8 database). A `json` column keeps the text it was given byte for byte (spaces, key order, a key
+given twice) and checks it on every write: a text that is not JSON is `22P02`, a null is a null. `\u0000` and a lone surrogate are taken as `json`, but
+`to_jsonb` of the row fails on `\u0000` (`22P05`). A `text` or an integer value into a `json` column is `42804`; a `jsonb` one is taken (an assignment
+cast). `json` has no equality and no order: `=`, `<>`, `<` and `in` are `42883` "operator does not exist"; ORDER BY "could not identify an ordering
+operator", DISTINCT, GROUP BY, `count(distinct ...)` and UNION "could not identify an equality operator", all `42883` and all raised when the statement is
+read, on an empty table too; `min` and `max` are `42883` (no such function). An index, a primary key or a UNIQUE constraint on it is `42704` "data type
+json has no default operator class". `information_schema.columns` says `json` in `data_type` and `udt_name`, and a default as `'...'::json`. A generated
+column `generated always as (n::json) stored` is taken. RowDescription gives the type 114.
+
+**1. The column type (choice).** Type 16 (`row.t_json`) is a column type; `jsonb` (17) is not, and a column of it stays `engine-unsupported`. A `json`
+value is stored with the tag of a text (3), so a value of more than 512 bytes is stored out of line as a text is (6dh) and every path that reads a text reads
+it. A definition with a `json` column in its key is not well formed (`row.columns`, `bad def`): no statement makes one (4).
+
+**2. Assignment checks the JSON (choice).** `json.assign`, called by `eval.assign` for a column of `json`: a `json` value as it is, a `jsonb` as its
+canonical text, a literal or a parameter of no type read by 6dm 2's grammar (not JSON: the row's error 4, `22P02`, a constant's too); a null stays null; any
+other type `42804`. Every write goes through it: `insert ... values`, `update ... set`, `on conflict do update`, `returning`, parameters, a column's
+default (checked when the table is made, `22P02` for a default that is not JSON, `42804` for one of an integer), `alter table add column ... json default`,
+and a generated column. Where the value is staged it becomes a text (`execw.staged`, `gencol.fill`, `execc.column_defs`), so `exec.enc` stores its bytes
+unchanged. A row whose `json` column holds no JSON is not a row (`row.row_ok`): the log, the past and a branch can hold none. *Refused*, before any row is
+written, `engine-unsupported`: a value whose image (3) cannot be made: `\u0000`, a lone surrogate, nesting past 100, an exponent past ±1,000 (6dm 2).
+
+**3. The image is `to_jsonb`'s (choice).** The row's image (6dm's `to_jsonb(row)::text`, C148) writes a `json` column as `jsonb`'s canonical text
+(`row.json_image`, by `jsonb.canonical`): keys by length then bytes, the last of a key given twice, numbers as `numeric_out` writes them. The stored bytes and
+an answer stay the text as given. So the log, `AS OF`, a fork, a merge, an erase and the shadow run see a `json` column as a text column whose image is
+PostgreSQL's; the log carries no column type of its own (the schema text it hashes names the type's number, 6bl), and no IR, spec or verifier changes.
+
+**4. Keys PostgreSQL has no operator for (choice).** When the statement is planned, before any row: an item of a DISTINCT, an ORDER BY (an item or an
+expression), a GROUP BY key and the argument of `count(distinct ...)` of type `json` are noted `42883` (`otype.keys`, `execs.select`, `execs.grouped`);
+`count(j)` reads only whether it is null. A `json` column in a column's PRIMARY KEY or UNIQUE, in the table's PRIMARY KEY (...) or UNIQUE (...), or in
+`create index` is `42704` (`codes.e_no_opclass`, `execc.json_keyed`, `execd.create_index`). `=`, `<>`, `<`, `min` and `max` were already `42883` (6dm 1).
+*Refused*, `engine-unsupported`: `create index if not exists` on it (PostgreSQL's `42704` comes before the IF NOT EXISTS the engine reads first), `in (...)`
+and a UNION of `json` (PostgreSQL's `42883`; 6dm 1 refuses them as values), `insert ... select` that reads a `json` column and `create temp table ... as
+select` of one (a derived table's column of `json`, 6dm 1).
+
+**5. The catalogue.** `information_schema.columns` gives `json` in `data_type` and `udt_name`, and a default always quoted, `'...'::json` (6dt).
+RowDescription 114, as 6dm 12.
+
+**Where.** `src/row.cho` (`columns`, `storage_tag`, `row_ok_as`, `json_image`); `src/json.cho` `assign`; `src/eval.cho` `assignable`, `assign`;
+`src/execc.cho` (`column_defs`, `json_keyed`); `src/execd.cho` `create_index`; `src/execw.cho` `staged`; `src/gencol.cho` `fill`; `src/otype.cho` `keys`;
+`src/execs.cho`; `src/isch.cho`; `src/codes.cho` `e_no_opclass`.
+
+**Measured.**
+
+1. `ENGINE_CHECK_ONLY=jcol PG_E2E_PORT=5631 python3 tests/engine_check.py build/enginecheck` (`tests/engine_jcol.py`, run by `scripts/check.sh`):
+   **146 statements none refused, each answered as PostgreSQL 16.15 answers it** (rows, errors, images of each change, the facts): 14 JSON texts stored and
+   read back, 14 that are not JSON `22P02`, a text of more than 512 bytes, a parameter holding newlines, `42804` for a text and an integer, a `jsonb` and a
+   built object stored, `returning`, `update`, an upsert, a CHECK, a rolled-back transaction, `alter table add column` with three defaults, generated
+   columns, the `42883` keys on a table with rows and an empty one, the five `42704` places, `information_schema`; `AS OF` read before and after the
+   writes. **14 refused on purpose**, each beside PostgreSQL's answer (the column of `jsonb` twice, the four images of 2, `->`, `->>`, `#>`, `create index
+   if not exists`, `in`, `insert ... select`, UNION, a temporary table). `ENGINE_CHECK_ONLY=json` passes with three of 6dm's refusals now `42883` as PostgreSQL's.
+2. `PG_E2E_PORT=5631 python3 tests/row_check.py build/rowcheck`: besides its 40 tables, 10 tables of one to three random `json` columns (520 rows of
+   objects, arrays, numbers, strings with escapes, keys given twice), every image `to_jsonb`'s; a row holding no JSON, one holding `\u0000`, and a key
+   column of `json` refused.
+3. `python3 tests/engine_log.py build/engine 300 1` (`jcolumned`): six commits writing `json` columns, their effects exact, the images canonical, verified
+   at L2 and by the three verifiers of L3a.
+4. A client written for PostgreSQL (`psycopg2`) with `tags json` in its schema, run against the engine and against PostgreSQL 16.15: every answer the same,
+   values and type 114, but the message of `22P02` (the engine's `cancho-db: error 22P02`). Its schema file, through `psql -f`, makes its table on the
+   engine but for its first line, `drop table if exists`, which the engine's grammar does not take (`syntax`).
+
+**Mutants.** `PG_E2E_PORT=5631 MUTANT_ONLY='jcol:' python3 tests/mutants.py engine $(which cancho)` (judged by `jcol`): 34, all killed, one equivalent written down as not written;
+`PG_E2E_PORT=5631 MUTANT_ONLY=json python3 tests/mutants.py row $(which cancho)`: the 8 of `row.cho`, all killed, one equivalent written down as not
+written.
+
+**Open.** The message of `22P02` is the engine's, not PostgreSQL's "invalid input syntax for type json". A `jsonb` column; the JSON operators and
+functions on a column; `in` and UNION of `json` refused where PostgreSQL says `42883`; `insert ... select` and `create temp table ... as select` of a `json` column; `\u0000`, a lone surrogate,
+nesting past 100 and an exponent past 1,000 refused where PostgreSQL stores them; an untyped parameter is described as `text` (6da). The shadow run's
+load of a `json` column (its type name read from PostgreSQL's catalogue) is not tested. `drop table if exists` (refused `syntax`, no matter of `json`). Measured against PostgreSQL 16 only (18 not run here). One
+machine.
 
 ## 7. Taking over, safely
 
