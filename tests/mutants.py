@@ -5785,7 +5785,7 @@ SHADOW = [
     ("shadow-mode: the facts are searched the wrong way", "src/shadowmode.cho", "                } else if d < 0 {\n                    lo = mid + 1;", "                } else if d > 0 {\n                    lo = mid + 1;"),
     ("shadow-mode: the clock given is kept for every transaction after", "src/shadowmode.cho", "    contents(sub.si)[i_clock() + 2 * slot] = 0;\n    return contents(sub.si)[i_clock() + 2 * slot + 1];", "    return contents(sub.si)[i_clock() + 2 * slot + 1];"),
     ("shadow-mode: an implicit commit's notice is dropped", "src/serve.cho", "    if p > at && st[2] == 0 && shadowmode.noticed(sub, out, at) {", "    if p > at && st[2] == 0 && shadowmode.noticed(sub, out, at) && false {"),
-    ("shadow-mode: shadow with a key file is served", "proxy/engine.cho", "                if !(shadow && words(g) >= 4) && (words(g) == 3", "                if (words(g) == 3"),
+    ("shadow-mode: shadow with a key file is served", "proxy/engine.cho", "!pq_alone && !(shadow && words(g) >= 4) && (words(g) == 3", "!pq_alone && (words(g) == 3"),
     # (6dy J5d) several clients: crossed units counted beside the measure, a phantom ending the run, a commit the proxy failed, part of an exchange refused
     ("shadow-crowd: every unit is alone", "proxy/shadow.cho", "        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_open()] == 1 {",
      "        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_open()] == 1 && false {"),
