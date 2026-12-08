@@ -941,6 +941,35 @@ def jsoned(work):
         check("%s, commits that build JSON: ok, the rows at the end compared (%d rows)" % (cmd, n), v.startswith("ok commits=%d " % len(recs)) and v.endswith(" final"), v)
 
 
+def jcolumned(work):
+    """Commits that write a `json` column (docs/m3-engine.md 6ec): a table made with one, rows of JSON as written (blanks, a key given twice, numbers `numeric`
+    writes again), an update, a delete, a json column added with a default, a transaction. The text read back is the text written; each image is the canonical one
+    (a key given twice its last, keys by length and bytes, `1e2` as 100). Their effects as any column's, at L2 with statements by the three verifiers of L2, and the
+    changes and the rows by the three of L3a."""
+    path = str(work / "jcols")
+    out = run(path, WHO + ["create table doc (k bigint primary key, body json, n text)",
+                           "insert into doc values (1, ' {\"b\" : [1, 1e2], \"a\":1, \"a\":2} ', 'x'), (2, '[true, null, \"\\u00e9\"]', null), (3, null, 'z')",
+                           "begin", "update doc set body = '{\"u\": -0}' where k = 3", "insert into doc values (4, '7', 'w')", "commit",
+                           "delete from doc where k = 2", "alter table doc add column meta json default '{\"v\": 1.50}'",
+                           "insert into doc (k, body) values (5, '{\"x\": [], \"yy\": {}}')", "!commit", "!rows doc"])
+    said = [l for l in out if l.startswith(("refused", "err", "error"))]
+    log, recs, lines, live, n, _ = read_back(path, tables=["doc"])
+    told = [l1v.decode(r[4:4 + int.from_bytes(r[:4], "big")])[3] for r in recs]
+    effects = [sorted(t[3]) for t in told[-5:]]
+    images = sorted(bytes.fromhex(l.split()[3]).decode() for l in out if l.startswith("D "))
+    check("commits that write a json column: its effects as a column's, the images canonical (%d rows)" % len(images),
+          not said and len(recs) == 6
+          and effects == [[(1, b"doc")], [(0, b"doc.k"), (1, b"doc")], [(0, b"doc.k"), (1, b"doc")], [(2, b"doc")], [(1, b"doc")]]
+          and images == ['{"k": 1, "n": "x", "body": {"a": 2, "b": [1, 100]}, "meta": {"v": 1.50}}', '{"k": 3, "n": "z", "body": {"u": 0}, "meta": {"v": 1.50}}',
+                         '{"k": 4, "n": "w", "body": 7, "meta": {"v": 1.50}}', '{"k": 5, "n": null, "body": {"x": [], "yy": {}}, "meta": {"v": 1.50}}'],
+          (said, len(recs), effects, images))
+    authority(work, log, KEPT[0], KEPT[1], "commits that write a json column")
+    store = ("\n".join(["CHODBDL2"] + lines) + "\n").encode()
+    for cmd in VERIFIERS:
+        v = verdict(cmd, work, log, store, live)
+        check("%s, commits that write a json column: ok, the rows at the end compared (%d rows)" % (cmd, n), v.startswith("ok commits=%d " % len(recs)) and v.endswith(" final"), v)
+
+
 def drawn(work):
     """Commits made by draws from sequences (docs/m3-engine.md 6dn): a SELECT that draws is a commit with no facts whose statements are a `Call nextval` for each
     draw (and its subqueries' SELECTs), its effects `call nextval` (and what they read); a transaction of a SELECT's draw and an INSERT's (whose draw is now told
@@ -1026,6 +1055,7 @@ def main():
         statemented(work)
         functioned(work)
         jsoned(work)
+        jcolumned(work)
         drawn(work)
         print("commits %d, changes %d, rows at the end %d" % (len(files.records), len(files.deltas), nrows))
     if FAILED:

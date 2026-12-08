@@ -161,8 +161,14 @@ def served(d, pa, a_hex):
     open(listed, "wb").close()
     srv = Server(os.path.join(d, "keys.db"), login=True, revoked=listed)
     full, full_id = mint(d, "a.key", ALL)
-    # (read:*,read:t1 is a password of 191 bytes, the one length a base64 text ends in three characters; the grants of `one` are given out of order)
-    ro, _ = mint(d, "a.key", "read:*,read:t1")
+    # (read:*,read:t1 is a password of 191 bytes, the one length a base64 text ends in three characters; the grants of `one` are given out of
+    # order). Its last character holds the low four bits of its last byte, which is random: minted until they are not zero, so a wrong last
+    # character (the mutant "base64 of two bytes left over") always makes a password that does not log in, not one time in sixteen
+    for _ in range(20):
+        ro, _ = mint(d, "a.key", "read:*,read:t1")
+        if base64.urlsafe_b64decode(ro + "=" * (-len(ro) % 4))[-1] % 16:
+            break
+    check("a 191-byte password whose last byte has low bits was minted in 20 tries", base64.urlsafe_b64decode(ro + "=" * (-len(ro) % 4))[-1] % 16 != 0, ro[-4:])
     one, _ = mint(d, "a.key", "w:t1,r:t1x,r:t1")
     noddl, _ = mint(d, "a.key", "read:*,write:*")
     decoded(d, full, a_hex)

@@ -6,7 +6,9 @@
 For random tables (1 to 8 columns of the engine's types, names of several lengths so that jsonb's key order matters, a primary key of 1 to 3 columns) and random rows (nulls, the limits of 64-bit integers, empty
 strings, quotes, backslashes, control characters, text in several scripts, binary bytes), the same rows are put into PostgreSQL 16 and the engine's encoding of them is given to `rowcheck`. Checked, for every row:
 the image equals `to_jsonb(row)::text` byte for byte; the plain key equals `jsonb_build_array(<key columns>)::text`; and the rows sorted by their stored keys are in PostgreSQL's order of the key columns
-(text with `COLLATE "C"`). Also: definitions and rows that are not well formed are refused.
+(text with `COLLATE "C"`). Then tables with `json` columns (docs/m3-engine.md 6ec) of random JSON texts (blanks, keys given twice, numbers of every form,
+escapes, nesting): the image is again `to_jsonb`'s, which writes each json as `jsonb` does. Also: definitions and rows that are not well formed are refused,
+a json column's value that is no JSON, or one the image cannot be made of, among them.
 """
 import os
 import random
@@ -74,7 +76,7 @@ def enc_row(cols, row):
             out += b"\x01" + struct.pack(">q", v)
         elif ty == 2:
             out += b"\x02" + bytes([1 if v else 0])
-        elif ty == 3:
+        elif ty in (3, 16):
             b = v.encode()
             out += b"\x03" + struct.pack(">H", len(b)) + b
         else:
@@ -94,7 +96,55 @@ def sql_lit(ty, v):
         return "(%s '2000-01-01 00:00:00%s' + %d * interval '1 day' + %d * interval '1 microsecond')" % (TYPES[ty][0], "+00" if ty == 8 else "", v // 86400000000, v % 86400000000)
     if ty == 3:
         return "convert_from(decode('%s', 'hex'), 'UTF8')" % v.encode().hex()
+    if ty == 16:
+        return "convert_from(decode('%s', 'hex'), 'UTF8')::json" % v.encode().hex()
     return "decode('%s', 'hex')" % v.hex()
+
+
+NUMBERS = ["0", "-0", "1e2", "1E+2", "1.50e1", "-1.5e-3", "1e-7", "0.1", "123456789012345678901234567890", "3.14159", "-12", "1.0", "2e0", "0e5", "5E-1",
+           "-0.0", "9223372036854775808", "1e20", "0.000001", "12.5e-1"]
+STRINGS = ['"a"', '"\\u00e9"', '"\\ud834\\udd1e"', '"\\/"', '"\\n\\t\\b\\f\\r"', '"\u00e9\u65e5"', '""', '"q\\"x"', '"\\u001F"', '"back\\\\slash"']
+KEYS = ['"a"', '"b"', '"aa"', '"ab"', '""', '"z"', '"\\u0061"', '"long_key"']
+
+
+def rand_json(rng, depth=0):
+    """A JSON text PostgreSQL takes as json, with blanks of every kind between its tokens."""
+    def bl():
+        return "".join(rng.choice([" ", "", "", "\t", "\n", "\r"]) for _ in range(rng.randrange(0, 3)))
+    r = rng.random()
+    if depth < 4 and r < 0.25:
+        return "[" + bl() + ("," + bl()).join(rand_json(rng, depth + 1) for _ in range(rng.randrange(0, 4))) + bl() + "]"
+    if depth < 4 and r < 0.5:
+        members = [rng.choice(KEYS) + bl() + ":" + bl() + rand_json(rng, depth + 1) for _ in range(rng.randrange(0, 5))]
+        return "{" + bl() + ("," + bl()).join(members) + bl() + "}"
+    if r < 0.7:
+        return rng.choice(NUMBERS)
+    if r < 0.9:
+        return rng.choice(STRINGS)
+    return rng.choice(["true", "false", "null"])
+
+
+def json_tables(rng, first, count):
+    """Tables of a bigint key, one to three json columns and a text: each row's image is to_jsonb's."""
+    total = 0
+    for t in range(first, first + count):
+        cols = [["id", 1, "bigint", 1]] + [[nm, 16, "json", 0] for nm in rng.sample(["j", "body", "meta", "jj", "a"], rng.randrange(1, 4))] + [["n", 3, "text", 0]]
+        rows = []
+        for i in range(rng.choice([20, 40, 80])):
+            rows.append([i] + [None if rng.random() < .1 else rng.choice(["", " "]) + rand_json(rng) + rng.choice(["", "  "]) for _ in cols[1:-1]] + [rand_value(rng, 3, "text", False)])
+        ddl = "create table t%d (%s, primary key (id));\n" % (t, ", ".join('"%s" %s' % (c[0], c[2]) for c in cols))
+        ins = "".join("insert into t%d values (%s);\n" % (t, ", ".join(sql_lit(c[1], v) for c, v in zip(cols, row))) for row in rows)
+        q = "select encode(convert_to(to_jsonb(x)::text, 'UTF8'), 'hex') from t%d x order by id;\n" % t
+        want = pg(DB, ddl + ins + q)
+        got = [g.split(" ") for g in engine([(enc_def(cols), enc_row(cols, row)) for row in rows])]
+        bad = [g for g in got if len(g) != 3]
+        check("json table %d: every row is taken" % t, not bad, bad[:1])
+        if bad:
+            continue
+        total += len(rows)
+        diff = [(bytes.fromhex(g[0]), bytes.fromhex(w[0])) for g, w in zip(got, want) if g[0] != w[0]]
+        check("json table %d (%d json columns, %d rows): the images are to_jsonb's" % (t, len(cols) - 2, len(rows)), not diff and len(got) == len(want), diff[:1])
+    return total
 
 
 def engine(pairs):
@@ -153,6 +203,8 @@ def main():
         diff = [(bytes.fromhex(g[1]), bytes.fromhex(w[1])) for g, w in zip(got, want) if g[1] != w[1]]
         check("table %d: the plain keys are jsonb_build_array's" % t, not diff, diff[:1])
 
+    jrows = json_tables(random.Random(6), TABLES, max(4, TABLES // 4))
+
     # not well formed
     good_def = enc_def([["id", 1, "bigint", 1], ["v", 3, "text", 0]])
     good_row = enc_row([["id", 1, "bigint", 1], ["v", 3, "text", 0]], [7, "x"])
@@ -174,12 +226,15 @@ def main():
         ("a row with a null key", good_def, b"\x00" + good_row[9:], "bad row"),
         ("a row with a boolean of 2", enc_def([["id", 1, "", 1], ["b", 2, "", 0]]), b"\x01" + bytes(8) + b"\x02\x02", "bad row"),
         ("a row whose text runs past the end", good_def, good_row[:9] + b"\x03\x00\x09x", "bad row"),
+        ("a json column holding no JSON", enc_def([["id", 1, "", 1], ["j", 16, "", 0]]), enc_row([["id", 1, "", 1], ["j", 16, "", 0]], [1, "{nope"]), "bad row"),
+        ("a json column holding a \\u0000", enc_def([["id", 1, "", 1], ["j", 16, "", 0]]), enc_row([["id", 1, "", 1], ["j", 16, "", 0]], [1, '"\\u0000"']), "bad row"),
+        ("a json column of the key", enc_def([["j", 16, "", 1]]), enc_row([["j", 16, "", 1]], ["1"]), "bad def"),
     ]
     out = engine([(d, r) for _, d, r, _ in cases])
     for (name, _, _, want), got in zip(cases, out):
         check("%s is refused (%s)" % (name, want), got == want, got)
     subprocess.run(PSQL + ["-d", "postgres", "-c", "drop database if exists %s" % DB], capture_output=True)
-    print("row_check: %d tables, %d rows, %d failures" % (TABLES, rows_total, len(FAILED)))
+    print("row_check: %d tables, %d rows; %d tables of json columns, %d rows; %d failures" % (TABLES, rows_total, max(4, TABLES // 4), jrows, len(FAILED)))
     return 1 if FAILED else 0
 
 

@@ -1159,6 +1159,9 @@ fn data_type(ty: int) -> [] &static [byte] {
     if ty == row.t_tstz() {
         return "timestamp with time zone";
     }
+    if ty == row.t_json() {
+        return "json";
+    }
     return "text";
 }
 
@@ -1183,6 +1186,9 @@ fn udt_name(ty: int) -> [] &static [byte] {
     }
     if ty == row.t_tstz() {
         return "timestamptz";
+    }
+    if ty == row.t_json() {
+        return "json";
     }
     return "text";
 }
@@ -1231,10 +1237,11 @@ fn default_text[&o, &e](out: &!o [byte], at: int, e: &e [byte], ty: int, da: int
                 l = put_int(t, l, v);
                 l = put_s(t, l, "'::bigint");
             }
-        } else if tag == 3 && ty == row.t_text() {
+        } else if tag == 3 && (ty == row.t_text() || ty == row.t_json()) {
+            // (a `json` default is always quoted: no bare default is one, 6ec)
             let n = commit.be(e, da + 1, 2);
             let s = e[da + 3..da + 3 + n];
-            if !bare_like(s) {
+            if ty == row.t_json() || !bare_like(s) {
                 l = put_s(t, 0, "'");
                 var i = 0;
                 while i < n && l >= 0 && l + 2 < len(t) {
@@ -1249,7 +1256,11 @@ fn default_text[&o, &e](out: &!o [byte], at: int, e: &e [byte], ty: int, da: int
                 if i < n {
                     l = 0 - 1;
                 }
-                l = put_s(t, l, "'::text");
+                if ty == row.t_json() {
+                    l = put_s(t, l, "'::json");
+                } else {
+                    l = put_s(t, l, "'::text");
+                }
             }
         }
         if l > 0 {

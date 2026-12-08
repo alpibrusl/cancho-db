@@ -12,6 +12,35 @@ import cdb.codes;
 // The type of an answer's item where a column of the catalogue's is in it (docs/m3-engine.md 6dt 3). The evaluator reads such a column as a text; an item
 // that is the column itself is answered with the column's type (`name`, `character varying`); an item whose PostgreSQL type follows such a column's
 // (`coalesce`, `nullif`, `greatest`, `least`, a CASE) is refused `catalog-type`; any other item keeps the type the evaluator gave it.
+// And the keys of a SELECT that `json` cannot be (docs/m3-engine.md 6ec 4).
+
+// Before any row: an item of a DISTINCT, an ORDER BY that is an item, or a GROUP BY (`ng` of them, their types known) of type `json` is noted 42883, as
+// PostgreSQL raises it when it reads the statement (it has no equality and no order for `json`). `jsonb` has both; the engine refuses it as a key later.
+pub fn keys[&q](w: &!q exec.Work, distinct: bool, ng: int) -> [] int {
+    var i = 0;
+    while i < w.nitems {
+        if distinct && contents(w.pos)[exec.p_itype() + i] == row.t_json() {
+            exec.note(w, 5);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < w.norder {
+        let slot = contents(w.pos)[exec.p_oval() + i];
+        if slot < w.nitems && contents(w.pos)[exec.p_itype() + slot] == row.t_json() {
+            exec.note(w, 5);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < ng {
+        if contents(w.pos)[exec.p_gtype() + i] == row.t_json() {
+            exec.note(w, 5);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
 
 // The type of the item at `at` of `e`, the evaluator having given it `ty`: a type, or `codes.cat_type()`.
 pub fn item[&q, &x](w: &!q exec.Work, e: &x [byte], at: int, ty: int) -> [] int {

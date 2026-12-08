@@ -497,6 +497,29 @@ pub fn convert[&w, &a, &i](ws: &!w [int], v: int, to: int, explicit: bool, ar: &
     return set(ws, v, 17, 0, start, end - start, ws[v + 4]);
 }
 
+// Give the value at `v` the type `json` of the column it is to be stored in (docs/m3-engine.md 6ec 2): a `json` as it is, a `jsonb` as its text (PostgreSQL's
+// assignment cast), a literal or a parameter of no type read as JSON (not JSON: the value's error 4, 22P02, a constant's too, as `eval.assign` makes it); a
+// null or an error keeps its state. Any other type is 42804 (-6). A value whose image (`to_jsonb`, src/row.cho) could not be made is refused: a `\u0000` or a
+// lone surrogate (6dm 2), and a text `jsonb.canonical` does not write.
+pub fn assign[&w, &a, &i](ws: &!w [int], v: int, ar: &!a [byte], info: &!i [int]) -> [] int {
+    let from = ws[v];
+    if from != 0 && !is_json(from) {
+        return 0 - 6;
+    }
+    // (a `json` as it is, a `jsonb` as its text, null or not; a literal read, its error not the statement's)
+    let constant = ws[v + 4];
+    ws[v + 4] = 0;
+    let r = convert(ws, v, 16, true, ar, info);
+    ws[v + 4] = constant;
+    if r < 0 || ws[v + 1] != 0 {
+        return r;
+    }
+    if jsonb.canonical(ar, ws[v + 2], ws[v + 3], info[0], len(ar)) < 0 {
+        return unsupported();
+    }
+    return 0;
+}
+
 // The value at `v` as the text of an element of `json_agg` (6dm 5): its JSON, a null `null`. 0 or a refusal.
 pub fn element[&w, &a, &i](ws: &!w [int], v: int, ar: &!a [byte], info: &!i [int]) -> [] int {
     let start = info[0];

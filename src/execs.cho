@@ -1286,6 +1286,7 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
         let ab = exec.p_agg() + 8 * i;
         var kind = contents(w.pos)[ab + 2];
         let argpos = contents(w.pos)[ab + 3];
+        let apart = kind == aggd.k_count();
         if kind == aggd.k_count() || kind == aggd.k_sum() {
             // a distinct aggregate is its function's as to types; the rows are kept, a group or not
             kind = kind - 7;
@@ -1298,6 +1299,9 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
                 if s < 0 {
                     return s;
                 }
+            } else if apart && contents(w.ws)[b] == row.t_json() {
+                // `count(distinct j)`: no equality for `json` (42883, 6ec 4)
+                exec.note(w, 5);
             } else if kind == 10 {
                 // json_agg's value (6dm 5): any type it writes; a literal or a parameter of no type is PostgreSQL's to resolve, not here
                 let ty = contents(w.ws)[b];
@@ -1380,9 +1384,12 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
                 return ty;
             }
             contents(w.pos)[exec.p_itype() + i] = ty;
+        } else if contents(w.ws)[b] == row.t_json() {
+            exec.note(w, 5);
         }
         i = i + 1;
     }
+    otype.keys(w, distinct, ng);
     contents(w.cx)[eval.slots_at()] = 0;
     var at = lat;
     if at >= len(e) {
@@ -1465,6 +1472,10 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
                             if k >= ng && contents(w.pos)[exec.p_agg() + 8 * (k - ng) + 2] == 10 && json.element(contents(w.ws), b, contents(w.ar), contents(w.info)) < 0 {
                                 // json_agg's value written as JSON, a null `null` (6dm 5)
                                 return exec.unsupported();
+                            }
+                            if k >= ng && contents(w.pos)[exec.p_agg() + 8 * (k - ng) + 2] == 1 && contents(w.ws)[b] == row.t_json() {
+                                // `count(j)` of a json reads only whether it is null (docs/m3-engine.md 6ec 4)
+                                contents(w.ws)[b] = row.t_text();
                             }
                             fill = exec.enc(contents(w.chg), fill, contents(w.ws), b, contents(w.ar));
                             if fill == 0 - 1 {
@@ -1829,6 +1840,7 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
         }
         i = i + 1;
     }
+    otype.keys(w, distinct, 0);
     let rw = via.where_static(w, e, kinds, wpos);
     if rw < 0 {
         return rw;
@@ -1844,6 +1856,9 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
                 if s < 0 {
                     return s;
                 }
+            } else if contents(w.ws)[b] == row.t_json() {
+                // (no order for `json`: 42883, docs/m3-engine.md 6ec 4)
+                exec.note(w, 5);
             }
         }
         i = i + 1;

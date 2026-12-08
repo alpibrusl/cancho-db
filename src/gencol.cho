@@ -401,6 +401,10 @@ pub fn fill[&q, &z, &r, &o](p: &!z pager.Pager, w: &!q exec.Work, r: &r [byte], 
         if contents(w.ws)[b + 1] == 2 {
             return failed(contents(w.ws)[b + 2] - 1);
         }
+        if contents(w.ws)[b] == row.t_json() {
+            // (a `json` is stored as its text, docs/m3-engine.md 6ec)
+            contents(w.ws)[b] = row.t_text();
+        }
         // (not into the last 4096 bytes of `tmp`, which an UPDATE gives as `out`)
         let f = exec.enc(contents(w.tmp)[0..126976], va, contents(w.ws), b, contents(w.ar));
         if f < 0 {

@@ -131,6 +131,11 @@ pub fn e_seq_max() -> [] int {
     return 29;
 }
 
+// A `json` column in a primary key, a UNIQUE constraint or an index (docs/m3-engine.md 6ec 4): PostgreSQL has no btree operator class for the type.
+pub fn e_no_opclass() -> [] int {
+    return 30;
+}
+
 pub fn sqlstate(code: int) -> [] &static [byte] {
     if code == 1 {
         return "22012";
@@ -220,6 +225,9 @@ pub fn sqlstate(code: int) -> [] &static [byte] {
     }
     if code == e_seq_max() {
         return "2200H";
+    }
+    if code == e_no_opclass() {
+        return "42704";
     }
     return "XX000";
 }
