@@ -295,7 +295,7 @@ It needs:
   the first time;
 - a PostgreSQL server (16 here; CI runs 18). The script starts a throwaway one.
 
-`checks` runs everything but the mutants; `mutants-a` to `mutants-k` run a shard of them each. CI runs the twelve at once, once per pull request head (and for `main`), and a newer push to a pull request cancels the run it makes stale.
+`checks` runs everything but the mutants; `mutants-a` to `mutants-p` run a shard of them each. CI runs the seventeen at once, once per pull request head (and for `main`), and a newer push to a pull request cancels the run it makes stale.
 
 ## Landing page
 

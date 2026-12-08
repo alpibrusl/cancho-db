@@ -5840,6 +5840,15 @@ def run_shadow(cancho):
     import queue
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in SHADOW if not only or only in m[0]]
+    # the group is cut in slices as the server's is (run_wire), each mutant being a whole run of tests/shadow_e2e.py: MUTANT_SLICE=K/N keeps every N-th
+    # mutant from the K-th (the adversarial engines are built in each slice)
+    part = os.environ.get("MUTANT_SLICE")
+    if part:
+        k, n = (int(x) for x in part.split("/"))
+        if not 0 <= k < n:
+            print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
+            return 1
+        table = table[k::n]
     port = os.environ.get("PG_E2E_PORT", "5532")
     workers = int(os.environ.get("MUTANT_JOBS", "3"))
     dbs = queue.Queue()
