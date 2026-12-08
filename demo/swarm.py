@@ -140,7 +140,7 @@ def eur(cents):
 
 # --------------------------------------------------------------------------------------------------------------------------------- engine
 class Engine:
-    def __init__(self, repo, workdir, python):
+    def __init__(self, repo, workdir, python, options=("places=48",)):
         self.repo, self.dir, self.python = repo, workdir, python
         self.pages = os.path.join(workdir, "pages")
         with open(os.path.join(workdir, "signing.key"), "w") as f:
@@ -155,7 +155,7 @@ class Engine:
         s.close()
         self.log = open(os.path.join(workdir, "engine.err"), "wb")
         self.p = subprocess.Popen([os.path.join(repo, "build/engine"), self.pages, str(self.port), os.path.join(workdir, "signing.key"),
-                                   os.path.join(workdir, "root.pub"), "places=48"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                                   os.path.join(workdir, "root.pub")] + list(options), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         line = self.p.stderr.readline()
         if line != b"listening\n":
             raise SystemExit("swarm: the engine did not start: %r" % line)
@@ -239,10 +239,12 @@ class Shop:
                        rule=m.group(1) if m else None, at="login")
         else:
             try:
+                t = time.perf_counter()
                 cur = c.execute(sql)
+                ms = (time.perf_counter() - t) * 1000
                 rows = [[jsonable(v) for v in r] for r in cur.fetchall()] if cur.description else None
                 cols = [d.name for d in cur.description] if cur.description else None
-                ans = dict(ok=True, status=cur.statusmessage, rows=rows, cols=cols)
+                ans = dict(ok=True, status=cur.statusmessage, rows=rows, cols=cols, ms=ms)
             except psycopg.Error as e:
                 text = (e.diag.message_primary or str(e)).strip()
                 m = REFUSED.search(text)
@@ -523,6 +525,12 @@ def main(argv):
     result = {}
     try:
         result = show(args, e, s, ev, stop, client, pace, workdir)
+        # for act 7: what the catalog agent's divided prices did on Cancho DB, read back from its branch and from main
+        cdb = {}
+        for b in ("catalog", "main"):
+            a = s.run("owner", "select price_cents from products where sku = 'COF-01'", b, quiet=True)
+            cdb[b] = int(a["rows"][0][0]) if a["ok"] and a["rows"] else None
+        result["cdb_price"] = cdb
     finally:
         stop.set()
         s.close()
@@ -532,7 +540,7 @@ def main(argv):
     if args.postgres:
         import pgside
         try:
-            pgside.run(args.postgres, ev)
+            pgside.run(args.postgres, ev, lambda b, sku: result.get("cdb_price", {}).get(b))
         except psycopg.Error as x:
             ev.emit("say", agent="owner", text="(the PostgreSQL act failed: %s)" % str(x).strip()[:200])
     if args.dolt:
@@ -570,9 +578,9 @@ def show(args, e, s, ev, stop, client, pace, workdir):
     ev.emit("act", title="2. A branch for each agent", sub="select cancho_fork(name): instant, whatever the size")
     time.sleep(pace * 1.5)
     for b in shop.FORKED:
-        t = time.perf_counter()
-        s.fork(b)
-        ev.emit("say", agent="owner", text="forked %s in %.1f ms" % (b, (time.perf_counter() - t) * 1000))
+        a = s.fork(b)
+        if a["ok"]:
+            ev.emit("say", agent="owner", text="forked %s in %.1f ms" % (b, a["ms"]))
         time.sleep(pace / 2)
     before_merges = s.tips["main"]
 

@@ -24,7 +24,7 @@ ACT_LINES = {
     4: "A reviewer agent, read only on every branch, compares each branch with main, and recommends.",
     5: "The owner merges what the reviewer recommends. Each merge is one commit, with two parents.",
     6: "Then, forensics. The log is read out of the page file and checked by an independent verifier: every commit, and the token that made it.",
-    7: "For comparison, the rehearsal's statements on PostgreSQL, with one role per agent, and no branches.",
+    7: "Now the same feed on PostgreSQL, at its strictest: a role per agent, each granted only the columns its job writes.",
     8: "And the same statements on Dolt, a SQL database with branches: a user per agent, and write permission on its own branch only.",
 }
 END_LINE = "Branches to keep agents apart, tokens for what each may do, and a log that anyone can verify. That is Cancho DB."
@@ -153,9 +153,9 @@ EVENT_TEXTS = (
     "The reviewer recommends rejecting the catalog branch: its prices were divided by one hundred.",
     "Two branches changed the same row. The merge is refused, and the refusal names the row: nothing vanishes silently.",
     "Main's prices: the discount is live, and the injection never reached them.",
-    "Here, the injected change goes live at once, and checkout sells at the broken price.",
-    "And two agents acting on what they read earlier lose an update, with no error. To be fair, grants and staging copies can close some of "
-    "this, by hand.",
+    "A column grant stops the catalog agent here too. But a pricing agent must write prices: fed the same instruction, its change goes "
+    "live at once, and checkout sells at the broken price.",
+    "And two agents acting on what they read minutes apart lose an update, with no error: no isolation level sees it.",
     "Dolt's branch permissions refuse the catalog agent on main too. On this, the two agree.",
     "Dolt merges cell by cell: only the price both branches changed is a conflict, where Cancho DB refused the whole row.",
     "But the catalog agent committed in the owner's name, and Dolt's log says owner. Whether a commit was allowed is the server's word; "

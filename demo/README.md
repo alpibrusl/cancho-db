@@ -59,6 +59,27 @@ build/venv/bin/python demo/record.py --out build/swarm.mp4 --captions \
     -- --cancho-db . --fooled-catalog --api-key-file KEY --postgres DSN --dolt PATH/TO/dolt
 ```
 
+Short clips, one theme each, from a captioned recording: `record.py --captions` also writes `swarm.acts.json` (where each act
+starts, the forks' times, the verifier's line), and `clips.py` cuts the acts of each theme and puts them between an opening card
+and a closing card (`demo/cards.html`, drawn with Playwright; the cards quote only this run's numbers). It writes
+`NN-<theme>.mp4` and `all.mp4`, the whole run between the same cards. A throwaway PostgreSQL made by `scripts/pg_throwaway.sh`
+is `SQL_ASCII`: give the DSN `client_encoding=utf8`.
+
+```sh
+build/venv/bin/python demo/clips.py build/swarm.mp4 --out build/clips
+```
+
+Three more clips, one newer feature each, from `demo/scenes.py` (they need `build/sidecar`, `build/proxy` and `build/shadow`, built by
+`scripts/check.sh`): **attest**, an agent that logs in by challenge through its sidecar and signs its own commits, then a row the server
+writes in its name, which `tools/verify.py --require-attest` rejects (`commit-unattested`); **erase**, a customer's name counted in the
+page file and every exported store before and after one DELETE on a server with `deletes=erase`, and the log verified after; **shadow**,
+an application on PostgreSQL through the proxy in tee-only mode, the comparator's measure as it writes it. Each scene writes a transcript
+of the real answers, which `demo/scene.html` plays at reading pace for the recording.
+
+```sh
+build/venv/bin/python demo/scenes.py --cancho-db . --postgres-port 5621 --out build/scenes   # 06-attest, 07-erase, 08-shadow
+```
+
 With a voice-over instead: each line is made by a text-to-speech command and heard back by a speech recogniser before it is
 used (made again with another seed until the words match). With cancho-gpu's Qwen3-TTS and Qwen3-ASR on a Mac's GPU (its
 `scripts/media speak` and `transcribe`, built as its `docs/cli.md` says):
@@ -105,11 +126,11 @@ What to say at each act, and what the screen shows. Everything on screen is real
 6. **Forensics.** "The log, read out of the page file by `build/logexport`, checked by `tools/verify.py`: `ok commits=N ... level=2+ir`."
    The green ticks on the graph are the verifier's, run again whenever the log grew. The table of commits by branch and agent, "what did the
    catalog agent do?" (every commit on its own branch), and main `AS OF` a commit before any merge.
-7. **PostgreSQL** (with `--postgres`). Same shop, same rehearsal statements, a role per agent. The injected update is live at once and
-   checkout sells at the broken price; two agents each acting on what they read earlier lose an update with no error. **Be fair**, and say
-   so (it is on the screen too): a column grant (`GRANT UPDATE (name)`) would stop this particular injection, though not an injected
-   *pricing* agent, whose job is to write prices; PostgreSQL can imitate branches with staging copies and a hand-written diff and merge;
-   `REPEATABLE READ` catches concurrent writers, not two agents minutes apart.
+7. **PostgreSQL** (with `--postgres`), at its strictest: same shop, a role per agent, each granted only the columns its job writes. The
+   catalog agent's injected price change is refused there too (`42501`): say so. The same instruction given to the pricing agent, whose job
+   is prices, goes live at once and checkout sells at the broken price; beside it, the catalog agent's identical write on Cancho DB, on its
+   branch and not on main, read back from both. Two agents each acting on what they read minutes apart lose an update with no error: no
+   isolation level sees two transactions that do not overlap.
 
 8. **Dolt** (with `--dolt`). "The fair comparison: a SQL database with branches." Its branch permissions refuse the catalog agent's
    write and merge on main, **as Cancho DB does: say so**. Its merge is per cell, so only the price both branches changed conflicts
