@@ -48,7 +48,7 @@ mutants() {
     fi
 }
 
-echo "== the parts of this script are the jobs CI runs"; for p in checks mutants-a mutants-b mutants-c mutants-d mutants-e mutants-f mutants-g mutants-h mutants-i mutants-j mutants-k mutants-l mutants-m mutants-n mutants-o mutants-p; do grep -q "^ *- $p\$" .github/workflows/ci.yml || { echo "ci.yml has no job for $p" >&2; exit 1; }; done; [ "$(grep -c '^ *- \(checks\|mutants-[a-z]\)$' .github/workflows/ci.yml)" = 12 ] || { echo "ci.yml names a part this script does not have" >&2; exit 1; }
+echo "== the parts of this script are the jobs CI runs"; for p in checks mutants-a mutants-b mutants-c mutants-d mutants-e mutants-f mutants-g mutants-h mutants-i mutants-j mutants-k mutants-l mutants-m mutants-n mutants-o mutants-p; do grep -q "^ *- $p\$" .github/workflows/ci.yml || { echo "ci.yml has no job for $p" >&2; exit 1; }; done; [ "$(grep -c '^ *- \(checks\|mutants-[a-z]\)$' .github/workflows/ci.yml)" = 17 ] || { echo "ci.yml names a part this script does not have" >&2; exit 1; }
 echo "== formatting";                "$CANCHO" fmt --check src
 echo "== vectors are reproducible";  rm -rf build/vectors && python3 tools/gen_vectors.py build/vectors >/dev/null && diff -r vectors build/vectors
 echo "== the landing page (docs/index.html, served by Pages from branch main, folder /docs): its counts are current"; python3 scripts/site.py --check
