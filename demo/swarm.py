@@ -239,10 +239,12 @@ class Shop:
                        rule=m.group(1) if m else None, at="login")
         else:
             try:
+                t = time.perf_counter()
                 cur = c.execute(sql)
+                ms = (time.perf_counter() - t) * 1000
                 rows = [[jsonable(v) for v in r] for r in cur.fetchall()] if cur.description else None
                 cols = [d.name for d in cur.description] if cur.description else None
-                ans = dict(ok=True, status=cur.statusmessage, rows=rows, cols=cols)
+                ans = dict(ok=True, status=cur.statusmessage, rows=rows, cols=cols, ms=ms)
             except psycopg.Error as e:
                 text = (e.diag.message_primary or str(e)).strip()
                 m = REFUSED.search(text)
@@ -576,9 +578,9 @@ def show(args, e, s, ev, stop, client, pace, workdir):
     ev.emit("act", title="2. A branch for each agent", sub="select cancho_fork(name): instant, whatever the size")
     time.sleep(pace * 1.5)
     for b in shop.FORKED:
-        t = time.perf_counter()
-        s.fork(b)
-        ev.emit("say", agent="owner", text="forked %s in %.1f ms" % (b, (time.perf_counter() - t) * 1000))
+        a = s.fork(b)
+        if a["ok"]:
+            ev.emit("say", agent="owner", text="forked %s in %.1f ms" % (b, a["ms"]))
         time.sleep(pace / 2)
     before_merges = s.tips["main"]
 
