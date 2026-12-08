@@ -252,3 +252,67 @@ class Tee:
                 s.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+
+
+# ---------------------------------------------------------------------------------------------------- a comparator beside a suite's proxy
+# (docs/m3-engine.md "6dy J5f": the end-to-end suites with the shadow attached.) Every suite starts its proxies with proxy_popen. Without $SHADOW_SUITE
+# it is subprocess.Popen and nothing else. With $SHADOW_SUITE (a directory), each proxy is given `shadow=PORT` and a comparator is started attached to it:
+# the comparator $SHADOW_BIN (default: `shadow` beside the proxy), its engine $SHADOW_ENGINE (default: `engine` beside the proxy), `pg=` the proxy's
+# PostgreSQL ($PG_E2E_PORT) and database, and the words of $SHADOW_WORDS (default `every=0 resync=all`). Each keeps its report and its standard error in a directory
+# of its own under $SHADOW_SUITE, named after the suite and a number; at the suite's exit its proxies are stopped and its comparators waited for.
+_shadows = []
+
+
+def _free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def proxy_popen(argv, **kw):
+    import os
+    import sys
+    from pathlib import Path
+    where = os.environ.get("SHADOW_SUITE", "")
+    if not where:
+        return subprocess.Popen(argv, **kw)
+    beside = Path(argv[0]).resolve().parent
+    sport, eport = _free_port(), _free_port()
+    p = subprocess.Popen(list(argv) + ["shadow=%d" % sport], **kw)
+    if not _shadows:
+        import atexit
+        atexit.register(_shadow_reap)
+    sub = Path(where) / ("%s-%d" % (Path(sys.argv[0]).stem, len(_shadows) + 1))
+    (sub / "report").mkdir(parents=True)
+    words = os.environ.get("SHADOW_WORDS", "every=0 resync=all").split()
+    cargv = [os.environ.get("SHADOW_BIN", str(beside / "shadow")), str(sport), os.environ.get("SHADOW_ENGINE", str(beside / "engine")), str(eport),
+             str(sub / "report"), "pg=%s/%s/%s" % (os.environ.get("PG_E2E_PORT", "5532"), argv[6], argv[7])] + words
+    c = subprocess.Popen(cargv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(sub / "shadow.err", "wb"))
+    _shadows.append((p, c, eport, sub))
+    return p
+
+
+def _shadow_reap():
+    """At the suite's exit: its proxies stopped (their tees end), then each comparator given a minute to read its tee to the end and write its report."""
+    for p, _, _, _ in _shadows:
+        if p.poll() is None:
+            p.terminate()
+    for p, c, eport, sub in _shadows:
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        try:
+            c.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            c.terminate()
+            try:
+                c.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                c.kill()
+                c.wait()
+        (sub / "status").write_text("%d\n" % c.returncode)
+        # an engine the comparator did not reap (it was killed): by its page file's name
+        subprocess.run(["pkill", "-KILL", "-f", "shadow-%d.pages" % eport], capture_output=True)

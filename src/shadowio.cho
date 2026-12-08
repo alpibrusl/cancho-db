@@ -48,20 +48,23 @@ pub res struct Sh {
     ls: Box[[byte]],
     ld: Box[[byte]],
     lf: Box[[byte]],
+    // (6dy J5f) the first eight bytes of the commits the load's snapshot saw past the log's place when it was taken, as two integers each
+    lm: Box[[int]],
     tp: Poller,
     ep: Poller,
 }
 
 pub fn new_sh[&h](heap: &!h Heap, tp: Poller, ep: Poller) -> [heap] Sh {
-    return Sh { tb: box_slice(heap, sm.tee_buf(), byte_of(0)), hb: box_slice(heap, held.bytes(), byte_of(0)), hi: box_slice(heap, held.ints(), 0), st: box_slice(heap, sm.stride() * sm.slots(), 0), g: box_slice(heap, sm.globals(), 0), ms: box_slice(heap, sm.unit_max() + 2 * 65536, byte_of(0)), an: box_slice(heap, sm.answer_max(), byte_of(0)), en: box_slice(heap, sm.answer_max(), byte_of(0)), rb: box_slice(heap, sm.piece(), byte_of(0)), sp: box_slice(heap, sm.piece() + 16, byte_of(0)), sq: box_slice(heap, 256, byte_of(0)), w: box_slice(heap, compare.scratch_ints(), 0), tk: box_slice(heap, compare.toks_size(65536), 0), out: box_slice(heap, compare.out_ints(), 0), fpb: box_slice(heap, 8 * sm.fps(), byte_of(0)), fpi: box_slice(heap, 6 * sm.fps(), 0), rtb: box_slice(heap, sm.tag_len() * sm.tags_kept(), byte_of(0)), rti: box_slice(heap, 2 * sm.tags_kept(), 0), txt: box_slice(heap, 32768, byte_of(0)), ef: box_slice(heap, compare.feed_ints(), 0), ev: box_slice(heap, 32, 0), pw: box_slice(heap, 256, byte_of(0)), ls: box_slice(heap, 65536, byte_of(0)), ld: box_slice(heap, 2097152, byte_of(0)), lf: box_slice(heap, sm.answer_max(), byte_of(0)), tp: tp, ep: ep };
+    return Sh { tb: box_slice(heap, sm.tee_buf(), byte_of(0)), hb: box_slice(heap, held.bytes(), byte_of(0)), hi: box_slice(heap, held.ints(), 0), st: box_slice(heap, sm.stride() * sm.slots(), 0), g: box_slice(heap, sm.globals(), 0), ms: box_slice(heap, sm.unit_max() + 2 * 65536, byte_of(0)), an: box_slice(heap, sm.answer_max(), byte_of(0)), en: box_slice(heap, sm.answer_max(), byte_of(0)), rb: box_slice(heap, sm.piece(), byte_of(0)), sp: box_slice(heap, sm.piece() + 16, byte_of(0)), sq: box_slice(heap, 256, byte_of(0)), w: box_slice(heap, compare.scratch_ints(), 0), tk: box_slice(heap, compare.toks_size(65536), 0), out: box_slice(heap, compare.out_ints(), 0), fpb: box_slice(heap, 8 * sm.fps(), byte_of(0)), fpi: box_slice(heap, 6 * sm.fps(), 0), rtb: box_slice(heap, sm.tag_len() * sm.tags_kept(), byte_of(0)), rti: box_slice(heap, 2 * sm.tags_kept(), 0), txt: box_slice(heap, 32768, byte_of(0)), ef: box_slice(heap, compare.feed_ints(), 0), ev: box_slice(heap, 32, 0), pw: box_slice(heap, 256, byte_of(0)), ls: box_slice(heap, 65536, byte_of(0)), ld: box_slice(heap, 2097152, byte_of(0)), lf: box_slice(heap, sm.answer_max(), byte_of(0)), lm: box_slice(heap, 2 * sm.marks_max(), 0), tp: tp, ep: ep };
 }
 
 pub fn drop_sh[&h](heap: &!h Heap, sh: Sh) -> [heap] int {
-    let Sh { tb, hb, hi, st, g, ms, an, en, rb, sp, sq, w, tk, out, fpb, fpi, rtb, rti, txt, ef, ev, pw, ls, ld, lf, tp, ep } = sh;
+    let Sh { tb, hb, hi, st, g, ms, an, en, rb, sp, sq, w, tk, out, fpb, fpi, rtb, rti, txt, ef, ev, pw, ls, ld, lf, lm, tp, ep } = sh;
     unbox_slice(heap, pw);
     unbox_slice(heap, ls);
     unbox_slice(heap, ld);
     unbox_slice(heap, lf);
+    unbox_slice(heap, lm);
     unbox_slice(heap, tb);
     unbox_slice(heap, hb);
     unbox_slice(heap, hi);

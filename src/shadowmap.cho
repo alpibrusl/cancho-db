@@ -10,7 +10,7 @@ pub fn slots() -> [] int {
 }
 
 pub fn stride() -> [] int {
-    return 40;
+    return 41;
 }
 
 // What is read from the tee at once: a record is at most the proxy's ring (4 MiB) and its header.
@@ -151,6 +151,11 @@ pub fn s_named() -> [] int {
 
 pub fn s_wait() -> [] int {
     return 39;
+}
+
+// (6dy J5f) 1 from a run's start until the client's unit that parses an unnamed statement: the run's engine has not got the one it parsed before
+pub fn s_fresh() -> [] int {
+    return 40;
 }
 
 // The globals, `contents(sh.g)`:
@@ -453,6 +458,37 @@ pub fn g_lcut() -> [] int {
     return 73;
 }
 
+// (6dy J5f) the statements of a call of the proxy's own (`cancho_fork`, `cancho_merge`, `cancho_erase`), each answered in its own words on each
+// side: counted, not compared
+pub fn g_calls() -> [] int {
+    return 74;
+}
+
+// (6dy J5f) when the load next asks PostgreSQL whether a session waits on a lock the load holds (ms)
+pub fn g_lchk() -> [] int {
+    return 75;
+}
+
+// (6dy J5f) the largest index of a commit in the log the comparator has read (a C, or the commits the log held, from H), -1 none
+pub fn g_lastc() -> [] int {
+    return 76;
+}
+
+// (6dy J5f) `g_lastc` when the load's snapshot was taken: a commit past it is in the load only if the snapshot saw its id
+pub fn g_lsnap() -> [] int {
+    return 77;
+}
+
+// (6dy J5f) how many ids `lm` holds
+pub fn g_marks() -> [] int {
+    return 78;
+}
+
+// (6dy J5f) the ids of commits past `g_lsnap` a snapshot may see: more is `load-marks`
+pub fn marks_max() -> [] int {
+    return 1024;
+}
+
 pub fn globals() -> [] int {
     return 80;
 }
@@ -485,6 +521,9 @@ pub fn end_tag(t: int) -> [] &static [byte] {
     }
     if t == 10 {
         return "shadow-unseen-write";
+    }
+    if t == 11 {
+        return "shadow-merge";
     }
     return "shadow-stopped";
 }
@@ -527,4 +566,9 @@ pub fn e_pg() -> [] int {
 
 pub fn e_unseen_write() -> [] int {
     return 10;
+}
+
+// (6dy J5f) a merge into a branch the engine is given: its rows come from a branch the engine was not
+pub fn e_merge() -> [] int {
+    return 11;
 }

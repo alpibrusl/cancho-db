@@ -5752,7 +5752,7 @@ SHADOW = [
     ('shadow-load: a new run does not wait for every=', 'proxy/shadow.cho', '        g[sm.g_next()] = g[sm.g_lstart()] + 1000 * g[sm.g_every()];\n    }\n    return 0;', '        g[sm.g_next()] = 0;\n    }\n    return 0;'),
     ("shadow-load: a client inside a unit is held from the run's start", 'proxy/shadow.cho', '                if between(st, p) {', '                if true {'),
     ('shadow-load: a client that prepared by name is followed in the new engine', 'proxy/shadow.cho', 'st[p + sm.s_named()] == 1 && st[p + sm.s_unseen()] == 0 {', 'st[p + sm.s_named()] == 2 && st[p + sm.s_unseen()] == 0 {'),
-    ("shadow-load: an unseen client's write does not end the run", 'proxy/shadow.cho', '                    if st[p + sm.s_cidx()] > g[sm.g_ord()] {', '                    if false {'),
+    ("shadow-load: an unseen client's write does not end the run", 'proxy/shadow.cho', '                    if !ld.in_load(sh, p) {', '                    if false {'),
     ('shadow-load: an unloadable database is not counted', 'proxy/shadow.cho', '        } else {\n            g[sm.g_unloadable()] = g[sm.g_unloadable()] + 1;', '        } else {\n            g[sm.g_unloadable()] = g[sm.g_unloadable()] + 0;'),
     ('shadow-load: a unit that ended while the run was asked for is replayed', 'proxy/shadow.cho', '    if was == 1 && (g[sm.g_run()] == sm.r_asked() ||', '    if was == 1 && (false ||'),
     ('shadow-load: the engine keeps no counter of a load', 'src/execw.cho', '    if ic >= 0 && sr == 0 && ld > 0 {', '    if ic >= 0 && sr == 0 && ld > 0 && false {'),
@@ -5764,6 +5764,24 @@ SHADOW = [
     ('shadow-default: LOCALTIMESTAMP is not loaded', 'src/shadowload.cho', "'transaction_timestamp()', 'LOCALTIMESTAMP')", "'transaction_timestamp()')"),
     ('shadow-default: a clock default of any type is loaded', 'src/shadowload.cho', " and a.ty in ('timestamp with time zone', 'timestamp without time zone') as ck", " as ck"),
     ('shadow-default: statement_timestamp() is loaded as now()', 'src/shadowload.cho', "a.dx in ('now()', 'CURRENT_TIMESTAMP',", "a.dx in ('now()', 'statement_timestamp()', 'CURRENT_TIMESTAMP',"),
+    # 6dy J5f: what the suites showed (the proxy's own calls, a load that gives way, the snapshot's place, the unnamed statement across a run's start)
+    ('shadow-suite: a fork is not known for one', 'src/compare.cho', '                f = f | 8;', '                f = f | 0;'),
+    ('shadow-suite: a merge is not known for one', 'src/compare.cho', '                f = f | 16;', '                f = f | 0;'),
+    ('shadow-suite: an erase is not known for one', 'src/compare.cho', '                f = f | 32;', '                f = f | 0;'),
+    ('shadow-suite: an erase PostgreSQL committed is not given', 'proxy/shadow.cho', '} else if flags / 32 % 2 == 1 && st[p + sm.s_cidx()] >= 0 {', '} else if flags / 32 % 2 == 1 && false {'),
+    ('shadow-suite: a merge that committed does not end the run', 'proxy/shadow.cho', '                    if flags / 16 % 2 == 1 && st[p + sm.s_cidx()] >= 0 {', '                    if false {'),
+    ('shadow-suite: the calls are not said', 'src/shadowrep.cho', '    p = kv(t, p, " call", g[sm.g_calls()]);', '    p = kv(t, p, " call", 0);'),
+    ("shadow-suite: a merge's end is said as a stop", 'src/shadowmap.cho', '    if t == 11 {\n        return "shadow-merge";', '    if t == 11 {\n        return "shadow-stopped";'),
+    ('shadow-suite: a load does not give way to a session waiting on its lock', 'src/shadowload.cho', '                if has_row(sh) {\n                    return put_tag(tagb, "load-lock");', '                if false {\n                    return put_tag(tagb, "load-lock");'),
+    ('shadow-suite: a load asks once whether a session waits on it', 'src/shadowload.cho', 'contents(sh.g)[sm.g_lchk()] = clock_ms(clk) + lock_every();', 'contents(sh.g)[sm.g_lchk()] = clock_ms(clk) + 1000000;'),
+    ('shadow-suite: the waiters are read from pg_stat_activity, once a transaction', 'src/shadowload.cho', '"select 1 from pg_locks where not granted and pg_backend_pid() = any(pg_blocking_pids(pid)) limit 1"', '"select 1 from pg_stat_activity where pg_backend_pid() = any(pg_blocking_pids(pid)) limit 1"'),
+    ("shadow-suite: the snapshot's commits past the log's place are not kept", 'src/shadowload.cho', '    g[sm.g_marks()] = m;', '    g[sm.g_marks()] = 0;'),
+    ("shadow-suite: a commit past the log's place is in the load by its place alone", 'src/shadowload.cho', '    if c <= g[sm.g_lsnap()] {\n        return true;\n    }', '    if true {\n        return true;\n    }'),
+    ('shadow-suite: a unit that binds an unnamed statement from before the run is given', 'proxy/shadow.cho', '                let skip = un == 2 && st[p + sm.s_fresh()] == 1;', '                let skip = false;'),
+    ("shadow-suite: a run's start does not mark the clients fresh", 'proxy/shadow.cho', '        st[p + sm.s_fresh()] = 1;', '        st[p + sm.s_fresh()] = 0;'),
+    ('shadow-suite: a unit that parses an unnamed statement does not clear fresh', 'proxy/shadow.cho', '                if un == 1 {\n                    st[p + sm.s_fresh()] = 0;', '                if false {\n                    st[p + sm.s_fresh()] = 0;'),
+    ('shadow-suite: a Bind of the unnamed statement is not seen', 'proxy/shadow.cho', '            if i + 1 < n && int_of(ms[i + 1]) == 0 {\n                return 2;', '            if i + 1 < n && int_of(ms[i + 1]) == 0 {\n                return 0;'),
+    ('shadow-suite: a write so bound does not end the run', 'proxy/shadow.cho', '                        if st[p + sm.s_cwrote()] == 1 {\n                            end_run(con, tw, sh, child, pages, name, sm.e_unseen_write());', '                        if false {\n                            end_run(con, tw, sh, child, pages, name, sm.e_unseen_write());'),
 ]
 
 SHADOW_SRCS = ("proxy/shadow.cho", "src/compare.cho", "src/held.cho", "src/lex.cho", "src/shadowmap.cho", "src/shadowimg.cho", "src/shadowrep.cho", "src/shadowio.cho", "src/shadowload.cho")
@@ -6081,9 +6099,17 @@ def run_engine(cancho):
                     return label, "killed   %-46s seed %s: %s" % (label, seed, (first[0] if first else "a crash")[:80]), False
             return label, "SURVIVED %-46s every statement agrees" % label, True
 
+    def timed(mutant):
+        # a mutant whose test does not end in its time is killed by it, as the other groups count one ("FAIL timed out"): an exception here
+        # would end the whole group at the first such mutant, every result after it unprinted
+        try:
+            return one(mutant)
+        except subprocess.TimeoutExpired as e:
+            return mutant[0], "killed   %-46s FAIL timed out after %d s" % (mutant[0], e.timeout), False
+
     survivors = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(4, os.cpu_count() or 1))) as pool:
-        for label, line, alive in pool.map(one, table):
+        for label, line, alive in pool.map(timed, table):
             print(line, flush=True)
             if alive:
                 survivors.append(label)

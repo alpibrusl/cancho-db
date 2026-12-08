@@ -9572,13 +9572,17 @@ All in Python where the tests already are, against a PostgreSQL of `scripts/pg_t
 - **Q8. Which engine made a commit** (section 7 had it in the commit's `code`)? *Not part of J5*: neither the proxy nor the engine sets `code` today
   (`src/commitpath.cho` `conclude` and `src/facts.cho` `seal` pass it empty). It is J6's to decide.
 - **Q9. How long is "long enough to matter" for gate 5?** *The end-to-end suites with `divergent=0` (J5f), and then a sibling's workload for 24 hours*,
-  its measure written down, not held to a threshold: the measure is what an owner decides J6 on.
+  its measure written down, not held to a threshold: the measure is what an owner decides J6 on. *(At J5f the suites ran under the comparator: `divergent=0` in six
+  of the eight; the 12 divergences of `ext_e2e` and `drivers_e2e` are the engine's description of a parameter with no type, open; 6dy J5f as built.)*
 - **Q10. A definition's effect is compared only through the statements after it** (3). *Default: so*; comparing both catalogues after each definition
   (`information_schema.columns`, which the engine answers, 6dt) is the alternative, at a read of PostgreSQL's catalogue per definition.
 
 **Not decided here (open).** What the engine answers for a statement after its transaction was failed by a refusal, beyond `25P02`, is not compared;
 savepoints and isolation levels the proxy lets through (if it does: read at J5b) are compared as any statement; a fork or a merge through the proxy is
-replayed and compared as any unit, and the engine's answer to `cancho_fork` and `cancho_merge` against the proxy's has not been read side by side;
+replayed and compared as any unit, and the engine's answer to `cancho_fork` and `cancho_merge` against the proxy's has not been read side by side
+*(decided in 6dy J5f, once the suites had read them side by side: the engine refuses a fork with no key and knows no branch the proxy made, and
+answers an erase in other columns; a fork, a merge and an erase are not compared, counted `call`, an erase PostgreSQL committed is given to the
+engine and a merge that committed ends the run, `shadow-merge`)*;
 `COPY` and the function call are refused by the proxy (`frame_client`), so never in a unit.
 
 ### 6dy J5a: the tee, refined before its code
@@ -9923,7 +9927,7 @@ engine=<SQLSTATE>] alone`. No value, row, count of rows, text, parameter or hash
 
 **Not in J5b (each a later slice's, as 8 says).** Images and the clock (J5c); several clients beyond what 4 needs, a unit PostgreSQL rolled back that
 the engine would commit (an autocommit write whose commit failed is handled above by sending nothing), sequences drawn at once (J5d); the load and a
-new run (J5e); the suites (J5f). Open for J5b: the comparator keeps no table of statements prepared in an earlier exchange, so their rows are compared
+new run (J5e); the suites (J5f; *reached at J5f*, 6dy J5f as built). Open for J5b: the comparator keeps no table of statements prepared in an earlier exchange, so their rows are compared
 by count; window functions whose values depend on an order no `ORDER BY` fixes (`row_number() over ()`) are compared as any rows.
 
 ### 6dy J5b, as built
@@ -10223,7 +10227,7 @@ and is not one). The `M` of the proxy's own errors is the proxy's tag and fixed 
 - *in a transaction* (the client's `COMMIT`): `rollback`, as J5b.
 
 Counted `commit-failed`, and in `proxy-answered` as before. Fork and merge's `40001` and `42710` (a `cancho_fork` or `cancho_merge` that raced) are
-not among them: a fork or a merge through the proxy is open (6dy, "Not decided here").
+not among them: a fork or a merge through the proxy is open (6dy, "Not decided here"; *decided at J5f*: counted `call`, not compared, 6dy J5f).
 
 **Part of an exchange the proxy refused (choice).** In the extended protocol the proxy answers each message as it comes, and a refusal of one skips
 to the `Sync` (read: `frame_client`, 6dy J5b's exchanges): the messages before it were run by PostgreSQL. The comparator finds the message refused by
@@ -10278,7 +10282,8 @@ to a new `src/shadowrep.cho`, a commit of its own that changes no behaviour (the
 for a commit failed go in `src/compare.cho` (1,079 lines); the counts in `src/shadowmap.cho`; the replay's new branches in `proxy/shadow.cho`.
 `src/serve.cho` (1,958) is not touched.
 
-**Not in J5d.** Sequences, the load and a new run after an end (J5e); the suites (J5f); a fork or a merge through the proxy (open); `unknown`
+**Not in J5d.** Sequences, the load and a new run after an end (J5e); the suites (J5f); a fork or a merge through the proxy (open; *both reached at
+J5f*: 6dy J5f as built); `unknown`
 reached only by an engine that is wrong (above).
 
 ### 6dy J5d, as built
@@ -10349,7 +10354,8 @@ the statements prepared afterwards). Two of J5b's mutants whose lines J5d moved 
   will fail if that changes. *(Reached at J5e: a sequence PostgreSQL holds is loaded as its table's counter, and draws during and after a load
   agree, 6dy J5e as built.)*
 - *A fork or a merge through the proxy* is not replayed apart: their `40001` and `42710` when they raced are not told as a commit failed, and are
-  answered by the proxy (not compared, the engine given the status's substitute, J5b). Not measured.
+  answered by the proxy (not compared, the engine given the status's substitute, J5b). Not measured. *(At J5f: neither is given to the engine nor
+  compared, counted `call`; a raced one is still not measured.)*
 - *A `Query` of several statements the proxy refused part of* is left as J5b left it (the walk follows the extended protocol only); whether the
   proxy refuses a part of such a `Query` after running the rest is not read.
 - *The crossed units' differences are what PostgreSQL's isolation allows* in the four scripted cases; four clients writing at random rows, with
@@ -10421,7 +10427,9 @@ did). *This departs from 1*, which kept "from empty" as a start of its own: one 
 3. *The load* (below), on PostgreSQL's connection of `pg=` and one engine connection of its own, while the tee is not read (the proxy's ring holds
    what comes, 4); its `ord` is the largest `cdb.mark.ord` the snapshot sees.
 4. *Then units are replayed again*: a unit that ends with a **C** whose index is at most `ord` is in the load and is not replayed (counted
-   `in-load`); every other unit of a held client is replayed as before (6dy J5b), so a unit open across the snapshot that committed after it is
+   `in-load`) *(corrected in 6dy J5f: an index at most `ord` is not enough, as `cdb.mark` may hold another log's commits at the same places, and
+   `proxy_e2e`'s proxies, each with a fresh log on one database, made a unit be taken for one in the load that was not; a unit read after the snapshot
+   is in the load when its commit's id is one the snapshot saw, J5f's 5)*; every other unit of a held client is replayed as before (6dy J5b), so a unit open across the snapshot that committed after it is
    replayed against the load.
 
 *Why no unit open across the snapshot needs more than 2's crossing* (choice, argued; a test holds it, below): a unit U whose statements ran before the
@@ -10587,6 +10595,7 @@ before the code** (`tests/shadow_e2e.py`, four new parts; every comparator given
 
 **Not in J5e.** The suites (J5f); a table of a client's statements prepared by name (above, open); a sequence drawn before S1 by a unit that commits
 after the snapshot (above, open); reading the tee while a load runs; a load of tables outside `public`; a fork or a merge through the proxy (open).
+*(The suites and a fork or a merge through the proxy reached at J5f, 6dy J5f as built.)*
 
 ### 6dy J5e, as built
 
@@ -10683,8 +10692,213 @@ mutant's original text occurs exactly once in its file (3,099 checked, none stal
 - *`$SHADOW_ADVERSARIES` reuses an adversarial engine built before* whenever its mutant's original text is still in its file, whatever else
   changed: a directory of engines built from an older tree made every adversary fail to start (`shadow-engine-start`), and so killed a mutant for
   the wrong reason, once, in this slice's work (the run was repeated with the directory emptied). The gate does not set it.
-- Tables outside `public`, a fork or a merge through the proxy, the suites under the comparator (J5f). One machine.
+- Tables outside `public`, a fork or a merge through the proxy, the suites under the comparator (J5f). One machine. *(At J5f: the suites run
+  under the comparator and a fork or a merge through the proxy counted `call`, 6dy J5f as built; tables outside `public` still open.)*
 
+### 6dy J5f: the suites under the comparator, refined before its code
+
+*Written before the code: gate 5's first run (8's row J5f), decided. Each statement is a choice unless it says read, measured or open.*
+
+**What was measured first** (probes at 7b41b5f, uncommitted: the eight suites of 8's row run with a comparator attached to every proxy they
+start, by a harness of the probes' own that is the one 1 below decides; `scripts/pg_throwaway.sh`'s PostgreSQL on port 5604; the times are of one
+run each, on a machine shared with other work):
+
+- *With no comparator* (`E2E_VERIFIERS="build/verify build/verify-go" python3 tests/<suite>_e2e.py build/proxy`, one database for all): `proxy_e2e`
+  99.9 s, `ext_e2e` 16.6, `erase_e2e` 3.3, `fork_e2e` 23.1, `merge_e2e` 29.4, `asof_e2e` 49.4; each passed.
+- *With one, on one database for all* (the gate's `cdb_e2e`): the database holds what every suite before left in it, `p0_big` (200,000 rows) and
+  `xe` with an unbounded `numeric` column, which the engine refuses: every load of it said `run 1 not started shadow-unloadable engine-unsupported`,
+  measured. So 2 below.
+- *With one, each suite on a database of its own* (`every=0 resync=all`): `ext_e2e`, `erase_e2e`, `merge_e2e`, `asof_e2e`, `l3a_e2e` and
+  `drivers_e2e` passed; `proxy_e2e` and `fork_e2e` failed, and the comparators said divergences of five shapes:
+  - `fork_e2e`, `merge_e2e`, `asof_e2e`, `l3a_e2e`: `reason=outcome pg=- engine=55000` at `select cancho_fork(...)` (11 times in the four suites, fp
+    `dde5a282e72d3a0b`): the engine with no key refuses a fork, `fork-no-commit` (read: its message), where the proxy answers the fork itself;
+  - `merge_e2e`, `l3a_e2e`: `reason=outcome pg=- engine=3D000` at `select cancho_merge(...)` (7 times, fp `615575385436471f`): the engine knows no branch
+    the proxy made, `merge-unknown-branch`;
+  - `erase_e2e`: `reason=columns col=1` at `select cancho_erase(...)` (fp `353560542155b1d1`): the proxy answers one text column `cancho_erase`
+    (`erased: n row(s) deleted, m delta row(s) scrubbed`) and the engine two, `row` and `past` (measured with `psql` on each);
+  - `ext_e2e`, `drivers_e2e`: `reason=description msg=t` (fp `5f8d772cf52baa94`, `6b05a8e1f9389add`): a statement parsed with no parameter types,
+    whose `ParameterDescription` from PostgreSQL gives the type of where the parameter stands and from the engine `text`; measured with a raw client
+    of the extended protocol on each: `select a, b from xe where a = $1` gives PostgreSQL `[23]` and the engine `[25]`; `insert into xe values ($1,
+    $2)` `[23, 25]` and `[25, 25]`. This is 6da's stated difference ("PostgreSQL infers a type from where the parameter stands; the engine does not,
+    here", read: 6da above).
+  - `proxy_e2e` and `fork_e2e` failed because a proxy did not start: `the row-delta capture could not be installed`, status 7. PostgreSQL's log
+    (`log_lock_waits`, `deadlock_timeout` 200 ms on the probes' server) says why: `select cdb.track_all()` waits for `AccessExclusiveLock` on
+    `p0_e2e`, held by a comparator's load (`fetch 100 from cdb_shadow_load`, in `pg_stat_activity`), longer than the proxy's 5 s (`shared.login_ms`,
+    read: `src/catalog.cho`). A load of `p0_e2e` takes seconds and a comparator loads again at each end; the suite starts proxies while others run.
+- *A comparator whose load gives way* (the probe of 4 below, with `pg_stat_activity` read for waiters) still failed `proxy_e2e`, and said a sixth
+  shape: `reason=outcome pg=23505 engine=-` at `insert into p2d values (1, 'dup')`, the row the client inserted first not in the engine. Read:
+  `src/shadowload.cho` takes the snapshot's place as `max(ord)` of all of `cdb.mark`, and a unit is in the load when its **C**'s index is at most that
+  (J5e step 4); `proxy_e2e` starts proxies with fresh logs on one database, so `cdb.mark` holds other logs' commits at the same places (measured on
+  the suites' databases: `proxy` 12 rows, the largest `ord` 48; `asof` 94 rows, 365; `fork` 26 rows in 6 schemas). A commit of the new log at a place
+  an older log had was taken for one in the load and not replayed. And `pg_stat_activity` is read once in a transaction (the load's checks saw no
+  waiter after the first; measured: the probe's load held `p0_e2e` 1.7 s after a `track_all` began to wait on it).
+- *After a description divergence, a seventh*: `reason=outcome pg=- engine=26000` at the first unit of a client in the new run (`ext_e2e`,
+  `drivers_e2e`, `msg=2`): the client had parsed the unnamed statement in a unit of the run before (`Parse`, `Describe`, `Sync`), and its next unit
+  binds it (`Bind`, `Execute`, `Sync`); the new run's engine never had it. Read: the unnamed statement outlives a `Sync` (PostgreSQL's protocol), and
+  J5e's "unseen" covers a statement prepared by name only.
+
+**What J5f builds.**
+
+1. *A comparator for each suite* (choice). `tools/pgtee.py` gains `proxy_popen(argv, ...)`, which each of the eight suites calls where it called
+   `subprocess.Popen` for its proxy. With no `$SHADOW_SUITE` it is `subprocess.Popen` and nothing else. With `$SHADOW_SUITE` (a directory) it adds
+   `shadow=PORT` to the proxy's arguments and starts a comparator on that tee: `$SHADOW_BIN` (default: `shadow` beside the proxy), its engine
+   `$SHADOW_ENGINE` (default: `engine` beside the proxy), `pg=` the suite's port and the proxy's own role and database, and the words of
+   `$SHADOW_WORDS` (default `every=0 resync=all`: a run after every end at once, so that as much of a suite is compared as can be). Its report and its
+   standard error go to `$SHADOW_SUITE/<suite>-<n>/`. At the suite's exit its proxies are stopped and each comparator given a minute to read its tee
+   to the end, then stopped; its status is written beside its report. *Why an environment variable:* the suites are run by `scripts/check.sh` with
+   their own arguments, and a variable reaches all of them through the one function they share, without a change to any suite's checks.
+2. *A database for each suite* (choice): the runner (7 below) sets `E2E_DB=cdb_shadow_<suite>`, dropped before. One database for all makes the
+   suites' tables a load of each other's (above); each suite's own tables are what its comparator should be given.
+3. *The proxy's own calls* (choice; J5b to J5e left a fork and a merge through the proxy open). The comparator reads a statement's text
+   (`compare.text_flags`) for `cancho_fork(`, `cancho_merge(` and `cancho_erase(`. Such a statement is answered by the proxy in its words and by the
+   engine in others (above), and its answer is not compared: counted `call` (the report's `not-compared`). Beyond that:
+   - *a fork* is not given to the engine: it makes a branch, and the engine is given the clients of `main` only (J5b's `branch`);
+   - *an erase* that PostgreSQL committed (its unit has a **C**, whatever the proxy then answered: `erase-store-failed`, 58000, is answered after
+     the commit, read: `proxy/proxy.cho`) is given to the engine, which erases the same row, so that what follows is compared against the same rows;
+     its commit's images are J5c's (`images-gone` when the rows were scrubbed). An erase PostgreSQL did not commit is not given;
+   - *a merge* that PostgreSQL committed ends the run, `shadow-merge` (a new end tag, 11): its rows came from a branch the engine was not given. One
+     that did not commit is not given.
+4. *A load gives way to a lock it holds* (choice). While it reads a table's rows, the load asks PostgreSQL every 250 ms whether a session waits on
+   a lock it holds (`select 1 from pg_locks where not granted and pg_backend_pid() = any(pg_blocking_pids(pid)) limit 1`: `pg_locks`, which is read
+   anew at each statement); if one does, it rolls back and the run is not started, `shadow-unloadable load-lock`, and asked for again at `every`. A
+   proxy's capture waits at most 5 s; 250 ms and a `fetch` of 100 rows are well inside it.
+5. *The snapshot's place is this log's* (choice; corrects J5e's step 4, which said a unit is in the load when its index is at most `ord`). Besides
+   `max(ord)`, the snapshot reads the first eight bytes of the ids of every commit in `cdb.mark` whose `ord` is past the largest index of a commit the
+   comparator has read (`g_lastc`: the commits the log held, from **H**, and every **C** since), at most 1,024 (more: `load-marks`). A unit whose **C**
+   is at most that largest index ended before the snapshot was taken (as J5e); one past it is in the load only if its id is among those read. Eight
+   bytes of a SHA-256 are taken as the id (choice: a collision among 1,024 is not a concern here).
+6. *The unnamed statement across a run's start* (choice). From a run's start a client is marked `fresh` until a unit of its parses an unnamed
+   statement. A unit of a fresh client whose first use of the unnamed statement is a `Bind` or a `Describe` of it (before any `Parse` of one) is
+   not given, counted `unseen` (J5e's count); if it wrote, the run ends `shadow-unseen-write`, as an unseen client's write.
+7. *The gate*: a part `suites` of `tests/shadow_e2e.py`, not among its default parts (it runs the eight suites, minutes), run by
+   `scripts/check.sh`'s `checks` after the comparator's own test. It runs each suite with `$SHADOW_SUITE`, a database of its own and
+   `E2E_VERIFIERS` as the gate gives them, and checks: the suite passes as without a comparator; every comparator ended 0, or 3 with `shadow-tee`
+   alone (a proxy the suite starts to see it refused never opens its tee); and no divergence but the open one of 9. It prints, per suite, the sums
+   of its comparators' reports. If the part takes more than a third of the time of `checks` (open: measured as built), it is a script of its own
+   instead, with its cost said.
+8. *Tests and mutants*: cases in `tests/shadow_e2e.py`, in a part `calls` of its default parts (each must fail on 7b41b5f's comparator): an erase
+   given and a row read after it agreed; a fork counted `call` and no divergence; a merge that commits ending the run `shadow-merge`, and the next
+   run's load agreeing; a session that waits on the load's lock let through in under 5 s and the run `not started ... load-lock`; a proxy with a
+   fresh log on a database whose `cdb.mark` holds another log's commits, its first inserts replayed and agreed; a run started between a unit that
+   parses the unnamed statement and the unit that binds it, the second counted `unseen` and no divergence. Mutants `shadow-suite:` of each.
+9. *The description of a parameter with no type* (open, the engine's): the engine says `text` where PostgreSQL infers the type from where the
+   parameter stands (6da's stated difference). Inferring it is J3's "rule of its own" (a parameter's place in an expression, an insert's column, a
+   comparison's other side): not a small change, not made here. The divergence is left as it is, counted, and named in the gate's check as the one
+   divergence it lets through, with its reproduction: `create table zq (a integer primary key, b text)`; `Parse("", "select b from zq where a =
+   $1")` with no types, `Describe` of the statement, `Sync`: PostgreSQL's `ParameterDescription` is `[23]`, the engine's `[25]`.
+10. *cancho-hooks' own test through the proxy* (choice): its `tests/history_test.py`, from a copy of its repository's `tests` and `sql` (the
+    repository is not written to), against a proxy with a comparator, with `HOOKS_PG` the proxy and `HOOKS_PG_PASSWORD` a token; and the same test
+    against PostgreSQL directly. Its scenario 9 administers roles, which the proxy is not for: the lines `tests/hooks_server.py` cuts (`ROLE_LINES`)
+    are cut here too. The hooks binary is one built from cancho-hooks (`scripts/build.sh --pure`); without one the measure is open.
+
+**Not in J5f.** A sibling's workload for 24 hours (Q9's second half); comparing what a fork or a merge answers; a branch's clients; the type of a
+parameter with no type (9).
+
+### 6dy J5f, as built
+
+**As built.** Commits: the refinement above (9aed52a), the code (4a91b1f), and this page with the mutants (the commit after it). No gate commit of
+its own: the cases of `calls` were run against 7b41b5f's comparator, and 7 of their 8 checks failed (measured:
+`PG_E2E_PORT=5604 python3 tests/shadow_e2e.py build/proxy <7b41b5f's shadow> build/engine build/enginecheck calls`; the one that passed, "the merge
+is answered through the proxy", is the proxy's).
+
+- *The harness*: `tools/pgtee.py` `proxy_popen` and `_shadow_reap` (64 lines more, 318); each of the eight suites calls it where it called `subprocess.Popen`
+  for a proxy (`proxy_e2e` twice, the others once), and nothing else in them changed.
+- *The comparator*: `src/compare.cho` (1,180 lines) `text_flags` says the three calls (8, 16, 32); `proxy/shadow.cho` (1,849) the calls' two
+  branches of the replay, `s_fresh` set at a run's start, `unnamed_first`, `g_lastc` from **H** and each **C**; `src/shadowload.cho` (612) the
+  load's check of `pg_locks`, `marks`, `in_load`; `src/shadowmap.cho` (574) `g_calls`, `g_lchk`, `g_lastc`, `g_lsnap`, `g_marks`, `s_fresh` (the
+  slot's stride 40 to 41), `e_merge`; `src/shadowio.cho` (346) the ids' slice `lm`; `src/shadowrep.cho` (248) the report's ` call=`. No file over
+  2,000 lines; no new source file, so `tests/mutants.py`'s lists and `scripts/check.sh`'s build lines are unchanged.
+- *The tests*: `tests/shadow_e2e.py` (1,896) parts `calls` (among the default parts) and `suites` (not); `scripts/check.sh`'s `checks` runs
+  `suites` after the comparator's own test.
+
+What differs from the refinement (each said where the refinement said otherwise; none of it changes a decision):
+
+- *`unnamed` has two more cases than 8 said*: the unit that parses one and then a unit that binds it again in the same run, given (a mutant that
+  never cleared `fresh` lived without it); and an insert parsed before a run and bound in it, which ends the run `shadow-unseen-write`.
+- *The suites part sets `SHADOW_BIN` and `SHADOW_ENGINE`* to the programs it is given, so that `tests/mutants.py`'s copies and a comparator built
+  elsewhere are the ones attached.
+- *Each suite's database is `<E2E_DB>_sui_<suite>`* (`cdb_e2e_sui_proxy` in the gate), not 2's `cdb_shadow_<suite>`: named after the test's base
+  database, as its others are, and dropped at its end.
+
+**Measured: the suites under the comparator** (gate 5's first run, Q9: written down, not held to a threshold). At 4a91b1f,
+`PG_E2E_PORT=5604 E2E_DB=cdb_j5f_g python3 tests/shadow_e2e.py build/proxy build/shadow build/engine build/enginecheck suites` (every comparator
+`every=0 resync=all`), summed over a suite's comparators; *without* is the same suite with no comparator, each on a database of its own, run just
+after (`E2E_VERIFIERS=... python3 tests/<suite>_e2e.py build/proxy`). One run each, on a machine shared with other work: the times are a run's, not
+a rate.
+
+| suite | comparators | units (crossed) | statements | compared | agreed | divergent | refused by the engine | `call` | runs / loads / unloadable | ends | with / without |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `proxy_e2e` | 31 (7 `shadow-tee`) | 15 (0) | 88 | 8 | 8 | 0 | 6 (`unknown-table` 6) | 0 | 15 / 193 / 178 | `load-lock` 168, `pg-error` 10 (not started); `shadow-overflow` 7 | 104.4 / 87.0 s |
+| `ext_e2e` | 1 | 66 (0) | 41 | 7 | 4 | 3 | 10 (`unknown-table` 9, `row-limit` 1) | 0 | 4 / 124 / 120 | `engine-unsupported` 120 (not started); `engine-divergence` 3, `shadow-overflow` 1 | 15.7 / 14.7 s |
+| `erase_e2e` | 1 | 16 (0) | 18 | 4 | 4 | 0 | 0 | 3 | 1 / 1 / 0 | none | 2.2 / 2.2 s |
+| `fork_e2e` | 14 | 28 (2) | 30 | 11 | 11 | 0 | 0 | 3 | 8 / 8 / 0 | `shadow-overflow` 4 | 31.1 / 21.3 s |
+| `merge_e2e` | 16 | 43 (3) | 45 | 20 | 20 | 0 | 0 | 13 | 15 / 15 / 0 | `shadow-merge` 3, `shadow-overflow` 4 | 28.5 / 28.5 s |
+| `asof_e2e` | 2 | 281 (0) | 281 | 70 | 70 | 0 | 0 | 1 | 2 / 2 / 0 | none | 31.3 / 28.6 s |
+| `l3a_e2e` | 2 | 10 (0) | 10 | 8 | 8 | 0 | 0 | 2 | 3 / 3 / 0 | `shadow-merge` 1 | 4.7 / 5.0 s |
+| `drivers_e2e` | 1 | 21 (0) | 11 | 12 | 3 | 9 | 5 (`unknown-table` 5) | 0 | 10 / 18 / 8 | `engine-unsupported` 8 (not started); `engine-divergence` 9 | 3.1 / 1.2 s |
+
+Images: `erase_e2e` 2 agreed and 1 gone, `fork_e2e` 13, `merge_e2e` 26, `asof_e2e` 70, `l3a_e2e` 8, all agreed. In all, 221 s with the comparators
+and 189 s without. Every suite passed with them, every comparator ended 0 or (a proxy the suite starts to see it refused) 3 with `shadow-tee` alone.
+
+- *`divergent=0` holds in six suites; in `ext_e2e` (3) and `drivers_e2e` (9) every divergence is `reason=description msg=t`*, the open item of 9
+  (fingerprints `5f8d772cf52baa94`, `6b05a8e1f9389add`, `7dab201c719ee9d3`). Each ends its run (`engine-divergence`), and `resync=all` starts another,
+  so `drivers_e2e`'s 9 are one shape met again in 9 runs.
+- *What is compared is a small part of the suites* (88 statements in `proxy_e2e`, 8 compared): most of their statements are the proxy's own answers
+  (`proxy-answered`), `AS OF` (`asof_e2e`, 210 of 281), a branch's (`fork_e2e`, `merge_e2e`), or made while no run went on: a run is not started while
+  a table the engine refuses is in the database (`ext_e2e`'s `xe`, an unbounded `numeric`; `drivers_e2e`'s), or while a load gives way (`proxy_e2e`:
+  each of its proxies installs its capture, `track_all`, while the other comparators load its `p0_e2e`, and 168 loads gave way).
+- *`shadow-overflow` here is a proxy stopped while a client was paired* (read: `proxy/shadow.cho` says the end when the tee ends with a client
+  paired, as it cannot tell a ring that overflowed from a proxy that stopped, J5a's 4); the suites stop proxies with connections open. Not told apart.
+- *`unknown-table`* is the engine's refusal of a statement on a table the run's engine has not got (made in PostgreSQL directly after the load: the
+  suites make their tables with `psql` on PostgreSQL), counted `engine-refused`, not a divergence (J5b).
+- *The suites part takes 4 to 5 minutes* (the eight suites, 221 s, and the databases); `tests/shadow_e2e.py`'s default parts with `calls` take
+  about as long as before (`calls`: under a minute). So it stays in `checks`; 7's "a script of its own" was not needed. Measured in the gate at
+  cf7fca6 plus this section's last bullets (`flock ... sh scripts/check.sh checks`, the time of each line it wrote taken every 5 s): `checks`
+  3,510 s from its first line to `all green`; the suites part 215 s (its suites 213 s: proxy 99.3, ext 15.0, erase 2.1, fork 31.3, merge 29.0,
+  asof 28.0, l3a 5.2, drivers 2.9), 6 % of it, under 7's third; the default parts 617 s. Every suite `divergent=0` but ext's 3 and drivers' 9,
+  all `description`, as above.
+
+**Measured: the comparator's own test.** `PG_E2E_PORT=5604 SHADOW_ADVERSARIES=<dir> python3 tests/shadow_e2e.py build/proxy build/shadow
+build/engine build/enginecheck` at 4a91b1f: every check passed (J5e's and the 8 of `calls`): `calls`, the erase, the fork and the merge `call=3`,
+6 statements agreed and none divergent, run 1 ended `shadow-merge` and run 2 started; `load-lock`, a session that takes `access exclusive` on a table
+of 200,000 rows the load is reading has it in 0.17 to 0.20 s (with 7b41b5f's comparator: `lock_timeout` of 3 s reached), the run `not started ...
+load-lock`, run 1 started at the next try; `marks`, six commits of a first proxy's log, a second proxy with a fresh log on the same database, its
+two inserts and a select agreed, `in-load=0` (7b41b5f's: the three units in the load, `agreed=0`); `unnamed`, `unseen=2`, nothing divergent, run 3
+ended `shadow-unseen-write`.
+
+**cancho-hooks' own test through the proxy: not run (open).** Measured with a build of cancho-hooks (`scripts/build.sh --pure`, of its 40b2ce0;
+its repository is at 36b2718 and was not written to), by probes that are not committed (a copy of its `tests` and `sql` run against the proxy):
+
+- against PostgreSQL directly, its `tests/history_test.py`: 42 checks passed, none failed, 41.5 s;
+- through the proxy, it stops before its first check. The proxy refuses what the test does to the database as its administration
+  (`create table if not exists` of `sql/schema.sql`, `truncate`, `alter table ... rename`: each `unsupported-statement`); with those done in
+  PostgreSQL directly, or `truncate` as `delete from` through the proxy, the service does not start: of the 16 statements it prepares at its start,
+  the proxy refuses 10 (`Parse` of each through the proxy, measured: `on-conflict` 2, `subquery` 3, `returning` 3, `reserved-word` 1,
+  `unsupported-statement` 1; read in cancho-hooks' sources at 36b2718: the same 16, 10 of them with `on conflict`, `returning` or a subquery), and it
+  says `the database's endpoints cannot be read ... (SQLSTATE 0A000)` and exits. A token of `r:*,w:*,d:*,n:*` is 260 characters, and the service
+  takes a `--pg-password` of at most 255: one of `r:*,w:*,n:*` (255) was used.
+
+  So hooks' test is not a measure of the comparator until the proxy serves those statements; that is the proxy's (M1's statement classes), not J5f's.
+
+**Mutants.** `PG_E2E_PORT=5604 SHADOW_ADVERSARIES=<dir> SHADOW_PARTS='<parts>' MUTANT_ONLY='<label>' python3 tests/mutants.py shadow $(which cancho)`:
+17 mutants labelled `shadow-suite:`, all killed, none retired: 16 by `calls` (the three calls not known, an erase not given, a merge not ending the
+run, the calls not said, a merge's end said as a stop; the load not giving way, asking once, or reading `pg_stat_activity`; a commit past the log's
+place in the load by its place alone; the unnamed statement's five), and one, the snapshot's ids not kept, by `sequence` (c) ("committed before the snapshot": its units replayed again). One
+older mutant whose text J5f changed was re-anchored and run again: `shadow-load: an unseen client's write does not end the run` (now on
+`ld.in_load`), killed by `load` ("an unseen client's write ends the run"); two whose meaning J5f changed were run again, `shadow-load: the snapshot's place in the log is
+not kept` (`sequence`) and `shadow-load: a unit that ended while the run was asked for is replayed` (`load`), both killed. Every mutant's original
+text occurs exactly once in its file (3,116 checked, none stale; the table has 3,116, `scripts/site.py`).
+
+**Open.**
+
+- *The description of a parameter with no type* (9): 12 divergences in `ext_e2e` and `drivers_e2e`, the engine's, 6da's stated difference.
+- *cancho-hooks through the proxy* (above): the proxy refuses 10 of the service's 16 statements.
+- *What a fork and a merge answer* is not compared (3): the two sides answer in words of their own; a branch's clients are not followed (J5b).
+- *A sibling's workload for 24 hours* (Q9's second half).
+- *`shadow-overflow` at the tee's end* is not told apart from a ring that overflowed (J5a's 4).
+- *The load holds its locks until it ends*: it gives way only between two `fetch`es, and a lock it waits for itself (a `declare` on a table a
+  proxy's capture holds) is PostgreSQL's deadlock detector's (a second, `deadlock_timeout`); not measured past the suites.
+- One machine.
 ## 6dz. A correlated EXISTS whose WHERE is an OR: a room for each branch, each searched by its own key (design, written before the code)
 
 *Design, written before the code. Each statement is a choice (marked), a read (with the file), or measured (with its command), or open.*

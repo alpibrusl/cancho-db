@@ -19,7 +19,7 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR / "tools"))
 sys.path.insert(0, str(ROOT_DIR / "tests"))
-from pgtee import ensure_database  # noqa: E402
+from pgtee import ensure_database, proxy_popen  # noqa: E402
 
 PROXY = sys.argv[1]
 PG_PORT = int(os.environ.get("PG_E2E_PORT", "5532"))
@@ -78,7 +78,7 @@ key = work / "key"
 key.write_bytes(bytes(range(32)))
 direct("create table people (email text primary key, name text, phone text); create table notes (id int primary key, owner text)")
 port = free_port()
-proc = subprocess.Popen([PROXY, str(port), "127.0.0.1", str(PG_PORT), "main", ROOT, "postgres", DB, str(logdir), str(key)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+proc = proxy_popen([PROXY, str(port), "127.0.0.1", str(PG_PORT), "main", ROOT, "postgres", DB, str(logdir), str(key)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 for _ in range(100):
     if proc.poll() is not None:
         break
