@@ -11814,7 +11814,7 @@ classical: its libpq is on OpenSSL 3.0).
   The hybrid adds about 0.2 ms to a connection, of which the client's own ML-KEM is part (its key and its decapsulation are in the time); the
   server's CPU is 0.05 to 0.1 ms more, the compiler's 0.13 ms within the noise of a shared machine. A statement on an open connection is not
   touched: the ciphers are the same. The ClientHello is 1,469 bytes against 235, the ServerHello 1,215 against 127.
-- *Gate:* not yet run on this commit: `scripts/check.sh checks` was queued behind other gates for the shared lock for more than three hours and had not started when this was written. **Open until it ends "all green".**
+- *Gate:* ~~not yet run on this commit: `scripts/check.sh checks` was queued behind other gates for the shared lock for more than three hours and had not started when this was written. **Open until it ends "all green".**~~ *Corrected, 8 Dec 2026:* `scripts/check.sh checks` ended "all green" on this slice's code (7 Dec 2026), and again on it put after J5g (measured, the same command).
 
 *Open.* Two `pq=` words (the last counts, as for the other options). A word that refuses clear connections from this machine too. Saying the
 group agreed to the client or in a log (the package's `tls.group`; nothing reads it yet). A post-quantum certificate.
