@@ -59,6 +59,16 @@ build/venv/bin/python demo/record.py --out build/swarm.mp4 --captions \
     -- --cancho-db . --fooled-catalog --api-key-file KEY --postgres DSN --dolt PATH/TO/dolt
 ```
 
+Short clips, one theme each, from a captioned recording: `record.py --captions` also writes `swarm.acts.json` (where each act
+starts, the forks' times, the verifier's line), and `clips.py` cuts the acts of each theme and puts them between an opening card
+and a closing card (`demo/cards.html`, drawn with Playwright; the cards quote only this run's numbers). It writes
+`NN-<theme>.mp4` and `all.mp4`, the whole run between the same cards. A throwaway PostgreSQL made by `scripts/pg_throwaway.sh`
+is `SQL_ASCII`: give the DSN `client_encoding=utf8`.
+
+```sh
+build/venv/bin/python demo/clips.py build/swarm.mp4 --out build/clips
+```
+
 With a voice-over instead: each line is made by a text-to-speech command and heard back by a speech recogniser before it is
 used (made again with another seed until the words match). With cancho-gpu's Qwen3-TTS and Qwen3-ASR on a Mac's GPU (its
 `scripts/media speak` and `transcribe`, built as its `docs/cli.md` says):
