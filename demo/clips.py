@@ -106,13 +106,14 @@ def main(argv):
     themes = [t for t in THEMES if all(n in acts for n in t["acts"])]
     specs = []
     for i, t in enumerate(themes):
-        spec = dict(kind="intro", eyebrow="%d · %s" % (i + 1, t["eyebrow"]), title=t["title"], sub=t["sub"], n="%d / %d" % (i + 1, len(themes)), foot=FOOT)
+        # no number and no "next": a clip stands alone, in whatever order a page or a feed shows it
+        spec = dict(kind="intro", eyebrow=t["eyebrow"], title=t["title"], sub=t["sub"], foot=FOOT)
         if t["name"] == "branches" and meta.get("fork_ms"):
             spec["fact"] = ["%.1f ms" % statistics.median(meta["fork_ms"]), "median time to fork a branch, in this run"]
         if t["name"] == "audit" and meta.get("verified"):
             spec["fact"] = [meta["verified"].split()[0], meta["verified"][len(meta["verified"].split()[0]):].strip() + "  (tools/verify.py)"]
         specs.append(spec)
-    outros = [dict(OUTRO, next=themes[i + 1]["title"] if i + 1 < len(themes) else None) for i in range(len(themes))]
+    outros = [dict(OUTRO) for _ in themes]
     os.makedirs(args.out, exist_ok=True)
     work = tempfile.mkdtemp(prefix="clips-", dir=args.out)
     pngs = cards(specs + outros + [dict(specs[0], kind="intro", eyebrow="The whole run", n=None,

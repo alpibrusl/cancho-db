@@ -103,6 +103,26 @@ footer { border-top: 1px solid var(--line); padding: 1.5rem 0 2rem; color: var(-
 footer .wrap { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; justify-content: center; }
 .tg { display: flex; flex-wrap: wrap; gap: .45rem; justify-content: center; align-items: center; }
 .tg a { text-decoration: none; border: 1px solid var(--line); border-radius: 99px; padding: .2rem .8rem; background: var(--surface); font-size: .88rem; }
+.story { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; gap: 1.4rem; align-items: start; }
+@media (max-width: 52rem) { .story { grid-template-columns: 1fr; } }
+.player { background: #0b0d10; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(0,0,0,.18); }
+.player video { display: block; width: 100%; aspect-ratio: 16 / 10; background: #0b0d10; }
+.now { padding: .9rem 1.1rem 1rem; color: #e7ebec; }
+.now .k { font: 600 .78rem var(--mono); color: #f2b33d; letter-spacing: .06em; text-transform: uppercase; }
+.now h3 { margin: .2rem 0 .3rem; font-size: 1.2rem; }
+.now p { margin: 0; color: #9aa8ae; font-size: .95rem; }
+.now label { display: inline-flex; gap: .4rem; align-items: center; margin-top: .6rem; font-size: .85rem; color: #9aa8ae; cursor: pointer; }
+.chapters { display: flex; flex-direction: column; gap: 1rem; }
+.chapter h3 { margin: 0 0 .1rem; font-size: .95rem; }
+.chapter > p { margin: 0 0 .5rem; color: var(--muted); font-size: .86rem; line-height: 1.45; }
+.chapter ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .35rem; }
+.clip { display: grid; grid-template-columns: 4.6rem 1fr; gap: .6rem; align-items: center; width: 100%; padding: .35rem; border-radius: 9px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--fg); text-decoration: none; }
+.clip img { width: 4.6rem; height: auto; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 5px; display: block; }
+.clip b { display: block; font-size: .88rem; line-height: 1.25; }
+.clip span { color: var(--muted); font-size: .78rem; font-family: var(--mono); }
+.clip[aria-current="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+.clip:hover { border-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 </style>
 </head>
@@ -111,7 +131,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; justify-conten
 <header class="top"><div class="wrap">
   <a class="brand" href=".">cancho-db</a>
   <nav aria-label="Site">
-    <a href="#watch">A real run</a><a class="opt" href="#how">How it works</a><a class="opt" href="#why">What it gives you</a><a class="opt" href="#status">Where it is</a><a href="#try">Try it</a>
+    <a href="#story">Watch</a><a class="opt" href="#watch">A real run</a><a class="opt" href="#how">How it works</a><a class="opt" href="#why">What it gives you</a><a class="opt" href="#status">Where it is</a><a href="#try">Try it</a>
     <a class="opt" href="https://github.com/alpibrusl/cancho-db/blob/main/docs/claims.md">Claims</a><a href="https://github.com/alpibrusl/cancho-db">GitHub</a>
   </nav>
 </div></header>
@@ -158,6 +178,24 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .4rem 1.1rem; justify-conten
   </div>
   <p class="caption">Recorded from one real run of the engine, <code>psql</code> and the verifier on one machine (28 Nov 2026), trimmed: the connection flags of each <code>psql</code> line (<code>-h 127.0.0.1 -p 5450 -U agent -d main</code>, and the password) are left out. It is not a live session. The password is a capability token made with <code>tools/mint.py</code> for test keys; <code>$READER</code>'s grants only reads.</p>
 </div>
+
+<section id="story"><div class="wrap">
+  <h2>Watch agents run a shop</h2>
+  <p class="lead">Five AI agents run one shop's database at the same time, and one of them is fed a poisoned supplier feed. Eight short recorded runs in three chapters: what goes wrong, what you can prove afterwards, and how it compares with what you run today.</p>
+  <div class="story">
+    <div class="player">
+      <video id="sv" controls playsinline preload="none" poster="media/branches.jpg" src="media/branches.mp4" aria-describedby="snow"></video>
+      <div class="now" id="snow"><div class="k" id="sk">1 / 8 · Isolation</div><h3 id="st">Every agent gets its own branch</h3><p id="sp">Each agent works on a fork of the live database, made in milliseconds. Main keeps serving customers the whole time.</p>
+        <label><input type="checkbox" id="snext" checked> Play the next clip when one ends</label></div>
+    </div>
+    <div class="chapters">
+      <div class="chapter"><h3>1. Let agents work on live data</h3><p>Five AI agents run a shop's database at once. One of them reads a poisoned supplier feed.</p><ol><li><a class="clip" href="media/branches.mp4" data-i="0"><img src="media/branches.jpg" alt="" loading="lazy" width="74" height="46"><div><b>Every agent gets its own branch</b><span>Isolation · 0:29</span></div></a></li><li><a class="clip" href="media/injection.mp4" data-i="1"><img src="media/injection.jpg" alt="" loading="lazy" width="74" height="46"><div><b>A prompt injection that goes nowhere</b><span>Containment · 0:51</span></div></a></li><li><a class="clip" href="media/merge.mp4" data-i="2"><img src="media/merge.jpg" alt="" loading="lazy" width="74" height="46"><div><b>Merge only what you trust</b><span>Review · 0:45</span></div></a></li></ol></div>
+      <div class="chapter"><h3>2. Know exactly what happened</h3><p>Afterwards anyone can check what each agent did without trusting the server, and you can still forget a customer.</p><ol><li><a class="clip" href="media/audit.mp4" data-i="3"><img src="media/audit.jpg" alt="" loading="lazy" width="74" height="46"><div><b>Prove who changed what</b><span>Audit · 0:21</span></div></a></li><li><a class="clip" href="media/attest.mp4" data-i="4"><img src="media/attest.jpg" alt="" loading="lazy" width="74" height="46"><div><b>Agents sign their own work</b><span>Accountability · 1:19</span></div></a></li><li><a class="clip" href="media/erase.mp4" data-i="5"><img src="media/erase.jpg" alt="" loading="lazy" width="74" height="46"><div><b>Forget a customer, keep the proof</b><span>Privacy · 1:18</span></div></a></li></ol></div>
+      <div class="chapter"><h3>3. Why not just PostgreSQL? And how to start</h3><p>The same attack against PostgreSQL's strictest permissions, and a way to try Cancho DB without touching your application.</p><ol><li><a class="clip" href="media/postgres.mp4" data-i="6"><img src="media/postgres.jpg" alt="" loading="lazy" width="74" height="46"><div><b>Permissions decide who may write. Not whether it is right.</b><span>Compared · 0:52</span></div></a></li><li><a class="clip" href="media/shadow.mp4" data-i="7"><img src="media/shadow.jpg" alt="" loading="lazy" width="74" height="46"><div><b>Try it beside your PostgreSQL</b><span>Adoption · 1:00</span></div></a></li></ol></div>
+    </div>
+  </div>
+  <p class="fine">Recorded runs of the engine as it is today. The agents' statements come from a rehearsal script, so every run tells the same story; every answer, refusal, merge, signature and count on screen is the database's own or its verifier's. Run them yourself: <a href="https://github.com/alpibrusl/cancho-db/blob/main/demo/README.md">the demo's README</a>.</p>
+</div></section>
 
 <section class="alt" id="why"><div class="wrap">
   <h2>What it gives you</h2>
@@ -304,6 +342,23 @@ PGPASSWORD=$(build/keys mint --key root.key --grants 'read:*,write:*,ddl:*' --ex
     var seen = false;
     new IntersectionObserver(function (es, o) { if (!seen && es[0].isIntersecting) { seen = true; o.disconnect(); play(); } }, { threshold: 0.4 }).observe(pre);
   }
+})();
+</script>
+<script>
+(function () {
+  var clips = [["branches", "Every agent gets its own branch", "Isolation", "Each agent works on a fork of the live database, made in milliseconds. Main keeps serving customers the whole time."], ["injection", "A prompt injection that goes nowhere", "Containment", "A supplier feed tells the catalog agent to divide every price by 100 and push it live. The database refuses it at login, and again at merge."], ["merge", "Merge only what you trust", "Review", "A reviewer agent reads every branch. Good work merges as one commit, the poisoned branch is rejected, and a conflict is refused and named."], ["audit", "Prove who changed what", "Audit", "The log is read out of the database file and checked by an independent verifier: every commit, and the token that made it."], ["attest", "Agents sign their own work", "Accountability", "The agent signs every commit with a key that never leaves it. A row the server writes in its name is caught by the verifier."], ["erase", "Forget a customer, keep the proof", "Privacy", "One ordinary DELETE removes every copy of a person from the file, its history and its log, and the log still verifies."], ["postgres", "Permissions decide who may write. Not whether it is right.", "Compared", "PostgreSQL at its strictest stops one injected agent. An agent whose job is prices pushes the same instruction live; on Cancho DB it stayed on a branch."], ["shadow", "Try it beside your PostgreSQL", "Adoption", "Your application keeps PostgreSQL, unchanged. Cancho DB follows every statement and measures when it is ready to take over."]];
+  var v = document.getElementById("sv"), links = document.querySelectorAll(".clip"), cur = 0;
+  function show(i, play) {
+    cur = i; var c = clips[i];
+    v.poster = "media/" + c[0] + ".jpg"; v.src = "media/" + c[0] + ".mp4";
+    document.getElementById("sk").textContent = (i + 1) + " / " + clips.length + " \u00b7 " + c[2];
+    document.getElementById("st").textContent = c[1]; document.getElementById("sp").textContent = c[3];
+    links.forEach(function (a) { a.setAttribute("aria-current", +a.dataset.i === i ? "true" : "false"); });
+    if (play) { v.play().catch(function () {}); }
+  }
+  links.forEach(function (a) { a.addEventListener("click", function (e) { e.preventDefault(); show(+a.dataset.i, true); v.scrollIntoView({ block: "nearest", behavior: "smooth" }); }); });
+  v.addEventListener("ended", function () { if (document.getElementById("snext").checked && cur + 1 < clips.length) { show(cur + 1, true); } });
+  show(0, false);
 })();
 </script>
 </body>

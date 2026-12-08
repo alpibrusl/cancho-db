@@ -345,9 +345,9 @@ def main(argv):
         return 0
     import clips
     work = tempfile.mkdtemp(prefix="cards-", dir=out)
-    specs = [dict(kind="intro", eyebrow="%d · %s" % (args.first_number + i, SCENES[n]["eyebrow"]), title=SCENES[n]["title"], sub=SCENES[n]["sub"],
+    specs = [dict(kind="intro", eyebrow=SCENES[n]["eyebrow"], title=SCENES[n]["title"], sub=SCENES[n]["sub"],
                   foot="Recorded run. Every answer, signature and count on screen is the database's or its tools' own.") for i, n in enumerate(names)]
-    outros = [dict(clips.OUTRO, next=SCENES[names[i + 1]]["title"] if i + 1 < len(names) else None) for i in range(len(names))]
+    outros = [dict(clips.OUTRO) for _ in names]
     pngs = clips.cards(specs + outros, (1440, 900), work)
     for i, n in enumerate(names):
         body = os.path.join(work, n + "-body.mp4")

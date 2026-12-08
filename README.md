@@ -6,6 +6,10 @@ log, the authority and the rows. *The database you can let agents write to.* Wor
 [`docs/design.md`](docs/design.md); what is claimed, what each claim rests on and what it does not show is
 [`docs/claims.md`](docs/claims.md).
 
+**See it run:** [eight short recorded clips](https://alpibrusl.github.io/cancho-db/#story) of AI agents running a shop on it, one of
+them fed a poisoned feed: branches, refusals, merges, the verified log, agent-signed commits, erasure, the same attack on PostgreSQL,
+and the shadow run beside it. They are recorded from [`demo/`](demo/README.md), and can be recorded again from it.
+
 It comes in two forms that write the same log:
 
 - **The engine** (M3): its own storage and SQL executor, served over PostgreSQL's wire protocol with no PostgreSQL anywhere.
