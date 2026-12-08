@@ -52,10 +52,21 @@ MARKERS = (b"zq-marker-7341", b"918273645")
 CANCHO = os.environ.get("CANCHO", "cancho")
 
 
+# $SHADOW_FAIL_FAST=1 (tests/mutants.py sets it): the run ends at its first failed check, as a mutant needs no more than one to be killed; a check failed in a
+# thread of a part ends the run once that part ends
+FAIL_FAST = os.environ.get("SHADOW_FAIL_FAST") == "1"
+
+
+class FailFast(BaseException):
+    """Raised by check() under $SHADOW_FAIL_FAST, in the main thread: a BaseException, so that no part's `except Exception` takes it for its own."""
+
+
 def check(name, ok, detail=""):
     print("%-4s %s%s" % ("ok" if ok else "FAIL", name, ("   " + str(detail)[:700]) if detail and not ok else ""), flush=True)
     if not ok:
         FAILED.append(name)
+        if FAIL_FAST and threading.current_thread() is threading.main_thread():
+            raise FailFast()
 
 
 def mint(*args):
@@ -2329,8 +2340,15 @@ for part in PARTS:
         {"agree": part_agree, "images": part_images, "clock": part_clock, "crossed": part_crossed, "failed": part_failed, "adversary": part_adversary, "bytes": part_bytes,
          "crash": part_crash, "quiet": part_quiet, "refused": part_refused, "load": part_load, "sequence": part_sequence, "unloadable": part_unloadable,
          "again": part_again, "default": part_default, "calls": part_calls, "suites": part_suites, "teeonly": part_teeonly}[part]()
+    except FailFast:
+        break
     except Exception as e:  # noqa: BLE001
-        check("%s: runs to its end" % part, False, repr(e))
+        try:
+            check("%s: runs to its end" % part, False, repr(e))
+        except FailFast:
+            break
+    if FAIL_FAST and FAILED:
+        break
 
 print("%d checks failed" % len(FAILED) if FAILED else "all checks passed")
 sys.exit(1 if FAILED else 0)
