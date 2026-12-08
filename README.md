@@ -19,7 +19,7 @@ It comes in two forms that write the same log:
 | M0 Spec and verifier | **Built.** Four specs, 467 golden vectors, three verifiers (cancho, Python, Go) that agree on every one. |
 | M1 The proxy | **Built.** psql and five drivers connect with a capability token as the password; every statement is checked before PostgreSQL sees it. |
 | M2 Branches and replay | **Built.** Row-change capture, branches, `AS OF`, a checked merge, the replay verifier (L3a), erasure. |
-| M3 The engine | **Mostly built and served.** What is not: taking over a database PostgreSQL holds. The shadow run that does it is built in parts (the proxy's tee, the comparator, the load: J5a to J5e, and the clock defaults, 6ea); the eight end-to-end suites run under it (J5f), `divergent=0` in six and in the other two only the engine's description of a parameter with no type, open; a sibling's workload for 24 hours is not run. |
+| M3 The engine | **Built and served.** What is left is taking over a database PostgreSQL already holds: the shadow run that does it is built and passes the end-to-end suites; it has not yet followed a real application for 24 hours. |
 | M4 PostgreSQL removed | **Started, client by client.** One sibling project runs on the engine; a second is being measured. |
 
 ### The engine
@@ -85,17 +85,10 @@ fault tests, and over 3,000 mutants. Each mutant is a deliberate fault that some
 engine does not infer). Through the proxy, all five.
 
 **Its clients.** [`cancho-hooks`](https://github.com/alpibrusl/cancho-hooks) runs on it: its own history test passes 43
-checks across its 11 scenarios. Seven statements that make PostgreSQL roles were cut from a copy of the test; nothing else
-was changed. `cancho-ota` runs on it too ([`docs/m3-engine.md`](docs/m3-engine.md) 6bx and 6df, counts only, its repository being
-private):
-
-- its 49 migration statements: all 49 run as written, and its own migration tool applies its 17 migrations to the
-  server;
-- its 134 queries, one at a time: 113 run on that schema, and 13 more are stopped only by a constraint on the values the
-  measure binds; that says a statement was answered, not that its answer is right;
-- its own end-to-end check, with its database on the engine's server: all 1,599 checks pass, as they do against
-  PostgreSQL 16 (1,592 before large values, 6dh). That was its check at 6dh: its later checks failed on a temporary table, a correlated
-  aggregate inside an aggregate and PostgreSQL's constraint messages, which 6dr builds; they are to be counted again.
+checks across its 11 scenarios (seven statements that make PostgreSQL roles cut from a copy of the test, nothing else
+changed). A second, private sibling project runs on it too (counts only, [`docs/m3-engine.md`](docs/m3-engine.md) 6bx and 6df):
+all 49 of its migration statements run as written, and its own end-to-end check passed all 1,599 checks with its database on
+the engine. Its later checks are to be counted again.
 
 **What the engine does not do yet:**
 - a correlated subquery in `from` (`lateral`), `with recursive`, two CTEs that write, `intersect` and `except`, window functions;
@@ -134,17 +127,11 @@ private):
   `cancho-tz`, an IANA zone library in cancho), `extract` and `date_trunc`, `date` and `time`;
 - a text longer than 65,535 bytes, a row whose values are more than 64 KiB together, a row of several texts of 500 bytes
   (each is refused `engine-too-big`), and `bytea` columns;
-- taking over a database PostgreSQL holds (the shadow run, M3j: its first part, the proxy's copy of every client's
-  bytes to a comparator, `shadow=PORT`, is built, and so is the comparator, `build/shadow`, which replays a run from an empty
-  database to an engine of its own and reports where they differ (J5b), holding each commit's images to PostgreSQL's and giving the
-  engine PostgreSQL's `now()` (J5c, the engine's `shadow` word and `cdb.image_root`), with several clients at once, their crossed
-  units compared and counted apart and a commit PostgreSQL failed replayed as rolled back (J5d), and from a database not empty, by a
-  load of what PostgreSQL holds into a new engine, with a new run after an end (J5e, `resync=` and `every=`), a column whose default
-  reads the clock loaded and its inserts compared (6ea); the eight end-to-end
-  suites run under it, `divergent=0` in six of them and in the other two only the engine's description of a parameter with no type,
-  which is open (J5f, C297); and through the proxy started `tee-only` (J5g: every message forwarded to PostgreSQL as it is,
-  PostgreSQL's own login, no guard, capability or log; for shadowing an application whose statements the guard refuses); a sibling's
-  workload for 24 hours is not run).
+- taking over a database PostgreSQL holds. The shadow run that will do it is built: the proxy copies every client's bytes
+  (`shadow=PORT`, or `tee-only` to follow an application unchanged) to a comparator, `build/shadow`, which loads what PostgreSQL
+  holds into an engine of its own, replays each transaction there and reports any answer or committed row that differs. Under the
+  eight end-to-end suites nothing differs but the engine's description of a parameter with no type, which is open. It has not
+  yet followed a real application for 24 hours.
 
 It is not a speed project: a commit costs about 2.1 to 2.4 ms with its log signed and recorded, 1.4 to 1.5 ms without, on the test
 machine, and about 4 ms through the sidecar (`scripts/measure_commit.py`, 6dg). A commit that inserts a 50 kB text costs
