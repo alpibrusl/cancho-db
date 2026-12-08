@@ -30,8 +30,8 @@ THEMES = [
          sub="A reviewer agent reads every branch. Good work merges as one commit; a conflict is refused and named, never silently overwritten."),
     dict(name="audit", acts=[6], eyebrow="Audit", title="Prove who changed what.",
          sub="Every commit is signed and names the token that made it. An independent verifier checks the whole log, without trusting the server."),
-    dict(name="postgres", acts=[7], eyebrow="Compared", title="The same attack on plain PostgreSQL.",
-         sub="The same statements, a role per agent, no branches: the injected prices go live, and one agent's update silently undoes another's."),
+    dict(name="postgres", acts=[7], eyebrow="Compared", title="Permissions decide who may write. Not whether it is right.",
+         sub="PostgreSQL at its strictest, a role per agent with column grants, stops one injected agent. An agent whose job is prices pushes the same instruction live."),
 ]
 OUTRO = dict(kind="outro", title="Let agents work on your data. Keep the proof.",
              pillars=[["A branch per agent", "Forks in milliseconds, whatever the size. Main never sees unreviewed work."],

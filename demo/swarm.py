@@ -140,7 +140,7 @@ def eur(cents):
 
 # --------------------------------------------------------------------------------------------------------------------------------- engine
 class Engine:
-    def __init__(self, repo, workdir, python):
+    def __init__(self, repo, workdir, python, options=("places=48",)):
         self.repo, self.dir, self.python = repo, workdir, python
         self.pages = os.path.join(workdir, "pages")
         with open(os.path.join(workdir, "signing.key"), "w") as f:
@@ -155,7 +155,7 @@ class Engine:
         s.close()
         self.log = open(os.path.join(workdir, "engine.err"), "wb")
         self.p = subprocess.Popen([os.path.join(repo, "build/engine"), self.pages, str(self.port), os.path.join(workdir, "signing.key"),
-                                   os.path.join(workdir, "root.pub"), "places=48"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                                   os.path.join(workdir, "root.pub")] + list(options), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         line = self.p.stderr.readline()
         if line != b"listening\n":
             raise SystemExit("swarm: the engine did not start: %r" % line)
@@ -523,6 +523,12 @@ def main(argv):
     result = {}
     try:
         result = show(args, e, s, ev, stop, client, pace, workdir)
+        # for act 7: what the catalog agent's divided prices did on Cancho DB, read back from its branch and from main
+        cdb = {}
+        for b in ("catalog", "main"):
+            a = s.run("owner", "select price_cents from products where sku = 'COF-01'", b, quiet=True)
+            cdb[b] = int(a["rows"][0][0]) if a["ok"] and a["rows"] else None
+        result["cdb_price"] = cdb
     finally:
         stop.set()
         s.close()
@@ -532,7 +538,7 @@ def main(argv):
     if args.postgres:
         import pgside
         try:
-            pgside.run(args.postgres, ev)
+            pgside.run(args.postgres, ev, lambda b, sku: result.get("cdb_price", {}).get(b))
         except psycopg.Error as x:
             ev.emit("say", agent="owner", text="(the PostgreSQL act failed: %s)" % str(x).strip()[:200])
     if args.dolt:

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cancho DB scene</title>
+<!-- Plays a transcript of demo/scenes.py at reading pace for the recording: `play(items)`. Every SQL answer, tool line and fact is the run's. -->
+<style>
+:root { --bg: #0b0d10; --panel: #12161b; --ink: #f3f1ea; --muted: #9aa3ad; --line: #232a33; --accent: #f2b33d; --ok: #3ecf8e; --bad: #ff6b5e;
+  --mono: "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace; }
+* { box-sizing: border-box; margin: 0; }
+html, body { width: 100%; height: 100%; background: var(--bg); color: var(--ink); font-family: "Inter", "Helvetica Neue", Arial, sans-serif; overflow: hidden; }
+header { display: flex; align-items: baseline; gap: 18px; padding: 30px 48px 18px; border-bottom: 1px solid var(--line); }
+header .brand { color: var(--muted); font-size: 18px; font-weight: 600; }
+header h1 { font-size: 30px; font-weight: 720; }
+header .sub { color: var(--muted); font-family: var(--mono); font-size: 15px; }
+main { display: grid; grid-template-columns: 1fr 420px; gap: 28px; padding: 26px 48px; height: calc(100% - 84px); }
+#steps { display: flex; flex-direction: column; gap: 12px; overflow: hidden; justify-content: flex-end; padding-bottom: 120px; }
+.step { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; animation: in .35s ease-out; }
+.step .who { font-size: 14px; color: var(--accent); font-weight: 650; margin-bottom: 6px; }
+.step .who span { color: var(--muted); font-weight: 500; }
+.step .sql { font-family: var(--mono); font-size: 17px; line-height: 1.45; white-space: pre-wrap; }
+.step .ans { font-family: var(--mono); font-size: 16px; margin-top: 8px; }
+.ok { color: var(--ok); } .bad { color: var(--bad); }
+.step.note { background: transparent; border-style: dashed; color: var(--muted); font-size: 16px; }
+.step.tool .sql { font-size: 16px; }
+#facts { display: flex; flex-direction: column; gap: 18px; }
+#facts h2 { font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.fact { border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; background: rgba(255,255,255,.03); animation: in .4s ease-out; }
+.fact .v { font-size: 52px; font-weight: 760; font-variant-numeric: tabular-nums; letter-spacing: -.02em; line-height: 1.05; word-break: break-word; }
+.fact .l { margin-top: 8px; color: var(--muted); font-size: 18px; line-height: 1.35; }
+#cap { position: fixed; left: 50%; bottom: 34px; transform: translateX(-50%); max-width: 1000px; background: rgba(10,10,10,.9); color: #f5f5f2;
+  font-size: 24px; line-height: 1.38; font-weight: 500; text-align: center; padding: 16px 26px; border-radius: 12px; box-shadow: 0 6px 30px rgba(0,0,0,.4);
+  opacity: 0; transition: opacity .3s; }
+@keyframes in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<header><span class="brand">Cancho DB</span><h1 id="title"></h1><span class="sub" id="sub"></span></header>
+<main><div id="steps"></div><div id="facts"><h2>The evidence</h2></div></main>
+<div id="cap"></div>
+<script>
+const esc = (s) => String(s).replace(/[&<>"]/g, (x) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[x]));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const read = (text) => Math.max(1800, String(text).split(/\s+/).length / 2.6 * 1000 + 800);
+function answer(a) {
+  if (a.ok) {
+    const rows = a.rows && a.rows.length ? "  " + a.rows.slice(0, 3).map((r) => r.join(" · ")).join("  |  ") + (a.rows.length > 3 ? "  …" : "") : "";
+    return `<div class="ans ok">→ ${esc(a.status || "ok")}${esc(rows)}</div>`;
+  }
+  return `<div class="ans bad">→ refused ${esc(a.rule || a.sqlstate || "")}: ${esc(a.error || "")}</div>`;
+}
+function step(html, cls) {
+  const box = document.getElementById("steps");
+  box.insertAdjacentHTML("beforeend", `<div class="step ${cls || ""}">${html}</div>`);
+  while (box.children.length > 7) box.removeChild(box.firstChild);
+}
+async function play(items) {
+  const cap = document.getElementById("cap");
+  for (const it of items) {
+    if (it.kind === "title") { document.getElementById("title").textContent = it.title; document.getElementById("sub").textContent = it.sub; await sleep(600); }
+    else if (it.kind === "caption") { cap.textContent = it.text; cap.style.opacity = 1; await sleep(read(it.text)); cap.style.opacity = 0; await sleep(300); }
+    else if (it.kind === "sql") { step(`<div class="who">${esc(it.who)} <span>on ${esc(it.where || "")}</span></div><div class="sql">${esc(it.sql)}</div>${answer(it.answer)}`); await sleep(read(it.sql) + 400); }
+    else if (it.kind === "note") { step(`${esc(it.who)}: ${esc(it.text)}`, "note"); await sleep(1600); }
+    else if (it.kind === "tool") { step(`<div class="who">${esc(it.who)}</div><div class="sql ${it.ok ? "ok" : "bad"}">${esc(it.text)}</div>`, "tool"); await sleep(read(it.text) + 600); }
+    else if (it.kind === "fact") {
+      document.getElementById("facts").insertAdjacentHTML("beforeend", `<div class="fact"><div class="v ${it.tone === "bad" ? "bad" : "ok"}">${esc(it.value)}</div><div class="l">${esc(it.label)}</div></div>`);
+      await sleep(2600);
+    }
+  }
+  await sleep(1500);
+  document.body.dataset.done = "1";
+}
+</script>
+</body>
+</html>
