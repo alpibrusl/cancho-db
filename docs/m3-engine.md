@@ -2311,7 +2311,7 @@ correlations, written into the text as a CASE over the keys. *The bound*: that S
 a `Parse` declaring `json` is `parameter-types` (6cz) and `$1::json` is described as `text` (6da). Code: `src/json.cho`, `src/jsonb.cho`, `src/oagg.cho`.
 
 **Measured.** `tests/engine_check.py`: `JSONFIXED`, **164 statements on five tables, none refused, each answer PostgreSQL 16's** (one table of 30 texts read
-as `json` and `jsonb` row by row); `JSONUNSUP`, **47 refused on purpose beside PostgreSQL 16's answer**; `JSONPINNED`, 5; `ENGINE_CHECK_ONLY=json`. The
+as `json` and `jsonb` row by row); `JSONUNSUP`, **48 refused on purpose beside PostgreSQL 16's answer**; `JSONPINNED`, 5; `ENGINE_CHECK_ONLY=json`. The
 random histories put JSON SELECTs in after a SELECT (stream `SEED * 547 + 29`), the rest of each history unchanged. `tests/engine_wire.py` (`jsons`),
 `tests/engine_log.py` (`jsoned`, effects exact, L2 and L3a). 88 mutants, all killed; 8 equivalent ones are written down as not written.
 

@@ -4368,6 +4368,9 @@ JSONFIXED += [("select k, j::json from jt4 where k = %d" % (i + 1), "set") for i
 JSONFIXED += [("select k, j::jsonb from jt4 where k = %d" % (i + 1), "set") for i in range(len(JSONTEXTS))]
 # Refused on purpose (docs/m3-engine.md 6dm), each beside PostgreSQL 16's answer (None: an answer).
 JSONUNSUP = [
+    # a jsonb answer that is its own ORDER BY key: PostgreSQL sorts it as jsonb (7 before 14); the engine has no jsonb order and refuses,
+    # never sorting it as its text ("14" before "7"): 6dm 1
+    ("select json_build_object('n', k * 7)::jsonb from jt1 order by 1", None),
     ("select '[1,'::json", "22P02"),
     ("select k, '[1,'::json from jt0", "22P02"),
     # an object of more members than canonical keeps open at once (1,024)
