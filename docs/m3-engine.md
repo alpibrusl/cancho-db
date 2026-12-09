@@ -49,8 +49,8 @@ durable together; there is no second file to order and no separate WAL. A commit
 cannot answer as PostgreSQL does is refused with a rule tag (`engine-unsupported`, `engine-order-dependent`, `engine-ambiguous-error`,
 `engine-too-big` and the rest of `src/codes.cho`) before anything runs.
 
-**D-M3-5. Types.** Columns are `bigint`, `integer`, `smallint`, `boolean`, `text`, `timestamp` and `timestamptz` (6bp); an interval and JSON are types
-of values only (6di, 6dm); `numeric`, `varchar` and `bytea` columns are refused (6cz). **Text compares as bytes** (`C` collation; the differential
+**D-M3-5. Types.** Columns are `bigint`, `integer`, `smallint`, `boolean`, `text`, `timestamp`, `timestamptz` (6bp) and `json` (6ec); an interval and
+`jsonb` are types of values only (6di, 6dm); `numeric`, `varchar` and `bytea` columns are refused (6cz). **Text compares as bytes** (`C` collation; the differential
 database is made with `LC_COLLATE=C`; locale ordering is not claimed). NULL follows three-valued logic and sorts last ascending, first descending.
 
 **D-M3-6. The row image is the capture's**, `to_jsonb(row)::text`, reproduced byte for byte (6d) and equal to PostgreSQL's (C150). Each side salts
