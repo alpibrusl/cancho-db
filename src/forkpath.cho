@@ -10,7 +10,7 @@ import cdb.shared;
 import cdb.commitpath;
 import cdb.fork;
 import cdb.erase;
-import cdb.token;
+import token;
 import cdb.store;
 
 // Whether the statements a message holds are exactly `call <name>`: one statement, one effect, of kind 3 (call), whose target is that name.
@@ -73,7 +73,7 @@ pub fn start[&t, &c, &s](tab: &!t conns.Table, core: &!c shared.Core, k: int, ts
         return refuse(tab, core, k, ts, "22023", "fork-bad-name", "a branch name is 1 to 40 characters of a-z, 0-9 and _") - 1;
     }
     let name = rec[34..34 + nl];
-    if token.branch_denied(contents(core.tokb)[k * shared.token_max()..k * shared.token_max() + st[p + 12]], name) {
+    if token.scope_denied(contents(core.tokb)[k * shared.token_max()..k * shared.token_max() + st[p + 12]], name) {
         return refuse(tab, core, k, ts, "42501", "fork-branch-denied", "the token does not allow the new branch") - 1;
     }
     let tk = shared.branch_taken(core, name);

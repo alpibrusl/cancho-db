@@ -19,7 +19,7 @@ import cdb.drive;
 import cdb.subq;
 import cdb.facts;
 import cdb.session;
-import cdb.token;
+import token;
 import cdb.tables;
 import cdb.index;
 import cdb.build;

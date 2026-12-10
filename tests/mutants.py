@@ -251,35 +251,9 @@ CHO = [
 CHO += [
     # ---- L2
     ("L2: chain unchecked", "src/l2.cho", "if !token.chain_ok(tk, root) {", "if false {"),
-    ("L2: only the first block's signature", "src/token.cho", "while i < n && good {", "while i < 1 && good {"),
-    ("L2: block signature ignores next_key", "src/token.cho", "m = put(msg, m, tk[at..pe + 32]);", "m = put(msg, m, tk[at..pe]);"),
     ("L2: revocation of a prefix ignored", "src/l2.cho", "var k = 1;", "var k = token.blocks(tk);"),
     ("L2: revoked only after since", "src/l2.cho", "th, tl) <= 0 {", "th, tl) < 0 {"),
     ("L2: revoked before since", "src/l2.cho", "th, tl) <= 0 {", "th, tl) >= 0 {"),
-    ("L2: only the first block's expiry", "src/token.cho", "if !(eh == 4294967295 && el == 4294967295) &&", "if i == 0 && !(eh == 4294967295 && el == 4294967295) &&"),
-    ("L2: expiry inclusive", "src/token.cho", "cmp64(th, tl, eh, el) > 0 {", "cmp64(th, tl, eh, el) >= 0 {"),
-    ("L2: u64 compare looks at the low half only", "src/token.cho", "    if ah != bh {", "    if false {"),
-    ("L2: u64 compare looks at the high half only", "src/token.cho", "    if al < bl {\n        return 0 - 1;\n    }\n    if al > bl {\n        return 1;\n    }\n    return 0;", "    return 0;"),
-    ("L2: zero principal is not a wildcard", "src/token.cho", "if !zero && !bytes.equal(", "if !bytes.equal("),
-    ("L2: only the first block's principal", "src/token.cho", "if !zero && !bytes.equal(", "if i == 0 && !zero && !bytes.equal("),
-    ("L2: principal never denied", "src/token.cho", "if !zero && !bytes.equal(", "if false && !bytes.equal("),
-    ("L2: only the first block's branch", "src/token.cho", "if !matches(tk[at + 34..at + 34 + bl], branch) {", "if i == 0 && !matches(tk[at + 34..at + 34 + bl], branch) {"),
-    ("L2: branch never denied", "src/token.cho", "if !matches(tk[at + 34..at + 34 + bl], branch) {", "if false {"),
-    ("L2: only the first block's effects", "src/token.cho", "while i < n && !hit {", "while i < 1 && !hit {"),
-    ("L2: only the first effect", "src/token.cho", "while j < en && !hit {", "while j < 1 && !hit {"),
-    ("L2: effect kind ignored", "src/token.cho", "if k == kind && matches(", "if matches("),
-    ("L2: effect never denied", "src/token.cho", "if !block_permits(tk, ecount_at + 4, ne, kind, enc[q + 3..q + 3 + tl]) {", "if false {"),
-    ("L2: wildcard is not a prefix", "src/token.cho", "return bytes.starts_with(value, pattern[0..n - 1]);", "return bytes.starts_with(value, pattern);"),
-    ("L2: wildcard needs a longer value", "src/token.cho", "return bytes.starts_with(value, pattern[0..n - 1]);", "return bytes.starts_with(value, pattern[0..n - 1]) && len(value) > n;"),
-    ("L2: no wildcard", "src/token.cho", "if n > 0 && int_of(pattern[n - 1]) == '*' {", "if false {"),
-    ("L2: empty pattern matches all", "src/token.cho", "return bytes.equal(pattern, value);", "return bytes.equal(pattern, value) || n == 0;"),
-    ("L2: token id ignores block count", "src/token.cho", "head[4] = byte_of(k % 256);", "head[4] = byte_of(1);"),
-    ("L2: token id ignores domain", "src/token.cho", '        crypto.sha256_update(sha, "cancho-db/token/v1");\n', ""),
-    ("L2: token trailing bytes allowed", "src/token.cho", "return at == len(tk);", "return at <= len(tk);"),
-    ("L2: token with no blocks allowed", "src/token.cho", "if n == 0 || n > len(tk) {", "if n > len(tk) {"),
-    ("L2: token effects duplicate allowed", "src/token.cho", "            if c <= 0 {", "            if c < 0 {"),
-    ("L2: token effects unordered allowed", "src/token.cho", "            if c <= 0 {", "            if false {"),
-    ("L2: token effect kind 5 allowed", "src/token.cho", "if kind > 4 {", "if kind > 5 {"),
     ("L2: tokens magic unchecked", "src/l2.cho", '} else if !bytes.equal(tokens[0..8], "CHODBTK1") {', "} else if false {"),
     ("L2: tokens truncated entry accepted", "src/l2.cho", "if len(tokens) - at - 4 < length {", "if false {"),
     ("L2: revoked magic unchecked", "src/l2.cho", '} else if !bytes.equal(revoked[0..8], "CHODBRV1") {', "} else if false {"),
@@ -294,10 +268,10 @@ CHO += [
      "if token.expired(tk, th, tl) {\n                        rule = commit.token_expired();\n                    } else if is_revoked {\n                        rule = commit.token_revoked();"),
     ("L2: principal checked before expiry", "src/l2.cho", "} else if token.expired(tk, th, tl) {\n                        rule = commit.token_expired();\n                    } else if token.principal_denied(tk, enc[pat..pat + 32]) {\n                        rule = commit.principal_denied();",
      "} else if token.principal_denied(tk, enc[pat..pat + 32]) {\n                        rule = commit.principal_denied();\n                    } else if token.expired(tk, th, tl) {\n                        rule = commit.token_expired();"),
-    ("L2: branch checked before principal", "src/l2.cho", "} else if token.principal_denied(tk, enc[pat..pat + 32]) {\n                        rule = commit.principal_denied();\n                    } else if token.branch_denied(tk, enc[bat..bat + out[commit.f_branch_len()]]) {\n                        rule = commit.branch_denied();",
-     "} else if token.branch_denied(tk, enc[bat..bat + out[commit.f_branch_len()]]) {\n                        rule = commit.branch_denied();\n                    } else if token.principal_denied(tk, enc[pat..pat + 32]) {\n                        rule = commit.principal_denied();"),
-    ("L2: effects checked before branch", "src/l2.cho", "} else if token.branch_denied(tk, enc[bat..bat + out[commit.f_branch_len()]]) {",
-     "} else if token.effect_denied(tk, enc, out[commit.f_effects_at()], out[commit.f_effects_n()]) {\n                        rule = commit.effect_denied();\n                    } else if token.branch_denied(tk, enc[bat..bat + out[commit.f_branch_len()]]) {"),
+    ("L2: branch checked before principal", "src/l2.cho", "} else if token.principal_denied(tk, enc[pat..pat + 32]) {\n                        rule = commit.principal_denied();\n                    } else if token.scope_denied(tk, enc[bat..bat + out[commit.f_branch_len()]]) {\n                        rule = commit.branch_denied();",
+     "} else if token.scope_denied(tk, enc[bat..bat + out[commit.f_branch_len()]]) {\n                        rule = commit.branch_denied();\n                    } else if token.principal_denied(tk, enc[pat..pat + 32]) {\n                        rule = commit.principal_denied();"),
+    ("L2: effects checked before branch", "src/l2.cho", "} else if token.scope_denied(tk, enc[bat..bat + out[commit.f_branch_len()]]) {",
+     "} else if token.effect_denied(tk, enc, out[commit.f_effects_at()], out[commit.f_effects_n()]) {\n                        rule = commit.effect_denied();\n                    } else if token.scope_denied(tk, enc[bat..bat + out[commit.f_branch_len()]]) {"),
 ]
 
 
@@ -387,16 +361,14 @@ LOGIN = [
     ("login: base64 leftover bits ignored", "src/login.cho", "if acc != 0 {\n        return 0 - 1;", "if false {\n        return 0 - 1;"),
     ("login: base64 padding accepted", "src/login.cho", "if c == '_' {\n        return 63;\n    }\n    return 0 - 1;", "if c == '_' {\n        return 63;\n    }\n    if c == '=' {\n        return 0;\n    }\n    return 0 - 1;"),
     ("login: base64 plus and slash accepted", "src/login.cho", "if c == '-' {\n        return 62;", "if c == '+' {\n        return 62;\n    }\n    if c == '-' {\n        return 62;"),
-    ("login: signature unchecked", "src/login.cho", "    if !token.decode(tk) {\n        return login_bad_token();\n    }\n    if !token.chain_ok(tk, root) {", "    if !token.decode(tk) {\n        return login_bad_token();\n    }\n    if false {"),
+    ("login: signature unchecked", "src/login.cho", "    if !token.decode(tk, 0, 4) {\n        return login_bad_token();\n    }\n    if !token.chain_ok(tk, root) {", "    if !token.decode(tk, 0, 4) {\n        return login_bad_token();\n    }\n    if false {"),
     ("login: possession unchecked", "src/login.cho", "if !proved {", "if false {"),
-    ("login: possession of the first key will do", "src/token.cho", "let n = blocks(tk);\n    var at = 4;\n    var i = 0;\n    while i < n - 1 {", "let n = blocks(tk);\n    var at = 4;\n    var i = 0;\n    while i < 0 {"),
     ("login: expiry unchecked", "src/login.cho", "if token.expired(tk, now_hi, now_lo) {", "if false {"),
-    ("login: branch equality unchecked", "src/login.cho", "if !bytes.equal(database, branch) || token.branch_denied(tk, database) {", "if token.branch_denied(tk, database) {"),
-    ("login: token pattern unchecked", "src/login.cho", "if !bytes.equal(database, branch) || token.branch_denied(tk, database) {", "if !bytes.equal(database, branch) {"),
+    ("login: branch equality unchecked", "src/login.cho", "if !bytes.equal(database, branch) || token.scope_denied(tk, database) {", "if token.scope_denied(tk, database) {"),
+    ("login: token pattern unchecked", "src/login.cho", "if !bytes.equal(database, branch) || token.scope_denied(tk, database) {", "if !bytes.equal(database, branch) {"),
     ("login: principal conflict unchecked", "src/login.cho", "if conflict != 0 {", "if false {"),
-    ("login: principal conflict never found", "src/token.cho", "if have && !bytes.equal(tk[at..at + 32], out) {", "if false {"),
     ("login: expiry before possession", "src/login.cho", "    var proved = false;", "    if token.expired(tk, now_hi, now_lo) {\n        return login_expired();\n    }\n    var proved = false;"),
-    ("login: branch before expiry", "src/login.cho", "    if token.expired(tk, now_hi, now_lo) {\n        return login_expired();\n    }\n    if !bytes.equal(database, branch)", "    if !bytes.equal(database, branch) || token.branch_denied(tk, database) {\n        return login_branch_denied();\n    }\n    if token.expired(tk, now_hi, now_lo) {\n        return login_expired();\n    }\n    if !bytes.equal(database, branch)"),
+    ("login: branch before expiry", "src/login.cho", "    if token.expired(tk, now_hi, now_lo) {\n        return login_expired();\n    }\n    if !bytes.equal(database, branch)", "    if !bytes.equal(database, branch) || token.scope_denied(tk, database) {\n        return login_branch_denied();\n    }\n    if token.expired(tk, now_hi, now_lo) {\n        return login_expired();\n    }\n    if !bytes.equal(database, branch)"),
     ("login: authentication request code", "src/login.cho", "put32(buf, 5, 3);", "put32(buf, 5, 5);"),
     ("login: ready for query length", "src/login.cho", "put32(buf, 1, 5);", "put32(buf, 1, 6);"),
     ("login: error length counts the type byte", "src/login.cho", "put32(buf, 1, total - 1);", "put32(buf, 1, total);"),
@@ -429,7 +401,7 @@ PROXY = [
     ("fork: a source that moved is not noticed", "src/commitpath.cho", "            if moved {\n                fcode = 4;", "            if false {\n                fcode = 4;"),
     ("fork: the new branch is not entered in the table", "src/commitpath.cho", "                        chain[0] = chain[0] + 1;", "                        chain[0] = chain[0] + 0;"),
     ("fork: the new branch's tip is the source's", "src/commitpath.cho", "let ntip = contents(core.store.tip)[64 * nb..64 * nb + 64];", "let ntip = contents(core.store.tip)[64 * bx..64 * bx + 64];"),
-    ("fork: the token's branch pattern is not checked", "src/forkpath.cho", "    if token.branch_denied(", "    if false && token.branch_denied("),
+    ("fork: the token's branch pattern is not checked", "src/forkpath.cho", "    if token.scope_denied(", "    if false && token.scope_denied("),
     ("fork: a fork inside a transaction is let through", "src/forkpath.cho", "    if ts != 0 {\n        return refuse(tab, core, k, ts, \"25001\", \"fork-in-transaction\"", "    if false {\n        return refuse(tab, core, k, ts, \"25001\", \"fork-in-transaction\""),
     ("fork: a taken name is let through", "src/forkpath.cho", "    if tk == 1 {", "    if tk == 9 {"),
     ("fork: the name is not validated", "src/fork.cho", "    if !upstream.branch_name_ok(sql[start..start + nl]) {", "    if false {"),
@@ -645,7 +617,7 @@ def run_proxy(cancho):
                 f.write_text(text.replace(old, new))
                 exe = work / "proxy_mutant"
                 b = subprocess.run([cancho, "build", "--std", str(work / "proxy/proxy.cho"), str(work / "src/commit.cho"),
-                                    str(work / "src/token.cho"), str(work / "src/login.cho")]
+                                    token_package()[0], str(work / "src/login.cho")]
                                    + [str(work / "src" / n) for n in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "ir.cho", "guard.cho", "snapshot.cho", "build.cho", "store.cho", "l1.cho", "upstream.cho", "shared.cho", "commitpath.cho", "catalog.cho", "extended.cho", "capture_sql.cho", "state.cho", "fork.cho", "forkpath.cho", "erase.cho", "asof.cho", "tee.cho", "teeonly.cho")]
                                    + ["-o", str(exe)], capture_output=True, text=True)
                 if b.returncode != 0:
@@ -1146,7 +1118,7 @@ def run_login(cancho):
                 continue
             f.write_text(text.replace(old, new))
             files = [str(work / "tests/login_test.cho"), str(work / "tests/login_cases.cho")] + sorted(
-                str(p) for p in (work / "src").glob("*.cho") if p.name in ("commit.cho", "token.cho", "login.cho"))
+                str(p) for p in (work / "src").glob("*.cho") if p.name in ("commit.cho", "login.cho")) + token_package()
             r = subprocess.run([cancho, "test"] + files + ["--std"], capture_output=True, text=True)
             if r.returncode == 0:
                 print("SURVIVED %-46s every login test passes" % label)
@@ -1200,7 +1172,7 @@ def run_guard(cancho):
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in GUARD if not only or only in m[0]]
     survivors = []
-    names = ("commit.cho", "token.cho", "lex.cho", "parse.cho", "stmt.cho", "lower.cho", "ir.cho", "guard.cho", "build.cho", "asof.cho")
+    names = ("commit.cho", "lex.cho", "parse.cho", "stmt.cho", "lower.cho", "ir.cho", "guard.cho", "build.cho", "asof.cho")
     for label, rel, old, new in table:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -1213,7 +1185,7 @@ def run_guard(cancho):
                 continue
             f.write_text(text.replace(old, new))
             exe = work / "guardcheck"
-            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/guardcheck.cho")] + [str(work / "src" / n) for n in names] + ["-o", str(exe)],
+            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/guardcheck.cho")] + [str(work / "src" / n) for n in names] + token_package() + ["-o", str(exe)],
                                capture_output=True, text=True)
             if b.returncode != 0:
                 print("BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]))
@@ -5093,7 +5065,7 @@ WIRE = [
     ('challenge: a message that is no SASL response is taken for one', 'src/servein.cho',
      "    if int_of(buf[0]) != 'p' || n < 6 || n > len(buf) {\n        push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, wire.violation_state(), \"cancho-db: a SASL response was asked for\"",
      '    if n < 6 || n > len(buf) {\n        push(tab, eng, slot, gs, out[0..wire.error(out, 0, true, wire.violation_state(), "cancho-db: a SASL response was asked for"'),
-    ('challenge: a broken chain is let in', 'src/login.cho', '    if len(tk) < 4 || len(sig) != 64 || !token.decode(tk) {\n        return login_bad_token();\n    }\n    if !token.chain_ok(tk, root) {', '    if len(tk) < 4 || len(sig) != 64 || !token.decode(tk) {\n        return login_bad_token();\n    }\n    if false {'),
+    ('challenge: a broken chain is let in', 'src/login.cho', '    if len(tk) < 4 || len(sig) != 64 || !token.decode(tk, 0, 4) {\n        return login_bad_token();\n    }\n    if !token.chain_ok(tk, root) {', '    if len(tk) < 4 || len(sig) != 64 || !token.decode(tk, 0, 4) {\n        return login_bad_token();\n    }\n    if false {'),
     ('branches: any database is the branch a token is held to', 'src/servein.cho',
      "                xi[layout.token_len()] = copy(buf, 4 + at[2], at[3], ar, layout.token_at()) - layout.token_at();",
      "                xi[layout.token_len()] = copy(\"main\", 0, 4, ar, layout.token_at()) - layout.token_at();"),
@@ -5379,7 +5351,7 @@ def run_sidecar(cancho):
                 continue
             (work / "sidecar.cho").write_text(text.replace(old, new))
             exe = work / "sidecar"
-            b = subprocess.run([cancho, "build", "--std", str(work / "sidecar.cho")] + [str(ROOT / "src" / x) for x in ("commit.cho", "build.cho", "token.cho", "login.cho", "cut.cho")] + ["-o", str(exe)],
+            b = subprocess.run([cancho, "build", "--std", str(work / "sidecar.cho")] + [str(ROOT / "src" / x) for x in ("commit.cho", "build.cho", "login.cho", "cut.cho")] + token_package() + ["-o", str(exe)],
                                capture_output=True, text=True)
             if b.returncode != 0:
                 print("BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), flush=True)
@@ -5610,7 +5582,7 @@ def run_keys(cancho):
                 return label, "STALE  %-48s original text occurs %d times" % (label, text.count(old)), True
             (work / "keys.cho").write_text(text.replace(old, new))
             exe = work / "keys"
-            b = subprocess.run([cancho, "build", "--std", str(work / "keys.cho")] + [str(ROOT / "src" / x) for x in ("commit.cho", "build.cho", "token.cho", "login.cho", "revoke.cho")] + ["-o", str(exe)],
+            b = subprocess.run([cancho, "build", "--std", str(work / "keys.cho")] + [str(ROOT / "src" / x) for x in ("commit.cho", "build.cho", "login.cho", "revoke.cho")] + token_package() + ["-o", str(exe)],
                                capture_output=True, text=True)
             if b.returncode != 0:
                 return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
@@ -5640,7 +5612,7 @@ def run_export(cancho):
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in EXPORT if not only or only in m[0]]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "codes.cho", "otype.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "facts.cho", "token.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "facts.cho", "ir.cho")
     survivors = []
     for label, rel, old, new in table:
         with tempfile.TemporaryDirectory() as tmp:
@@ -5652,7 +5624,7 @@ def run_export(cancho):
                 continue
             (work / "logexport.cho").write_text(text.replace(old, new))
             exe = work / "logexport"
-            b = subprocess.run([cancho, "build", "--std", str(work / "logexport.cho")] + [str(ROOT / "src" / x) for x in srcs] + ["-o", str(exe)], capture_output=True, text=True)
+            b = subprocess.run([cancho, "build", "--std", str(work / "logexport.cho")] + [str(ROOT / "src" / x) for x in srcs] + token_package() + ["-o", str(exe)], capture_output=True, text=True)
             if b.returncode != 0:
                 print("BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), flush=True)
                 survivors.append(label)
@@ -5699,7 +5671,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "token.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -5715,7 +5687,7 @@ def run_wire(cancho):
                 return label, "STALE  %-48s original text occurs %d times" % (label, text.count(old)), True
             f.write_text(text.replace(old, new))
             exe = work / "engine"
-            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/engine.cho")] + [str(work / "src" / x) for x in srcs + served] + tls_package(cancho) + ["-o", str(exe)], capture_output=True, text=True)
+            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/engine.cho")] + [str(work / "src" / x) for x in srcs + served] + tls_package(cancho) + token_package() + ["-o", str(exe)], capture_output=True, text=True)
             if b.returncode != 0:
                 return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
             try:
@@ -5770,7 +5742,7 @@ SHADOW_ENGINE_TEEONLY = [
 ENGINE_SRCS = ("lex", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "aggd", "oagg", "checks", "refs", "gencol",
                "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch",
-               "front", "temp", "wipe", "drive", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "token", "revoke", "ir",
+               "front", "temp", "wipe", "drive", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
                "merge", "tlsio", "tlsid")
 
 
@@ -5918,7 +5890,7 @@ def run_shadow(cancho):
                 print("STALE  %-48s original text occurs %d times" % (label, text.count(old)))
                 return 1
             f.write_text(text.replace(old, new))
-            b = subprocess.run([cancho, "build", "--std"] + [str(work / s) for s in engine_sources()] + tls_package(cancho) + ["-o", str(adv / name)],
+            b = subprocess.run([cancho, "build", "--std"] + [str(work / s) for s in engine_sources()] + tls_package(cancho) + token_package() + ["-o", str(adv / name)],
                                capture_output=True, text=True)
             if b.returncode != 0:
                 print("BROKEN %-48s does not build: %s" % (label, b.stderr.strip()[:160]))
@@ -5944,7 +5916,7 @@ def run_shadow(cancho):
                 engine = ROOT / "build/engine"
                 if rel in engine_sources():
                     engine = work / "engine_mutant"
-                    b = subprocess.run([cancho, "build", "--std"] + [str(work / s) for s in engine_sources()] + tls_package(cancho) + ["-o", str(engine)], capture_output=True, text=True)
+                    b = subprocess.run([cancho, "build", "--std"] + [str(work / s) for s in engine_sources()] + tls_package(cancho) + token_package() + ["-o", str(engine)], capture_output=True, text=True)
                     if b.returncode != 0:
                         return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
                 try:
@@ -5972,6 +5944,12 @@ def run_shadow(cancho):
     return 1 if survivors else 0
 
 
+def token_package():
+    """The capability token, src/token.cho of cancho-token (docs/spec/token.md): checked out beside this repository, or where TOKEN_REPO says."""
+    root = Path(os.environ["TOKEN_REPO"]) if os.environ.get("TOKEN_REPO") else ROOT.parent / "cancho-token"
+    return [str(root / "src" / "token.cho")]
+
+
 def tls_package(cancho):
     """The files of the compiler's TLS package (docs/m3-engine.md 6bq): in the compiler's repository, which the compiler was built in."""
     root = Path(os.environ["CANCHO_REPO"]) if os.environ.get("CANCHO_REPO") else Path(shutil.which(cancho) or cancho).resolve().parents[2]
@@ -5997,7 +5975,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "token.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -6011,7 +5989,7 @@ def run_engine(cancho):
                 return label, "STALE  %-48s original text occurs %d times" % (label, text.count(old)), True
             f.write_text(text.replace(old, new))
             exe = work / "enginecheck"
-            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/enginecheck.cho")] + [str(work / "src" / x) for x in srcs] + ["-o", str(exe)], capture_output=True, text=True)
+            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/enginecheck.cho")] + [str(work / "src" / x) for x in srcs] + token_package() + ["-o", str(exe)], capture_output=True, text=True)
             if b.returncode != 0:
                 return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
             if label.startswith("time: "):
@@ -6294,7 +6272,7 @@ def run(kind, cancho):
             else:
                 exe = work / "verify"
                 # all of src but the server, which is built with a package (docs/m3-engine.md 6bq) and by the engine's own mutants
-                sources = sorted(str(p) for p in (work / "src").glob("*.cho") if p.name not in ("serve.cho", "servein.cho", "shadowio.cho", "shadowload.cho", "tlsio.cho", "tlsid.cho"))
+                sources = sorted(str(p) for p in (work / "src").glob("*.cho") if p.name not in ("serve.cho", "servein.cho", "shadowio.cho", "shadowload.cho", "tlsio.cho", "tlsid.cho")) + token_package()
                 b = subprocess.run([cancho, "build", "--std"] + sources + ["-o", str(exe)],
                                    capture_output=True, text=True)
                 if b.returncode != 0:

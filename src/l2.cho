@@ -6,7 +6,7 @@ import std.map;
 import std.ed25519;
 import cdb.commit;
 import cdb.ir;
-import cdb.token;
+import token;
 
 // L2 (docs/spec/token.md section 4), run over a log that has already passed L1: the two stores, then every commit.
 //
@@ -43,7 +43,7 @@ pub fn run[&h, &d, &k, &t, &v, &x, &o](heap: &!h Heap, data: &d [byte], root: &k
                 let length = commit.be(tokens, at, 4);
                 if len(tokens) - at - 4 < length {
                     rule = commit.tokens_truncated();
-                } else if !token.decode(tokens[at + 4..at + 4 + length]) {
+                } else if !token.decode(tokens[at + 4..at + 4 + length], 0, 4) {
                     rule = commit.token_bad_encoding();
                 } else {
                     let tk = tokens[at + 4..at + 4 + length];
@@ -222,7 +222,7 @@ pub fn run[&h, &d, &k, &t, &v, &x, &o](heap: &!h Heap, data: &d [byte], root: &k
                         rule = commit.token_expired();
                     } else if token.principal_denied(tk, enc[pat..pat + 32]) {
                         rule = commit.principal_denied();
-                    } else if token.branch_denied(tk, enc[bat..bat + out[commit.f_branch_len()]]) {
+                    } else if token.scope_denied(tk, enc[bat..bat + out[commit.f_branch_len()]]) {
                         rule = commit.branch_denied();
                     } else {
                         // with statements: every one must be in the store and infer exactly the recorded effects,

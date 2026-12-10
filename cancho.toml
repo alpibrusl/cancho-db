@@ -1,8 +1,12 @@
 # cancho-db's project file. The compiler these sources are written for is the one CI builds (CANCHO_REV in
 # .github/workflows/ci.yml; one is checked against the other there). The server is built with the compiler's own TLS package (`packages/tls`
 # and `packages/x509` of the compiler's repository at the same revision; docs/m3-engine.md 6bq), named on the command line (scripts/check.sh). Everything else
-# uses only `std`.
+# uses only `std` and the capability token, src/token.cho of cancho-token at the revision below (docs/spec/token.md), also checked out by CI.
 
 [package]
 name = "cancho-db"
 cancho = "1506cec8bc353dadb62c6bc29dd1aa0bf9ab831d"
+
+[dependencies.cancho-token]
+git = "https://github.com/alpibrusl/cancho-token"
+rev = "9fab9c0f444791785f0612549bb5c73ac23e9874"

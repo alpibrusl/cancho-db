@@ -6,7 +6,7 @@ import std.io;
 import std.addr;
 import std.bytes;
 import cdb.commit;
-import cdb.token;
+import token;
 import cdb.login;
 import cdb.guard;
 import cdb.snapshot;

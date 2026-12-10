@@ -1,53 +1,23 @@
 # Capability tokens and L2 (authority), version 1
 
-This extends [`commit.md`](commit.md) (notation, §1, is the same) with the token format and the **L2** check: *was each
-commit allowed by the token it presented?* A verifier needs this page, `commit.md`, SHA-256 and Ed25519.
+This extends [`commit.md`](commit.md) (notation, §1, is the same) with the **L2** check: *was each commit allowed by the
+token it presented?* A verifier needs this page, `commit.md`, cancho-token's `docs/spec.md`, SHA-256 and Ed25519.
 
 L2 is checked **on top of L1**: a log that fails L1 has the L1 verdict, and L2 is not reached.
 
 ## 1. What a token is
 
-A token is a chain of **blocks**. The first (the *authority block*) is signed by the **root key**, the authority that
-issues tokens. Each block names the key that must sign the next one, so whoever holds the private key of the last block
-can append a block, offline, and nobody else can. A block can only **narrow**: a commit is allowed by a token only if it is
-allowed by **every** block, so adding a block never widens what the token permits (§5).
+The token is [cancho-token](https://github.com/alpibrusl/cancho-token)'s, version 1: its `docs/spec.md` §1 gives the bytes
+of a token and its blocks, the signature of each block and the **id of each prefix**. cancho-db builds with its
+`src/token.cho` at the revision `cancho.toml` names. What this page adds is what a database makes of it:
 
-```
-Token = [Block]                      // u32 count (at least 1), then the blocks
-Block = payload next_key signature
-payload   = principal branch effects expiry
-principal = PublicKey                // 32 zero bytes: any principal
-branch    = bytes16                  // a pattern (§2)
-effects   = [Effect]                 // as in commit.md §2: strictly ascending; each target is a pattern (§2)
-expiry    = u64                      // ms since the Unix epoch; 2^64-1 means none
-next_key  = PublicKey                // the key that signs the next block (unused after the last)
-signature = Signature
-```
-
-`signature` of block *i* is Ed25519 by key *i* over
-
-```
-"cancho-db/token-block/v1" || 0x00 || payload || next_key
-```
-
-where key 0 is the root key and key *i* (*i* > 0) is `next_key` of block *i*-1. A block moved, dropped or inserted breaks
-the chain: its signature no longer verifies under the key the chain expects there.
-
-**Token ids.** For a token of blocks *b0..bn-1*, the id of its **prefix of k blocks** is
-
-```
-SHA-256( "cancho-db/token/v1" || 0x00 || u32(k) || b0 || ... || bk-1 )
-```
-
-The id of the whole token (*k* = *n*) is what a commit records in `token`. The ids of the shorter prefixes exist so that
-revoking a token revokes every token attenuated from it (§4).
-
-A block's `branch` pattern may be empty (it then matches only the empty branch name, which no commit has) and a pattern
-has no length limit but its `u16` length; there are no further constraints on a block than those written here.
-
-**Decoding** is as strict as in `commit.md` §1: one byte representation per value, a count larger than the bytes left is
-malformed, effects strictly ascending (`token-bad-encoding`), a token with no blocks is malformed, bytes left over after
-the last block of a token are malformed. A `kind` above 4 is malformed.
+- A block's `scope` is matched against the commit's `branch`, so this page calls it the block's **branch pattern**. It may
+  be empty (it then matches only the empty branch name, which no commit has).
+- A block's effects are a database's: **kinds 0 to 4**, those of `commit.md` §2. A token holding any other kind is
+  malformed here (`token-bad-encoding`), as is anything else cancho-token's §1 calls malformed. Kinds 5 to 15 are kept for
+  a database (cancho-token §5).
+- The id of the whole token is what a commit records in `token`. The ids of the shorter prefixes exist so that revoking a
+  token revokes every token attenuated from it (§4).
 
 **Not specified here: presentation.** A client that presents a token to a server also proves it holds the private key of
 the last block (otherwise anyone could strip trailing blocks from a token they saw and use a wider one). That proof is part
@@ -61,14 +31,10 @@ the key never reaches the server.
 
 ## 2. Patterns
 
-A pattern is bytes. If its last byte is `*` (0x2A), it matches every value that starts with the pattern **without** that
-last byte; so `*` alone matches everything, and `agent-7/*` matches `agent-7/` and `agent-7/x` but not `agent-70`. Any other
-pattern matches only an equal value. There is no other wildcard, and no escape: a name that ends in `*` can only be
-matched by a pattern that ends in `*`, a sharp edge worth knowing and not one to build on.
-
-A block's `branch` pattern is matched against the commit's `branch`. An `Effect` in a block **permits** a commit effect when
-the kinds are equal and the block's target pattern matches the commit's target. `orders.*` permits `read orders.total` and
-does not permit `read orders`.
+Patterns are cancho-token's (§2 there): a last byte `*` matches by prefix, anything else by equality. A block's branch
+pattern is matched against the commit's `branch`, and an effect in a block **permits** a commit's effect when the kinds are
+equal and the block's target pattern matches the commit's target. `orders.*` permits `read orders.total` and does not
+permit `read orders`.
 
 ## 3. The stores
 
@@ -131,11 +97,10 @@ bind a server that keeps an honest clock, and no one else. L2 does not make the 
 
 ## 5. Why attenuation cannot widen
 
-A commit is allowed only if every block allows it (checks 4 to 7 each quantify over all blocks), and each block's
-permission depends only on that block. So the set of commits a token allows is the intersection of the sets its blocks
-allow, and appending a block can only shrink an intersection. The signatures make sure the blocks are the ones the root's
-chain produced, in order. The property tests (`tests/properties.py`) check it by construction: for random tokens, random
-appended blocks and random commits, a commit allowed by the longer token is allowed by every prefix of it.
+Checks 4 to 7 of §4 each ask whether some block denies, so the commits a token allows are the intersection of those its
+blocks allow, and appending a block can only shrink it (cancho-token §4). The property tests (`tests/properties.py`) check
+it by construction here: for random tokens, random appended blocks and random commits, a commit allowed by the longer token
+is allowed by every prefix of it.
 
 ## 6. Verifier interface
 

@@ -20,7 +20,7 @@ import cdb.layout;
 import cdb.subq;
 import cdb.session;
 import cdb.facts;
-import cdb.token;
+import token;
 import cdb.build;
 import cdb.wire;
 import cdb.cut;

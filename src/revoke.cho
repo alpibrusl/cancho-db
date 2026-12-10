@@ -3,7 +3,7 @@ module cdb.revoke;
 
 import std.ed25519;
 import cdb.commit;
-import cdb.token;
+import token;
 
 // The list of revoked tokens as the server keeps it (docs/m3-engine.md 6bd; the file is docs/spec/token.md section 3: `CHODBRV1`, then entries of a token's id, a
 // time `since` and the root's signature over both, 104 bytes each). The server keeps each entry as ten ints, the id as eight of four bytes and `since` as two,

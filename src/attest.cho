@@ -7,7 +7,7 @@ import cdb.build;
 import cdb.btree;
 import cdb.pager;
 import cdb.tables;
-import cdb.token;
+import token;
 import cdb.exec;
 
 // SPDX-License-Identifier: EUPL-1.2
@@ -85,7 +85,7 @@ pub fn pending[&a](ar: &a [byte], at: int) -> [] int {
 // An attestation `body` (the message's body: a commit's id and a signature, 96 bytes) from a connection whose token is `tk`, on a branch whose tree is `root`:
 // checked (the commit is one of the branch's log; the signature is by the token's last key) and kept in `ar` from `at`, at most `most`. 0, or why not.
 pub fn take[&z, &q, &b, &t, &a](p: &!z pager.Pager, w: &!q exec.Work, root: int, body: &b [byte], tk: &t [byte], ar: &!a [byte], at: int, most: int) -> [file_read] int {
-    if len(body) != 96 || len(tk) < 4 || !token.decode(tk) {
+    if len(body) != 96 || len(tk) < 4 || !token.decode(tk, 0, 4) {
         return malformed();
     }
     var known = false;
