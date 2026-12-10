@@ -181,7 +181,7 @@ def decode_token(enc):
             effects, last = [], None
             for _ in range(r.count()):
                 kind = r.u8()
-                if kind > 4:
+                if kind > 4 and (kind < 16 or kind > 32):
                     raise Reject("bad-encoding")
                 key = (kind, r.b16())
                 if last is not None and not key > last:

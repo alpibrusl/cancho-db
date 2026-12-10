@@ -47,7 +47,8 @@ has no length limit but its `u16` length; there are no further constraints on a 
 
 **Decoding** is as strict as in `commit.md` §1: one byte representation per value, a count larger than the bytes left is
 malformed, effects strictly ascending (`token-bad-encoding`), a token with no blocks is malformed, bytes left over after
-the last block of a token are malformed. A `kind` above 4 is malformed.
+the last block of a token are malformed. A block's `kind` is a database's, 0 to 4 (`commit.md` §2), or a board's, 16 to
+32 (§10); any other is malformed.
 
 **Not specified here: presentation.** A client that presents a token to a server also proves it holds the private key of
 the last block (otherwise anyone could strip trailing blocks from a token they saw and use a wider one). That proof is part
@@ -183,3 +184,33 @@ that commit's token: `attest-bad-signature` (the commit's index). With `--requir
 
 *Read by `tools/verify.py`; the cancho and Go verifiers and the vectors follow.*
 
+
+## 10. A board's kinds
+
+A token can carry authority over a machine as well as over a database, so that one token and one verifier serve both: a
+board that runs agents (cancho-os, `docs/lending.md`) lends with these blocks, and a block may hold both kinds of effect.
+
+| kind | effect | its target |
+|---|---|---|
+| 16 | `list` | a directory, its names |
+| 17 | `read` | a file, its bytes |
+| 18 | `create` | a name that is not there |
+| 19 | `replace` | a file written over, what it held kept |
+| 20 | `remove` | a file's name taken away, what it held kept |
+| 21 | `rename` | a file or a directory |
+| 22 | `mkdir` | a directory made |
+| 23 | `change` | a file changed in place, no version kept |
+| 24 | `run` | a program file started |
+| 25 | `undo` | a line of the board's record put back |
+| 26 | `purge` | a version given up for good |
+| 27 | `install` | a file made the kernel the board starts from |
+| 28 | `approve` | a program file's row said yes to |
+| 29 | `dial` | `host:port` |
+| 30 | `listen` | a port |
+| 31 | `use` | a part of the machine (`servo-write`, `usb`, ...) |
+| 32 | `answer` | another effect and its target, as `approve:PROGRAMS/*` |
+
+Targets are patterns (§2). **A commit never has a board's kind** (`commit.md` §2 refuses any kind above 4), so a board's
+effect permits no commit: in L2 a block that holds only a board's kinds denies every commit with an effect
+(`effect-denied`), and beside a database's kinds it changes nothing those allow. What a board's effect permits is the
+board's to judge, with the same rule: allowed only if every block allows it. Kinds 5 to 15 are kept for a database.

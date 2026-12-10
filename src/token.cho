@@ -19,7 +19,7 @@ fn tail() -> [] int {
 }
 
 // The end of the payload of the block at `at` (just after `expiry`), or -1 if the bytes are not a well-formed block
-// payload: effects strictly ascending, kinds 0 to 4, nothing running past the token.
+// payload: effects strictly ascending, kinds 0 to 4 or 16 to 32, nothing running past the token.
 fn payload_end[&t](tk: &t [byte], at: int) -> [] int {
     var p = at + 34;
     if p > len(tk) {
@@ -43,7 +43,8 @@ fn payload_end[&t](tk: &t [byte], at: int) -> [] int {
             return 0 - 1;
         }
         let kind = int_of(tk[p]);
-        if kind > 4 {
+        // a database's kinds, 0 to 4, or a board's, 16 to 32 (token.md section 10)
+        if kind > 4 && (kind < 16 || kind > 32) {
             return 0 - 1;
         }
         let tl = commit.be(tk, p + 1, 2);

@@ -20,7 +20,7 @@ It comes in two forms that write the same log:
 
 | Milestone | State |
 |---|---|
-| M0 Spec and verifier | **Built.** Four specs, 467 golden vectors, three verifiers (cancho, Python, Go) that agree on every one. |
+| M0 Spec and verifier | **Built.** Four specs, 471 golden vectors, three verifiers (cancho, Python, Go) that agree on every one. |
 | M1 The proxy | **Built.** psql and five drivers connect with a capability token as the password; every statement is checked before PostgreSQL sees it. |
 | M2 Branches and replay | **Built.** Row-change capture, branches, `AS OF`, a checked merge, the replay verifier (L3a), erasure. |
 | M3 The engine | **Built and served.** What is left is taking over a database PostgreSQL already holds: the shadow run that does it is built and passes the end-to-end suites; it has not yet followed a real application for 24 hours. |
@@ -158,7 +158,7 @@ statements that name them while the log still verifies. Loopback clients only, o
 ### The specs and the verifiers
 
 - [`docs/spec/commit.md`](docs/spec/commit.md): the commit and log format and **L1 (integrity)**, needing only SHA-256 and Ed25519.
-- [`docs/spec/token.md`](docs/spec/token.md): capability tokens (signed blocks that can only narrow) and **L2 (authority)**.
+- [`docs/spec/token.md`](docs/spec/token.md): capability tokens (signed blocks that can only narrow), which may also carry a board's authority beside a database's, and **L2 (authority)**.
 - [`docs/spec/ir.md`](docs/spec/ir.md): the **statement IR** and effect inference, so L2 checks that a commit's effects are what its statements do.
 - [`docs/spec/state.md`](docs/spec/state.md) and [`docs/spec/l3a.md`](docs/spec/l3a.md): the facts a commit changed, and **L3a**, the replay of them against the tables.
 - Three verifiers that must agree on every vector:

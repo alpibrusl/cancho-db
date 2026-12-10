@@ -92,8 +92,9 @@ type effect struct {
 
 // readEffects reads [Effect] one element at a time, judging each as it is
 // read. It stops at the first out-of-order effect (ordered=false) without
-// reading the rest; a malformed element sets r.bad.
-func readEffects(r *reader) ([]effect, bool) {
+// reading the rest; a malformed element sets r.bad. A token's block may hold
+// a board's kinds, 16 to 32, as well as a commit's, 0 to 4 (token.md §10).
+func readEffects(r *reader, board bool) ([]effect, bool) {
 	n := r.count()
 	var es []effect
 	for i := 0; i < n && !r.bad; i++ {
@@ -102,7 +103,7 @@ func readEffects(r *reader) ([]effect, bool) {
 		if r.bad {
 			break
 		}
-		if k > 4 {
+		if k > 4 && !(board && k >= 16 && k <= 32) {
 			r.bad = true
 			break
 		}
@@ -172,7 +173,7 @@ func decodeCommit(b []byte) (*commit, string) {
 	if r.bad {
 		return nil, "bad-encoding"
 	}
-	es, ordered := readEffects(r)
+	es, ordered := readEffects(r, false)
 	if r.bad {
 		return nil, "bad-encoding"
 	}
@@ -354,7 +355,7 @@ func decodeToken(b []byte) (*token, bool) {
 		var bl block
 		bl.principal = r.take(32)
 		bl.branch = r.b16()
-		es, ordered := readEffects(r)
+		es, ordered := readEffects(r, true)
 		if !ordered {
 			return nil, false
 		}

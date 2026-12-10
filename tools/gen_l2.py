@@ -117,6 +117,11 @@ def add(g):
 
     junk = mint("junk", dict(branch=b"*"), root=FOREIGN)  # a valid encoding, signed by the wrong root, never used
     l2("l2_ok_unused_bad_token_in_store", one, store(enc(junk), enc(basic)), ok(1))
+    # a board's kinds, 16 and 32 at its edges, beside a database's: the token decodes and allows what its own
+    # database effects allow (token.md section 10)
+    board = mint("board", dict(branch=b"*", effects=[(0, b"orders.*"), (1, b"orders"), (16, b"WORK/*"),
+                                                      (32, b"approve:PROGRAMS/*")]))
+    l2("l2_ok_board_kinds_beside", chain(dict(use, token=tid(board))), store(enc(board)), ok(1))
     l2("l2_ok_duplicate_token_in_store", one, store(enc(basic), enc(basic)), ok(1))
 
     l2("l2_ok_revoked_later", one, store(enc(basic)), ok(1), revoked(revocation(tid(basic), T + 1)))
@@ -287,6 +292,8 @@ def add(g):
     denied_effect("narrower_in_second_block", [dict(branch=b"*", effects=[(0, b"*"), (1, b"*")]),
                                                 dict(branch=b"*", effects=[(0, b"orders.*")])], [(1, b"orders")])
     denied_effect("call_target_prefix", [dict(branch=b"*", effects=[(3, b"fn.refund")])], [(3, b"fn.refund_all")])
+    # a block that holds only a board's kinds allows no commit's effect, whatever its target says
+    denied_effect("board_kinds_only", [dict(branch=b"*", effects=[(16, b"*"), (17, b"*")])], [(0, b"orders")])
 
     # ------------------------------------------------- the order of the rules
     both = [dict(branch=b"main", effects=[(0, b"a")], expiry=T - 1)]
@@ -330,6 +337,10 @@ def add(g):
     l2("l2_token_effects_duplicate", one, store(enc([dup])), no("token-bad-encoding", 0))
     kind5 = block(payload(branch=b"*", effects=[(5, b"a")], raw=True), ROOT_PK, ROOT)
     l2("l2_token_effect_kind_5", one, store(enc([kind5])), no("token-bad-encoding", 0))
+    # a board's kinds are 16 to 32 (token.md section 10): the ones on either side are malformed
+    for k in (15, 33):
+        bad = block(payload(branch=b"*", effects=[(k, b"a")], raw=True), ROOT_PK, ROOT)
+        l2("l2_token_effect_kind_%d" % k, one, store(enc([bad])), no("token-bad-encoding", 0))
     l2("l2_token_bad_entry_unused_is_still_an_error", one, store(enc(basic), b"\x00\x01"),
        no("token-bad-encoding", 1))
 
