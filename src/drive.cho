@@ -19,7 +19,7 @@ import cdb.execd;
 import cdb.session;
 import cdb.facts;
 import cdb.build;
-import cdb.token;
+import token;
 import cdb.ir;
 import std.map;
 import cdb.answer;

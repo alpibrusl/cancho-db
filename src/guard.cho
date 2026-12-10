@@ -7,7 +7,7 @@ import cdb.stmt;
 import cdb.lower;
 import cdb.asof;
 import cdb.ir;
-import cdb.token;
+import token;
 import cdb.build;
 
 // The query guard (docs/m1-lowering.md section 5: slice P1d), sans-io. It decides what the proxy does with one simple-protocol

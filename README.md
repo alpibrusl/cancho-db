@@ -158,7 +158,8 @@ statements that name them while the log still verifies. Loopback clients only, o
 ### The specs and the verifiers
 
 - [`docs/spec/commit.md`](docs/spec/commit.md): the commit and log format and **L1 (integrity)**, needing only SHA-256 and Ed25519.
-- [`docs/spec/token.md`](docs/spec/token.md): capability tokens (signed blocks that can only narrow) and **L2 (authority)**.
+- [`docs/spec/token.md`](docs/spec/token.md): **L2 (authority)**, each commit held to its capability token. The token's format (signed blocks that can
+  only narrow) and its code are [cancho-token](https://github.com/alpibrusl/cancho-token), which cancho-os uses too.
 - [`docs/spec/ir.md`](docs/spec/ir.md): the **statement IR** and effect inference, so L2 checks that a commit's effects are what its statements do.
 - [`docs/spec/state.md`](docs/spec/state.md) and [`docs/spec/l3a.md`](docs/spec/l3a.md): the facts a commit changed, and **L3a**, the replay of them against the tables.
 - Three verifiers that must agree on every vector:
@@ -171,7 +172,7 @@ Not built: recording of the values a client binds (L3b), and snapshots.
 ## Run the engine
 
 `sh scripts/check.sh checks` builds it as `build/engine`, with the export tool as `build/logexport` (the build lines are in
-the script; the server needs the compiler's TLS package). Then:
+the script; the server needs the compiler's TLS package, and everything that reads a token needs cancho-token checked out beside this repository). Then:
 
 ```console
 $ build/keys root root.key root.pub                   # a root from /dev/urandom: root.key (mode 0600, never printed), root.pub (the server's form)
@@ -231,7 +232,8 @@ reads the attestations yet; the cancho and Go verifiers follow.
 ## Verify a log
 
 ```console
-$ cancho build --std src/commit.cho src/l1.cho src/token.cho src/ir.cho src/l2.cho src/verify.cho -o verify
+$ git clone https://github.com/alpibrusl/cancho-token ../cancho-token
+$ cancho build --std src/commit.cho src/l1.cho ../cancho-token/src/token.cho src/ir.cho src/l2.cho src/verify.cho -o verify
 $ ./verify vectors/ok_chain3.log
 ok commits=3 branches=1
 $ ./verify vectors/seq_skips.log

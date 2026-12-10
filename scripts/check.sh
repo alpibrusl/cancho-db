@@ -11,6 +11,12 @@ TLS_PKG=""
 for f in tls record message slot cident client12 client hello identity clientauth ticket server saved; do TLS_PKG="$TLS_PKG $CANCHO_REPO/packages/tls/$f.cho"; done
 for f in verify names x509 key; do TLS_PKG="$TLS_PKG $CANCHO_REPO/packages/x509/$f.cho"; done
 export TLS_PKG
+# The capability token (docs/spec/token.md): src/token.cho of cancho-token at the revision `cancho.toml` names, checked out beside this
+# repository (CI checks it out there).
+TOKEN_REPO=${TOKEN_REPO:-$(cd .. && pwd)/cancho-token}
+TOKEN_PKG="$TOKEN_REPO/src/token.cho"
+[ -f "$TOKEN_PKG" ] || { echo "no $TOKEN_PKG: check out alpibrusl/cancho-token at the revision cancho.toml names, or set TOKEN_REPO" >&2; exit 2; }
+export TOKEN_REPO TOKEN_PKG
 mkdir -p build
 
 # What to run: `all` (the default: everything, as before), `checks` (everything but the mutants), or one shard of the mutants, `mutants-a` to `mutants-p`
@@ -54,21 +60,21 @@ echo "== vectors are reproducible";  rm -rf build/vectors && python3 tools/gen_v
 echo "== the landing page (docs/index.html, served by Pages from branch main, folder /docs): its counts are current"; python3 scripts/site.py --check
 echo "== the capture SQL module is reproducible"; python3 tools/gen_capture.py --check
 echo "== login cases are reproducible"; python3 tools/gen_login.py --check
-echo "== login tests (the proxy's front door, from bytes)"; quiet 2 "$CANCHO" test tests/login_test.cho tests/login_cases.cho src/commit.cho src/token.cho src/login.cho --std
+echo "== login tests (the proxy's front door, from bytes)"; quiet 2 "$CANCHO" test tests/login_test.cho tests/login_cases.cho src/commit.cho $TOKEN_PKG src/login.cho --std
 echo "== lexer cases are reproducible"; python3 tools/gen_lex.py --check
 echo "== lexer tests (from bytes)"; quiet 2 "$CANCHO" test tests/lex_test.cho tests/lex_cases.cho src/lex.cho --std
 echo "== parser cases are reproducible"; python3 tools/gen_parse.py --check
 echo "== parser tests (from bytes)"; quiet 2 "$CANCHO" test tests/parse_test.cho tests/parse_cases.cho src/lex.cho src/parse.cho --std
 echo "== statement cases are reproducible"; python3 tools/gen_stmt.py --check
 echo "== statement tests (from bytes)"; quiet 2 "$CANCHO" test tests/stmt_test.cho tests/stmt_cases.cho src/lex.cho src/parse.cho src/stmt.cho --std
-echo "== build";                     "$CANCHO" build --std $(ls src/*.cho | grep -v -e /serve.cho -e /servein.cho -e /shadowio.cho -e /shadowload.cho -e /tlsio.cho -e /tlsid.cho) -o build/verify
+echo "== build";                     "$CANCHO" build --std $(ls src/*.cho | grep -v -e /serve.cho -e /servein.cho -e /shadowio.cho -e /shadowload.cho -e /tlsio.cho -e /tlsid.cho) $TOKEN_PKG -o build/verify
 echo "== go verifier";               (cd verifiers/go && gofmt -l . | (! grep .) && go vet ./... && go build -o ../../build/verify-go .)
 export FUZZ_EXTRA="build/verify-go"
 echo "== authority";                 sh tests/authority.sh
 echo "== vectors, python verifier";  python3 tests/run_vectors.py vectors -- python3 tools/verify.py
 echo "== vectors, cancho verifier";  python3 tests/run_vectors.py vectors -- build/verify
 echo "== vectors, go verifier";      python3 tests/run_vectors.py vectors -- build/verify-go
-echo "== the proxy builds";          "$CANCHO" build --std proxy/proxy.cho src/commit.cho src/token.cho src/login.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/ir.cho src/guard.cho src/snapshot.cho src/build.cho src/store.cho src/l1.cho src/upstream.cho src/shared.cho src/commitpath.cho src/catalog.cho src/extended.cho src/capture_sql.cho src/state.cho src/fork.cho src/forkpath.cho src/erase.cho src/asof.cho src/tee.cho src/teeonly.cho -o build/proxy
+echo "== the proxy builds";          "$CANCHO" build --std proxy/proxy.cho src/commit.cho $TOKEN_PKG src/login.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/ir.cho src/guard.cho src/snapshot.cho src/build.cho src/store.cho src/l1.cho src/upstream.cho src/shared.cho src/commitpath.cho src/catalog.cho src/extended.cho src/capture_sql.cho src/state.cho src/fork.cho src/forkpath.cho src/erase.cho src/asof.cho src/tee.cho src/teeonly.cho -o build/proxy
 echo "== the proxy end to end (psql, a real PostgreSQL)"
 sh scripts/pg_throwaway.sh start 5593
 trap 'sh scripts/pg_throwaway.sh stop 5593' EXIT
@@ -93,9 +99,9 @@ echo "== the engine's expression evaluator against PostgreSQL (docs/m3-engine.md
 quiet 4 python3 tests/eval_check.py build/evalcheck 4000 1
 quiet 4 python3 tests/eval_check.py build/evalcheck 4000 2
 echo "== the engine's statements against PostgreSQL (docs/m3-engine.md 6g, 6h): create, insert, update, delete, select; the changes; what must be answered, what must be refused, what must be gone from the file"
-"$CANCHO" build --std proxy/enginecheck.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/outnames.cho src/apart.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/interval.cho src/tochar.cho src/jsonb.cho src/json.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/large.cho src/vtab.cho src/exec.cho src/probe.cho src/keyjoin.cho src/largex.cho src/via.cho src/cmsg.cho src/uniq.cho src/execs.cho src/aggd.cho src/oagg.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/ptype.cho src/subq.cho src/spell.cho src/codes.cho src/draw.cho src/pass.cho src/derived.cho src/corr.cho src/nofrom.cho src/insel.cho src/cte.cho src/pgnames.cho src/otype.cho src/isch.cho src/front.cho src/temp.cho src/wipe.cho src/drive.cho src/facts.cho src/session.cho src/token.cho src/ir.cho -o build/enginecheck
+"$CANCHO" build --std proxy/enginecheck.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/outnames.cho src/apart.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/interval.cho src/tochar.cho src/jsonb.cho src/json.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/large.cho src/vtab.cho src/exec.cho src/probe.cho src/keyjoin.cho src/largex.cho src/via.cho src/cmsg.cho src/uniq.cho src/execs.cho src/aggd.cho src/oagg.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/ptype.cho src/subq.cho src/spell.cho src/codes.cho src/draw.cho src/pass.cho src/derived.cho src/corr.cho src/nofrom.cho src/insel.cho src/cte.cho src/pgnames.cho src/otype.cho src/isch.cho src/front.cho src/temp.cho src/wipe.cho src/drive.cho src/facts.cho src/session.cho $TOKEN_PKG src/ir.cho -o build/enginecheck
 # the export tool (docs/m3-engine.md 6av): the log out of a page file, for tests/engine_log.py and tests/engine_wire.py below
-"$CANCHO" build --std proxy/logexport.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/interval.cho src/tochar.cho src/jsonb.cho src/json.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/large.cho src/vtab.cho src/exec.cho src/probe.cho src/keyjoin.cho src/largex.cho src/via.cho src/cmsg.cho src/uniq.cho src/execs.cho src/codes.cho src/otype.cho src/aggd.cho src/oagg.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/facts.cho src/token.cho src/ir.cho -o build/logexport
+"$CANCHO" build --std proxy/logexport.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/interval.cho src/tochar.cho src/jsonb.cho src/json.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/large.cho src/vtab.cho src/exec.cho src/probe.cho src/keyjoin.cho src/largex.cho src/via.cho src/cmsg.cho src/uniq.cho src/execs.cho src/codes.cho src/otype.cho src/aggd.cho src/oagg.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/facts.cho $TOKEN_PKG src/ir.cho -o build/logexport
 quiet 4 python3 tests/engine_check.py build/enginecheck 3000 1
 quiet 4 python3 tests/engine_check.py build/enginecheck 3000 2
 quiet 4 python3 tests/engine_check.py build/enginecheck 3000 3
@@ -159,10 +165,10 @@ quiet 3 python3 tests/erase_l3a_e2e.py build/proxy "python3 tools/l3a.py" build/
 echo "== a log the engine made, read by the three L3a verifiers (docs/m3-engine.md 6ah): 3 seeds of 2,000 statements over two processes, and what must not pass"
 for seed in 1 2 3; do quiet 2 python3 tests/engine_log.py build/enginecheck 2000 $seed "python3 tools/l3a.py" build/l3averify "python3 tests/third/l3a_third.py"; done
 echo "== the engine's server (docs/m3-engine.md 6al): PostgreSQL's protocol over a socket, held against the test program; kill, dropped connections, garbage, psql"
-"$CANCHO" build --std proxy/engine.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/outnames.cho src/apart.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/interval.cho src/tochar.cho src/jsonb.cho src/json.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/large.cho src/vtab.cho src/exec.cho src/probe.cho src/keyjoin.cho src/largex.cho src/via.cho src/cmsg.cho src/uniq.cho src/execs.cho src/aggd.cho src/oagg.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/ptype.cho src/subq.cho src/spell.cho src/codes.cho src/draw.cho src/pass.cho src/derived.cho src/corr.cho src/nofrom.cho src/insel.cho src/cte.cho src/pgnames.cho src/otype.cho src/isch.cho src/front.cho src/temp.cho src/wipe.cho src/drive.cho src/facts.cho src/session.cho src/wire.cho src/cut.cho src/messages.cho src/branches.cho src/challenge.cho src/attest.cho src/layout.cho src/serve.cho src/servein.cho src/shadowmode.cho src/login.cho src/token.cho src/revoke.cho src/ir.cho src/merge.cho src/tlsio.cho src/tlsid.cho $TLS_PKG -o build/engine
-"$CANCHO" build --std proxy/sidecar.cho src/commit.cho src/build.cho src/token.cho src/login.cho src/cut.cho -o build/sidecar
+"$CANCHO" build --std proxy/engine.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/outnames.cho src/apart.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/interval.cho src/tochar.cho src/jsonb.cho src/json.cho src/eval.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/large.cho src/vtab.cho src/exec.cho src/probe.cho src/keyjoin.cho src/largex.cho src/via.cho src/cmsg.cho src/uniq.cho src/execs.cho src/aggd.cho src/oagg.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/ptype.cho src/subq.cho src/spell.cho src/codes.cho src/draw.cho src/pass.cho src/derived.cho src/corr.cho src/nofrom.cho src/insel.cho src/cte.cho src/pgnames.cho src/otype.cho src/isch.cho src/front.cho src/temp.cho src/wipe.cho src/drive.cho src/facts.cho src/session.cho src/wire.cho src/cut.cho src/messages.cho src/branches.cho src/challenge.cho src/attest.cho src/layout.cho src/serve.cho src/servein.cho src/shadowmode.cho src/login.cho $TOKEN_PKG src/revoke.cho src/ir.cho src/merge.cho src/tlsio.cho src/tlsid.cho $TLS_PKG -o build/engine
+"$CANCHO" build --std proxy/sidecar.cho src/commit.cho src/build.cho $TOKEN_PKG src/login.cho src/cut.cho -o build/sidecar
 # the keys tool (docs/m3-engine.md 6dv): roots, tokens and revocations from the system's randomness
-"$CANCHO" build --std proxy/keys.cho src/commit.cho src/build.cho src/token.cho src/login.cho src/revoke.cho -o build/keys
+"$CANCHO" build --std proxy/keys.cho src/commit.cho src/build.cho $TOKEN_PKG src/login.cho src/revoke.cho -o build/keys
 for seed in 1 2 3; do quiet 2 python3 tests/engine_wire.py build/engine build/enginecheck 1500 $seed "python3 tools/l3a.py" build/l3averify "python3 tests/third/l3a_third.py"; done
 echo "== the shadow run's comparator (docs/m3-engine.md 6dy J5b, J5c, J5d, J5e, J5f): the engine given what the proxy's clients send, its answers and each commit's images compared, its clock set to PostgreSQL's now(); several clients' crossed units counted beside the measure, a phantom ending the run, a commit the proxy failed given to the engine and rolled back; adversarial engines caught; the clients' bytes unchanged; a dead or stopped engine or comparator, before and midway; a database that is not empty loaded (100,000 rows) and new runs after an end, a sequence drawn during the load, what cannot be loaded said; the proxy's own calls, a load that gives way to a lock, a snapshot's place that is this log's, the unnamed statement across a run's start; nothing of a payload said"
 "$CANCHO" build --std proxy/shadow.cho src/compare.cho src/held.cho src/lex.cho src/shadowmap.cho src/shadowimg.cho src/shadowrep.cho src/shadowio.cho src/shadowload.cho -o build/shadow
@@ -232,7 +238,7 @@ echo "== name resolution in the lowering against PostgreSQL (42P01, 42703, 42702
 quiet 2 python3 tests/lower_diff.py build/lowercheck 4000 1
 quiet 2 python3 tests/lower_diff.py build/lowercheck 4000 2
 echo "== the query guard: hand-written verdicts over tokens minted outside src/"
-"$CANCHO" build --std proxy/guardcheck.cho src/commit.cho src/token.cho src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/ir.cho src/guard.cho src/build.cho src/asof.cho -o build/guardcheck
+"$CANCHO" build --std proxy/guardcheck.cho src/commit.cho $TOKEN_PKG src/lex.cho src/parse.cho src/stmt.cho src/lower.cho src/ir.cho src/guard.cho src/build.cho src/asof.cho -o build/guardcheck
 quiet 2 python3 tests/guard_check.py build/guardcheck
 echo "== the commit builder: bytes, ids and signatures against an independent encoder; the three verifiers accept its log"
 "$CANCHO" build --std proxy/buildcheck.cho src/build.cho src/commit.cho -o build/buildcheck

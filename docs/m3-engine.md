@@ -3005,7 +3005,7 @@ section 1). Kinds `0` read, `1` write, `2` ddl, `3` call, `4` nondet. *The revoc
 `since`, the root's signature), at most 256; a list that does not check stops every login (`src/revoke.cho` `load`). The server reads it again when
 its size changes, through the file it opened, so a list is added to in place, never replaced by a rename.
 
-**The tool (choice).** `proxy/keys.cho`, built by `scripts/check.sh` as `build/keys` from `src/commit.cho`, `src/build.cho`, `src/token.cho`,
+**The tool (choice).** `proxy/keys.cho`, built by `scripts/check.sh` as `build/keys` from `src/commit.cho`, `src/build.cho`, cancho-token's `src/token.cho`,
 `src/login.cho`, `src/revoke.cho` (the token made by the modules that check it; `std.ed25519`, `std.crypto`; no Python). Its authority is pinned in
 `tests/authority.sh` (`args clock dir_read dir_write err_write file_read file_write fs_read("") io_write`: no network, heap, signal, program or
 foreign code).

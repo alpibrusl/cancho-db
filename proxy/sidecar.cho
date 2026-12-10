@@ -5,7 +5,7 @@ import std.conns;
 import std.ed25519;
 import cdb.commit;
 import cdb.build;
-import cdb.token;
+import token;
 import cdb.login;
 import cdb.cut;
 
@@ -604,7 +604,7 @@ fn main(world: World) -> [] int {
                         tn = tn - 1;
                     }
                     let rn = login.decode_b64url(text[0..tn], raw);
-                    if rn < 36 || !token.decode(raw[0..rn - 32]) {
+                    if rn < 36 || !token.decode(raw[0..rn - 32], 0, 4) {
                         io.error_all(o, "sidecar: the password file holds no token and seed\n");
                     } else {
                         // the seed and its public key, derived once (deriving it at each signature doubled what one cost, 6db)

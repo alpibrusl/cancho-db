@@ -5,7 +5,7 @@ import std.crypto;
 import std.ed25519;
 import cdb.commit;
 import cdb.build;
-import cdb.token;
+import token;
 import cdb.login;
 import cdb.revoke;
 
@@ -746,7 +746,7 @@ fn cmd_mint[&i, &f, &g, &k](io: &!i Io, fs: &f Fs(""), args: &g Args, clk: &k Cl
                         tn = tn - 1;
                     }
                     let rn = login.decode_b64url(file[0..tn], raw);
-                    var good = rn >= 36 && token.decode(raw[0..rn - 32]);
+                    var good = rn >= 36 && token.decode(raw[0..rn - 32], 0, 4);
                     if good {
                         copy(raw[rn - 32..rn], signer, 0);
                         let pk = alloc_slice[r](32, byte_of(0));
@@ -857,7 +857,7 @@ fn cmd_revoke[&i, &f, &g, &k](io: &!i Io, fs: &f Fs(""), args: &g Args, clk: &k 
                     if tn >= 0 {
                         rn = login.decode_b64url(file[0..tn], raw);
                     }
-                    if rn < 36 || !token.decode(raw[0..rn - 32]) {
+                    if rn < 36 || !token.decode(raw[0..rn - 32], 0, 4) {
                         status = refuse(io, "keys-bad-password", "the password file holds no token and seed");
                     } else {
                         token.prefix_id(raw[0..rn - 32], token.blocks(raw[0..rn - 32]), entry[8..40]);

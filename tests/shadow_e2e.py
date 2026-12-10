@@ -768,7 +768,7 @@ def adversaries(which="SHADOW_ENGINE", stem="engine_adv"):
             text = f.read_text()
             check("adversary %s: its original text is once in %s" % (label, rel), text.count(old) == 1, text.count(old))
             f.write_text(text.replace(old, new))
-            b = subprocess.run([CANCHO, "build", "--std"] + [str(tmp / s) for s in eng_src] + mutants.tls_package(CANCHO) + ["-o", str(exe)], capture_output=True, text=True)
+            b = subprocess.run([CANCHO, "build", "--std"] + [str(tmp / s) for s in eng_src] + mutants.tls_package(CANCHO) + mutants.token_package() + ["-o", str(exe)], capture_output=True, text=True)
             shutil.rmtree(tmp)
             if b.returncode != 0:
                 check("adversary %s builds" % label, False, b.stderr[-300:])

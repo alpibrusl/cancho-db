@@ -14,6 +14,8 @@ concurrency:
 env:
   # The compiler these sources are built with. Also `[package] cancho` in cancho.toml (checked below).
   CANCHO_REV: 1506cec8bc353dadb62c6bc29dd1aa0bf9ab831d
+  # The capability token (docs/spec/token.md). Also `[dependencies.cancho-token] rev` in cancho.toml (checked below).
+  TOKEN_REV: 9fab9c0f444791785f0612549bb5c73ac23e9874
 
 jobs:
   # The gate in twelve parts, run at once (scripts/check.sh says what each is and checks that this list is its own): the checks, and eleven shards of the mutants.
@@ -51,6 +53,12 @@ jobs:
           ref: ${{ env.CANCHO_REV }}
           path: cancho
 
+      - uses: actions/checkout@v4
+        with:
+          repository: alpibrusl/cancho-token
+          ref: ${{ env.TOKEN_REV }}
+          path: cancho-token
+
       - name: Cache the compiler
         id: compiler
         uses: actions/cache@v4
@@ -66,7 +74,7 @@ jobs:
 
       - name: cancho.toml names the compiler CI builds
         working-directory: db
-        run: grep -qx "cancho = \"$CANCHO_REV\"" cancho.toml
+        run: grep -qx "cancho = \"$CANCHO_REV\"" cancho.toml && grep -qx "rev = \"$TOKEN_REV\"" cancho.toml
 
       - name: The second verifier's one dependency (Ed25519)
         run: pip install cryptography
@@ -80,4 +88,5 @@ jobs:
         working-directory: db
         env:
           CANCHO: ${{ github.workspace }}/cancho/target/release/cancho
+          TOKEN_REPO: ${{ github.workspace }}/cancho-token
         run: sh scripts/check.sh ${{ matrix.part }}

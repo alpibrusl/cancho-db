@@ -175,7 +175,7 @@ ignores.
 **D11. Commits in M1 carry zero `changes` and `state`.** Row deltas are M2's; L3 replay is impossible until then, and the
 spec says so rather than letting a zero hash look like a root.
 
-**D12. Code.** `src/commit.cho`, `token.cho` and `ir.cho` already decode and check; the proxy builds the same structures and
+**D12. Code.** `src/commit.cho`, `ir.cho` and the token (cancho-token's `src/token.cho`) already decode and check; the proxy builds the same structures and
 reuses their layout code rather than copying it. `cancho-pg` has the framing and event-loop pieces, but it is not a
 published package (`cancho.toml` takes stores), so the first slice writes the (small) framing it needs here and names the
 duplication in its PR, to be removed if `cancho-pg` publishes.
