@@ -63,6 +63,12 @@ pub fn refusal_name(code: int) -> [] &static [byte] {
     if code == cat_temporary() {
         return "catalog-temporary";
     }
+    if code == cat_function() {
+        return "catalog-function";
+    }
+    if code == cat_oid() {
+        return "catalog-oid";
+    }
     if code == erase_unindexed() {
         return "erase-unindexed";
     }
@@ -104,6 +110,16 @@ pub fn cat_type() -> [] int {
 
 pub fn cat_temporary() -> [] int {
     return 0 - 47;
+}
+
+// `pg_catalog` (docs/m3-engine.md 6ee): a function of the catalogue's called otherwise than as built (5); an `oid` the engine numbers itself (a relation's, a
+// branch's) used otherwise than compared for equality with another `oid`, or answered (3).
+pub fn cat_function() -> [] int {
+    return 0 - 49;
+}
+
+pub fn cat_oid() -> [] int {
+    return 0 - 50;
 }
 
 // A statement of a server whose DELETEs and UPDATEs erase (docs/m3-engine.md 6du), on a tree whose history is not all findable by key (a file from before 6bi): the

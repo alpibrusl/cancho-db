@@ -294,6 +294,28 @@ pub fn reclaim[&h, &g, &z, &q, &r](heap: &!h Heap, gs: &!g [int], pg: &!z pager.
 // must stop (`st[1]`). `vals` are `nv` values to bind (as a Bind has them). `ext` 0: a simple query (a description before its rows, ReadyForQuery after); 1: an Execute whose
 // portal was described (a description, or NoData); 2: an Execute (the rows alone); 3: a statement of a Query message of several (6cm), as 0 without the ReadyForQuery; 4: a Describe of a statement (6da), its description alone (no rows, no tag). An error or a refusal of an Execute sets `st[2]`: what follows is skipped up to the Sync (and of a
 // statement of several, 3: what follows it in the message is not run).
+// The branches' names, which `pg_database` lists (docs/m3-engine.md 6ee 4), given to the statement's work.
+fn databases[&g, &b](gs: &g [int], sub: &!b subq.Sub) -> [] bool {
+    var ok = false;
+    region dn {
+        let names = alloc_slice[dn](64 * branches.slots(), byte_of(0));
+        var nl = 0;
+        var c = 0;
+        var s = 0;
+        while s < branches.slots() {
+            let l = branches.name_of(gs, layout.g_names(), s, names[nl + 1..nl + 64]);
+            if l > 0 {
+                names[nl] = byte_of(l);
+                nl = nl + 1 + l;
+                c = c + 1;
+            }
+            s = s + 1;
+        }
+        ok = subq.set_databases(sub, names[0..nl], c);
+    }
+    return ok;
+}
+
 fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap, tab: &!c conns.Table, eng: &!n tls.Engine, slot: int, gs: &!g [int], pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, sql: &s [byte], vals: &v [byte], nv: int, tk: &y [byte], ext: int, out: &!o [byte], at: int, roots: &!r [int], st: &!t [int], sq: &!j [int]) -> [heap, conn_write, poll, file_read, file_write] int {
     // a fork (6dc): its own statement, of the server's and not the engine's
     region fk {
@@ -476,6 +498,7 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
             }
             var pl = 0 - 1;
             if mode == 0 && bound && el == 0 - 1 && mg == 0 - 1 {
+                databases(gs, sub);
                 pl = drive.prepare(pg, w, sub, sql, on);
             }
             // a server whose DELETEs and UPDATEs erase (6du): what the statement writes over or removes is noted (not by an erase or a merge, which are their own);

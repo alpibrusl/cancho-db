@@ -44,7 +44,11 @@ import cdb.wipe;
 // run first and a parameter takes its place; so does the value a `nextval` will draw. Here, running the text it wrote (its mutants are in tests/mutants.py, group `engine`).
 
 pub fn new[&h](heap: &!h Heap) -> [heap] subq.Sub {
-    return subq.new(heap);
+    var s = subq.new(heap);
+    borrow mut s as &!b in {
+        subq.main_only(b);
+    }
+    return s;
 }
 
 pub fn free[&h](heap: &!h Heap, b: subq.Sub) -> [heap] int {

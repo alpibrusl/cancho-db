@@ -108,6 +108,10 @@ def main_cases(d):
     check("a branch forked from a branch with no commit of its own: its rows, and its chain from main's commit", rows(b2, "select k from t order by k") == [[b"1"], [b"2"], [b"9"], [b"20"]]
           and b2.query("select cancho_last_commit()")[4][0][0] == b"1", rows(b2, "select k from t order by k"))
     b2.close()
+    # `pg_database`: a row for each branch, the name a client logs in to (docs/m3-engine.md 6ee 4), from any of them
+    dbs = [rows(c, "select datname, datallowconn, datistemplate from pg_database order by 1") for c in (m, f)]
+    want = [[n, b"t", b"f"] for n in (b"bare", b"bare2", b"feat", b"main", b"sub")]
+    check("pg_database lists the five branches, from main and from a branch", dbs == [want, want], dbs)
     # logins
     unknown = Client(srv.port, password=mint("password", "--effects", FORK), database="nope")
     denied = Client(srv.port, password=mint("password", "--effects", FORK, "--branch", "main"), database="feat")

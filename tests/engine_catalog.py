@@ -130,8 +130,8 @@ MAIN = [
     ("select (select table_name from information_schema.tables where table_name = 'gadget')", "set", ("subquery", None)),
     ("select table_name from information_schema.tables where table_schema = 'public' union select 'b'", "set", ("cannot-lower", None)),
     # the rest of the catalogue, and writes to it
-    ("select count(*) from pg_class", "set", ("catalog-relation", None)),
-    ("select count(*) from pg_catalog.pg_class", "set", ("catalog-relation", None)),
+    ("select count(*) from pg_index", "set", ("catalog-relation", None)),
+    ("select count(*) from pg_catalog.pg_index", "set", ("catalog-relation", None)),
     ("select count(*) from information_schema.schemata", "set", ("catalog-relation", None)),
     ("select count(*) from pg_tables where schemaname = 'public'", "set", ("catalog-relation", None)),
     ("select count(*) from gadget g join pg_attribute a on a.attnum = g.id", "set", ("catalog-relation", None)),

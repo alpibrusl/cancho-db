@@ -55,12 +55,77 @@ pub fn item[&q, &x](w: &!q exec.Work, e: &x [byte], at: int, ty: int) -> [] int 
         }
         return ty;
     }
-    if tag == 9 || tag == 4 && follows(e, at) {
-        if any_catalogue(w, e, at) {
-            return codes.cat_type();
-        }
+    if tag == 9 && results_catalogue(w, e, at) || tag == 4 && follows(e, at) && any_catalogue(w, e, at) {
+        return codes.cat_type();
+    }
+    if ty != row.t_bool() && any_oid(w, e, at) {
+        // (an `oid` in arithmetic, an aggregate, a call: the evaluator's integer, where PostgreSQL's type is another or there is no operator)
+        return codes.cat_type();
     }
     return ty;
+}
+
+// Whether a column of type `oid` is among the nodes of the expression at `at`.
+fn any_oid[&q, &x](w: &!q exec.Work, e: &x [byte], at: int) -> [] bool {
+    let end = past(e, at);
+    var p = at;
+    while p >= 0 && p < end {
+        let (size, ops) = eval.node_of(e, p);
+        if size < 0 {
+            return true;
+        }
+        if int_of(e[p]) == 0 && row.eval_type(col_type(w, e, p)) == row.t_int() && row.is_catalogue(col_type(w, e, p)) {
+            return true;
+        }
+        p = p + size;
+    }
+    return end < 0;
+}
+
+// Whether a column of the catalogue's is among the results of the CASE at `at` (a THEN or the ELSE), whose type is the CASE's: its conditions do not give it
+// one (docs/m3-engine.md 6ee 3).
+fn results_catalogue[&q, &x](w: &!q exec.Work, e: &x [byte], at: int) -> [] bool {
+    if at + 6 > len(e) {
+        return false;
+    }
+    let pairs = commit.be(e, at + 1, 4);
+    let k = 2 * pairs + int_of(e[at + 5]);
+    var p = at + 6;
+    var i = 0;
+    while i < k {
+        if i % 2 == 1 || i == 2 * pairs {
+            if any_catalogue(w, e, p) {
+                return true;
+            }
+        }
+        let end = past(e, p);
+        if end < 0 {
+            return true;
+        }
+        p = end;
+        i = i + 1;
+    }
+    return false;
+}
+
+// Where the expression at `p` ends, or -1.
+fn past[&x](e: &x [byte], p: int) -> [] int {
+    var owed = 1;
+    var q = p;
+    var steps = 0;
+    while owed > 0 && steps < eval.max_nodes() {
+        let (size, ops) = eval.node_of(e, q);
+        if size < 0 {
+            return 0 - 1;
+        }
+        q = q + size;
+        owed = owed - 1 + ops;
+        steps = steps + 1;
+    }
+    if owed > 0 {
+        return 0 - 1;
+    }
+    return q;
 }
 
 // Whether the call at `at` is one whose type is its arguments'.

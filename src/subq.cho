@@ -72,14 +72,44 @@ pub struct Sub {
     // the server started `shadow` (6dy J5c, src/shadowmode.cho): its bytes and its ints (`shadowmode.ints_size()`, a connection's load among them since J5e)
     sw: Box[[byte]],
     si: Box[[int]],
+    // the databases of the server, which `pg_catalog.pg_database` lists (docs/m3-engine.md 6ee 4): its branches' names, each a byte of length and the bytes,
+    // after a byte of how many; set by the server before a statement is prepared (`main` until then)
+    dbs: Box[[byte]],
 }
 
 pub fn new[&h](heap: &!h Heap) -> [heap] Sub {
-    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 16384, byte_of(0)), q2: box_slice(heap, 16384, byte_of(0)), rd: box_slice(heap, 32768, byte_of(0)), rf: box_slice(heap, 2, 0), nx: box_slice(heap, 16384, byte_of(0)), dq: box_slice(heap, 16384, byte_of(0)), dt: box_slice(heap, 4 * 16400, 0), dx: box_slice(heap, 8 + 256, 0), ct: box_slice(heap, 16384, byte_of(0)), cr: box_slice(heap, 16384, byte_of(0)), cx: box_slice(heap, 16384, byte_of(0)), ck: box_slice(heap, 4 * (16384 + 8), 0), co: box_slice(heap, 16384, byte_of(0)), ce: box_slice(heap, 16384, byte_of(0)), pp: box_slice(heap, 16384, byte_of(0)), fa: box_slice(heap, 16384, byte_of(0)), fb: box_slice(heap, 16384, byte_of(0)), fk: box_slice(heap, 4 * (16384 + 8), 0), sw: box_slice(heap, 512 + 4097 * 168, byte_of(0)), si: box_slice(heap, 8 + 2 * 128 + 4096 + 128, 0) };
+    return Sub { tb: box_slice(heap, 16384, 0), t2: box_slice(heap, 32768, 0), nb: box_slice(heap, 6 * 4160, 0), kb: box_slice(heap, 4160, 0), vb: box_slice(heap, 64, 0), ob: box_slice(heap, 256, 0), rb: box_slice(heap, 512, 0), st: box_slice(heap, 16, 0), gb: box_slice(heap, 4096, 0), cb: box_slice(heap, 16, 0), sc: box_slice(heap, 1024, 0), schema: box_slice(heap, 65536, byte_of(0)), ir: box_slice(heap, 32768, byte_of(0)), text: box_slice(heap, 16384, byte_of(0)), vtx: box_slice(heap, 4096, byte_of(0)), lst: box_slice(heap, 16384, byte_of(0)), q2: box_slice(heap, 16384, byte_of(0)), rd: box_slice(heap, 32768, byte_of(0)), rf: box_slice(heap, 2, 0), nx: box_slice(heap, 16384, byte_of(0)), dq: box_slice(heap, 16384, byte_of(0)), dt: box_slice(heap, 4 * 16400, 0), dx: box_slice(heap, 8 + 256, 0), ct: box_slice(heap, 16384, byte_of(0)), cr: box_slice(heap, 16384, byte_of(0)), cx: box_slice(heap, 16384, byte_of(0)), ck: box_slice(heap, 4 * (16384 + 8), 0), co: box_slice(heap, 16384, byte_of(0)), ce: box_slice(heap, 16384, byte_of(0)), pp: box_slice(heap, 16384, byte_of(0)), fa: box_slice(heap, 16384, byte_of(0)), fb: box_slice(heap, 16384, byte_of(0)), fk: box_slice(heap, 4 * (16384 + 8), 0), sw: box_slice(heap, 512 + 4097 * 168, byte_of(0)), si: box_slice(heap, 8 + 2 * 128 + 4096 + 128, 0), dbs: box_slice(heap, 1 + 16 * 64, byte_of(0)) };
+}
+
+// The databases until the server says: `main`.
+pub fn main_only[&b](b: &!b Sub) -> [] int {
+    let d = contents(b.dbs);
+    d[0] = byte_of(1);
+    d[1] = byte_of(4);
+    d[2] = byte_of('m');
+    d[3] = byte_of('a');
+    d[4] = byte_of('i');
+    d[5] = byte_of('n');
+    return 0;
+}
+
+// The databases `pg_database` lists: `n` names, from `names` (each a byte of length and the bytes). False if they do not fit.
+pub fn set_databases[&b, &m](b: &!b Sub, names: &m [byte], n: int) -> [] bool {
+    if n < 0 || n > 16 || len(names) + 1 > len(contents(b.dbs)) {
+        return false;
+    }
+    contents(b.dbs)[0] = byte_of(n);
+    var i = 0;
+    while i < len(names) {
+        contents(b.dbs)[1 + i] = names[i];
+        i = i + 1;
+    }
+    return true;
 }
 
 pub fn free[&h](heap: &!h Heap, b: Sub) -> [heap] int {
-    let Sub { tb, t2, nb, kb, vb, ob, rb, st, gb, cb, sc, schema, ir, text, vtx, lst, q2, rd, rf, nx, dq, dt, dx, ct, cr, cx, ck, co, ce, pp, fa, fb, fk, sw, si } = b;
+    let Sub { tb, t2, nb, kb, vb, ob, rb, st, gb, cb, sc, schema, ir, text, vtx, lst, q2, rd, rf, nx, dq, dt, dx, ct, cr, cx, ck, co, ce, pp, fa, fb, fk, sw, si, dbs } = b;
+    unbox_slice(heap, dbs);
     unbox_slice(heap, sw);
     unbox_slice(heap, si);
     unbox_slice(heap, fa);

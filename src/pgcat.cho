@@ -1,0 +1,1273 @@
+edition 9;
+module cdb.pgcat;
+
+import cdb.commit;
+import cdb.lex;
+import cdb.lower;
+import cdb.build;
+import cdb.exec;
+import cdb.vtab;
+import cdb.subq;
+import cdb.codes;
+import cdb.row;
+import cdb.btree;
+import cdb.tables;
+import cdb.pager;
+import cdb.isch;
+import cdb.pgnames;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// `pg_catalog`, as far as psql's `\d`, `\dt`, `\dn` and `\l` read it (docs/m3-engine.md 6ee): `pg_class`, `pg_namespace`, `pg_am` and `pg_database`, where a table
+// is read, computed into tables of the room before the statement and written as them (`"#dN" alias`), as 6dt's views are. `pg_namespace` and `pg_am` hold
+// PostgreSQL 16's rows, `pg_database` one row for each branch, `pg_class` the branch's tables and sequences; PostgreSQL's own relations, and the branch's
+// indexes and TOAST tables, are not rows of it, so a statement that reads it is answered only where none of those can reach its answer (`probe`). The
+// functions psql calls on them are columns of the room (`calls`); an `oid` the engine numbers itself is only compared with another (`oids`).
+
+fn kw[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, word: &static [byte]) -> [] bool {
+    return isch.kw(sql, toks, i, n, word);
+}
+
+fn is[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, c: int) -> [] bool {
+    return isch.is(sql, toks, i, n, c);
+}
+
+// Whether token `i` is the operator `=`.
+fn eq[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+    return i >= 0 && i < n && toks[4 * i] == lex.t_operator() && toks[4 * i + 2] == 1 && int_of(sql[toks[4 * i + 1]]) == '=';
+}
+
+// ---- the relations and their columns
+
+// The relation token `i` names: 5 `pg_class`, 6 `pg_namespace`, 7 `pg_am`, 8 `pg_database`, 0 another.
+fn kind_named[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] int {
+    if isch.name_is(sql, toks, i, n, "pg_class") {
+        return 5;
+    }
+    if isch.name_is(sql, toks, i, n, "pg_namespace") {
+        return 6;
+    }
+    if isch.name_is(sql, toks, i, n, "pg_am") {
+        return 7;
+    }
+    if isch.name_is(sql, toks, i, n, "pg_database") {
+        return 8;
+    }
+    return 0;
+}
+
+fn rel_name(kind: int) -> [] &static [byte] {
+    if kind == 5 {
+        return "pg_class";
+    }
+    if kind == 6 {
+        return "pg_namespace";
+    }
+    if kind == 7 {
+        return "pg_am";
+    }
+    return "pg_database";
+}
+
+// The columns built (src/isch.cho `def_of`: `n` name, `c` "char", `o` oid, `k` an oid the engine numbers, `b` boolean, `i` integer, `t` text), and after
+// them the columns of the functions psql calls (`#u` its owner's name, `#v` whether it is visible, `#e` its encoding's name, `#a` its privileges as a text).
+// Kind 9: the probe's rows of `pg_class` not held.
+fn spec(kind: int) -> [] &static [byte] {
+    if kind == 5 {
+        return "oid:k relname:n relnamespace:o relowner:o relam:o relkind:c relpersistence:c relispartition:b #u:n #v:b";
+    }
+    if kind == 6 {
+        return "oid:o nspname:n nspowner:o #u:n";
+    }
+    if kind == 7 {
+        return "oid:o amname:n amtype:c";
+    }
+    if kind == 8 {
+        return "oid:k datname:n datdba:o encoding:i datlocprovider:c datistemplate:b datallowconn:b datconnlimit:i dattablespace:o datcollate:t datctype:t daticulocale:t daticurules:t datcollversion:t #u:n #e:n #a:t";
+    }
+    return "relkind:c relnamespace:o #v:b nspname:n";
+}
+
+// The letter of the column token `j` names in `spec(kind)`, or 0 if it is not built.
+fn letter[&s, &t](sql: &s [byte], toks: &t [int], j: int, n: int, kind: int) -> [] int {
+    if !isch.named(toks, j, n) || toks[4 * j + 2] > 63 {
+        return 0;
+    }
+    var r = 0;
+    region g {
+        let nm = alloc_slice[g](64, byte_of(0));
+        let l = lower.name_text(sql, toks, j, nm, 0);
+        let sp = spec(kind);
+        var a = 0;
+        while a < len(sp) && r == 0 && l > 0 {
+            var z = a;
+            while z < len(sp) && int_of(sp[z]) != ':' {
+                z = z + 1;
+            }
+            if z + 1 < len(sp) && isch.same2(sp[a..z], nm[0..l]) {
+                r = int_of(sp[z + 1]);
+            }
+            a = z + 3;
+        }
+    }
+    return r;
+}
+
+// Whether PostgreSQL's relation of `kind` has a column token `j` names (src/pgnames.cho).
+fn pg_column[&s, &t](sql: &s [byte], toks: &t [int], j: int, n: int, kind: int) -> [] bool {
+    if !isch.named(toks, j, n) || toks[4 * j + 2] > 63 {
+        return false;
+    }
+    var r = false;
+    region g {
+        let nm = alloc_slice[g](64, byte_of(0));
+        let l = lower.name_text(sql, toks, j, nm, 0);
+        let t = pgnames.text();
+        let rn = rel_name(kind);
+        var a = 0;
+        while a < len(t) && !r && l > 0 {
+            var z = a;
+            while z < len(t) && int_of(t[z]) != ';' {
+                z = z + 1;
+            }
+            // `pg_catalog NAME column ...`
+            let s = a + 11;
+            if z - a > 11 + len(rn) && isch.same(t[s..s + len(rn)], rn) && int_of(t[s + len(rn)]) == ' ' {
+                var c = s + len(rn) + 1;
+                while c < z && !r {
+                    var e = c;
+                    while e < z && int_of(t[e]) != ' ' {
+                        e = e + 1;
+                    }
+                    r = isch.same2(t[c..e], nm[0..l]);
+                    c = e + 1;
+                }
+            }
+            a = z + 1;
+        }
+    }
+    return r;
+}
+
+// ---- where the relations are
+
+// The relations of `pg_catalog` the statement reads, into `occ` (for each: its first token, the relation's token, its kind, the token of its alias or -1):
+// how many, 0 if none.
+fn scan[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, occ: &!o [int]) -> [] int {
+    var no = 0;
+    var i = 0;
+    while i < n {
+        var rel = 0 - 1;
+        if isch.name_is(sql, toks, i, n, "pg_catalog") && is(sql, toks, i + 1, n, '.') && isch.named(toks, i + 2, n) && !is(sql, toks, i + 3, n, '(') && !is(sql, toks, i + 3, n, '.') && isch.place(sql, toks, i, n) {
+            rel = i + 2;
+        } else if !is(sql, toks, i - 1, n, '.') && !is(sql, toks, i + 1, n, '.') && !is(sql, toks, i + 1, n, '(') && isch.place(sql, toks, i, n) {
+            rel = i;
+        }
+        let k = kind_named(sql, toks, rel, n);
+        if rel >= 0 && k == 0 && (rel == i + 2 && !(i > 0 && toks[4 * (i - 1)] == lex.t_cast()) || rel == i && isch.in_pg_catalog(sql, toks, i, n)) {
+            // a relation of `pg_catalog`'s that is not built (as 6dt refuses it, before what this would say of its columns)
+            return codes.cat_relation();
+        }
+        if rel >= 0 && k > 0 {
+            if no >= vtab.max_tables() {
+                return exec.too_big();
+            }
+            occ[4 * no] = i;
+            occ[4 * no + 1] = rel;
+            occ[4 * no + 2] = k;
+            occ[4 * no + 3] = 0 - 1;
+            if kw(sql, toks, rel + 1, n, "as") && isch.named(toks, rel + 2, n) {
+                occ[4 * no + 3] = rel + 2;
+            } else if isch.aliased(sql, toks, rel, n) {
+                occ[4 * no + 3] = rel + 1;
+            }
+            no = no + 1;
+            i = rel + 1;
+        } else {
+            i = i + 1;
+        }
+    }
+    return no;
+}
+
+// The relation whose alias (or, with none, whose name) token `j` names: its place in `occ`, or -1.
+fn whose[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, occ: &o [int], no: int, j: int) -> [] int {
+    var r = 0 - 1;
+    var k = 0;
+    while k < no {
+        var a = occ[4 * k + 3];
+        if a < 0 {
+            a = occ[4 * k + 1];
+        }
+        if isch.names_same(sql, toks, a, j, n) {
+            r = k;
+        }
+        k = k + 1;
+    }
+    return r;
+}
+
+// ---- the functions psql calls, as columns of the room
+
+// The function at token `f` (`pg_catalog.` before it or not): 1 `pg_get_userbyid`, 2 `pg_table_is_visible`, 3 `pg_encoding_to_char`, 4 `array_to_string`, 0
+// another.
+fn fn_kind[&s, &t](sql: &s [byte], toks: &t [int], f: int, n: int) -> [] int {
+    if !is(sql, toks, f + 1, n, '(') || is(sql, toks, f - 1, n, '.') && !isch.name_is(sql, toks, f - 2, n, "pg_catalog") {
+        return 0;
+    }
+    if isch.name_is(sql, toks, f, n, "pg_get_userbyid") {
+        return 1;
+    }
+    if isch.name_is(sql, toks, f, n, "pg_table_is_visible") {
+        return 2;
+    }
+    if isch.name_is(sql, toks, f, n, "pg_encoding_to_char") {
+        return 3;
+    }
+    if isch.name_is(sql, toks, f, n, "array_to_string") {
+        return 4;
+    }
+    return 0;
+}
+
+// The column the call of `fk` at `f` reads, of a relation of `kind` (`#u`...), or "" if it is not one the room has.
+fn fn_column[&s, &t](sql: &s [byte], toks: &t [int], f: int, n: int, fk: int, kind: int) -> [] &static [byte] {
+    let c = f + 4;
+    if fk == 1 && (kind == 5 && isch.name_is(sql, toks, c, n, "relowner") || kind == 6 && isch.name_is(sql, toks, c, n, "nspowner") || kind == 8 && isch.name_is(sql, toks, c, n, "datdba")) {
+        return "#u";
+    }
+    if fk == 2 && kind == 5 && isch.name_is(sql, toks, c, n, "oid") {
+        return "#v";
+    }
+    if fk == 3 && kind == 8 && isch.name_is(sql, toks, c, n, "encoding") {
+        return "#e";
+    }
+    if fk == 4 && kind == 8 && isch.name_is(sql, toks, c, n, "datacl") {
+        return "#a";
+    }
+    return "";
+}
+
+// Whether the call from token `s` to its `)` at `e` is an item of a SELECT with no alias after it (its name is then the function's, as PostgreSQL names it).
+fn bare_item[&s, &t](sql: &s [byte], toks: &t [int], s0: int, e: int, n: int) -> [] bool {
+    if !(e + 1 >= n || is(sql, toks, e + 1, n, ',') || kw(sql, toks, e + 1, n, "from") || toks[4 * (e + 1)] == lex.t_semicolon()) {
+        return false;
+    }
+    var d = 0;
+    var j = s0 - 1;
+    while j >= 0 {
+        if is(sql, toks, j, n, ')') {
+            d = d + 1;
+        } else if is(sql, toks, j, n, '(') {
+            if d == 0 {
+                return false;
+            }
+            d = d - 1;
+        } else if d == 0 {
+            if kw(sql, toks, j, n, "select") {
+                return true;
+            }
+            if toks[4 * j] == lex.t_operator() || isch.clause_word(sql, toks, j, n) || isch.word(sql, toks, j, n) && !kw(sql, toks, j, n, "distinct") && !kw(sql, toks, j, n, "all") || kw(sql, toks, j, n, "on") || kw(sql, toks, j, n, "join") || kw(sql, toks, j, n, "set") || kw(sql, toks, j, n, "by") {
+                return false;
+            }
+        }
+        j = j - 1;
+    }
+    return false;
+}
+
+// The text with each call of the four functions on a column of a relation of `occ` written as that relation's column (`c."#u"`), into `out`: its length,
+// -1 if an `E'\n'` is left; `codes.cat_function()` for a call of one of them on anything else, or of any other function of `pg_catalog`'s. `marks`: where `E'\n'` was written
+// `'#nl'` (`escapes`), the only second argument `array_to_string` takes.
+fn calls[&s, &t, &o, &m, &x](sql: &s [byte], toks: &t [int], n: int, occ: &o [int], no: int, marks: &m [int], nm: int, out: &!x [byte]) -> [] int {
+    var used = 0;
+    var o = 0;
+    var last = 0;
+    var i = 0;
+    while i < n {
+        let fk = fn_kind(sql, toks, i, n);
+        if fk == 0 && isch.name_is(sql, toks, i, n, "pg_catalog") && is(sql, toks, i + 1, n, '.') && isch.named(toks, i + 2, n) && is(sql, toks, i + 3, n, '(') && fn_kind(sql, toks, i + 2, n) == 0 {
+            return codes.cat_function();
+        }
+        if fk > 0 {
+            // `F ( A . col )`, or `array_to_string ( A . datacl , '#nl' )`
+            let r = whose(sql, toks, n, occ, no, i + 2);
+            var e = i + 5;
+            if fk == 4 {
+                e = i + 7;
+            }
+            if r < 0 || !is(sql, toks, i + 3, n, '.') || !is(sql, toks, e, n, ')') || len(fn_column(sql, toks, i, n, fk, occ[4 * r + 2])) == 0 {
+                return codes.cat_function();
+            }
+            if fk == 4 && !(is(sql, toks, i + 5, n, ',') && toks[4 * (i + 6)] == lex.t_string() && marked(toks, i + 6, marks, nm)) {
+                return codes.cat_function();
+            }
+            if fk == 4 {
+                used = used + 1;
+            }
+            var s0 = i;
+            if is(sql, toks, i - 1, n, '.') {
+                s0 = i - 2;
+            }
+            o = isch.put(out, o, sql[last..isch.tb(toks, s0)]);
+            o = isch.put(out, o, sql[isch.tb(toks, i + 2)..isch.te(toks, i + 2)]);
+            o = isch.put_s(out, o, ".\"");
+            o = isch.put_s(out, o, fn_column(sql, toks, i, n, fk, occ[4 * r + 2]));
+            o = isch.put_s(out, o, "\"");
+            if bare_item(sql, toks, s0, e, n) {
+                o = isch.put_s(out, o, " as ");
+                o = isch.put(out, o, sql[isch.tb(toks, i)..isch.te(toks, i)]);
+            }
+            last = isch.te(toks, e);
+            i = e + 1;
+        } else {
+            i = i + 1;
+        }
+    }
+    o = isch.put(out, o, sql[last..len(sql)]);
+    if o < 0 {
+        return exec.too_big();
+    }
+    if used < nm {
+        // (an `E'\n'` elsewhere: the statement is read as before, and the lexer refuses it)
+        return 0 - 1;
+    }
+    return o;
+}
+
+fn marked[&t, &m](toks: &t [int], j: int, marks: &m [int], nm: int) -> [] bool {
+    var k = 0;
+    while k < nm {
+        if marks[k] == toks[4 * j + 1] - 1 {
+            return true;
+        }
+        k = k + 1;
+    }
+    return false;
+}
+
+// `sql` into `out` with each `E'\n'` written `'#nl'` (the lexer takes no escape string, docs/m3-engine.md 6ee 3), where each was into `marks`: (how many,
+// or -1 past 16 of them or a `'#nl'` written in the statement).
+fn escapes[&s, &o, &m](sql: &s [byte], out: &!o [byte], marks: &!m [int]) -> [] int {
+    var nm = 0;
+    var i = 0;
+    while i < len(sql) {
+        out[i] = sql[i];
+        i = i + 1;
+    }
+    i = 0;
+    while i + 5 <= len(sql) {
+        let c = int_of(sql[i]);
+        if (c == 'E' || c == 'e') && int_of(sql[i + 1]) == '\'' && int_of(sql[i + 2]) == '\\' && int_of(sql[i + 3]) == 'n' && int_of(sql[i + 4]) == '\'' && (i == 0 || !ident_byte(int_of(sql[i - 1]))) {
+            if nm >= len(marks) {
+                return 0 - 1;
+            }
+            out[i] = byte_of('\'');
+            out[i + 1] = byte_of('#');
+            out[i + 2] = byte_of('n');
+            out[i + 3] = byte_of('l');
+            marks[nm] = i;
+            nm = nm + 1;
+            i = i + 5;
+        } else if c == '\'' && int_of(sql[i + 1]) == '#' && int_of(sql[i + 2]) == 'n' && int_of(sql[i + 3]) == 'l' && int_of(sql[i + 4]) == '\'' {
+            return 0 - 1;
+        } else {
+            i = i + 1;
+        }
+    }
+    return nm;
+}
+
+// The tokens of `sql` with each `E'\n'` written `'#nl'` (into `out` and `toks`), for a statement the lexer refuses: their number, or -1 if it has no such
+// string or is refused still.
+pub fn escaped[&s, &o, &t](sql: &s [byte], out: &!o [byte], toks: &!t [int]) -> [] int {
+    if len(sql) > len(out) {
+        return 0 - 1;
+    }
+    var nm = 0;
+    region r {
+        let marks = alloc_slice[r](16, 0);
+        nm = escapes(sql, out, marks);
+    }
+    if nm < 1 {
+        return 0 - 1;
+    }
+    let n = lex.tokenize(out[0..len(sql)], toks);
+    if n < 1 {
+        return 0 - 1;
+    }
+    return n;
+}
+
+fn ident_byte(c: int) -> [] bool {
+    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$' || c >= 128;
+}
+
+// ---- the columns read
+
+// Whether the statement names something of the room's (a quoted name beginning `#`).
+fn spelled[&s, &t](sql: &s [byte], toks: &t [int], n: int) -> [] bool {
+    var j = 0;
+    while j < n {
+        if toks[4 * j] == lex.t_quoted() && toks[4 * j + 2] > 0 && int_of(sql[toks[4 * j + 1]]) == '#' {
+            return true;
+        }
+        j = j + 1;
+    }
+    return false;
+}
+
+// Every column named of a relation of `occ` is one built, or a refusal: `A.col` of a relation whose alias is `A`; a bare name that PostgreSQL's relation
+// has; `*` and `A.*`. An `oid` the engine numbers itself is read only in `X = Y` of two `oid` columns (`codes.cat_oid()`).
+fn columns[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, occ: &o [int], no: int) -> [] int {
+    var j = 0;
+    while j < n {
+        if toks[4 * j] == lex.t_operator() && toks[4 * j + 2] == 1 && int_of(sql[toks[4 * j + 1]]) == '*' && (kw(sql, toks, j - 1, n, "select") || is(sql, toks, j - 1, n, ',') || is(sql, toks, j - 1, n, '.') || kw(sql, toks, j - 1, n, "distinct") || kw(sql, toks, j - 1, n, "all")) {
+            return codes.cat_column();
+        }
+        if isch.named(toks, j, n) && is(sql, toks, j + 1, n, '.') && isch.named(toks, j + 2, n) && !is(sql, toks, j + 3, n, '(') {
+            let r = whose(sql, toks, n, occ, no, j);
+            if r >= 0 && !(j > 0 && toks[4 * (j - 1)] == lex.t_cast()) {
+                let c = letter(sql, toks, j + 2, n, occ[4 * r + 2]);
+                if c == 0 {
+                    return codes.cat_column();
+                }
+                if c == 'k' && !compared(sql, toks, n, occ, no, j) {
+                    return codes.cat_oid();
+                }
+            }
+            j = j + 3;
+        } else if isch.named(toks, j, n) && !is(sql, toks, j - 1, n, '.') && !is(sql, toks, j + 1, n, '(') && !(j > 0 && toks[4 * (j - 1)] == lex.t_cast()) {
+            var k = 0;
+            while k < no {
+                let kind = occ[4 * k + 2];
+                let c = letter(sql, toks, j, n, kind);
+                if c == 0 && pg_column(sql, toks, j, n, kind) {
+                    return codes.cat_column();
+                }
+                if c == 'k' {
+                    // (a bare `oid`: which relation's is not looked for)
+                    return codes.cat_oid();
+                }
+                k = k + 1;
+            }
+            j = j + 1;
+        } else {
+            j = j + 1;
+        }
+    }
+    return 0;
+}
+
+// Whether `A.col` at token `j` is a side of `X = Y` whose other side is `B.col2`, an `oid` column of a relation of `occ`.
+fn compared[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, occ: &o [int], no: int, j: int) -> [] bool {
+    if eq(sql, toks, j + 3, n) && oid_at(sql, toks, n, occ, no, j + 4) {
+        return quiet(sql, toks, n, j - 1) && quiet(sql, toks, n, j + 7);
+    }
+    if j >= 4 && eq(sql, toks, j - 1, n) && oid_at(sql, toks, n, occ, no, j - 4) {
+        return quiet(sql, toks, n, j - 5) && quiet(sql, toks, n, j + 3);
+    }
+    return false;
+}
+
+// Whether token `j`, beside an equality, leaves it whole: no operator, cast, `.` or `[` binds to its side.
+fn quiet[&s, &t](sql: &s [byte], toks: &t [int], n: int, j: int) -> [] bool {
+    if j < 0 || j >= n {
+        return true;
+    }
+    return toks[4 * j] != lex.t_operator() && toks[4 * j] != lex.t_cast() && !is(sql, toks, j, n, '.') && !is(sql, toks, j, n, '[');
+}
+
+fn oid_at[&s, &t, &o](sql: &s [byte], toks: &t [int], n: int, occ: &o [int], no: int, j: int) -> [] bool {
+    if !isch.named(toks, j, n) || !is(sql, toks, j + 1, n, '.') {
+        return false;
+    }
+    let r = whose(sql, toks, n, occ, no, j);
+    if r < 0 {
+        return false;
+    }
+    let c = letter(sql, toks, j + 2, n, occ[4 * r + 2]);
+    return c == 'o' || c == 'k';
+}
+
+// ---- the rows
+
+fn bool_v[&o](out: &!o [byte], at: int, v: bool) -> [] int {
+    if at < 0 || at + 2 > len(out) {
+        return 0 - 1;
+    }
+    out[at] = byte_of(2);
+    if v {
+        out[at + 1] = byte_of(1);
+    } else {
+        out[at + 1] = byte_of(0);
+    }
+    return at + 2;
+}
+
+fn begin_room[&q](w: &!q exec.Work, kind: int) -> [] int {
+    var k = 0 - 1;
+    region g {
+        let def = alloc_slice[g](800, byte_of(0));
+        let dl = isch.def_of(spec(kind), def);
+        if dl > 0 {
+            k = vtab.begin(contents(w.vti), contents(w.vt), def[0..dl]);
+        }
+    }
+    if k < 0 {
+        return exec.too_big();
+    }
+    return k;
+}
+
+fn add[&q, &r](w: &!q exec.Work, one: &r [byte], o: int) -> [] bool {
+    return o > 0 && vtab.add(contents(w.vti), contents(w.vt), one[0..o]);
+}
+
+// A row of `pg_class` of the branch's: the oid the engine gives it, its name, its kind (`r` a table, `S` a sequence) and access method.
+fn class_row[&o, &m](one: &!o [byte], oid: int, name: &m [byte], kind: &static [byte], am: int) -> [] int {
+    var o = isch.int_v(one, 0, oid);
+    o = isch.text_v(one, o, name);
+    o = isch.int_v(one, o, 2200);
+    o = isch.int_v(one, o, 10);
+    o = isch.int_v(one, o, am);
+    o = isch.text_s(one, o, kind);
+    o = isch.text_s(one, o, "p");
+    o = bool_v(one, o, false);
+    o = isch.text_s(one, o, "postgres");
+    return bool_v(one, o, true);
+}
+
+// The oids the engine gives: a relation's, 16384 and its number in the tree (as PostgreSQL's first are); a branch's, past every relation's.
+fn rel_oid(num: int) -> [] int {
+    return 16384 + num;
+}
+
+fn seq_oid(num: int) -> [] int {
+    return 1000000000 + num;
+}
+
+fn ident_oid(num: int) -> [] int {
+    return 2000000000 + num;
+}
+
+fn db_oid(slot: int) -> [] int {
+    return 4000000000 + slot;
+}
+
+// `pg_class`: a row for each table and each sequence of the tree, and for each identity column (a `serial` is one) the sequence PostgreSQL makes for it,
+// named `TABLE_COLUMN_seq` (its `ChooseRelationName`): its number in the room, or a refusal. A name beginning `pg_`, which PostgreSQL's search path could hide
+// behind one of its own, refuses the statement; so does such a sequence's name where PostgreSQL would have chosen another (one over 63 bytes, which it cuts,
+// or one a relation of the tree already has, which it numbers).
+fn build_class[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_read] int {
+    let k = begin_room(w, 5);
+    if k < 0 {
+        return k;
+    }
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](512, byte_of(0));
+        // each name of the tree's that ends `_seq` (the others are no sequence's of PostgreSQL's naming), and each identity's sequence's (with its table's
+        // number): a length byte, the name; more than these hold is refused as too big
+        let names = alloc_slice[g](16384, byte_of(0));
+        let seqs = alloc_slice[g](32768, byte_of(0));
+        var nl = 0;
+        var sl = 0;
+        build.put_be(contents(w.key), 0, 0, 4);
+        var kl = 4;
+        var going = true;
+        while going {
+            let (nk, nv) = isch.next_table(pg, w, root, kl);
+            if nk < 0 {
+                rc = nk;
+                going = false;
+            } else if nk == 0 || nv < 4 {
+                going = false;
+            } else {
+                kl = nk;
+                let name = contents(w.key2)[4..nk];
+                let num = commit.be(contents(w.ent), 0, 4);
+                nl = seq_named(names, nl, name);
+                let ic = tables.identity_col(contents(w.ent)[0..nv]);
+                if ic >= 0 {
+                    let col = row.col_name(contents(w.ent)[6..6 + tables.def_len(contents(w.ent))], ic);
+                    sl = numbered(seqs, sl, num);
+                    sl = listed(seqs, sl, name, col);
+                }
+                if hidden(name) {
+                    rc = codes.cat_system();
+                    going = false;
+                } else if nl < 0 || sl < 0 {
+                    rc = exec.too_big();
+                    going = false;
+                } else {
+                    let o = class_row(one, rel_oid(num), name, "r", 2);
+                    if !add(w, one, o) {
+                        rc = exec.too_big();
+                        going = false;
+                    }
+                }
+            }
+        }
+        // the sequences: `0x00000000 0x03 NAME` -> its number and its least value
+        build.put_be(contents(w.key), 0, 0, 4);
+        contents(w.key)[4] = byte_of(3);
+        kl = 5;
+        going = rc == 0 && root != 0;
+        while going {
+            let r = btree.next_after(pg, contents(w.sc), root, contents(w.key)[0..kl], false, contents(w.key2), contents(w.ent));
+            if r == btree.not_found() {
+                going = false;
+            } else if r < 0 {
+                rc = exec.tree_err(r);
+                going = false;
+            } else {
+                let nk = r / 1024;
+                let nv = r % 1024;
+                if nk < 6 || nk > 255 || commit.be(contents(w.key2), 0, 4) != 0 || int_of(contents(w.key2)[4]) != 3 || nv < 4 {
+                    going = false;
+                } else {
+                    exec.copy(contents(w.key2), 0, nk, contents(w.key), 0);
+                    kl = nk;
+                    let name = contents(w.key2)[5..nk];
+                    nl = seq_named(names, nl, name);
+                    if hidden(name) {
+                        rc = codes.cat_system();
+                        going = false;
+                    } else if nl < 0 {
+                        rc = exec.too_big();
+                        going = false;
+                    } else {
+                        let o = class_row(one, seq_oid(commit.be(contents(w.ent), 0, 4)), name, "S", 0);
+                        if !add(w, one, o) {
+                            rc = exec.too_big();
+                            going = false;
+                        }
+                    }
+                }
+            }
+        }
+        // the identity columns' sequences
+        var at = 0;
+        while rc == 0 && at < sl {
+            let num = commit.be(seqs, at, 4);
+            let l = int_of(seqs[at + 4]);
+            let name = seqs[at + 5..at + 5 + l];
+            if l > 63 || hidden(name) || has(names, nl, name) {
+                rc = codes.cat_system();
+            } else {
+                let o = class_row(one, ident_oid(num), name, "S", 0);
+                if !add(w, one, o) {
+                    rc = exec.too_big();
+                }
+            }
+            at = at + 5 + l;
+        }
+    }
+    if rc < 0 {
+        return rc;
+    }
+    vtab.keep(contents(w.vti));
+    return k;
+}
+
+// `a`, then `_`, `b` and `_seq` where `b` is not empty, into `out` at `p` (a length byte first): where it ends, or -1. A name of 64 bytes stands for any longer.
+fn listed[&o, &a, &c](out: &!o [byte], p: int, a: &a [byte], b: &c [byte]) -> [] int {
+    if p < 0 || p + 1 + 64 > len(out) {
+        return 0 - 1;
+    }
+    var l = len(a);
+    if len(b) > 0 {
+        l = l + len(b) + 5;
+    }
+    if l > 64 {
+        l = 64;
+    }
+    var q = p + 1;
+    var i = 0;
+    while i < len(a) && q < p + 1 + l {
+        out[q] = a[i];
+        q = q + 1;
+        i = i + 1;
+    }
+    if len(b) > 0 {
+        q = text_to(out, q, p + 1 + l, "_");
+        i = 0;
+        while i < len(b) && q < p + 1 + l {
+            out[q] = b[i];
+            q = q + 1;
+            i = i + 1;
+        }
+        q = text_to(out, q, p + 1 + l, "_seq");
+    }
+    out[p] = byte_of(l);
+    return p + 1 + l;
+}
+
+fn text_to[&o](out: &!o [byte], q0: int, z: int, t: &static [byte]) -> [] int {
+    var q = q0;
+    var i = 0;
+    while i < len(t) && q < z {
+        out[q] = byte_of(int_of(t[i]));
+        q = q + 1;
+        i = i + 1;
+    }
+    return q;
+}
+
+// The number `num` into `out` at `p`, four bytes: where it ends, or -1.
+fn numbered[&o](out: &!o [byte], p: int, num: int) -> [] int {
+    if p < 0 || p + 4 > len(out) {
+        return 0 - 1;
+    }
+    build.put_be(out, p, num, 4);
+    return p + 4;
+}
+
+fn seq_named[&o, &a](names: &!o [byte], nl: int, name: &a [byte]) -> [] int {
+    let l = len(name);
+    if l >= 4 && int_of(name[l - 4]) == '_' && int_of(name[l - 3]) == 's' && int_of(name[l - 2]) == 'e' && int_of(name[l - 1]) == 'q' {
+        return listed(names, nl, name, name[0..0]);
+    }
+    return nl;
+}
+
+// Whether `name` is one of the names listed in `names[0..nl]`.
+fn has[&o, &m](names: &o [byte], nl: int, name: &m [byte]) -> [] bool {
+    var at = 0;
+    while at < nl {
+        let l = int_of(names[at]);
+        if isch.same2(names[at + 1..at + 1 + l], name) {
+            return true;
+        }
+        at = at + 1 + l;
+    }
+    return false;
+}
+
+fn hidden[&m](name: &m [byte]) -> [] bool {
+    return len(name) >= 3 && int_of(name[0]) == 'p' && int_of(name[1]) == 'g' && int_of(name[2]) == '_';
+}
+
+// `pg_namespace`: PostgreSQL 16.15's four schemas of a new database (measured: docs/m3-engine.md 6ee 2).
+fn build_namespace[&q](w: &!q exec.Work) -> [] int {
+    let k = begin_room(w, 6);
+    if k < 0 {
+        return k;
+    }
+    var ok = true;
+    region g {
+        let one = alloc_slice[g](256, byte_of(0));
+        ok = ns(w, one, 11, "pg_catalog", 10, "postgres") && ns(w, one, 99, "pg_toast", 10, "postgres") && ns(w, one, 2200, "public", 6171, "pg_database_owner") && ns(w, one, 13256, "information_schema", 10, "postgres");
+    }
+    if !ok {
+        return exec.too_big();
+    }
+    vtab.keep(contents(w.vti));
+    return k;
+}
+
+fn ns[&q, &o](w: &!q exec.Work, one: &!o [byte], oid: int, name: &static [byte], owner: int, oname: &static [byte]) -> [] bool {
+    let o = ns_row(one, oid, name, owner, oname);
+    return add(w, one, o);
+}
+
+fn ns_row[&o](one: &!o [byte], oid: int, name: &static [byte], owner: int, oname: &static [byte]) -> [] int {
+    var o = isch.int_v(one, 0, oid);
+    o = isch.text_s(one, o, name);
+    o = isch.int_v(one, o, owner);
+    return isch.text_s(one, o, oname);
+}
+
+// `pg_am`: PostgreSQL 16.15's seven access methods.
+fn build_am[&q](w: &!q exec.Work) -> [] int {
+    let k = begin_room(w, 7);
+    if k < 0 {
+        return k;
+    }
+    var ok = true;
+    region g {
+        let one = alloc_slice[g](256, byte_of(0));
+        ok = am(w, one, 2, "heap", "t") && am(w, one, 403, "btree", "i") && am(w, one, 405, "hash", "i") && am(w, one, 783, "gist", "i") && am(w, one, 2742, "gin", "i") && am(w, one, 3580, "brin", "i") && am(w, one, 4000, "spgist", "i");
+    }
+    if !ok {
+        return exec.too_big();
+    }
+    vtab.keep(contents(w.vti));
+    return k;
+}
+
+fn am[&q, &o](w: &!q exec.Work, one: &!o [byte], oid: int, name: &static [byte], ty: &static [byte]) -> [] bool {
+    let o = am_row(one, oid, name, ty);
+    return add(w, one, o);
+}
+
+fn am_row[&o](one: &!o [byte], oid: int, name: &static [byte], ty: &static [byte]) -> [] int {
+    var o = isch.int_v(one, 0, oid);
+    o = isch.text_s(one, o, name);
+    return isch.text_s(one, o, ty);
+}
+
+// `pg_database`: a row for each branch the server has (`b.dbs`), as PostgreSQL 16.15 has a database made `encoding 'UTF8' lc_collate 'C' lc_ctype 'C'` by
+// `postgres`.
+fn build_database[&q, &b](w: &!q exec.Work, b: &!b subq.Sub) -> [] int {
+    let k = begin_room(w, 8);
+    if k < 0 {
+        return k;
+    }
+    var ok = true;
+    region g {
+        let one = alloc_slice[g](512, byte_of(0));
+        let d = contents(b.dbs);
+        let nd = int_of(d[0]);
+        var at = 1;
+        var s = 0;
+        while s < nd && ok {
+            let l = int_of(d[at]);
+            if l < 1 || at + 1 + l > len(d) {
+                ok = false;
+            } else {
+                var o = isch.int_v(one, 0, db_oid(s));
+                o = isch.text_v(one, o, d[at + 1..at + 1 + l]);
+                o = isch.int_v(one, o, 10);
+                o = isch.int_v(one, o, 6);
+                o = isch.text_s(one, o, "c");
+                o = bool_v(one, o, false);
+                o = bool_v(one, o, true);
+                o = isch.int_v(one, o, 0 - 1);
+                o = isch.int_v(one, o, 1663);
+                o = isch.text_s(one, o, "C");
+                o = isch.text_s(one, o, "C");
+                o = isch.nulls(one, o, 3);
+                o = isch.text_s(one, o, "postgres");
+                o = isch.text_s(one, o, "UTF8");
+                o = isch.null_v(one, o);
+                ok = add(w, one, o);
+                at = at + 1 + l;
+            }
+            s = s + 1;
+        }
+    }
+    if !ok {
+        return exec.too_big();
+    }
+    vtab.keep(contents(w.vti));
+    return k;
+}
+
+// ---- the probe of `pg_class`
+
+// The rows of `pg_class` the room does not hold, one for each kind they are of (`relkind`, `relnamespace`, whether `pg_table_is_visible` holds, the
+// schema's name): PostgreSQL's own (measured in a new database of 16.15: tables, views and indexes of `pg_catalog`, TOAST tables and their indexes, tables and
+// views of `information_schema`), and the branch's indexes and TOAST tables.
+fn class_probe_rows[&q](w: &!q exec.Work) -> [] bool {
+    var ok = true;
+    region g {
+        let one = alloc_slice[g](128, byte_of(0));
+        ok = pr(w, one, "r", 11, true, "pg_catalog") && pr(w, one, "v", 11, true, "pg_catalog") && pr(w, one, "i", 11, true, "pg_catalog");
+        ok = ok && pr(w, one, "t", 99, false, "pg_toast") && pr(w, one, "i", 99, false, "pg_toast");
+        ok = ok && pr(w, one, "r", 13256, false, "information_schema") && pr(w, one, "v", 13256, false, "information_schema");
+        ok = ok && pr(w, one, "i", 2200, true, "public");
+    }
+    return ok;
+}
+
+fn pr[&q, &o](w: &!q exec.Work, one: &!o [byte], kind: &static [byte], ns: int, visible: bool, nsp: &static [byte]) -> [] bool {
+    let o = probe_row(one, kind, ns, visible, nsp);
+    return add(w, one, o);
+}
+
+fn probe_row[&o](one: &!o [byte], kind: &static [byte], ns: int, visible: bool, nsp: &static [byte]) -> [] int {
+    var o = isch.text_s(one, 0, kind);
+    o = isch.int_v(one, o, ns);
+    o = bool_v(one, o, visible);
+    return isch.text_s(one, o, nsp);
+}
+
+// The relation `occ[4 * c]` of `pg_class`: its frame read, and the probe of the frame's conditions written into `text` (after `select count(*) from "#dP"`): its
+// length, or a refusal. The frame may join `pg_namespace` by `n.oid = c.relnamespace` (an ON, or a conjunct of the WHERE); a condition is usable if it names
+// only `c.relkind`, `c.relnamespace`, `c."#v"`, and such an `n`'s `nspname` and `oid`.
+fn plan[&s, &t, &o, &x](sql: &s [byte], toks: &t [int], n: int, occ: &o [int], no: int, c: int, text: &!x [byte]) -> [] int {
+    let i0 = occ[4 * c];
+    let rel = occ[4 * c + 1];
+    var ca = occ[4 * c + 3];
+    if ca < 0 {
+        ca = rel;
+    }
+    let (s0, fr, f1) = isch.frame(sql, toks, i0, n);
+    if fr < 0 || s0 < 0 {
+        return codes.cat_system();
+    }
+    let fe = isch.first_at(sql, toks, fr + 1, f1, n, 2);
+    // on the side of an outer join that may be null, a row not held changes the rows of the others
+    if kw(sql, toks, i0 - 1, n, "join") && (kw(sql, toks, i0 - 2, n, "left") || kw(sql, toks, i0 - 2, n, "outer")) {
+        return codes.cat_system();
+    }
+    var single = true;
+    var d = 0;
+    var j = fr + 1;
+    while j < fe {
+        if is(sql, toks, j, n, '(') {
+            d = d + 1;
+        } else if is(sql, toks, j, n, ')') {
+            d = d - 1;
+        } else if d == 0 {
+            if kw(sql, toks, j, n, "right") || kw(sql, toks, j, n, "full") || kw(sql, toks, j, n, "natural") {
+                return codes.cat_system();
+            }
+            if kw(sql, toks, j, n, "join") || is(sql, toks, j, n, ',') {
+                single = false;
+            }
+        }
+        j = j + 1;
+    }
+    let wh = isch.first_at(sql, toks, fr + 1, f1, n, 1);
+    if wh >= f1 || wh != fe {
+        return codes.cat_system();
+    }
+    let we = isch.first_at(sql, toks, wh + 1, f1, n, 3);
+    // the schemas joined to it
+    var na = 0 - 1;
+    var k = 0;
+    while k < no {
+        if occ[4 * k + 2] == 6 && occ[4 * k] > fr && occ[4 * k] < fe {
+            var a = occ[4 * k + 3];
+            if a < 0 {
+                a = occ[4 * k + 1];
+            }
+            if joined(sql, toks, n, a, ca, fr, we) {
+                na = a;
+            }
+        }
+        k = k + 1;
+    }
+    return conjuncts(sql, toks, n, ca, na, single, wh + 1, we, text);
+}
+
+// Whether `a.oid = c.relnamespace` (or the other way round) is the whole of an ON, or a conjunct of a WHERE with no OR at its depth, from `fr` to `z`.
+fn joined[&s, &t](sql: &s [byte], toks: &t [int], n: int, a: int, c: int, fr: int, z: int) -> [] bool {
+    var j = fr + 1;
+    while j + 6 < z {
+        let f1 = isch.names_same(sql, toks, j, a, n) && isch.name_is(sql, toks, j + 2, n, "oid") && isch.names_same(sql, toks, j + 4, c, n) && isch.name_is(sql, toks, j + 6, n, "relnamespace");
+        let f2 = isch.names_same(sql, toks, j, c, n) && isch.name_is(sql, toks, j + 2, n, "relnamespace") && isch.names_same(sql, toks, j + 4, a, n) && isch.name_is(sql, toks, j + 6, n, "oid");
+        if (f1 || f2) && is(sql, toks, j + 1, n, '.') && eq(sql, toks, j + 3, n) && is(sql, toks, j + 5, n, '.') {
+            var b = j - 1;
+            var e = j + 7;
+            if is(sql, toks, b, n, '(') && is(sql, toks, e, n, ')') {
+                b = b - 1;
+                e = e + 1;
+            }
+            let after = e >= z || kw(sql, toks, e, n, "and") || isch.clause_word(sql, toks, e, n) || kw(sql, toks, e, n, "join") || kw(sql, toks, e, n, "left") || kw(sql, toks, e, n, "inner") || kw(sql, toks, e, n, "cross") || is(sql, toks, e, n, ',');
+            if kw(sql, toks, b, n, "on") && (after && !kw(sql, toks, e, n, "and")) {
+                return true;
+            }
+            if (kw(sql, toks, b, n, "where") || kw(sql, toks, b, n, "and")) && after && depth_zero(sql, toks, n, fr, b) && !has_or(sql, toks, n, b, z) {
+                return true;
+            }
+        }
+        j = j + 1;
+    }
+    return false;
+}
+
+fn depth_zero[&s, &t](sql: &s [byte], toks: &t [int], n: int, fr: int, b: int) -> [] bool {
+    var d = 0;
+    var j = fr;
+    while j < b {
+        if is(sql, toks, j, n, '(') {
+            d = d + 1;
+        } else if is(sql, toks, j, n, ')') {
+            d = d - 1;
+        }
+        j = j + 1;
+    }
+    return d == 0;
+}
+
+// Whether the WHERE that token `b` is in has an OR at its own depth.
+fn has_or[&s, &t](sql: &s [byte], toks: &t [int], n: int, b: int, z: int) -> [] bool {
+    var w = b;
+    while w > 0 && !kw(sql, toks, w, n, "where") {
+        w = w - 1;
+    }
+    var d = 0;
+    var j = w + 1;
+    while j < z {
+        if is(sql, toks, j, n, '(') {
+            d = d + 1;
+        } else if is(sql, toks, j, n, ')') {
+            d = d - 1;
+        } else if d == 0 && kw(sql, toks, j, n, "or") {
+            return true;
+        }
+        j = j + 1;
+    }
+    return false;
+}
+
+// The probe of the conditions of the WHERE from `a` to `z` that name only what a row not held has, `n.x` written `c.x` (`n.oid` as `c.relnamespace`), into
+// `text`: its length, or `codes.cat_system()` if none is usable.
+fn conjuncts[&s, &t, &x](sql: &s [byte], toks: &t [int], n: int, ca: int, na: int, single: bool, a: int, z: int, text: &!x [byte]) -> [] int {
+    var p = isch.put_s(text, 0, " ");
+    p = isch.put(text, p, sql[isch.tb(toks, ca)..isch.te(toks, ca)]);
+    p = isch.put_s(text, p, " where ");
+    let head = p;
+    let or_here = has_or(sql, toks, n, a - 1, z);
+    var c0 = a;
+    var between = false;
+    var used = 0;
+    var d = 0;
+    var j = a;
+    while j <= z && p >= 0 {
+        var cut = j == z;
+        if j < z {
+            if is(sql, toks, j, n, '(') {
+                d = d + 1;
+            } else if is(sql, toks, j, n, ')') {
+                d = d - 1;
+            } else if d == 0 && kw(sql, toks, j, n, "between") {
+                between = true;
+            } else if d == 0 && kw(sql, toks, j, n, "and") {
+                if between {
+                    between = false;
+                } else if !or_here {
+                    cut = true;
+                }
+            }
+        }
+        if cut {
+            if c0 < j && usable(sql, toks, n, ca, na, single, c0, j) {
+                let start = p;
+                if used > 0 {
+                    p = isch.put_s(text, p, " and ");
+                }
+                p = isch.put_s(text, p, "(");
+                p = written(sql, toks, n, ca, na, c0, j, text, p);
+                p = isch.put_s(text, p, ")");
+                if p < 0 || p > 3900 {
+                    // (a condition left out is a probe of more rows: never an answer it should not give)
+                    p = start;
+                } else {
+                    used = used + 1;
+                }
+            }
+            c0 = j + 1;
+        }
+        j = j + 1;
+    }
+    if used == 0 || p <= head {
+        return codes.cat_system();
+    }
+    return p;
+}
+
+// Whether the condition from `a` to `z` names only `c.relkind`, `c.relnamespace`, `c."#v"`, `n.nspname`, `n.oid` (bare, where the frame reads `pg_class`
+// alone), a function's name, a type's after `::`, a word of an expression; and no subquery.
+fn usable[&s, &t](sql: &s [byte], toks: &t [int], n: int, ca: int, na: int, single: bool, a: int, z: int) -> [] bool {
+    var j = a;
+    while j < z {
+        if kw(sql, toks, j, n, "select") {
+            return false;
+        }
+        if isch.named(toks, j, n) {
+            if is(sql, toks, j + 1, n, '.') {
+                let mine = isch.names_same(sql, toks, j, ca, n) && (isch.name_is(sql, toks, j + 2, n, "relkind") || isch.name_is(sql, toks, j + 2, n, "relnamespace") || isch.name_is(sql, toks, j + 2, n, "#v"));
+                let theirs = na >= 0 && isch.names_same(sql, toks, j, na, n) && (isch.name_is(sql, toks, j + 2, n, "nspname") || isch.name_is(sql, toks, j + 2, n, "oid"));
+                if !mine && !theirs {
+                    return false;
+                }
+                j = j + 3;
+            } else if j > 0 && toks[4 * (j - 1)] == lex.t_cast() {
+                j = j + 1;
+            } else if toks[4 * j] == lex.t_ident() && is(sql, toks, j + 1, n, '(') {
+                j = j + 1;
+            } else if toks[4 * j] == lex.t_ident() && isch.word(sql, toks, j, n) {
+                j = j + 1;
+            } else {
+                if !single || !(isch.name_is(sql, toks, j, n, "relkind") || isch.name_is(sql, toks, j, n, "relnamespace")) {
+                    return false;
+                }
+                j = j + 1;
+            }
+        } else {
+            j = j + 1;
+        }
+    }
+    return true;
+}
+
+// The condition from `a` to `z` into `text` at `p`, each `n.nspname` written `c.nspname` and `n.oid` `c.relnamespace`: where it ends, or -1.
+fn written[&s, &t, &x](sql: &s [byte], toks: &t [int], n: int, ca: int, na: int, a: int, z: int, text: &!x [byte], p0: int) -> [] int {
+    var p = p0;
+    var last = isch.tb(toks, a);
+    var j = a;
+    while j < z {
+        if na >= 0 && isch.named(toks, j, n) && is(sql, toks, j + 1, n, '.') && isch.names_same(sql, toks, j, na, n) {
+            p = isch.put(text, p, sql[last..isch.tb(toks, j)]);
+            p = isch.put(text, p, sql[isch.tb(toks, ca)..isch.te(toks, ca)]);
+            if isch.name_is(sql, toks, j + 2, n, "oid") {
+                p = isch.put_s(text, p, ".relnamespace");
+            } else {
+                p = isch.put_s(text, p, ".nspname");
+            }
+            last = isch.te(toks, j + 2);
+            j = j + 3;
+        } else {
+            j = j + 1;
+        }
+    }
+    return isch.put(text, p, sql[last..isch.te(toks, z - 1)]);
+}
+
+// The rows of `pg_class` not held into a table of the room, the probe `text` computed over it, the table dropped: 0, or `codes.cat_system()`.
+fn run_probe[&z, &q, &b, &x](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, text: &x [byte], root: int) -> [file_read] int {
+    let k = begin_room(w, 9);
+    var rc = codes.cat_system();
+    if k >= 0 && class_probe_rows(w) {
+        var r = 0 - 1;
+        region h {
+            let q = alloc_slice[h](4096, byte_of(0));
+            var p = isch.put_s(q, 0, "select count(*) from \"#d");
+            p = isch.digits(q, p, k + 1);
+            p = isch.put_s(q, p, "\"");
+            p = isch.put(q, p, text);
+            if p > 0 {
+                r = subq.scalar(pg, w, b, q[0..p], root);
+            }
+        }
+        if r == 0 && exec.count_of(w) == 1 && exec.columns_of(w) == 1 {
+            let at = exec.row_at(w, 0);
+            if exec.row_byte(w, at) == 1 && row.int_at(exec.rows_of(w), at + 1) == 0 {
+                rc = 0;
+            }
+        }
+    }
+    vtab.clear(contents(w.vti));
+    return rc;
+}
+
+// ---- the statement
+
+// The text of the statement, `b.fa[0..l]`, with each relation of `pg_catalog` that is built written as its table of the room and the functions on them as
+// its columns, into `b.fa`: its length; -1 if the statement reads none of them; a refusal (below 0).
+pub fn rewrite[&z, &q, &b](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, l: int, root: int) -> [file_read] int {
+    if l + 256 > len(contents(b.fb)) {
+        return 0 - 1;
+    }
+    var rc = 0 - 1;
+    region r {
+        let marks = alloc_slice[r](16, 0);
+        let occ = alloc_slice[r](4 * vtab.max_tables(), 0);
+        // `E'\n'` as a string the lexer takes, in `b.fb`
+        let nm = escapes(contents(b.fa)[0..l], contents(b.fb), marks);
+        var n = 0 - 1;
+        if nm >= 0 {
+            n = lex.tokenize(contents(b.fb)[0..l], contents(b.fk));
+        }
+        var no = 0;
+        if n > 0 {
+            no = scan(contents(b.fb)[0..l], contents(b.fk), n, occ);
+        }
+        if no < 0 {
+            rc = no;
+        } else if no > 0 && contents(w.tmi)[0] != 0 && vtab.kept(contents(w.vti)) > 0 {
+            // the connection's temporary tables, which PostgreSQL lists under a schema of its backend's (6dt 4)
+            rc = codes.cat_temporary();
+        } else if no > 0 && spelled(contents(b.fb)[0..l], contents(b.fk), n) {
+            // (a name of the room's: `"#u"` is no column of PostgreSQL's)
+            rc = codes.cat_column();
+        } else if no > 0 {
+            // the calls written as columns, into `b.fa`; then the relations read again from it
+            let cw = alloc_slice[r](16384, byte_of(0));
+            rc = calls(contents(b.fb)[0..l], contents(b.fk), n, occ, no, marks, nm, cw);
+            var m = rc;
+            if m >= 0 {
+                exec.copy(cw, 0, m, contents(b.fa), 0);
+                n = lex.tokenize(contents(b.fa)[0..m], contents(b.fk));
+                if n < 1 {
+                    rc = exec.unsupported();
+                } else {
+                    no = scan(contents(b.fa)[0..m], contents(b.fk), n, occ);
+                    rc = columns(contents(b.fa)[0..m], contents(b.fk), n, occ, no);
+                }
+            }
+            if rc == 0 && no > 0 {
+                rc = rooms(pg, w, b, m, n, occ, no, root);
+            }
+        }
+    }
+    return rc;
+}
+
+// Each relation of `occ` computed into a table of the room, each of `pg_class` after its probe; then the text written into `b.fa`: its length, or a refusal.
+fn rooms[&z, &q, &b, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, m: int, n: int, occ: &o [int], no: int, root: int) -> [file_read] int {
+    var rc = 0;
+    region g {
+        let num = alloc_slice[g](vtab.max_tables(), 0);
+        let text = alloc_slice[g](4096, byte_of(0));
+        var v = 0;
+        while v < no && rc == 0 {
+            let kind = occ[4 * v + 2];
+            if kind == 5 {
+                let k = build_class(pg, w, root);
+                if k < 0 {
+                    rc = k;
+                } else {
+                    num[v] = k;
+                    let pl = plan(contents(b.fa)[0..m], contents(b.fk), n, occ, no, v, text);
+                    if pl < 0 {
+                        rc = pl;
+                    } else {
+                        rc = run_probe(pg, w, b, text[0..pl], root);
+                    }
+                }
+            } else {
+                var k = 0;
+                if kind == 6 {
+                    k = build_namespace(w);
+                } else if kind == 7 {
+                    k = build_am(w);
+                } else {
+                    k = build_database(w, b);
+                }
+                if k < 0 {
+                    rc = k;
+                } else {
+                    num[v] = k;
+                }
+            }
+            v = v + 1;
+        }
+        if rc == 0 {
+            rc = finish(contents(b.fa)[0..m], contents(b.fk), n, occ, no, num, contents(b.fb));
+            if rc >= 0 {
+                exec.copy(contents(b.fb), 0, rc, contents(b.fa), 0);
+            }
+        }
+    }
+    return rc;
+}
+
+// The text, each relation of `occ` written `"#dN"` and its name after it where no alias follows, into `out`: its length, or a refusal.
+fn finish[&s, &t, &o, &u, &x](sql: &s [byte], toks: &t [int], n: int, occ: &o [int], no: int, num: &u [int], out: &!x [byte]) -> [] int {
+    var o = 0;
+    var last = 0;
+    var v = 0;
+    while v < no {
+        o = isch.put(out, o, sql[last..isch.tb(toks, occ[4 * v])]);
+        o = isch.put_s(out, o, "\"#d");
+        o = isch.digits(out, o, num[v] + 1);
+        o = isch.put_s(out, o, "\"");
+        if occ[4 * v + 3] < 0 {
+            o = isch.put_s(out, o, " ");
+            o = isch.put_s(out, o, rel_name(occ[4 * v + 2]));
+        }
+        last = isch.te(toks, occ[4 * v + 1]);
+        v = v + 1;
+    }
+    o = isch.put(out, o, sql[last..len(sql)]);
+    if o < 0 || o > 16384 - 256 {
+        return exec.too_big();
+    }
+    return o;
+}

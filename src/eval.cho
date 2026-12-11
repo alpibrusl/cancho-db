@@ -1040,11 +1040,8 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
             return malformed();
         }
         let def = ctx[cx[6 * tj + 2]..cx[6 * tj + 2] + cx[6 * tj + 3]];
-        var ty = row.col_type(def, cj);
-        if row.is_catalogue(ty) {
-            // (a column of the catalogue's is a text to every operator: docs/m3-engine.md 6dt 3)
-            ty = 3;
-        }
+        // (a column of the catalogue's is a text to every operator, an `oid` an integer: docs/m3-engine.md 6dt 3, 6ee 3)
+        let ty = row.eval_type(row.col_type(def, cj));
         if cx[6 * tj + 5] < 0 {
             set(ws, out, ty, 1, 0, 0, 0);
         } else {

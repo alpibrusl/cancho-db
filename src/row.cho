@@ -87,9 +87,34 @@ pub fn t_varchar() -> [] int {
     return 19;
 }
 
-// Whether `ty` is one of the two types of the catalogue, a text stored and computed.
+// PostgreSQL's `"char"` and `oid` (docs/m3-engine.md 6ee 3): types of `pg_catalog`'s columns in the room, sent as 18 and 26. A `"char"` is a text to the
+// evaluator, an `oid` an integer; `oidk` is an `oid` the engine numbers itself (a relation's, a branch's), which no answer may hold (`otype.item`).
+pub fn t_char() -> [] int {
+    return 20;
+}
+
+pub fn t_oid() -> [] int {
+    return 21;
+}
+
+pub fn t_oidk() -> [] int {
+    return 22;
+}
+
+// Whether `ty` is one of the types of the catalogue, a text (or an `oid`'s integer) stored and computed.
 pub fn is_catalogue(ty: int) -> [] bool {
-    return ty == 18 || ty == 19;
+    return ty >= 18 && ty <= 22;
+}
+
+// The type the evaluator computes a value of a column of type `ty` as: a text for `name`, `character varying` and `"char"`, an integer for an `oid`.
+pub fn eval_type(ty: int) -> [] int {
+    if ty == 21 || ty == 22 {
+        return 1;
+    }
+    if is_catalogue(ty) {
+        return 3;
+    }
+    return ty;
 }
 
 pub fn is_json(ty: int) -> [] bool {
@@ -186,7 +211,7 @@ pub fn columns[&d](def: &d [byte]) -> [] int {
         let ty = int_of(def[at]);
         let pk = int_of(def[at + 1]);
         let nl = commit.be(def, at + 2, 2);
-        if (ty < 1 || ty > 8) && ty != 16 && ty != 18 && ty != 19 || nl < 1 || at + 4 + nl > len(def) || pk > n || ty == 16 && pk > 0 {
+        if (ty < 1 || ty > 8) && ty != 16 && ty != 18 && ty != 19 && ty != 20 && ty != 21 && ty != 22 || nl < 1 || at + 4 + nl > len(def) || pk > n || ty == 16 && pk > 0 {
             return 0 - 1;
         }
         if pk > 0 {

@@ -370,7 +370,7 @@ CATASK = [("select count(*) from information_schema.tables where table_schema = 
           ("select count(*) from information_schema.tables where table_schema = $1 and table_name = $2", ["public", "widget_part"]),
           ("select count(*) from information_schema.tables", []),
           ("select coalesce(table_name, 'x') from information_schema.tables where table_schema = 'public'", []),
-          ("select count(*) from pg_class", [])]
+          ("select count(*) from pg_index", [])]
 
 
 def catalog(d):
