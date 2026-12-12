@@ -3949,7 +3949,7 @@ connecting and browsing: `SET application_name` and `SHOW TRANSACTION ISOLATION 
 | 6ee (this) | `\d`, `\dt`, `\dn`, `\l`, `getCatalogs` | `pg_class`, `pg_namespace`, `pg_am`, `pg_database` | `pg_get_userbyid`, `pg_table_is_visible`, `pg_encoding_to_char`, `array_to_string(datacl, E'\n')` | |
 | 6ef: `\d TABLE`'s first three | its lookup, its `pg_class` row, its columns | `pg_attribute` (with psql's subqueries over `pg_attrdef`, `pg_type`, `pg_collation`); `pg_class`'s `relchecks`, `relhasindex`, `relhasrules`, `relhastriggers`, `relrowsecurity`, `reltablespace`, `reloftype`, `relreplident` | `format_type`, `pg_get_expr`; `::regtype`; `OPERATOR(pg_catalog.~)`, `COLLATE pg_catalog.default`; a relation's oid answered and read back by the next statement | |
 | 6eg: the rest of `\d TABLE` | its other 9 statements, and the checks' | `pg_index`, `pg_constraint`, `pg_policy`, `pg_roles`, `pg_statistic_ext`, `pg_publication*`, `pg_trigger`, `pg_inherits`; `pg_class`'s `reloptions` | `pg_get_indexdef`, `pg_get_constraintdef`, `pg_get_triggerdef`, `pg_partition_ancestors`; `::regclass` | |
-| then: the session | pgJDBC's connect | | `version()`, `current_schema()`, `current_database()`, `current_catalog`, `current_user`, `session_user` | `SET application_name`, `SHOW` of 9 settings and the isolation level |
+| 6eh: the session | pgJDBC's connect | | `version()`, `current_schema()`, `current_database()`, `current_catalog`, `current_user`, `session_user` | `SET application_name`, `SHOW` of 9 settings and the isolation level |
 | then: JDBC metadata | `getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`, `getExportedKeys`, `getTypeInfo`, `getProcedures`, `getFunctions` | `pg_description`, `pg_settings`, `pg_proc`, and the next slice's | `current_schemas`, `pg_type_is_visible`, `pg_get_function_result` | |
 | then: `\di` | `\di` | `pg_index`, indexes as rows of `pg_class` | | |
 | then: `\du`, `\df` | `\du`, `\df` | `pg_roles`, `pg_proc` | `pg_function_is_visible`, `pg_get_function_arguments` | |
@@ -4034,8 +4034,8 @@ letters); `src/codes.cho` (`catalog-function`, `catalog-oid`).
    held to it. Two statements: `select oid, nspname from pg_namespace order by oid` (18 gives `information_schema` the oid 13330) and `\l` (17 renamed
    `daticulocale`, so psql 16's statement is 42703 there).
 2. The recordings through the test program (the same command): psql's 31, **4 answered** by this slice (`\d`, `\dt`, `\dn`, `\l`) and 6 more by
-   6ef, 21 `catalog-relation`; pgJDBC's 34, **1 answered** (`getCatalogs`), 17 `catalog-relation`, 11 `unsupported-statement` (`SET`, `SHOW`), 3
-   `reserved-word`, 1 `catalog-function`, 1 `engine-unsupported` (`version()`).
+   6ef, 21 `catalog-relation`; pgJDBC's 34, **1 answered** by this slice (`getCatalogs`) and 15 more by
+   6eh, 17 `catalog-relation`, 1 `catalog-function`.
 3. psql 16 against the server (`tests/engine_wire.py`, `with_psql`): `\d`, `\dt` and `\dn` print what they print against PostgreSQL, with a table and a
    `bigserial` table. `tests/engine_branches.py`: `pg_database` lists the five branches, from `main` and from a branch.
 4. `ENGINE_CHECK_ONLY=catalog`: 6dt's scenes as before, its `pg_class` refusal now `pg_index`'s.
@@ -4181,7 +4181,7 @@ other form are refused `catalog-relation`, including a subquery that differs fro
      asked.
 2. The recordings through the test program (the same command):
    - psql's 31: 6ee's 4 and S3 to S5 of `\d gadget` and of `\d widget_part` answered; 6eg 2 counts the rest.
-   - pgJDBC's 34: **1 answered**, as in 6ee 2.
+   - pgJDBC's 34: as in 6ee 2.
 3. psql 16.15 `\d shelf` against the server (`build/engine`) and against PostgreSQL 16.15, with the same table (a key, a unique `text`, two defaults, a
    check): each of S3 to S5, run by `psql -A -f` on both, gives the same rows, except S3's `oid`, which is the engine's own (16385). psql's whole
    `\d TABLE` is 6eg 3.
@@ -4282,7 +4282,7 @@ or a `serial` column, refused at S5 (6ef 3).
      different oids, a statement that goes on after psql's).
    - On 16 the live answers must equal the recorded ones (`ROWS`, `HEADS`); on another major the engine is held to them and the server is not asked.
 2. The recordings (the same command): psql's 31, **28 answered** (6ee's 4, 6ef's 6, and S6 to S14 of `\d gadget` and `\d widget_part`), 3
-   `catalog-relation` (`\di`, `\du`, `\df`); pgJDBC's 34, 1 answered.
+   `catalog-relation` (`\di`, `\du`, `\df`); pgJDBC's 34 as in 6ee 2.
 3. psql 16.15 against the server and against PostgreSQL 16.15, the same statements: `\d depot` and `\d crate` print the same bytes
    (`tests/engine_wire.py` `with_psql`, run by `scripts/check.sh` where `psql` is 16; 28 statements, 111 lines). By hand, with
    `psql -X -c '<ddl>' ... -c '\d hub' -c '\d node' -c '\d leaf' -c '\d widget_part' -c '\d ck' -c '\d ck2'` against `build/engine` and a throwaway
@@ -4291,7 +4291,90 @@ or a `serial` column, refused at S5 (6ef 3).
 **Mutants.** `PG_E2E_PORT=5673 MUTANT_ONLY='pgcat: ' python3 tests/mutants.py engine $(which cancho)`, judged by `pgcat`: 153, all killed
 (64 of them this slice's).
 
-**Open.** psql 18's text of these statements, recorded beside 16's. Then the session and the rest of 6ee 1: `\di`, `\du`, `\df`, pgJDBC's metadata.
+**Open.** psql 18's text of these statements, recorded beside 16's. Then the rest of 6ee 1 after the session (6eh): `\di`, `\du`, `\df`, pgJDBC's
+metadata.
+
+## 6eh. The session pgJDBC opens: `SET application_name`, `SHOW`, and the session's functions
+
+*Each statement is a choice (marked), a read (with the file), measured (with its command), or open.*
+
+**Why (choice).** A GUI reaches a database through a driver, and DBeaver and DataGrip through pgJDBC. Before this slice pgJDBC's
+`DriverManager.getConnection` failed at its first statement. What it sends (read: `tests/clients/pgjdbc.sql`, recorded by `tools/record_clients.sh`
+from PostgreSQL 16's log): a startup message with `client_encoding`, `DateStyle` and `TimeZone`, then `SET application_name` by the extended
+protocol; then what a GUI asks of the connection, statements 2 to 14 and 19 of the recording: `SHOW TRANSACTION ISOLATION LEVEL`
+(`getTransactionIsolation`), `version()`, `current_schema()`, `current_database(), current_user, session_user`, `current_catalog`, and `SHOW` of
+`search_path`, `server_version`, `server_encoding`, `client_encoding`, `TimeZone`, `DateStyle`, `standard_conforming_strings`, `transaction
+isolation level` and `max_identifier_length`. Measured by hand with `log_statement = all` on a throwaway PostgreSQL 16.15
+(`scripts/pg_throwaway.sh`): pgJDBC 42.7.15's connect, `getCatalogs` and a `select` send the `SET`, the `getCatalogs` statement (6ee) and the
+`select`, nothing else.
+
+**1. `SHOW` (choice; measured).** Ten settings, answered by the server itself before a statement is read as SQL (`sessq.which`, from
+`serve.answer` and `proxy/enginecheck.cho`), as PostgreSQL 16.15 answers them: a RowDescription of one `text` column (oid 25, size -1) named by
+the setting's own spelling (`TimeZone`, `DateStyle`, `transaction_isolation`, whatever the statement's), a DataRow, the tag `SHOW`; by the
+extended protocol the same with a Describe of the portal or none, and a Describe of the statement gives the RowDescription.
+
+| Setting | Answer | Why |
+|---|---|---|
+| `transaction_isolation` (`SHOW TRANSACTION ISOLATION LEVEL`) | `read committed` | PostgreSQL's default; a plain transaction is the database's alone, so at least that |
+| `search_path` | `"$user", public` | the default |
+| `server_version` | `16.0 (cancho-db engine)` | the engine's own, as its login reports it (`servein.welcome`) |
+| `server_encoding`, `client_encoding` | `UTF8` | the engine's strings |
+| `TimeZone` | `Etc/UTC` | the engine's times are UTC |
+| `DateStyle` | `ISO, MDY` | the default |
+| `standard_conforming_strings`, `integer_datetimes` | `on` | |
+| `max_identifier_length` | `63` | |
+
+**2. `SET application_name` (choice; measured).** `SET [SESSION] application_name {= | TO} 'value'` is taken outside a transaction, with a value of
+printable ASCII of at most 63 bytes (PostgreSQL cuts a longer one and writes `?` for each other byte: the engine does not take what PostgreSQL would
+change). It answers the tag `SET`, then, as PostgreSQL does, a ParameterStatus `application_name` only when the value is not the one the connection
+last set (kept in the connection's state, `st[31..40]`, `src/layout.cho`); by the extended protocol NoData for a described portal. The value names
+nothing else: no log, no `pg_stat_activity`.
+
+**3. The session's functions (choice; measured).** A `select` of `version()`, `current_schema()` (or bare), `current_database()`,
+`current_catalog`, `current_user` and `session_user` alone, up to eight, each with an alias (`AS`, quoted or not, or bare and not reserved) or none,
+is written over a table of the room holding their one row (`sessq.rewrite`, hooked in `front.rewrite` after psql's `\d TABLE`): `select A.c0 AS
+"label", ... FROM "#dN" A`. Each item is named as PostgreSQL names it (an unquoted alias in lower case) and typed as PostgreSQL types it: `version()`
+`text`, the others `name` (19, size 64). The values: `PostgreSQL 16.0 (cancho-db engine)`; `public`; the branch the connection is served
+(`current_database()` and `current_catalog`, from `branches.name_of`); `postgres` for both users (the engine has one role). Anything else in the
+statement (a `FROM`, a `WHERE`, another function, a ninth item) is no such statement and goes on as any statement does.
+
+**4. Refused (choice; measured).** Every other `SET` or `SHOW` is refused `session-setting` (0A000): a setting the engine does not hold (`work_mem`,
+`search_path`, `extra_float_digits`), `SHOW ALL`, `SHOW application_name`, `SET LOCAL`, `DEFAULT`, a value PostgreSQL would change; and one longer
+than 1,024 bytes, read by its first word past blanks and comments. A `SET` inside a transaction, a Query of several's implicit one too, is refused
+`session-in-transaction` (0A000: PostgreSQL would undo it at a rollback and report the old value again). A refusal fails an open transaction, as any
+refusal does, and in a failed transaction a `SHOW` or a `SET` is 25P02.
+
+**Out of scope here.** `application_name` and `TimeZone` given in the startup message are not read (psql sends the first; pgJDBC the second, which
+the engine answers as `Etc/UTC` whatever it was); a user other than `postgres`; where a ParameterStatus falls when Executes follow a `SET` in one
+Sync. pgJDBC's metadata (statements 16 to 18 and 20 to 34): next.
+
+**Where.** `src/sessq.cho` (new: the settings, `which`, the value kept, `rewrite`), `src/serve.cho` (`session_step`, the Describe of a `SHOW`, the
+branch given to the statement), `src/front.cho` (the hook), `src/wire.cho` (`one_text_as`, `text_column`, `parameter_v`), `src/subq.cho` (`current`),
+`src/codes.cho` (the two tags), `src/layout.cho` (the connection's state, 41 ints where it was 31), `proxy/enginecheck.cho` (`session_line`).
+
+**Measured.**
+
+1. `PG_E2E_PORT=5675 JDBC_JAR=postgresql-42.7.15.jar python3 tests/engine_session.py build/engine build/enginecheck` (run by `scripts/check.sh`,
+   without `JDBC_JAR`):
+   - **21 statements answered as PostgreSQL 16.15 answers them**, message by message, by the simple protocol, by Parse, Bind, Describe of the
+     portal, Execute, Sync, by Parse, Bind, Execute, Sync, and, for each `SHOW`, by a Describe of the statement: the recording's 15 connect
+     statements and 6 other spellings (`show timezone;`, `integer_datetimes`, `set session ... to 'it''s'`, a bare `current_schema`, aliases with and
+     without `AS`, quoted and in capitals). PostgreSQL 16.15's answers are recorded in the test (`RECORDED`), the engine's version text in place
+     of PostgreSQL's and the branch's name in place of the database's; on 16 the live answers must equal them, on another major (CI's 18.7) the
+     differences are printed, not judged.
+   - **11 refused** `session-setting`, each answered by PostgreSQL; a `SET` in a transaction refused `session-in-transaction` and the transaction
+     failed, then 25P02 for a `SHOW` and a `SET`, and the rollback ends it; a `SET` in a Query of several refused; a value of the length of the one
+     before reported, the same value again not.
+   - pgJDBC 42.7.15 itself (`tests/clients/JdbcConnect.java`, the jar held to its SHA-1): `DriverManager.getConnection`, `getMetaData().getCatalogs()`
+     gives `main`, `select 1 + 1` gives 2, against the server.
+2. The recordings through the test program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5675 python3 tests/engine_check.py build/enginecheck`): pgJDBC's
+   34, **16 answered** (1 before this slice: `getCatalogs`), 17 `catalog-relation`, 1 `catalog-function`; psql's 31, 28 answered, as in 6eg.
+
+**Mutants.** `PG_E2E_PORT=5675 MUTANT_ONLY='sesq: ' python3 tests/mutants.py wire $(which cancho)`, each a server held to
+`tests/engine_session.py`: 38, all killed.
+
+**Open.** PostgreSQL 18's answers to these statements, recorded beside 16's where they differ: not measured here (CI's run prints them). Then
+pgJDBC's metadata, psql 18's text of `\d TABLE`, `\di`, `\du`, `\df`.
 
 ## 7. Taking over, safely
 

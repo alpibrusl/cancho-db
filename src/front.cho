@@ -15,6 +15,7 @@ import cdb.eval;
 import cdb.isch;
 import cdb.pgcat;
 import cdb.pgfoot;
+import cdb.sessq;
 import cdb.pager;
 
 // SPDX-License-Identifier: EUPL-1.2
@@ -102,6 +103,16 @@ pub fn rewrite[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
             fl = body(pg, w, b, ft[0..fl], true, root);
         } else if fl != 0 - 1 {
             fl = told(b, fl);
+        }
+    }
+    // a SELECT of the session's functions alone, as a driver asks when it connects (docs/m3-engine.md 6eh)
+    region s {
+        let sx = alloc_slice[s](1024, byte_of(0));
+        let sl = sessq.rewrite(w, b, sql, sx);
+        if sl >= 0 {
+            fl = body(pg, w, b, sx[0..sl], true, root);
+        } else if sl != 0 - 1 {
+            fl = told(b, sl);
         }
     }
     if fl != 0 - 1 {

@@ -205,7 +205,7 @@ def described(eng, pg):
     drawn = [run(c, [parse(b"", "select nextval('dz1')", []), STMT, bind(b"", [], []), EXEC])[4] + c.query("select nextval('dz1')")[4] for c in (eng, pg)]
     check("a draw described and run in one Sync draws once, as PostgreSQL's", drawn == [[[b"3"], [b"4"]], [[b"3"], [b"4"]]], drawn)
     for sql in ("insert into tp (k) values ($1) returning k", "select setval('dz1', 5)", "select pg_advisory_unlock_all()", "select pg_advisory_lock($1)",
-                "select k from tp where k = $65", "values (1, 2)", "show server_version"):
+                "select k from tp where k = $65", "values (1, 2)", "show work_mem"):
         a = run(eng, [parse(b"", sql, []), STMT])
         check("a Describe of %r is refused describe-statement" % sql, a[:2] == ("0A000", "cancho-db: refused describe-statement"), a[:2])
     # in a failed transaction, as PostgreSQL: 25P02

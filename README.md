@@ -71,6 +71,9 @@ transaction):
     listing the branches (6ee); and `\d TABLE` whole, as psql 16 prints it against PostgreSQL 16: its lookup, its row of `pg_class` and
     its columns in `pg_attribute`, with a relation's oid the engine's own (6ef), then its indexes, checks, references both ways and the
     relations a branch has nothing in (policies, statistics, publications, triggers, inheritance; 6eg);
+  - what pgJDBC asks when it connects, as PostgreSQL 16 answers it: `SET application_name`, `SHOW` of ten settings and the isolation level,
+    `version()`, `current_schema()`, `current_database()`, `current_catalog`, `current_user` and `session_user`, so that
+    `DriverManager.getConnection`, `getMetaData().getCatalogs()` and a plain `select` work (6eh);
   - `check` constraints of any expression it computes, including `~`, `!~` and `length`;
   - references to another table's key, with `on delete cascade` and `set null`.
 - **History**: `AS OF` a commit, and an erase that removes a row and every past version of it from the file,
@@ -123,7 +126,9 @@ the engine. Its later checks are to be counted again.
   `engine-unsupported` for the cast, `subquery` for a part that names the statement around it; 6dw);
 - the rest of the catalogue: in `\d TABLE`, a table with an identity or a `serial` column (its default, `catalog-column`), a check written
   with a function other than `length` or an `in` of a `bigint` column (`catalog-function`), a constraint's name PostgreSQL would have
-  numbered (`catalog-system`), and psql 18's text of it (6eg); `\di`, `\du` and `\df`, pgJDBC's metadata (what DBeaver and DataGrip read), `pg_catalog`'s other relations (`pg_index`,
+  numbered (`catalog-system`), and psql 18's text of it (6eg); `\di`, `\du` and `\df`, pgJDBC's metadata past `getCatalogs` (`getSchemas`, `getTables`, `getColumns` and the rest: what DBeaver and
+  DataGrip read); any other `SET` or `SHOW` (`session-setting`), a `SET` in a transaction (`session-in-transaction`), a time zone other than UTC
+  (one given at login is not read), and an `application_name` given at login (6eh); `pg_catalog`'s other relations (`pg_index`,
   `pg_tables`), an identity's `attidentity`, a relation's oid as PostgreSQL numbers it, every other view of `information_schema`, the views'
   `..._catalog` columns, PostgreSQL's own rows in them (a statement they could reach is refused `catalog-system`), a temporary table's rows
   (a view read while one is held is refused `catalog-temporary`), `column_default` where it depends on how a default was written, an identity's
