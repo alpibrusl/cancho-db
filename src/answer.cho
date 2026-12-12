@@ -68,6 +68,10 @@ pub fn oid(ty: int) -> [] int {
         // (`pg_catalog`'s `regclass`: docs/m3-engine.md 6eg 1)
         return 2205;
     }
+    if ty == row.t_float4() {
+        // (an index's `reltuples`: docs/m3-engine.md 6ei)
+        return 700;
+    }
     // a literal that never met a type: PostgreSQL's `unknown`, which it does not send for a column (the executor makes it text first)
     return 705;
 }

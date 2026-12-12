@@ -1,0 +1,835 @@
+edition 9;
+module cdb.jdbcrows;
+
+import cdb.commit;
+import cdb.build;
+import cdb.exec;
+import cdb.codes;
+import cdb.row;
+import cdb.btree;
+import cdb.tables;
+import cdb.pager;
+import cdb.vtab;
+import cdb.isch;
+import cdb.pgdesc;
+import cdb.pgexpr;
+import cdb.pgfoot;
+import cdb.pgcat;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// The rows of pgJDBC's metadata (docs/m3-engine.md 6ei; the statements recognised in src/jdbcmeta.cho): each family's answer as PostgreSQL 16 gives it, a
+// table of the room computed from the branch's tables, indexes and references for the filters' values; and LIKE, which the filters are.
+
+// The columns of each family's answer, as a table of the room (src/isch.cho `def_of`; `l` an `int8`, `f` a `real`): PostgreSQL 16's types, measured (6ei 1).
+fn spec(f: int) -> [] &static [byte] {
+    if f == 0 {
+        return "c0:n c1:n";
+    }
+    if f == 1 {
+        return "c0:n c1:n c2:n c3:t c4:t c5:t c6:t c7:t c8:t c9:t";
+    }
+    if f == 2 {
+        return "c0:n c1:n c2:n c3:n c4:o c5:b c6:i c7:s c8:i c9:l c10:c c11:c c12:t c13:t c14:o c15:c";
+    }
+    if f == 3 {
+        return "c0:n c1:n c2:n c3:n c4:i c5:n";
+    }
+    if f == 4 {
+        return "c0:n c1:n c2:n c3:b c4:t c5:n c6:i c7:i c8:t c9:t c10:f c11:i c12:t c13:t";
+    }
+    if f == 5 || f == 6 {
+        return "c0:n c1:n c2:n c3:n c4:n c5:n c6:n c7:n c8:i c9:i c10:i c11:n c12:n c13:i";
+    }
+    if f == 7 {
+        return "c0:n c1:n c2:n c3:t c4:t c5:t c6:t c7:i c8:t";
+    }
+    if f == 8 {
+        return "c0:n c1:n c2:n c3:t c4:i c5:t";
+    }
+    return "c0:t";
+}
+
+// The statement over the room's table `A`, each column named as PostgreSQL names it.
+fn items(f: int) -> [] &static [byte] {
+    if f == 0 {
+        return "SELECT A.c0 AS \"TABLE_SCHEM\", A.c1 AS \"TABLE_CATALOG\" FROM ";
+    }
+    if f == 1 {
+        return "SELECT A.c0 AS \"TABLE_CAT\", A.c1 AS \"TABLE_SCHEM\", A.c2 AS \"TABLE_NAME\", A.c3 AS \"TABLE_TYPE\", A.c4 AS \"REMARKS\", A.c5 AS \"TYPE_CAT\", A.c6 AS \"TYPE_SCHEM\", A.c7 AS \"TYPE_NAME\", A.c8 AS \"SELF_REFERENCING_COL_NAME\", A.c9 AS \"REF_GENERATION\" FROM ";
+    }
+    if f == 2 {
+        return "SELECT A.c0 AS \"current_database\", A.c1 AS \"nspname\", A.c2 AS \"relname\", A.c3 AS \"attname\", A.c4 AS \"atttypid\", A.c5 AS \"attnotnull\", A.c6 AS \"atttypmod\", A.c7 AS \"attlen\", A.c8 AS \"typtypmod\", A.c9 AS \"attnum\", A.c10 AS \"attidentity\", A.c11 AS \"attgenerated\", A.c12 AS \"adsrc\", A.c13 AS \"description\", A.c14 AS \"typbasetype\", A.c15 AS \"typtype\" FROM ";
+    }
+    if f == 3 {
+        return "SELECT A.c0 AS \"TABLE_CAT\", A.c1 AS \"TABLE_SCHEM\", A.c2 AS \"TABLE_NAME\", A.c3 AS \"COLUMN_NAME\", A.c4 AS \"KEY_SEQ\", A.c5 AS \"PK_NAME\" FROM ";
+    }
+    if f == 4 {
+        return "SELECT A.c0 AS \"TABLE_CAT\", A.c1 AS \"TABLE_SCHEM\", A.c2 AS \"TABLE_NAME\", A.c3 AS \"NON_UNIQUE\", A.c4 AS \"INDEX_QUALIFIER\", A.c5 AS \"INDEX_NAME\", A.c6 AS \"TYPE\", A.c7 AS \"ORDINAL_POSITION\", A.c8 AS \"COLUMN_NAME\", A.c9 AS \"ASC_OR_DESC\", A.c10 AS \"CARDINALITY\", A.c11 AS \"PAGES\", A.c12 AS \"FILTER_CONDITION\", A.c13 AS \"REMARKS\" FROM ";
+    }
+    if f == 5 || f == 6 {
+        return "SELECT A.c0 AS \"PKTABLE_CAT\", A.c1 AS \"PKTABLE_SCHEM\", A.c2 AS \"PKTABLE_NAME\", A.c3 AS \"PKCOLUMN_NAME\", A.c4 AS \"FKTABLE_CAT\", A.c5 AS \"FKTABLE_SCHEM\", A.c6 AS \"FKTABLE_NAME\", A.c7 AS \"FKCOLUMN_NAME\", A.c8 AS \"KEY_SEQ\", A.c9 AS \"UPDATE_RULE\", A.c10 AS \"DELETE_RULE\", A.c11 AS \"FK_NAME\", A.c12 AS \"PK_NAME\", A.c13 AS \"DEFERRABILITY\" FROM ";
+    }
+    if f == 7 {
+        return "SELECT A.c0 AS \"PROCEDURE_CAT\", A.c1 AS \"PROCEDURE_SCHEM\", A.c2 AS \"PROCEDURE_NAME\", A.c3 AS \"?column?\", A.c4 AS \"?column?\", A.c5 AS \"?column?\", A.c6 AS \"REMARKS\", A.c7 AS \"PROCEDURE_TYPE\", A.c8 AS \"SPECIFIC_NAME\" FROM ";
+    }
+    if f == 8 {
+        return "SELECT A.c0 AS \"FUNCTION_CAT\", A.c1 AS \"FUNCTION_SCHEM\", A.c2 AS \"FUNCTION_NAME\", A.c3 AS \"REMARKS\", A.c4 AS \"FUNCTION_TYPE\", A.c5 AS \"SPECIFIC_NAME\" FROM ";
+    }
+    return "SELECT A.c0 AS \"setting\" FROM ";
+}
+
+// Its ORDER BY, pgJDBC's.
+fn order(f: int) -> [] &static [byte] {
+    if f == 0 {
+        return " A ORDER BY A.c0";
+    }
+    if f == 1 {
+        return " A ORDER BY A.c3, A.c1, A.c2";
+    }
+    if f == 2 {
+        return " A ORDER BY A.c1, A.c2, A.c9";
+    }
+    if f == 3 {
+        return " A ORDER BY A.c2, A.c5, A.c4";
+    }
+    if f == 4 {
+        return " A ORDER BY A.c3, A.c6, A.c5, A.c7";
+    }
+    if f == 5 {
+        return " A ORDER BY A.c1, A.c2, A.c11, A.c8";
+    }
+    if f == 6 {
+        return " A ORDER BY A.c5, A.c6, A.c11, A.c8";
+    }
+    if f == 7 {
+        return " A";
+    }
+    if f == 8 {
+        return " A";
+    }
+    return " A";
+}
+
+// ---- LIKE
+
+// One character of `s` at `j`: its length in bytes.
+// Whether the pattern `p` ends in its escape character: PostgreSQL's answer is then 22025 or rows, as its plan reaches the escape or not (6ei 3).
+pub fn bad_pattern[&p](p: &p [byte]) -> [] bool {
+    var i = 0;
+    while i < len(p) {
+        if int_of(p[i]) == '\\' {
+            if i + 1 >= len(p) {
+                return true;
+            }
+            i = i + 2;
+        } else {
+            i = i + 1;
+        }
+    }
+    return false;
+}
+
+// Whether `s` is LIKE `p` (`%` any run of characters, `_` one character, `\` the next character itself); `p` not `bad_pattern`. A character is a
+// byte: the names it is asked of are the engine's, which are ASCII (refused `non-ascii` otherwise).
+pub fn like_of[&p, &s](p: &p [byte], s: &s [byte]) -> [] bool {
+    var i = 0;
+    var j = 0;
+    var si = 0 - 1;
+    var sj = 0;
+    while j < len(s) {
+        var c = 0 - 1;
+        if i < len(p) {
+            c = int_of(p[i]);
+        }
+        if c == '%' {
+            i = i + 1;
+            si = i;
+            sj = j;
+        } else if c == '_' {
+            i = i + 1;
+            j = j + 1;
+        } else if c == '\\' && i + 1 < len(p) && int_of(p[i + 1]) == int_of(s[j]) {
+            i = i + 2;
+            j = j + 1;
+        } else if c >= 0 && c != '\\' && c == int_of(s[j]) {
+            i = i + 1;
+            j = j + 1;
+        } else if si >= 0 {
+            sj = sj + 1;
+            i = si;
+            j = sj;
+        } else {
+            return false;
+        }
+    }
+    while i < len(p) && int_of(p[i]) == '%' {
+        i = i + 1;
+    }
+    return i == len(p);
+}
+
+// Whether some name that begins `pre` (ASCII) is LIKE `p`.
+pub fn may_begin[&p](p: &p [byte], pre: &static [byte]) -> [] bool {
+    var i = 0;
+    var j = 0;
+    while j < len(pre) {
+        if i >= len(p) {
+            return false;
+        }
+        let c = int_of(p[i]);
+        if c == '%' {
+            return true;
+        }
+        if c == '\\' {
+            if i + 1 >= len(p) || int_of(p[i + 1]) != int_of(pre[j]) {
+                return false;
+            }
+            i = i + 2;
+        } else {
+            if c != '_' && c != int_of(pre[j]) {
+                return false;
+            }
+            i = i + 1;
+        }
+        j = j + 1;
+    }
+    return true;
+}
+
+// A filter: `vs` its value's bytes, `ln` their length (-2 if the statement has no such filter, -1 if its parameter is null). Whether the name `name` passes
+// it (`=` for `eq`, else LIKE).
+pub fn passes[&v, &n](vs: &v [byte], ln: int, name: &n [byte], eq: bool) -> [] bool {
+    if ln == 0 - 2 {
+        return true;
+    }
+    if ln < 0 || ln > len(vs) {
+        return false;
+    }
+    if eq {
+        return ln == len(name) && exec.same(vs, 0, ln, name, 0, ln);
+    }
+    return like_of(vs[0..ln], name);
+}
+
+pub fn passes_s[&v](vs: &v [byte], ln: int, name: &static [byte], eq: bool) -> [] bool {
+    return passes(vs, ln, name, eq);
+}
+
+// Whether a name that begins `pre` may pass the filter.
+pub fn may_s[&v](vs: &v [byte], ln: int, pre: &static [byte], eq: bool) -> [] bool {
+    if ln == 0 - 2 {
+        return true;
+    }
+    if ln < 0 || ln > len(vs) {
+        return false;
+    }
+    if eq {
+        return ln >= len(pre) && exec.same(vs, 0, len(pre), pre, 0, len(pre));
+    }
+    return may_begin(vs[0..ln], pre);
+}
+
+// `information_schema`'s relations in PostgreSQL 16.15 (measured: docs/m3-engine.md 6ei 3), its four tables and then its 65 views, each name and a space.
+fn info_names(views: bool) -> [] &static [byte] {
+    if views {
+        return "_pg_foreign_data_wrappers _pg_foreign_servers _pg_foreign_table_columns _pg_foreign_tables _pg_user_mappings administrable_role_authorizations applicable_roles attributes character_sets check_constraint_routine_usage check_constraints collation_character_set_applicability collations column_column_usage column_domain_usage column_options column_privileges column_udt_usage columns constraint_column_usage constraint_table_usage data_type_privileges domain_constraints domain_udt_usage domains element_types enabled_roles foreign_data_wrapper_options foreign_data_wrappers foreign_server_options foreign_servers foreign_table_options foreign_tables information_schema_catalog_name key_column_usage parameters referential_constraints role_column_grants role_routine_grants role_table_grants role_udt_grants role_usage_grants routine_column_usage routine_privileges routine_routine_usage routine_sequence_usage routine_table_usage routines schemata sequences table_constraints table_privileges tables transforms triggered_update_columns triggers udt_privileges usage_privileges user_defined_types user_mapping_options user_mappings view_column_usage view_routine_usage view_table_usage views ";
+    }
+    return "sql_features sql_implementation_info sql_parts sql_sizing ";
+}
+
+// Whether a relation of `information_schema` (a view for `views`, else a table) may pass the filter `vs`.
+pub fn info_may[&v](vs: &v [byte], ln: int, eq: bool, views: bool) -> [] bool {
+    let all = info_names(views);
+    var a = 0;
+    var z = 0;
+    while z < len(all) {
+        if int_of(all[z]) == ' ' {
+            if passes(vs, ln, all[a..z], eq) {
+                return true;
+            }
+            a = z + 1;
+        }
+        z = z + 1;
+    }
+    return false;
+}
+
+pub fn has(m: int, k: int) -> [] bool {
+    var v = m;
+    var i = 0;
+    while i < k {
+        v = v / 2;
+        i = i + 1;
+    }
+    return v % 2 == 1;
+}
+
+// ---- the answer
+
+// The answer of family `f` (src/jdbcmeta.cho: `ps` what was matched; the filters' values `ns`, `rel`, `col` of lengths `nl`, `rl`, `cl`; `none` if a
+// parameter is null) for the branch `cur`: the statement over its table of the room written into `out` (its length), or a refusal.
+pub fn answer[&z, &q, &c, &p, &a, &r, &l, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], f: int, ps: &p [int], ns: &a [byte], nl: int, rel: &r [byte], rl: int, col: &l [byte], cl: int, none: bool, out: &!o [byte]) -> [file_read] int {
+    var rc = 0;
+    var k = 0 - 1;
+    region g {
+        let names = alloc_slice[g](16384, byte_of(0));
+        var nn = 0;
+        if !none && f >= 1 && f <= 6 {
+            // (the relations as PostgreSQL named them; and every name of a constraint the branch's alone, for the keys' and indexes' names: src/pgfoot.cho)
+            nn = pgcat.relations(pg, w, root, names);
+            if nn >= 0 && f >= 3 {
+                let u = pgfoot.names_once(pg, w, root);
+                if u < 0 {
+                    nn = u;
+                }
+            }
+        }
+        if nn < 0 {
+            rc = nn;
+        } else {
+            region d {
+                let def = alloc_slice[d](800, byte_of(0));
+                let dl = isch.def_of(spec(f), def);
+                if dl > 0 {
+                    k = vtab.begin(contents(w.vti), contents(w.vt), def[0..dl]);
+                }
+            }
+            if k < 0 {
+                rc = exec.too_big();
+            } else if !none {
+                rc = rows(pg, w, root, cur, f, ps, ns, nl, rel, rl, col, cl, names[0..nn]);
+            }
+        }
+    }
+    if rc < 0 {
+        return rc;
+    }
+    vtab.keep(contents(w.vti));
+    var o = pgexpr.put_s(out, 0, items(f));
+    o = pgexpr.put_s(out, o, "\"#d");
+    o = isch.digits(out, o, k + 1);
+    o = pgexpr.put_s(out, o, "\"");
+    o = pgexpr.put_s(out, o, order(f));
+    if o < 0 {
+        return exec.too_big();
+    }
+    return o;
+}
+
+fn rows[&z, &q, &c, &p, &a, &r, &l, &n](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], f: int, ps: &p [int], ns: &a [byte], nl: int, rel: &r [byte], rl: int, col: &l [byte], cl: int, names: &n [byte]) -> [file_read] int {
+    let eq = f >= 3 && f <= 6;
+    if f == 9 {
+        var rc = 0;
+        region g {
+            let one = alloc_slice[g](64, byte_of(0));
+            rc = add(w, one, isch.text_s(one, 0, "32"));
+        }
+        return rc;
+    }
+    if f == 0 {
+        return schemas(w, cur, ns, nl);
+    }
+    // (the branch's relations are all `public`'s; the procedures and functions none)
+    if f >= 7 || !passes_s(ns, nl, "public", eq) {
+        return 0;
+    }
+    if f == 1 {
+        return tables_rows(w, cur, ps, rel, rl, names);
+    }
+    var rc = 0;
+    var at = 0;
+    region g {
+        let ent = alloc_slice[g](1024, byte_of(0));
+        while rc == 0 && at + 2 <= len(names) {
+            let kind = int_of(names[at]);
+            let l = int_of(names[at + 1]);
+            let name = names[at + 2..at + 2 + l];
+            if kind == 'r' && passes(rel, rl, name, eq) {
+                let el = tables.find(pg, contents(w.sc), root, name, contents(w.key), ent);
+                if el < 8 {
+                    rc = codes.cat_function();
+                    if el < 0 && el != btree.not_found() {
+                        rc = exec.tree_err(el);
+                    }
+                } else if f == 2 {
+                    rc = column_rows(w, cur, name, ent[0..el], col, cl);
+                } else if f == 3 {
+                    rc = key_rows(w, cur, name, ent[0..el]);
+                } else if f == 4 {
+                    rc = index_rows(pg, w, root, cur, name, ent[0..el], ps[4] == 1);
+                } else if f == 5 {
+                    rc = imported(pg, w, root, cur, name, ent[0..el]);
+                } else {
+                    rc = exported(pg, w, root, cur, name, ent[0..el]);
+                }
+            }
+            at = at + 2 + l;
+        }
+    }
+    return rc;
+}
+
+fn add[&q, &r](w: &!q exec.Work, one: &r [byte], o: int) -> [] int {
+    if o > 0 && vtab.add(contents(w.vti), contents(w.vt), one[0..o]) {
+        return 0;
+    }
+    return exec.too_big();
+}
+
+fn bool_v[&o](out: &!o [byte], at: int, v: bool) -> [] int {
+    if at < 0 || at + 2 > len(out) {
+        return 0 - 1;
+    }
+    out[at] = byte_of(2);
+    if v {
+        out[at + 1] = byte_of(1);
+    } else {
+        out[at + 1] = byte_of(0);
+    }
+    return at + 2;
+}
+
+// The catalog and the schema of a row: the branch's name and `public`.
+fn place[&o, &c](one: &!o [byte], at: int, cur: &c [byte]) -> [] int {
+    return isch.text_s(one, isch.text_v(one, at, cur), "public");
+}
+
+// `getSchemas`: PostgreSQL's three that a branch has (`pg_toast` and the temporary schemas are not listed; `beyond` refused while the connection holds a
+// temporary table).
+fn schemas[&q, &c, &a](w: &!q exec.Work, cur: &c [byte], ns: &a [byte], nl: int) -> [] int {
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](256, byte_of(0));
+        if passes_s(ns, nl, "information_schema", false) {
+            rc = add(w, one, isch.text_v(one, isch.text_s(one, 0, "information_schema"), cur));
+        }
+        if rc == 0 && passes_s(ns, nl, "pg_catalog", false) {
+            rc = add(w, one, isch.text_v(one, isch.text_s(one, 0, "pg_catalog"), cur));
+        }
+        if rc == 0 && passes_s(ns, nl, "public", false) {
+            rc = add(w, one, isch.text_v(one, isch.text_s(one, 0, "public"), cur));
+        }
+    }
+    return rc;
+}
+
+// `getTables`: the tables, indexes and sequences of the types asked (all with none: `ps[5]` 0), whose names pass.
+fn tables_rows[&q, &c, &p, &r, &n](w: &!q exec.Work, cur: &c [byte], ps: &p [int], rel: &r [byte], rl: int, names: &n [byte]) -> [] int {
+    let all = ps[5] == 0;
+    var rc = 0;
+    var at = 0;
+    region g {
+        let one = alloc_slice[g](512, byte_of(0));
+        while rc == 0 && at + 2 <= len(names) {
+            let kind = int_of(names[at]);
+            let l = int_of(names[at + 1]);
+            let name = names[at + 2..at + 2 + l];
+            var ty = "";
+            if kind == 'r' && (all || has(ps[6], 0)) {
+                ty = "TABLE";
+            } else if kind == 'i' && (all || has(ps[6], 3)) {
+                ty = "INDEX";
+            } else if kind == 'S' && (all || has(ps[6], 7)) {
+                ty = "SEQUENCE";
+            }
+            if len(ty) > 0 && passes(rel, rl, name, false) {
+                var o = place(one, 0, cur);
+                o = isch.text_s(one, isch.text_v(one, o, name), ty);
+                o = isch.null_v(one, o);
+                var e = 0;
+                while e < 5 {
+                    o = isch.text_s(one, o, "");
+                    e = e + 1;
+                }
+                rc = add(w, one, o);
+            }
+            at = at + 2 + l;
+        }
+    }
+    return rc;
+}
+
+// `attlen` of the type `oid` (of `pgdesc.type_oid`).
+fn type_len(oid: int) -> [] int {
+    if oid == 20 || oid == 1114 || oid == 1184 {
+        return 8;
+    }
+    if oid == 23 {
+        return 4;
+    }
+    if oid == 21 {
+        return 2;
+    }
+    if oid == 16 {
+        return 1;
+    }
+    return 0 - 1;
+}
+
+// `getColumns`: the columns of the table `name` (entry `e`) whose names pass `col`. Refused `catalog-column` for an identity column (the engine keeps a
+// `serial` and an identity alike: its default and `attidentity` are not known), a generated one, and a default whose text the engine does not keep (6dt 3).
+fn column_rows[&q, &c, &n, &e, &l](w: &!q exec.Work, cur: &c [byte], name: &n [byte], e: &e [byte], col: &l [byte], cl: int) -> [] int {
+    let def = e[6..6 + tables.def_len(e)];
+    let idc = tables.identity_col(e);
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](2048, byte_of(0));
+        var c = 0;
+        while rc == 0 && c < row.columns(def) {
+            let cn = row.col_name(def, c);
+            if passes(col, cl, cn, false) {
+                let ty = row.col_type(def, c);
+                let oid = pgdesc.type_oid(ty);
+                let da = tables.default_at(e, c);
+                let now = tables.default_now(e, c);
+                var o = place(one, 0, cur);
+                o = isch.text_v(one, isch.text_v(one, o, name), cn);
+                o = isch.int_v(one, o, oid);
+                o = bool_v(one, o, tables.not_null(e, c) || row.col_pk(def, c) > 0);
+                o = isch.int_v(one, o, 0 - 1);
+                o = isch.int_v(one, o, type_len(oid));
+                o = isch.int_v(one, o, 0 - 1);
+                o = isch.int_v(one, o, c + 1);
+                o = isch.nulls(one, o, 2);
+                var known = idc != c && !tables.generated(e, c);
+                if now {
+                    o = isch.text_s(one, o, "now()");
+                } else {
+                    let (o2, k2) = isch.default_text(one, o, e, ty, da);
+                    o = o2;
+                    known = known && k2;
+                }
+                o = isch.null_v(one, o);
+                o = isch.int_v(one, o, 0);
+                o = isch.text_s(one, o, "b");
+                if !known {
+                    rc = codes.cat_column();
+                } else {
+                    rc = add(w, one, o);
+                }
+            }
+            c = c + 1;
+        }
+    }
+    return rc;
+}
+
+// The key's columns of `def` in their order in it, into `cols`: how many.
+fn key_cols[&d, &c](def: &d [byte], cols: &!c [int]) -> [] int {
+    var n = 0;
+    var place = 1;
+    while place <= row.key_columns(def) && n < len(cols) {
+        var c = 0;
+        while c < row.columns(def) {
+            if row.col_pk(def, c) == place {
+                cols[n] = c;
+                n = n + 1;
+            }
+            c = c + 1;
+        }
+        place = place + 1;
+    }
+    return n;
+}
+
+// `getPrimaryKeys`: the key's columns of the table `name`, named as PostgreSQL names its key (`table_pkey`).
+fn key_rows[&q, &c, &n, &e](w: &!q exec.Work, cur: &c [byte], name: &n [byte], e: &e [byte]) -> [] int {
+    let def = e[6..6 + tables.def_len(e)];
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](512, byte_of(0));
+        let pk = alloc_slice[g](80, byte_of(0));
+        let cols = alloc_slice[g](64, 0);
+        let n = key_cols(def, cols);
+        let kl = pgdesc.key_name(pk, 0, name);
+        if kl < 0 || n == 0 || n != row.key_columns(def) {
+            rc = codes.cat_function();
+        }
+        var i = 0;
+        while rc == 0 && i < n {
+            var o = place(one, 0, cur);
+            o = isch.text_v(one, isch.text_v(one, o, name), row.col_name(def, cols[i]));
+            o = isch.int_v(one, o, i + 1);
+            o = isch.text_v(one, o, pk[1..kl]);
+            rc = add(w, one, o);
+            i = i + 1;
+        }
+    }
+    return rc;
+}
+
+// One row of `getIndexInfo`: the index `iname` of the table `name` (its column `c` of `def` at `pos`, `cond` its condition's column or -1). Its statistics
+// are those of an index PostgreSQL has just built on an empty table, `reltuples` 0 and `relpages` 1 (measured: 6ei 3).
+fn index_row[&q, &c, &n, &d, &m](w: &!q exec.Work, cur: &c [byte], name: &n [byte], def: &d [byte], iname: &m [byte], unique: bool, pos: int, c: int, cond: int) -> [] int {
+    if c < 0 || c >= row.columns(def) || cond >= row.columns(def) {
+        return codes.cat_function();
+    }
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](1024, byte_of(0));
+        let qn = alloc_slice[g](160, byte_of(0));
+        var o = place(one, 0, cur);
+        o = isch.text_v(one, o, name);
+        o = bool_v(one, o, !unique);
+        o = isch.null_v(one, o);
+        o = isch.text_v(one, o, iname);
+        o = isch.int_v(one, o, 3);
+        o = isch.int_v(one, o, pos);
+        // `trim(both '"' from pg_get_indexdef(oid, pos, false))`: the column as `quote_ident` gives it, its quotes at either end taken off
+        let ql = pgexpr.ident(qn, 0, row.col_name(def, c));
+        var a = 0;
+        var z = ql;
+        while a < z && int_of(qn[a]) == '"' {
+            a = a + 1;
+        }
+        while z > a && int_of(qn[z - 1]) == '"' {
+            z = z - 1;
+        }
+        if ql < 0 {
+            o = 0 - 1;
+        } else {
+            o = isch.text_v(one, o, qn[a..z]);
+        }
+        o = isch.text_s(one, o, "A");
+        o = isch.text_s(one, o, "0");
+        o = isch.int_v(one, o, 1);
+        if cond >= 0 {
+            let cl = pgexpr.ident(qn, 0, row.col_name(def, cond));
+            if cl < 0 {
+                o = 0 - 1;
+            } else {
+                o = isch.text_v(one, o, qn[0..cl]);
+            }
+        } else {
+            o = isch.null_v(one, o);
+        }
+        o = isch.null_v(one, o);
+        rc = add(w, one, o);
+    }
+    return rc;
+}
+
+// `getIndexInfo`: the table's key and its indexes (`0x00000000 0x01 NAME`: its table's name, a zero byte, its number, flags, its condition's column, its
+// columns; src/pgfoot.cho), each column a row; the unique ones alone for `uniq`.
+fn index_rows[&z, &q, &c, &n, &e](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], name: &n [byte], e: &e [byte], uniq: bool) -> [file_read] int {
+    let def = e[6..6 + tables.def_len(e)];
+    var rc = 0;
+    region g {
+        let cols = alloc_slice[g](64, 0);
+        let pk = alloc_slice[g](80, byte_of(0));
+        let key = alloc_slice[g](256, byte_of(0));
+        let next = alloc_slice[g](256, byte_of(0));
+        let vb = alloc_slice[g](1024, byte_of(0));
+        let n = key_cols(def, cols);
+        let kl = pgdesc.key_name(pk, 0, name);
+        if kl < 0 || n == 0 || n != row.key_columns(def) {
+            rc = codes.cat_function();
+        }
+        var i = 0;
+        while rc == 0 && i < n {
+            rc = index_row(w, cur, name, def, pk[1..kl], true, i + 1, cols[i], 0 - 1);
+            i = i + 1;
+        }
+        build.put_be(key, 0, 0, 4);
+        key[4] = byte_of(1);
+        var ky = 5;
+        var going = rc == 0 && root != 0;
+        while going {
+            let r = btree.next_after(pg, contents(w.sc), root, key[0..ky], false, next, vb);
+            if r == btree.not_found() {
+                going = false;
+            } else if r < 0 {
+                rc = exec.tree_err(r);
+                going = false;
+            } else {
+                let nk = r / 1024;
+                let nv = r % 1024;
+                if nk < 6 || nk > 255 || commit.be(next, 0, 4) != 0 || int_of(next[4]) != 1 {
+                    going = false;
+                } else {
+                    ky = exec.copy(next, 0, nk, key, 0);
+                    var tl = 0;
+                    while tl < nv && int_of(vb[tl]) != 0 {
+                        tl = tl + 1;
+                    }
+                    if tl == len(name) && exec.same(vb, 0, tl, name, 0, tl) {
+                        rc = one_index(w, cur, name, def, next[5..nk], vb[0..nv], tl, uniq);
+                        going = rc == 0;
+                    }
+                }
+            }
+        }
+    }
+    return rc;
+}
+
+// One index of the table (its name `iname`, its value `v` whose table's name ends at `tl`): a row for each of its columns.
+fn one_index[&q, &c, &n, &d, &m, &v](w: &!q exec.Work, cur: &c [byte], name: &n [byte], def: &d [byte], iname: &m [byte], v: &v [byte], tl: int, uniq: bool) -> [] int {
+    let at = tl + 1;
+    if at + 7 > len(v) {
+        // (an index kept as one was before indexes were built: a name and nothing under it)
+        return codes.cat_function();
+    }
+    let flags = int_of(v[at + 4]);
+    let n = int_of(v[at + 6]);
+    if at + 7 + n > len(v) || n < 1 || n > 64 {
+        return codes.cat_function();
+    }
+    let unique = flags / 2 % 2 == 1;
+    if uniq && !unique {
+        return 0;
+    }
+    var cond = 0 - 1;
+    if flags % 2 == 1 {
+        cond = int_of(v[at + 5]);
+    }
+    var rc = 0;
+    var i = 0;
+    while rc == 0 && i < n {
+        rc = index_row(w, cur, name, def, iname, unique, i + 1, int_of(v[at + 7 + i]), cond);
+        i = i + 1;
+    }
+    return rc;
+}
+
+// `confdeltype` as pgJDBC gives it: `cascade` 0, `set null` 2, else (`no action`) 3.
+fn delete_rule(action: int) -> [] int {
+    if action == 1 {
+        return 0;
+    }
+    if action == 2 {
+        return 2;
+    }
+    return 3;
+}
+
+// A row of the keys' answers: the table referenced `to` and its key column, the referencing table `from` and its column, what `on delete` says.
+fn key_row[&q, &c, &t, &k, &f, &l](w: &!q exec.Work, cur: &c [byte], to: &t [byte], tocol: &k [byte], from: &f [byte], fcol: &l [byte], action: int) -> [] int {
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](1024, byte_of(0));
+        let fk = alloc_slice[g](80, byte_of(0));
+        let pk = alloc_slice[g](80, byte_of(0));
+        let fl = pgfoot.fkey_name(from, fcol, fk);
+        let kl = pgdesc.key_name(pk, 0, to);
+        if fl < 0 || kl < 0 {
+            // (a name PostgreSQL would cut)
+            rc = codes.cat_system();
+        } else {
+            var o = place(one, 0, cur);
+            o = isch.text_v(one, isch.text_v(one, o, to), tocol);
+            o = place(one, o, cur);
+            o = isch.text_v(one, isch.text_v(one, o, from), fcol);
+            o = isch.int_v(one, o, 1);
+            o = isch.int_v(one, o, 3);
+            o = isch.int_v(one, o, delete_rule(action));
+            o = isch.text_v(one, o, fk[0..fl]);
+            o = isch.text_v(one, o, pk[1..kl]);
+            o = isch.int_v(one, o, 7);
+            rc = add(w, one, o);
+        }
+    }
+    return rc;
+}
+
+// `getImportedKeys`: the references of the table `name` (`0x00000000 0x0a`, its number and a column: what `on delete` says, the number of the table
+// referenced and its name).
+fn imported[&z, &q, &c, &n, &e](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], name: &n [byte], e: &e [byte]) -> [file_read] int {
+    let def = e[6..6 + tables.def_len(e)];
+    let num = tables.id_of(e);
+    var rc = 0;
+    region g {
+        let key = alloc_slice[g](256, byte_of(0));
+        let next = alloc_slice[g](256, byte_of(0));
+        let vb = alloc_slice[g](1024, byte_of(0));
+        let tocol = alloc_slice[g](80, byte_of(0));
+        var kl = tables.ref_key(num, 0 - 1, key);
+        var going = root != 0;
+        while going {
+            let r = btree.next_after(pg, contents(w.sc), root, key[0..kl], false, next, vb);
+            if r == btree.not_found() {
+                going = false;
+            } else if r < 0 {
+                rc = exec.tree_err(r);
+                going = false;
+            } else {
+                let nk = r / 1024;
+                let nv = r % 1024;
+                if nk != 11 || commit.be(next, 0, 4) != 0 || int_of(next[4]) != 10 || commit.be(next, 5, 4) != num || nv < 6 {
+                    going = false;
+                } else {
+                    kl = exec.copy(next, 0, nk, key, 0);
+                    let c = 16 * pgfoot.hex_of(int_of(next[9])) + pgfoot.hex_of(int_of(next[10]));
+                    let to = vb[5..nv];
+                    let tc = pgfoot.key_col(pg, w, root, to, tocol);
+                    if tc < 0 {
+                        rc = tc;
+                    } else if c < 0 || c >= row.columns(def) {
+                        rc = codes.cat_function();
+                    } else {
+                        rc = key_row(w, cur, to, tocol[0..tc], name, row.col_name(def, c), int_of(vb[0]));
+                    }
+                    going = rc == 0;
+                }
+            }
+        }
+    }
+    return rc;
+}
+
+// `getExportedKeys`: the references to the table `name` (`0x00000000 0x0b`, its number, the referencing table's and its column: that table's name).
+fn exported[&z, &q, &c, &n, &e](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], name: &n [byte], e: &e [byte]) -> [file_read] int {
+    let num = tables.id_of(e);
+    var rc = 0;
+    region g {
+        let key = alloc_slice[g](256, byte_of(0));
+        let next = alloc_slice[g](256, byte_of(0));
+        let vb = alloc_slice[g](1024, byte_of(0));
+        let rkey = alloc_slice[g](256, byte_of(0));
+        let rval = alloc_slice[g](1024, byte_of(0));
+        let fent = alloc_slice[g](1024, byte_of(0));
+        let mycol = alloc_slice[g](80, byte_of(0));
+        let mc = pgfoot.key_col(pg, w, root, name, mycol);
+        var kl = tables.refd_key(num, 0 - 1, 0, key);
+        var going = root != 0;
+        while going {
+            let r = btree.next_after(pg, contents(w.sc), root, key[0..kl], false, next, vb);
+            if r == btree.not_found() {
+                going = false;
+            } else if r < 0 {
+                rc = exec.tree_err(r);
+                going = false;
+            } else {
+                let nk = r / 1024;
+                let nv = r % 1024;
+                if nk != 14 || commit.be(next, 0, 4) != 0 || int_of(next[4]) != 11 || commit.be(next, 5, 4) != num {
+                    going = false;
+                } else {
+                    kl = exec.copy(next, 0, nk, key, 0);
+                    let rid = commit.be(next, 9, 4);
+                    let c = int_of(next[13]);
+                    let from = vb[0..nv];
+                    // the referencing column's name, and what its reference says of `on delete`
+                    let g1 = tables.find(pg, contents(w.sc), root, from, contents(w.key), fent);
+                    let rk = tables.ref_key(rid, c, rkey);
+                    let g2 = btree.get(pg, contents(w.sc), root, rkey[0..rk], rval);
+                    if mc < 0 {
+                        rc = mc;
+                    } else if g1 < 8 || g2 < 1 {
+                        rc = codes.cat_function();
+                    } else {
+                        let rdef = fent[6..6 + tables.def_len(fent[0..g1])];
+                        if c >= row.columns(rdef) {
+                            rc = codes.cat_function();
+                        } else {
+                            rc = key_row(w, cur, name, mycol[0..mc], from, row.col_name(rdef, c), int_of(rval[0]));
+                        }
+                    }
+                    going = rc == 0;
+                }
+            }
+        }
+    }
+    return rc;
+}

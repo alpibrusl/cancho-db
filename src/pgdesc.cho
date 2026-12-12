@@ -131,7 +131,7 @@ fn bool_v[&o](out: &!o [byte], at: int, v: bool) -> [] int {
 }
 
 // PostgreSQL's oid of the type of a column of type `ty`.
-fn type_oid(ty: int) -> [] int {
+pub fn type_oid(ty: int) -> [] int {
     if ty == row.t_int() {
         return 20;
     }

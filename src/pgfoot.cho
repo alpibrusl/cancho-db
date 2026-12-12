@@ -143,7 +143,7 @@ fn space(c: int) -> [] bool {
 
 // `sql` with its runs of white space one space and none at either end, into `out` (a Query's text is cut at its semicolons before, 6cm): its length, or -1
 // if it does not fit.
-fn squash[&s, &o](sql: &s [byte], out: &!o [byte]) -> [] int {
+pub fn squash[&s, &o](sql: &s [byte], out: &!o [byte]) -> [] int {
     var o = 0;
     var gap = false;
     var i = 0;
@@ -335,7 +335,7 @@ fn table_rows[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, kind: in
 }
 
 // The name and the entry of the table numbered `num` into `name` and `ent`: (their lengths), (0, 0) if there is none, or (a refusal, 0).
-fn table_of[&z, &q, &n, &e](pg: &!z pager.Pager, w: &!q exec.Work, root: int, num: int, name: &!n [byte], ent: &!e [byte]) -> [file_read] (int, int) {
+pub fn table_of[&z, &q, &n, &e](pg: &!z pager.Pager, w: &!q exec.Work, root: int, num: int, name: &!n [byte], ent: &!e [byte]) -> [file_read] (int, int) {
     build.put_be(contents(w.key), 0, 0, 4);
     var kl = 4;
     var going = true;
@@ -626,7 +626,7 @@ fn starts_so[&z, &q, &m, &k, &x, &v](pg: &!z pager.Pager, w: &!q exec.Work, root
 }
 
 // `table_column_fkey`, PostgreSQL's name of a reference, into `out`: its length, or -1 past 63 bytes (PostgreSQL would cut it).
-fn fkey_name[&t, &c, &o](table: &t [byte], col: &c [byte], out: &!o [byte]) -> [] int {
+pub fn fkey_name[&t, &c, &o](table: &t [byte], col: &c [byte], out: &!o [byte]) -> [] int {
     let l = len(table) + 1 + len(col) + 5;
     if l > 63 || l > len(out) {
         return 0 - 1;
@@ -655,7 +655,7 @@ fn fkey_def[&c, &t, &k, &o](col: &c [byte], to: &t [byte], tocol: &k [byte], act
 }
 
 // The key column's name of the table `name` (its one key column: a reference names no other) into `out`: its length, or a refusal.
-fn key_col[&z, &q, &n, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, name: &n [byte], out: &!o [byte]) -> [file_read] int {
+pub fn key_col[&z, &q, &n, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, name: &n [byte], out: &!o [byte]) -> [file_read] int {
     let g = tables.find(pg, contents(w.sc), root, name, contents(w.key), contents(w.ent));
     if g < 0 {
         return codes.cat_function();
@@ -675,7 +675,7 @@ fn key_col[&z, &q, &n, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, nam
     return codes.cat_function();
 }
 
-fn hex_of(c: int) -> [] int {
+pub fn hex_of(c: int) -> [] int {
     if c >= '0' && c <= '9' {
         return c - '0';
     }
@@ -829,7 +829,7 @@ fn referenced_rows[&z, &q, &n, &e](pg: &!z pager.Pager, w: &!q exec.Work, root: 
 
 // PostgreSQL names a reference, an unnamed check and a key's index by what its namespace has not (`ChooseConstraintName`): a name the engine gives is
 // PostgreSQL's where no two constraints of the branch have one name. 0 if none have; `codes.cat_system()` if two have; a refusal.
-fn names_once[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_read] int {
+pub fn names_once[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_read] int {
     var rc = 0;
     region g {
         let names = alloc_slice[g](16384, byte_of(0));

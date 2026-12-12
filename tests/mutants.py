@@ -4280,7 +4280,7 @@ ENGINE = [
     ('pgcat: public is owned by postgres', 'src/pgcat.cho', 'ns(w, one, 2200, "public", 6171, "pg_database_owner")', 'ns(w, one, 2200, "public", 10, "postgres")'),
     ("pgcat: heap is an index's method", 'src/pgcat.cho', 'am(w, one, 2, "heap", "t")', 'am(w, one, 2, "heap", "i")'),
     ('pgcat: a table is temporary', 'src/pgcat.cho', '    o = isch.text_s(one, o, "p");', '    o = isch.text_s(one, o, "t");'),
-    ('pgcat: an identity has no sequence', 'src/pgcat.cho', '                if ic >= 0 {', '                if false {'),
+    ('pgcat: an identity has no sequence', 'src/pgcat.cho', '                if ic >= 0 {\n                    let col = row.col_name(', '                if false {\n                    let col = row.col_name('),
     ("pgcat: a sequence's name past 63 bytes is taken", 'src/pgcat.cho', '            if l > 63 || hidden(name) || has(names, nl, name) {', '            if hidden(name) || has(names, nl, name) {'),
     ("pgcat: a sequence's name that is taken is taken again", 'src/pgcat.cho', '            if l > 63 || hidden(name) || has(names, nl, name) {', '            if l > 63 || hidden(name) {'),
     ('pgcat: a table named pg_ is read', 'src/pgcat.cho', "int_of(name[1]) == 'g' && int_of(name[2]) == '_';", "int_of(name[1]) == 'g' && int_of(name[2]) == '-';"),
@@ -4645,6 +4645,79 @@ WIRE = [
     ('sesq: a SHOW is not described', 'src/serve.cho', '    let shown = sk >= 1 && sk <= sessq.shows();', '    let shown = false;'),
     ("sesq: a SHOW's column is of a fixed size", 'src/wire.cho', '    q = be(out, q, 25, 4);\n    q = be(out, q, 65535, 2);', '    q = be(out, q, 25, 4);\n    q = be(out, q, 64, 2);'),
     ("sesq: a SHOW's tag is SELECT's", 'src/wire.cho', '    return complete_as(out, p, tag);', '    return complete_as(out, p, "SELECT 1");'),
+    # pgJDBC's metadata (docs/m3-engine.md 6ei): held to tests/engine_jdbcmeta.py, PostgreSQL 16.15's answers recorded there
+    ("jdbc: getSchemas' filter is not read", 'src/jdbcmeta.cho', '        let j = take(s, i, " AND nspname OPERATOR(pg_catalog.~~) ", ps, 1);', '        let j = i;'),
+    ("jdbc: getTables' types are not read", 'src/jdbcmeta.cho', '            ps[5] = 1;', '            ps[5] = 0;'),
+    ('jdbc: every type asked is the first', 'src/jdbcmeta.cho', '                ps[6] = bit_set(ps[6], k);', '                ps[6] = bit_set(ps[6], 0);'),
+    ('jdbc: a bit is set once more', 'src/jdbcmeta.cho', '    return m + v;\n}', '    return m + 1;\n}'),
+    ("jdbc: getIndexInfo's unique is not read", 'src/jdbcmeta.cho', '        if u >= 0 {\n            ps[4] = 1;', '        if u >= 0 {\n            ps[4] = 0;'),
+    ('jdbc: exported keys are imported ones', 'src/jdbcmeta.cho', '            return 6;', '            return 5;'),
+    ('jdbc: max_index_keys is not recognized', 'src/jdbcmeta.cho', '        ps[0] = 9;\n        return 9;', '        ps[0] = 9;\n        return 0 - 1;'),
+    ('jdbc: a filter not given is a null one', 'src/jdbcmeta.cho', '    if k == 0 {\n        return 0 - 2;', '    if k == 0 {\n        return 0 - 1;'),
+    ('jdbc: getSchemas with a temporary table is answered', 'src/jdbcmeta.cho', '    if f == 0 {\n        if held {', '    if f == 0 {\n        if false {'),
+    ("jdbc: information_schema's relations are not system ones for getTables", 'src/jdbcmeta.cho', '            if cat || toast || info {', '            if cat || toast {'),
+    ("jdbc: SYSTEM TABLE is pg_catalog's alone", 'src/jdbcmeta.cho', 'jdbcrows.has(m, 9) && (cat || info_t)', 'jdbcrows.has(m, 9) && cat'),
+    ("jdbc: SYSTEM VIEW is pg_catalog's alone", 'src/jdbcmeta.cho', 'jdbcrows.has(m, 12) && (cat || info_v)', 'jdbcrows.has(m, 12) && cat'),
+    ('jdbc: the toast tables are not asked', 'src/jdbcmeta.cho', ' || (jdbcrows.has(m, 10) || jdbcrows.has(m, 11)) && toast {', ' {'),
+    ('jdbc: TEMPORARY TABLE is answered with a temporary table', 'src/jdbcmeta.cho', '        if temp && (jdbcrows.has(m, 7) ||', '        if false && (jdbcrows.has(m, 7) ||'),
+    ('jdbc: getColumns over information_schema is answered', 'src/jdbcmeta.cho', '    if f == 2 {\n        if cat || info {', '    if f == 2 {\n        if cat {'),
+    ('jdbc: getColumns with a temporary table is answered', 'src/jdbcmeta.cho', '    if f == 2 {\n        if cat || info {\n            return codes.cat_system();\n        }\n        if temp {', '    if f == 2 {\n        if cat || info {\n            return codes.cat_system();\n        }\n        if false {'),
+    ('jdbc: the keys of pg_catalog are answered', 'src/jdbcmeta.cho', '    if f == 3 || f == 4 {\n        if cat || toast {', '    if f == 3 || f == 4 {\n        if false {'),
+    ("jdbc: pg_catalog's procedures are answered", 'src/jdbcmeta.cho', '        if jdbcrows.passes_s(ns, nl, "pg_catalog", false) || jdbcrows.passes_s(ns, nl, "information_schema", false) {', '        if false {'),
+    ('jdbc: a pattern ending in its escape is answered', 'src/jdbcmeta.cho', '            } else if !eq && (nl >= 0 &&', '            } else if false && (nl >= 0 &&'),
+    ('jdbc: _ is not one character', 'src/jdbcrows.cho', "        } else if c == '_' {\n            i = i + 1;\n            j = j + 1;", "        } else if c == '_' {\n            i = i + 1;\n            j = j + 2;"),
+    ('jdbc: % does not look further', 'src/jdbcrows.cho', '        } else if si >= 0 {', '        } else if false {'),
+    ('jdbc: an escaped character is any', 'src/jdbcrows.cho', ' && int_of(p[i + 1]) == int_of(s[j]) {', ' {'),
+    ('jdbc: a trailing % is not taken', 'src/jdbcrows.cho', "    while i < len(p) && int_of(p[i]) == '%' {", '    while false {'),
+    ('jdbc: a pattern ending in its escape is good', 'src/jdbcrows.cho', '            if i + 1 >= len(p) {\n                return true;', '            if i + 1 >= len(p) {\n                return false;'),
+    ("jdbc: a % in a prefix's pattern stops it", 'src/jdbcrows.cho', "        if c == '%' {\n            return true;\n        }\n        if c == '\\\\' {", "        if c == '%' {\n            return false;\n        }\n        if c == '\\\\' {"),
+    ("jdbc: a _ in a prefix's pattern is itself", 'src/jdbcrows.cho', "            if c != '_' && c != int_of(pre[j]) {", '            if c != int_of(pre[j]) {'),
+    ('jdbc: an equal name is one as long', 'src/jdbcrows.cho', '        return ln == len(name) && exec.same(vs, 0, ln, name, 0, ln);', '        return ln == len(name);'),
+    ('jdbc: an equal prefix is one as long', 'src/jdbcrows.cho', '        return ln >= len(pre) && exec.same(vs, 0, len(pre), pre, 0, len(pre));', '        return ln >= len(pre);'),
+    ('jdbc: no relation of information_schema passes', 'src/jdbcrows.cho', '            if passes(vs, ln, all[a..z], eq) {', '            if false {'),
+    ('jdbc: a bit is the one above', 'src/jdbcrows.cho', '    return v % 2 == 1;\n}', '    return v % 2 == 0;\n}'),
+    ("jdbc: every schema holds the branch's relations", 'src/jdbcrows.cho', '    if f >= 7 || !passes_s(ns, nl, "public", eq) {', '    if f >= 7 {'),
+    ('jdbc: max_index_keys is 33', 'src/jdbcrows.cho', '"32"', '"33"'),
+    ('jdbc: getSchemas lists pg_catalog whatever the filter', 'src/jdbcrows.cho', '        if rc == 0 && passes_s(ns, nl, "pg_catalog", false) {', '        if rc == 0 {'),
+    ('jdbc: a table is listed whatever the types', 'src/jdbcrows.cho', "            if kind == 'r' && (all || has(ps[6], 0)) {", "            if kind == 'r' {"),
+    ('jdbc: a sequence is listed whatever the types', 'src/jdbcrows.cho', "            } else if kind == 'S' && (all || has(ps[6], 7)) {", "            } else if kind == 'S' {"),
+    ("jdbc: getTables' names are not filtered", 'src/jdbcrows.cho', '            if len(ty) > 0 && passes(rel, rl, name, false) {', '            if len(ty) > 0 {'),
+    ('jdbc: an integer is 8 bytes long', 'src/jdbcrows.cho', '    if oid == 23 {\n        return 4;', '    if oid == 23 {\n        return 8;'),
+    ("jdbc: a key's column may be null", 'src/jdbcrows.cho', '        o = bool_v(one, o, tables.not_null(e, c) || row.col_pk(def, c) > 0);', '        o = bool_v(one, o, tables.not_null(e, c));'),
+    ('jdbc: an identity column is answered', 'src/jdbcrows.cho', '        var known = idc != c && !tables.generated(e, c);', '        var known = !tables.generated(e, c);'),
+    ('jdbc: a generated column is answered', 'src/jdbcrows.cho', '        var known = idc != c && !tables.generated(e, c);', '        var known = idc != c;'),
+    ('jdbc: now() is written now', 'src/jdbcrows.cho', '            o = isch.text_s(one, o, "now()");', '            o = isch.text_s(one, o, "now");'),
+    ("jdbc: a key's columns are in the table's order", 'src/jdbcrows.cho', '            if row.col_pk(def, c) == place {', '            if row.col_pk(def, c) > 0 && place == 1 {'),
+    ('jdbc: KEY_SEQ counts from 0', 'src/jdbcrows.cho', '            o = isch.int_v(one, o, i + 1);\n            o = isch.text_v(one, o, pk[1..kl]);', '            o = isch.int_v(one, o, i);\n            o = isch.text_v(one, o, pk[1..kl]);'),
+    ('jdbc: NON_UNIQUE is unique', 'src/jdbcrows.cho', '        o = bool_v(one, o, !unique);', '        o = bool_v(one, o, unique);'),
+    ('jdbc: an index is of type 1', 'src/jdbcrows.cho', '        o = isch.int_v(one, o, 3);\n        o = isch.int_v(one, o, pos);', '        o = isch.int_v(one, o, 1);\n        o = isch.int_v(one, o, pos);'),
+    ('jdbc: a quoted column keeps its quotes', 'src/jdbcrows.cho', '        while a < z && int_of(qn[a]) == \'"\' {', '        while false {'),
+    ('jdbc: an index has no pages', 'src/jdbcrows.cho', '        o = isch.text_s(one, o, "0");\n        o = isch.int_v(one, o, 1);', '        o = isch.text_s(one, o, "0");\n        o = isch.int_v(one, o, 0);'),
+    ('jdbc: a partial index has no condition', 'src/jdbcrows.cho', '        if cond >= 0 {', '        if false {'),
+    ('jdbc: unique indexes alone are not asked', 'src/jdbcrows.cho', '    if uniq && !unique {\n        return 0;', '    if false {\n        return 0;'),
+    ("jdbc: a condition is every index's", 'src/jdbcrows.cho', '    if flags % 2 == 1 {\n        cond = int_of(v[at + 5]);', '    if true {\n        cond = int_of(v[at + 5]);'),
+    ("jdbc: an index's columns are its first", 'src/jdbcrows.cho', 'rc = index_row(w, cur, name, def, iname, unique, i + 1, int_of(v[at + 7 + i]), cond);', 'rc = index_row(w, cur, name, def, iname, unique, i + 1, int_of(v[at + 7]), cond);'),
+    ("jdbc: another table's index is listed", 'src/jdbcrows.cho', '                    if tl == len(name) && exec.same(vb, 0, tl, name, 0, tl) {', '                    if tl == len(name) {'),
+    ('jdbc: cascade is no action', 'src/jdbcrows.cho', '    if action == 1 {\n        return 0;', '    if action == 1 {\n        return 3;'),
+    ('jdbc: set null is no action', 'src/jdbcrows.cho', '    if action == 2 {\n        return 2;', '    if action == 2 {\n        return 3;'),
+    ('jdbc: a key may be deferred', 'src/jdbcrows.cho', '            o = isch.int_v(one, o, 7);', '            o = isch.int_v(one, o, 5);'),
+    ("jdbc: an exported key's column is the first", 'src/jdbcrows.cho', '                    let c = int_of(next[13]);', '                    let c = 0;'),
+    ('jdbc: the schema is Public', 'src/jdbcrows.cho', '    return isch.text_s(one, isch.text_v(one, at, cur), "public");', '    return isch.text_s(one, isch.text_v(one, at, cur), "Public");'),
+    ('jdbc: one format code is not for every column', 'src/wire.cho', '    if fm[0] == 1 {\n        return fm[1];', '    if fm[0] == 1 {\n        return 0;'),
+    ("jdbc: a column's code is the first's", 'src/wire.cho', '        return fm[1 + c];', '        return fm[1];'),
+    ('jdbc: no code is binary', 'src/wire.cho', '        if fm[1 + i] == 1 {\n            return true;', '        if fm[1 + i] == 2 {\n            return true;'),
+    ('jdbc: an interval is written in binary', 'src/wire.cho', '        if format_of(fm, c) == 1 && !binary_type(answer.oid(exec.type_of(w, c))) {', '        if false {'),
+    ('jdbc: a bigint is four bytes', 'src/wire.cho', '        if oid == 23 || oid == 26 {\n            size = 4;', '        if oid == 23 || oid == 26 || oid == 20 {\n            size = 4;'),
+    ('jdbc: a smallint is four bytes', 'src/wire.cho', '        } else if oid == 21 {\n            size = 2;', '        } else if oid == 21 {\n            size = 4;'),
+    ("jdbc: a negative bigint's sign is lost", 'src/wire.cho', '                build.put_be(out, oat, lo / 4294967296 + 2147483648, 4);', '                build.put_be(out, oat, lo / 4294967296, 4);'),
+    ('jdbc: a negative integer is not complemented', 'src/wire.cho', '            u = u + pow2(8 * size);', '            u = 0 - u;'),
+    ("jdbc: a real's zero is not zero", 'src/wire.cho', "    if len(t) == 1 && int_of(t[0]) == '0' {\n        return 0;", "    if len(t) == 1 && int_of(t[0]) == '0' {\n        return 1;"),
+    ('jdbc: a binary column is said to be text', 'src/wire.cho', '        p = be(out, be(out, p, 4294967295, 4), format_of(fm, c), 2);', '        p = be(out, be(out, p, 4294967295, 4), 0, 2);'),
+    ('jdbc: a binary value is sent as text', 'src/wire.cho', '        if format_of(fm, c) == 1 {\n            n = binary_value(', '        if false {\n            n = binary_value('),
+    ('jdbc: varchar parameters are refused', 'src/messages.cho', '!(wire.some_varchar(body, se + 3, nt) && jdbcmeta.recognized(body[ne + 1..se]))', '!false'),
+    ('jdbc: a write asked in binary runs', 'src/serve.cho', '    if wire.any_binary(xi[fa..fa + 65]) && !drive.reads_only(sub, ar[sa..sa + sl]) {', '    if false {'),
+    ('jdbc: the formats are not kept for the Execute', 'src/serve.cho', '        contents(sub.fm)[fi] = xi[fa + fi];', '        contents(sub.fm)[fi] = 0;'),
+    ('jdbc: a column of no binary form is answered', 'src/serve.cho', '                    } else if said == 0 && drive.has_rows(m) && !wire.formats_fit(contents(sub.fm), w) {', '                    } else if false {'),
     ('drivers: a declared type is not written as a cast', 'src/wire.cho', '                if len(name) > 1 {', '                if false {'),
     ('drivers: a string, a quoted name or a comment is read for parameters', 'src/wire.cho', "        var j = cut.skip(src, i, len(src));", "        var j = i;"),
     ('drivers: a type the engine has not is taken', 'src/wire.cho', '        if len(declared(commit.be(body, at + 4 * i, 4))) == 0 {', '        if false {'),
@@ -5060,8 +5133,8 @@ WIRE = [
      '        p = be(out, be(out, p, 0, 4), 0, 2);\n        p = be(out, be(out, p, oid, 4)',
      '        p = be(out, be(out, p, 1, 4), 0, 2);\n        p = be(out, be(out, p, oid, 4)'),
     ('wire: a column has a type modifier', 'src/wire.cho',
-     'p = be(out, be(out, p, 4294967295, 4), 0, 2);',
-     'p = be(out, be(out, p, 0, 4), 0, 2);'),
+     'p = be(out, be(out, p, 4294967295, 4), format_of(fm, c), 2);',
+     'p = be(out, be(out, p, 0, 4), format_of(fm, c), 2);'),
     ('wire: a null is an empty string', 'src/wire.cho',
      '            p = build.put_be(out, p, 4294967295, 4);',
      '            p = build.put_be(out, p, 0, 4);'),
@@ -5119,9 +5192,6 @@ WIRE = [
     ('serve: a Sync does not end the skipping', 'src/serve.cho',
      '                    st[2] = 0;\n                    xi[5] = 0;',
      '                    xi[5] = 0;'),
-    ('wire: a format that is not text is taken for text', 'src/wire.cho',
-     '        if commit.be(body, at + 2 + size * i, size) != 0 {',
-     '        if false {'),
     ('wire: a null among the values is a value of a huge length', 'src/wire.cho',
      '        if l != 4294967295 {\n            if l > len(body)',
      '        if true {\n            if l > len(body)'),
@@ -5204,7 +5274,7 @@ WIRE = [
      '                                    if !servein.push(tab, eng, slot, gs, out[0..p]) {\n                                        next = 0 - 1;',
      '                                    if false {\n                                        next = 0 - 1;'),
     ('serve: types given for parameters are ignored', 'src/messages.cho',
-     '    if !wire.types_known(body, se + 3, nt) {',
+     '    if !wire.types_known(body, se + 3, nt) && !(wire.some_varchar(body, se + 3, nt) && jdbcmeta.recognized(body[ne + 1..se])) {',
      '    if false {'),
     ('serve: a connection in a transaction does not have the database to itself', 'src/serve.cho',
      "                                            // (one beside the others has only its own tree, 6bv)\n                                            gs[layout.g_owner()] = slot + 1;",
@@ -5869,7 +5939,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "sessq.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "sessq.cho", "jdbcrows.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -5889,7 +5959,7 @@ def run_wire(cancho):
             if b.returncode != 0:
                 return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
             try:
-                test = "tests/engine_wipe.py" if label.startswith("erase2") else "tests/engine_attest.py" if label.startswith("attest") else "tests/engine_challenge.py" if label.startswith("challenge") else "tests/engine_merge.py" if label.startswith("merge") else "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_session.py" if label.startswith("sesq") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_corr.py" if label.startswith(("bind", "sibw", "catw")) else "tests/engine_wire.py"
+                test = "tests/engine_wipe.py" if label.startswith("erase2") else "tests/engine_attest.py" if label.startswith("attest") else "tests/engine_challenge.py" if label.startswith("challenge") else "tests/engine_merge.py" if label.startswith("merge") else "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_session.py" if label.startswith("sesq") else "tests/engine_jdbcmeta.py" if label.startswith("jdbc") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_corr.py" if label.startswith(("bind", "sibw", "catw")) else "tests/engine_wire.py"
                 r = subprocess.run([sys.executable, str(ROOT / test), str(exe), str(ROOT / "build/enginecheck"), "300", "1"], capture_output=True, text=True, timeout=600, env=dict(os.environ, E2E_DB=db))
                 rc, out = r.returncode, r.stdout + r.stderr
             except subprocess.TimeoutExpired:
@@ -5939,7 +6009,7 @@ SHADOW_ENGINE_TEEONLY = [
 # What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
 ENGINE_SRCS = ("lex", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "aggd", "oagg", "checks", "refs", "gencol",
-               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "sessq", "pgcat",
+               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "sessq", "jdbcrows", "jdbcmeta", "pgcat",
                "front", "temp", "wipe", "drive", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
                "merge", "tlsio", "tlsid")
 
@@ -6173,7 +6243,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "sessq.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "sessq.cho", "jdbcrows.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant

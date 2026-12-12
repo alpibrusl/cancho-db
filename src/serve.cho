@@ -805,11 +805,14 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                         p = wire.error(out, p, false, "42501", "cancho-db: refused ", drive.refusal(m));
                     } else if said == 0 && o != drive.o_ok() {
                         p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", drive.refusal(m));
+                    } else if said == 0 && drive.has_rows(m) && !wire.formats_fit(contents(sub.fm), w) {
+                        // a column asked in binary whose binary form is not written (6ei 4)
+                        p = wire.error(out, p, false, wire.refused_state(), "cancho-db: refused ", "binary-format");
                     } else {
                         failed = false;
                         if said == 0 && drive.has_rows(m) {
                             if ext != 2 {
-                                p = wire.row_description(out, p, drive.names(m), w);
+                                p = wire.row_description(out, p, drive.names(m), w, contents(sub.fm));
                             }
                             // a Describe of a statement (6da): the description, and none of the rows
                             var k = 0;
@@ -819,13 +822,13 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                             while k < exec.count_of(w) && p >= 0 {
                                 // as many rows to a write as the buffer holds: the answer may be larger than any buffer, and a write for each message would wait on the client's
                                 // acknowledgement of the one before
-                                var next = wire.data_row(out, p, w, k);
+                                var next = wire.data_row(out, p, w, k, contents(sub.fm));
                                 if next < 0 && p > 0 {
                                     if !servein.push(tab, eng, slot, gs, out[0..p]) {
                                         next = 0 - 1;
                                         k = exec.count_of(w);
                                     } else {
-                                        next = wire.data_row(out, 0, w, k);
+                                        next = wire.data_row(out, 0, w, k, contents(sub.fm));
                                     }
                                 }
                                 p = next;
@@ -997,7 +1000,18 @@ fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap:
         }
         return wire.empty_query(out, p);
     }
+    // the result formats it was bound with (6ei 4): binary ones for a statement that only reads, which is refused before it runs if a column is not written so
+    let fa = messages.formats_at();
+    if wire.any_binary(xi[fa..fa + 65]) && !drive.reads_only(sub, ar[sa..sa + sl]) {
+        return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "binary-format");
+    }
+    var fi = 0;
+    while fi < 65 {
+        contents(sub.fm)[fi] = xi[fa + fi];
+        fi = fi + 1;
+    }
     let p = answer(heap, tab, eng, slot, gs, pg, w, sub, ar[sa..sa + sl], ar[messages.values_at()..messages.values_at() + xi[7]], xi[6], ar[layout.token_at()..layout.token_at() + tl], ext, out, at, roots, st, sq);
+    contents(sub.fm)[0] = 0;
     if st[26] != 0 {
         // its statement waits for a key (6cw): it did not run, and the portal is as it was, to be run when the Execute is read again
         xi[3] = was;
