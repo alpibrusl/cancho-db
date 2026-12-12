@@ -4606,6 +4606,45 @@ WIRE = [
     ("subtoken: the server does not settle a statement's 21000", 'src/serve.cho', '                    drive.settle(w, m, sub);\n', ''),
     # a SELECT with no FROM (docs/m3-engine.md 6cn): the engine's own calls, which engine_wire.py makes, are no constants
     # declared parameter types and binary values (docs/m3-engine.md 6cz): held to tests/engine_drivers.py, against PostgreSQL
+    # what a driver asks of the session when it connects (docs/m3-engine.md 6eh): held to tests/engine_session.py, PostgreSQL 16.15's answers recorded there
+    ('sesq: the isolation level is read uncommitted', 'src/sessq.cho', '        return "read committed";', '        return "read uncommitted";'),
+    ("sesq: the search path is public alone", 'src/sessq.cho', '        return "\\"$user\\", public";', '        return "public";'),
+    ("sesq: TimeZone's column is in lower case", 'src/sessq.cho', '        return "TimeZone";', '        return "timezone";'),
+    ('sesq: a name is 64 bytes long', 'src/sessq.cho', '        return "63";', '        return "64";'),
+    ('sesq: SHOW datestyle is not read', 'src/sessq.cho', '        return "datestyle";', '        return "date_style";'),
+    ('sesq: SHOW transaction isolation level is refused', 'src/sessq.cho', '            r = 1;\n', '            r = codes.session_setting();\n'),
+    ('sesq: SET SESSION is not read', 'src/sessq.cho', '                i = 2;', '                i = 1;'),
+    ('sesq: SET ... TO is not read', 'src/sessq.cho', '|| parse.kw(sql, toks, i + 1, n, "to")) &&', ') &&'),
+    ('sesq: a value of 64 bytes is taken', 'src/sessq.cho', '        if c < 32 || c > 126 || o >= 63 || o >= len(out) {', '        if c < 32 || c > 126 || o >= 64 || o >= len(out) {'),
+    ('sesq: a byte past ASCII is taken', 'src/sessq.cho', '        if c < 32 || c > 126 || o >= 63 || o >= len(out) {', '        if c < 32 || c > 255 || o >= 63 || o >= len(out) {'),
+    ("sesq: a doubled quote is kept doubled", 'src/sessq.cho', '        if c == 39 && j + 1 < z {\n            j = j + 1;\n        }', ''),
+    ('sesq: a long SET is left to the rest', 'src/sessq.cho', '        if first_word(sql, "set") || first_word(sql, "show") {\n            return codes.session_setting();', '        if false {\n            return codes.session_setting();'),
+    ("sesq: a long statement's first word is read in its case", 'src/sessq.cho', ' || int_of(sql[i + j]) + 32 == int_of(word[j]))', ')'),
+    ("sesq: a line comment ends nowhere", 'src/sessq.cho', '            line = c != 10;', '            line = true;'),
+    ('sesq: a word is a prefix', 'src/sessq.cho', "            return !(e >= 'a' && e <= 'z'", "            return true || !(e >= 'a' && e <= 'z'"),
+    ('sesq: a SET to the same value is reported again', 'src/sessq.cho', '    return same;\n}', '    return false;\n}'),
+    ('sesq: the kept value is its length alone', 'src/sessq.cho', '        same = kv[1 + i / 7] / pow7(i % 7) % 256 == int_of(value[i]);', '        same = true;'),
+    ('sesq: current_schema needs its parentheses', 'src/sessq.cho', '        return (2, 1);', '        return (0, 0);'),
+    ("sesq: current_catalog is not a function", 'src/sessq.cho', '        return (4, 1);', '        return (0, 0);'),
+    ('sesq: an alias keeps its case', 'src/sessq.cho', '            c = c + 32;\n', ''),
+    ('sesq: an alias without AS is not read', 'src/sessq.cho', '                    al = i;\n                    i = i + 1;', '                    al = 0 - 1;'),
+    ('sesq: one function a SELECT', 'src/sessq.cho', '            if kind == 0 || c >= 8 {', '            if kind == 0 || c >= 1 {'),
+    ("sesq: version() is a name", 'src/sessq.cho', "                sp[sl + 3] = byte_of('t');", "                sp[sl + 3] = byte_of('n');"),
+    ('sesq: the schema is main', 'src/sessq.cho', '                    o = isch.text_s(one, o, "public");', '                    o = isch.text_s(one, o, "main");'),
+    ('sesq: the catalog is the user', 'src/sessq.cho', '                } else if kind == 3 || kind == 4 {', '                } else if kind == 3 {'),
+    ('sesq: the user is not postgres', 'src/sessq.cho', '                    o = isch.text_s(one, o, "postgres");', '                    o = isch.text_s(one, o, "cancho");'),
+    ('sesq: the session functions are not read', 'src/front.cho', '        let sl = sessq.rewrite(w, b, sql, sx);', '        let sl = 0 - 1;'),
+    ('sesq: SET and SHOW are left to the rest', 'src/serve.cho', '    if sk != 0 {\n        return session_step(', '    if false {\n        return session_step('),
+    ('sesq: a failed transaction answers a SHOW', 'src/serve.cho', '    if state == session.failed() {\n        p = wire.error(out, at, false, "25P02"', '    if false {\n        p = wire.error(out, at, false, "25P02"'),
+    ('sesq: a SET is taken in a transaction', 'src/serve.cho', '(state != session.idle() || st[23] != 0)', '(st[23] != 0)'),
+    ("sesq: a refused SET leaves its transaction open", 'src/serve.cho', '            // (as `session.close` fails a transaction for a refusal)\n            st[8] = session.failed();', '            // (as `session.close` fails a transaction for a refusal)'),
+    ('sesq: a SET by Execute has no NoData', 'src/serve.cho', "        if ext == 1 || ext == 4 {\n            p = wire.bare(out, p, 'n');", "        if ext == 4 {\n            p = wire.bare(out, p, 'n');"),
+    ("sesq: a SET's value is not reported", 'src/serve.cho', '                    p = wire.parameter_v(out, p, "application_name", vb[0..vl]);\n', ''),
+    ('sesq: a SHOW described is answered', 'src/serve.cho', '    } else if ext == 4 {\n        p = wire.text_column(', '    } else if false {\n        p = wire.text_column('),
+    ('sesq: a SHOW by Execute is described again', 'src/serve.cho', 'sessq.show_value(sk), ext != 2, "SHOW");', 'sessq.show_value(sk), true, "SHOW");'),
+    ('sesq: a SHOW is not described', 'src/serve.cho', '    let shown = sk >= 1 && sk <= sessq.shows();', '    let shown = false;'),
+    ("sesq: a SHOW's column is of a fixed size", 'src/wire.cho', '    q = be(out, q, 25, 4);\n    q = be(out, q, 65535, 2);', '    q = be(out, q, 25, 4);\n    q = be(out, q, 64, 2);'),
+    ("sesq: a SHOW's tag is SELECT's", 'src/wire.cho', '    return complete_as(out, p, tag);', '    return complete_as(out, p, "SELECT 1");'),
     ('drivers: a declared type is not written as a cast', 'src/wire.cho', '                if len(name) > 1 {', '                if false {'),
     ('drivers: a string, a quoted name or a comment is read for parameters', 'src/wire.cho', "        var j = cut.skip(src, i, len(src));", "        var j = i;"),
     ('drivers: a type the engine has not is taken', 'src/wire.cho', '        if len(declared(commit.be(body, at + 4 * i, 4))) == 0 {', '        if false {'),
@@ -5830,7 +5869,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "sessq.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -5850,7 +5889,7 @@ def run_wire(cancho):
             if b.returncode != 0:
                 return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
             try:
-                test = "tests/engine_wipe.py" if label.startswith("erase2") else "tests/engine_attest.py" if label.startswith("attest") else "tests/engine_challenge.py" if label.startswith("challenge") else "tests/engine_merge.py" if label.startswith("merge") else "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_corr.py" if label.startswith(("bind", "sibw", "catw")) else "tests/engine_wire.py"
+                test = "tests/engine_wipe.py" if label.startswith("erase2") else "tests/engine_attest.py" if label.startswith("attest") else "tests/engine_challenge.py" if label.startswith("challenge") else "tests/engine_merge.py" if label.startswith("merge") else "tests/engine_branches.py" if label.startswith("branches") else "tests/engine_session.py" if label.startswith("sesq") else "tests/engine_drivers.py" if label.startswith("drivers") else "tests/engine_multi.py" if label.startswith("multi") else "tests/engine_tls.py" if label.startswith("tls") else "tests/engine_beside.py" if label.startswith("beside") else "tests/engine_sidebyside.py" if label.startswith("side") else "tests/engine_corr.py" if label.startswith(("bind", "sibw", "catw")) else "tests/engine_wire.py"
                 r = subprocess.run([sys.executable, str(ROOT / test), str(exe), str(ROOT / "build/enginecheck"), "300", "1"], capture_output=True, text=True, timeout=600, env=dict(os.environ, E2E_DB=db))
                 rc, out = r.returncode, r.stdout + r.stderr
             except subprocess.TimeoutExpired:
@@ -5900,7 +5939,7 @@ SHADOW_ENGINE_TEEONLY = [
 # What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
 ENGINE_SRCS = ("lex", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "aggd", "oagg", "checks", "refs", "gencol",
-               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "pgcat",
+               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "sessq", "pgcat",
                "front", "temp", "wipe", "drive", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
                "merge", "tlsio", "tlsid")
 
@@ -6134,7 +6173,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "sessq.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant

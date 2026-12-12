@@ -294,7 +294,7 @@ fn spec(kind: int) -> [] &static [byte] {
 }
 
 // The definition (src/row.cho) of `spec`'s columns into `out`: its length, or -1.
-pub fn def_of[&o](sp: &static [byte], out: &!o [byte]) -> [] int {
+pub fn def_of[&p, &o](sp: &p [byte], out: &!o [byte]) -> [] int {
     var at = 2;
     var nc = 0;
     var a = 0;

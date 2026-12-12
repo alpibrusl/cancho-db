@@ -72,6 +72,12 @@ pub fn refusal_name(code: int) -> [] &static [byte] {
     if code == erase_unindexed() {
         return "erase-unindexed";
     }
+    if code == session_setting() {
+        return "session-setting";
+    }
+    if code == session_in_txn() {
+        return "session-in-transaction";
+    }
     return "engine-unsupported";
 }
 
@@ -120,6 +126,16 @@ pub fn cat_function() -> [] int {
 
 pub fn cat_oid() -> [] int {
     return 0 - 50;
+}
+
+// The session (docs/m3-engine.md 6eh): a `SHOW` of a setting the engine does not answer, or a `SET` of anything but `application_name` to a value PostgreSQL keeps
+// as it is given (1); a `SET` inside a transaction, which PostgreSQL would undo at its rollback and report again (2).
+pub fn session_setting() -> [] int {
+    return 0 - 51;
+}
+
+pub fn session_in_txn() -> [] int {
+    return 0 - 52;
 }
 
 // A statement of a server whose DELETEs and UPDATEs erase (docs/m3-engine.md 6du), on a tree whose history is not all findable by key (a file from before 6bi): the

@@ -725,6 +725,11 @@ pub fn rows_kind[&s](text: &s [byte]) -> [] int {
 
 // One row of one text column named `col` whose value is `value` (a fork's answer, 6dc): its description first if `described`, then the row and `SELECT 1`.
 pub fn one_text[&o, &v](out: &!o [byte], at: int, col: &static [byte], value: &v [byte], described: bool) -> [] int {
+    return one_text_as(out, at, col, value, described, "SELECT 1");
+}
+
+// The same, its command's tag `tag` (`SHOW`, docs/m3-engine.md 6eh).
+pub fn one_text_as[&o, &v](out: &!o [byte], at: int, col: &static [byte], value: &v [byte], described: bool, tag: &static [byte]) -> [] int {
     var p = at;
     if described {
         var q = be(out, open(out, p, 'T'), 1, 2);
@@ -745,5 +750,30 @@ pub fn one_text[&o, &v](out: &!o [byte], at: int, col: &static [byte], value: &v
         r = 0 - 1;
     }
     p = shut(out, p, r);
-    return complete_as(out, p, "SELECT 1");
+    return complete_as(out, p, tag);
+}
+
+// The description of one text column named `col` (a Describe of a `SHOW`, 6eh).
+pub fn text_column[&o](out: &!o [byte], at: int, col: &static [byte]) -> [] int {
+    var q = be(out, open(out, at, 'T'), 1, 2);
+    q = zero(out, text(out, q, col));
+    q = be(out, q, 0, 4);
+    q = be(out, q, 0, 2);
+    q = be(out, q, 25, 4);
+    q = be(out, q, 65535, 2);
+    q = be(out, q, 4294967295, 4);
+    q = be(out, q, 0, 2);
+    return shut(out, at, q);
+}
+
+// ParameterStatus of a value that is not the server's own text (`SET application_name`, 6eh).
+pub fn parameter_v[&o, &v](out: &!o [byte], at: int, name: &static [byte], value: &v [byte]) -> [] int {
+    var p = text(out, open(out, at, 'S'), name);
+    p = zero(out, p);
+    if p >= 0 && p + len(value) <= len(out) {
+        p = build.put_bytes(out, p, value);
+    } else {
+        p = 0 - 1;
+    }
+    return shut(out, at, zero(out, p));
 }

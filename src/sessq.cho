@@ -1,0 +1,525 @@
+edition 9;
+module cdb.sessq;
+
+import cdb.lex;
+import cdb.parse;
+import cdb.exec;
+import cdb.vtab;
+import cdb.isch;
+import cdb.subq;
+import cdb.codes;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// What a driver asks of the session when it connects (docs/m3-engine.md 6eh): `SHOW` of ten settings, `SET application_name`, and a SELECT of the session's
+// own functions (`version()`, `current_schema()`, `current_database()`, `current_catalog`, `current_user`, `session_user`). The SHOWs and the SET are
+// answered by the server itself (src/serve.cho, proxy/enginecheck.cho: `which`), the SELECT through a table of the room (`rewrite`, from src/front.cho).
+
+// The settings `SHOW` answers: 1 to `shows()`.
+pub fn shows() -> [] int {
+    return 10;
+}
+
+// `SET application_name = '...'`: what `which` answers for it.
+pub fn set_app() -> [] int {
+    return 100;
+}
+
+// The name PostgreSQL gives the column of setting `k`'s `SHOW` (its own spelling, whatever the statement's).
+pub fn show_name(k: int) -> [] &static [byte] {
+    if k == 1 {
+        return "transaction_isolation";
+    }
+    if k == 2 {
+        return "search_path";
+    }
+    if k == 3 {
+        return "server_version";
+    }
+    if k == 4 {
+        return "server_encoding";
+    }
+    if k == 5 {
+        return "client_encoding";
+    }
+    if k == 6 {
+        return "TimeZone";
+    }
+    if k == 7 {
+        return "DateStyle";
+    }
+    if k == 8 {
+        return "standard_conforming_strings";
+    }
+    if k == 9 {
+        return "max_identifier_length";
+    }
+    return "integer_datetimes";
+}
+
+// Its value: PostgreSQL 16.15's for a session as the engine holds it (a plain transaction is the database's alone, so it is at least `read committed`; the
+// engine's times are UTC, its strings UTF8; its version is the one the server reports at login, src/servein.cho `welcome`).
+pub fn show_value(k: int) -> [] &static [byte] {
+    if k == 1 {
+        return "read committed";
+    }
+    if k == 2 {
+        return "\"$user\", public";
+    }
+    if k == 3 {
+        return server_version();
+    }
+    if k == 4 || k == 5 {
+        return "UTF8";
+    }
+    if k == 6 {
+        return "Etc/UTC";
+    }
+    if k == 7 {
+        return "ISO, MDY";
+    }
+    if k == 9 {
+        return "63";
+    }
+    return "on";
+}
+
+// The server's version, as its login reports it and `SHOW server_version` says it.
+pub fn server_version() -> [] &static [byte] {
+    return "16.0 (cancho-db engine)";
+}
+
+// `version()`.
+fn version_text() -> [] &static [byte] {
+    return "PostgreSQL 16.0 (cancho-db engine)";
+}
+
+// The word `SHOW` takes for setting `k` (lower case; `transaction isolation level` is read apart).
+fn show_word(k: int) -> [] &static [byte] {
+    if k == 6 {
+        return "timezone";
+    }
+    if k == 7 {
+        return "datestyle";
+    }
+    return show_name(k);
+}
+
+// The tokens of `sql`, into `toks`: how many, without a `;` that ends the text; -1 if it is not read.
+fn tokens[&s, &t](sql: &s [byte], toks: &!t [int]) -> [] int {
+    if len(sql) > 4096 || len(toks) < 4 * (len(sql) + 8) {
+        return 0 - 1;
+    }
+    var n = lex.tokenize(sql, toks);
+    if n < 1 {
+        return 0 - 1;
+    }
+    if parse.tkind(toks, n - 1) == lex.t_semicolon() {
+        n = n - 1;
+    }
+    return n;
+}
+
+// Whether the first word of `sql`, after blanks and comments, is `word` (lowercase), in any case: read without tokens.
+fn first_word[&s, &k](sql: &s [byte], word: &k [byte]) -> [] bool {
+    var i = 0;
+    var depth = 0;
+    var line = false;
+    while i < len(sql) {
+        let c = int_of(sql[i]);
+        var d = 0;
+        if i + 1 < len(sql) {
+            d = int_of(sql[i + 1]);
+        }
+        if line {
+            line = c != 10;
+            i = i + 1;
+        } else if depth > 0 && c == '*' && d == '/' {
+            depth = depth - 1;
+            i = i + 2;
+        } else if c == '/' && d == '*' {
+            depth = depth + 1;
+            i = i + 2;
+        } else if depth > 0 {
+            i = i + 1;
+        } else if c == '-' && d == '-' {
+            line = true;
+            i = i + 2;
+        } else if c == ' ' || c >= 9 && c <= 13 {
+            i = i + 1;
+        } else {
+            var j = 0;
+            while j < len(word) && i + j < len(sql) && (int_of(sql[i + j]) == int_of(word[j]) || int_of(sql[i + j]) + 32 == int_of(word[j])) {
+                j = j + 1;
+            }
+            if j < len(word) {
+                return false;
+            }
+            if i + j >= len(sql) {
+                return true;
+            }
+            let e = int_of(sql[i + j]);
+            return !(e >= 'a' && e <= 'z' || e >= 'A' && e <= 'Z' || e >= '0' && e <= '9' || e == '_' || e == '$' || e >= 128);
+        }
+    }
+    return false;
+}
+
+// What the statement `sql` is: 0 none of these; 1 to `shows()` a `SHOW` of that setting; `set_app()` a `SET application_name` the engine takes; or a refusal:
+// `codes.session_setting()` for any other `SHOW` or `SET` (a setting it does not hold, a value PostgreSQL would change, `SET LOCAL`, `DEFAULT`).
+pub fn which[&s](sql: &s [byte]) -> [] int {
+    var r = 0;
+    if len(sql) > 1024 {
+        // too long for a region's tokens, and longer than any statement answered here: its first word alone says whether it is refused
+        if first_word(sql, "set") || first_word(sql, "show") {
+            return codes.session_setting();
+        }
+        return 0;
+    }
+    region t {
+        let toks = alloc_slice[t](4 * (len(sql) + 8), 0);
+        let n = tokens(sql, toks);
+        if n >= 1 && parse.kw(sql, toks, 0, n, "show") {
+            r = codes.session_setting();
+            if n == 4 && parse.kw(sql, toks, 1, n, "transaction") && parse.kw(sql, toks, 2, n, "isolation") && parse.kw(sql, toks, 3, n, "level") {
+                r = 1;
+            }
+            var k = 1;
+            while n == 2 && k <= shows() {
+                if parse.kw(sql, toks, 1, n, show_word(k)) {
+                    r = k;
+                }
+                k = k + 1;
+            }
+        } else if n >= 1 && parse.kw(sql, toks, 0, n, "set") {
+            r = codes.session_setting();
+            var i = 1;
+            if parse.kw(sql, toks, 1, n, "session") {
+                i = 2;
+            }
+            if n == i + 3 && parse.kw(sql, toks, i, n, "application_name") && (parse.opr(sql, toks, i + 1, n, "=") || parse.kw(sql, toks, i + 1, n, "to")) && parse.tkind(toks, i + 2) == lex.t_string() {
+                region v {
+                    let vb = alloc_slice[v](64, byte_of(0));
+                    if value_of(sql, toks, i + 2, vb) >= 0 {
+                        r = set_app();
+                    }
+                }
+            }
+        }
+    }
+    return r;
+}
+
+// The string of token `i` into `out`, its doubled quotes made one: its length, or -1 if it is longer than 63 bytes or holds a byte that is not printable ASCII
+// (PostgreSQL cuts the first to 63 bytes and writes `?` for each of the others: the engine does not take what PostgreSQL would change).
+fn value_of[&s, &t, &o](sql: &s [byte], toks: &t [int], i: int, out: &!o [byte]) -> [] int {
+    let a = parse.tstart(toks, i);
+    let z = a + parse.tlen(toks, i);
+    var o = 0;
+    var j = a;
+    while j < z {
+        let c = int_of(sql[j]);
+        if c < 32 || c > 126 || o >= 63 || o >= len(out) {
+            return 0 - 1;
+        }
+        out[o] = sql[j];
+        o = o + 1;
+        if c == 39 && j + 1 < z {
+            j = j + 1;
+        }
+        j = j + 1;
+    }
+    return o;
+}
+
+// The value of a `SET application_name` (`which` answered `set_app()`) into `out` (64 bytes): its length, or -1.
+pub fn set_value[&s, &o](sql: &s [byte], out: &!o [byte]) -> [] int {
+    var l = 0 - 1;
+    if len(sql) > 1024 {
+        return l;
+    }
+    region t {
+        let toks = alloc_slice[t](4 * (len(sql) + 8), 0);
+        let n = tokens(sql, toks);
+        if n >= 4 && parse.tkind(toks, n - 1) == lex.t_string() {
+            l = value_of(sql, toks, n - 1, out);
+        }
+    }
+    return l;
+}
+
+// Whether `value` is the `application_name` kept in `kv` (10 ints: its length, then its bytes seven to an int); if not, it is kept there. PostgreSQL reports a
+// setting to the client only when its value changes.
+pub fn kept[&k, &v](kv: &!k [int], value: &v [byte]) -> [] bool {
+    var same = len(kv) >= 10 && kv[0] == len(value);
+    var i = 0;
+    while same && i < len(value) {
+        same = kv[1 + i / 7] / pow7(i % 7) % 256 == int_of(value[i]);
+        i = i + 1;
+    }
+    if !same && len(kv) >= 10 && len(value) <= 63 {
+        var j = 0;
+        while j < 9 {
+            kv[1 + j] = 0;
+            j = j + 1;
+        }
+        kv[0] = len(value);
+        i = 0;
+        while i < len(value) {
+            kv[1 + i / 7] = kv[1 + i / 7] + int_of(value[i]) * pow7(i % 7);
+            i = i + 1;
+        }
+    }
+    return same;
+}
+
+fn pow7(k: int) -> [] int {
+    var v = 1;
+    var i = 0;
+    while i < k {
+        v = v * 256;
+        i = i + 1;
+    }
+    return v;
+}
+
+// ---- the session's functions
+
+// Which of the session's functions token `i` begins, and how many tokens it takes: (kind, tokens), kind 0 if none. 1 `version()`, 2 `current_schema()` (or
+// bare), 3 `current_database()`, 4 `current_catalog`, 5 `current_user`, 6 `session_user`.
+fn call_at[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] (int, int) {
+    let paren = parse.punct(sql, toks, i + 1, n, '(') && parse.punct(sql, toks, i + 2, n, ')');
+    if parse.kw(sql, toks, i, n, "version") && paren {
+        return (1, 3);
+    }
+    if parse.kw(sql, toks, i, n, "current_schema") {
+        if paren {
+            return (2, 3);
+        }
+        return (2, 1);
+    }
+    if parse.kw(sql, toks, i, n, "current_database") && paren {
+        return (3, 3);
+    }
+    if parse.kw(sql, toks, i, n, "current_catalog") {
+        return (4, 1);
+    }
+    if parse.kw(sql, toks, i, n, "current_user") {
+        return (5, 1);
+    }
+    if parse.kw(sql, toks, i, n, "session_user") {
+        return (6, 1);
+    }
+    return (0, 0);
+}
+
+fn call_name(kind: int) -> [] &static [byte] {
+    if kind == 1 {
+        return "version";
+    }
+    if kind == 2 {
+        return "current_schema";
+    }
+    if kind == 3 {
+        return "current_database";
+    }
+    if kind == 4 {
+        return "current_catalog";
+    }
+    if kind == 5 {
+        return "current_user";
+    }
+    return "session_user";
+}
+
+// A label written as a quoted name: `"`, the bytes with each `"` doubled, `"`.
+fn quoted[&o, &m](out: &!o [byte], at: int, name: &m [byte]) -> [] int {
+    if at < 0 || at + 2 + 2 * len(name) > len(out) {
+        return 0 - 1;
+    }
+    var o = at;
+    out[o] = byte_of('"');
+    o = o + 1;
+    var i = 0;
+    while i < len(name) {
+        out[o] = name[i];
+        o = o + 1;
+        if int_of(name[i]) == '"' {
+            out[o] = name[i];
+            o = o + 1;
+        }
+        i = i + 1;
+    }
+    out[o] = byte_of('"');
+    return o + 1;
+}
+
+fn put[&o](out: &!o [byte], at: int, s: &static [byte]) -> [] int {
+    if at < 0 || at + len(s) > len(out) {
+        return 0 - 1;
+    }
+    return exec.copy(s, 0, len(s), out, at);
+}
+
+// The label of token `i`, an alias: an unquoted name in lower case, a quoted one as it is written (its doubled quotes made one). Into `out`: its length, or -1.
+fn label[&s, &t, &o](sql: &s [byte], toks: &t [int], i: int, out: &!o [byte]) -> [] int {
+    let a = parse.tstart(toks, i);
+    let l = parse.tlen(toks, i);
+    if l > 63 || l > len(out) {
+        return 0 - 1;
+    }
+    var o = 0;
+    var j = a;
+    while j < a + l {
+        var c = int_of(sql[j]);
+        if parse.tkind(toks, i) == lex.t_ident() && c >= 'A' && c <= 'Z' {
+            c = c + 32;
+        }
+        out[o] = byte_of(c);
+        o = o + 1;
+        if c == '"' && parse.tkind(toks, i) == lex.t_quoted() {
+            j = j + 1;
+        }
+        j = j + 1;
+    }
+    return o;
+}
+
+// `select` of the session's functions alone, each with an alias or none (up to 8; no FROM, nothing after): written over a table of the room holding their
+// one row, `select A.c0 AS "<label>", ... FROM "#dN" A`, into `out`. Its length, -1 if the statement is not one, or a refusal.
+pub fn rewrite[&q, &b, &s, &o](w: &!q exec.Work, b: &b subq.Sub, sql: &s [byte], out: &!o [byte]) -> [] int {
+    if len(sql) > 1024 {
+        return 0 - 1;
+    }
+    var r = 0 - 1;
+    region t {
+        let toks = alloc_slice[t](4 * (len(sql) + 8), 0);
+        let kinds = alloc_slice[t](8, 0);
+        let labels = alloc_slice[t](8 * 64, byte_of(0));
+        let lens = alloc_slice[t](8, 0);
+        let n = tokens(sql, toks);
+        var ok = n >= 2 && parse.kw(sql, toks, 0, n, "select");
+        var i = 1;
+        var c = 0;
+        while ok && i < n {
+            let (kind, used) = call_at(sql, toks, i, n);
+            if kind == 0 || c >= 8 {
+                ok = false;
+            } else {
+                kinds[c] = kind;
+                i = i + used;
+                var al = 0 - 1;
+                if parse.kw(sql, toks, i, n, "as") && i + 1 < n && (parse.tkind(toks, i + 1) == lex.t_ident() || parse.tkind(toks, i + 1) == lex.t_quoted()) {
+                    al = i + 1;
+                    i = i + 2;
+                } else if i < n && parse.tkind(toks, i) == lex.t_quoted() || i < n && parse.tkind(toks, i) == lex.t_ident() && !parse.is_reserved(sql, parse.tstart(toks, i), parse.tlen(toks, i)) {
+                    al = i;
+                    i = i + 1;
+                }
+                if al >= 0 {
+                    lens[c] = label(sql, toks, al, labels[64 * c..64 * c + 64]);
+                } else {
+                    lens[c] = exec.copy(call_name(kind), 0, len(call_name(kind)), labels[64 * c..64 * c + 64], 0);
+                }
+                if lens[c] < 0 {
+                    ok = false;
+                }
+                c = c + 1;
+                if i < n && !parse.punct(sql, toks, i, n, ',') {
+                    ok = false;
+                } else if i < n {
+                    i = i + 1;
+                    if i >= n {
+                        ok = false;
+                    }
+                }
+            }
+        }
+        if ok && c > 0 {
+            let room = build(w, b, kinds[0..c]);
+            if room < 0 {
+                r = room;
+            } else {
+                var o = put(out, 0, "select ");
+                var k = 0;
+                while k < c {
+                    if k > 0 {
+                        o = put(out, o, ", ");
+                    }
+                    o = put(out, o, "A.c");
+                    o = isch.digits(out, o, k);
+                    o = put(out, o, " AS ");
+                    o = quoted(out, o, labels[64 * k..64 * k + lens[k]]);
+                    k = k + 1;
+                }
+                o = put(out, o, " FROM \"#d");
+                o = isch.digits(out, o, room + 1);
+                o = put(out, o, "\" A");
+                if o < 0 {
+                    r = exec.too_big();
+                } else {
+                    r = o;
+                }
+            }
+        }
+    }
+    return r;
+}
+
+// The table of the room holding the one row of the calls `kinds`: its number, or a refusal.
+fn build[&q, &b, &k](w: &!q exec.Work, b: &b subq.Sub, kinds: &k [int]) -> [] int {
+    var t = 0 - 1;
+    region g {
+        let sp = alloc_slice[g](64, byte_of(0));
+        var sl = 0;
+        var k = 0;
+        while k < len(kinds) {
+            if k > 0 {
+                sp[sl] = byte_of(' ');
+                sl = sl + 1;
+            }
+            sp[sl] = byte_of('c');
+            sp[sl + 1] = byte_of('0' + k);
+            sp[sl + 2] = byte_of(':');
+            if kinds[k] == 1 {
+                sp[sl + 3] = byte_of('t');
+            } else {
+                sp[sl + 3] = byte_of('n');
+            }
+            sl = sl + 4;
+            k = k + 1;
+        }
+        let def = alloc_slice[g](800, byte_of(0));
+        let dl = isch.def_of(sp[0..sl], def);
+        if dl > 0 {
+            t = vtab.begin(contents(w.vti), contents(w.vt), def[0..dl]);
+        }
+        if t >= 0 {
+            let one = alloc_slice[g](1024, byte_of(0));
+            var o = 0;
+            k = 0;
+            while k < len(kinds) {
+                let kind = kinds[k];
+                if kind == 1 {
+                    o = isch.text_s(one, o, version_text());
+                } else if kind == 2 {
+                    o = isch.text_s(one, o, "public");
+                } else if kind == 3 || kind == 4 {
+                    o = isch.text_v(one, o, subq.current(b));
+                } else {
+                    o = isch.text_s(one, o, "postgres");
+                }
+                k = k + 1;
+            }
+            if o <= 0 || !vtab.add(contents(w.vti), contents(w.vt), one[0..o]) {
+                t = 0 - 1;
+            } else {
+                vtab.keep(contents(w.vti));
+            }
+        }
+    }
+    if t < 0 {
+        return exec.too_big();
+    }
+    return t;
+}

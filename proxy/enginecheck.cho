@@ -27,6 +27,7 @@ import cdb.row;
 import cdb.large;
 import cdb.temp;
 import cdb.cmsg;
+import cdb.sessq;
 
 // `enginecheck PAGEFILE [CRASH TORN]`: the engine's statements (src/exec.cho, src/execw.cho) over a page file, for tests/engine_check.py. PAGEFILE is made if it is missing; the branch is slot 0 of its catalog. Standard
 // input, a line each:
@@ -223,6 +224,64 @@ fn put_changes[&i, &q](io: &!i Io, w: &!q exec.Work) -> [io_write] int {
         }
         putchar(io, '\n');
         c = c + 1;
+    }
+    return 0;
+}
+
+// A SHOW or a SET (6eh), as src/serve.cho `session_step` answers it: `ok SHOW 1`, its tag, the column's name, type and value; `ok SET 0`, its tag and `P` the
+// value of the ParameterStatus that follows; or `error 25P02`, or `refused` and its tag (which fails an open transaction). Then the session's state.
+fn session_line[&i, &s, &f](io: &!i Io, sql: &s [byte], fl: &!f [int]) -> [io_write] int {
+    let sk = sessq.which(sql);
+    let state = session.state(fl[40..48]);
+    if state == session.failed() {
+        put_str(io, "error 25P02\n");
+    } else if sk < 0 || sk == sessq.set_app() && state != session.idle() {
+        put_str(io, "refused ");
+        if sk < 0 {
+            put_str(io, codes.refusal_name(sk));
+        } else {
+            put_str(io, codes.refusal_name(codes.session_in_txn()));
+        }
+        putchar(io, '\n');
+        if state == session.open_txn() {
+            fl[40] = session.failed();
+        }
+    } else if sk == sessq.set_app() {
+        put_str(io, "ok SET 0\nG SET\nP ");
+        region v {
+            let vb = alloc_slice[v](64, byte_of(0));
+            let vl = sessq.set_value(sql, vb);
+            var j = 0;
+            while j < vl {
+                hex_byte(io, int_of(vb[j]));
+                j = j + 1;
+            }
+        }
+        putchar(io, '\n');
+    } else {
+        put_str(io, "ok SHOW 1\nG SHOW\nN ");
+        let nm = sessq.show_name(sk);
+        var j = 0;
+        while j < len(nm) {
+            hex_byte(io, int_of(nm[j]));
+            j = j + 1;
+        }
+        put_str(io, "\nT 25\nR ");
+        let vl = sessq.show_value(sk);
+        j = 0;
+        while j < len(vl) {
+            hex_byte(io, int_of(vl[j]));
+            j = j + 1;
+        }
+        putchar(io, '\n');
+    }
+    let now = session.state(fl[40..48]);
+    if now == session.idle() {
+        put_str(io, "S I\n.\n");
+    } else if now == session.open_txn() {
+        put_str(io, "S T\n.\n");
+    } else {
+        put_str(io, "S E\n.\n");
     }
     return 0;
 }
@@ -965,6 +1024,9 @@ fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, 
                 } else if starts(all, ls, le, "!messages") {
                     // after an error with PostgreSQL's own message (6dr 3), a line `M` and the message in hex
                     fl[49 + 4096] = 1;
+                } else if le > ls && view < 0 && sessq.which(all[ls..le]) != 0 {
+                    // a SHOW or a SET (docs/m3-engine.md 6eh): the session's, answered as src/serve.cho answers it
+                    session_line(io, all[ls..le], fl);
                 } else if le > ls {
                     // the connection's temporary tables in the room (6dr 1)
                     temp.load(w, 0);
