@@ -10,6 +10,8 @@ import os
 import re
 import tempfile
 
+import engine_pgdesc
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLIENTS = os.path.join(HERE, "clients")
 
@@ -102,7 +104,7 @@ MAIN = TABLES + [(s, "order") for s in psql("\\d") + psql("\\dt") + psql("\\dn")
     ("select c.relname from pg_class c where c.oid > 0 and c.relkind = 'r' and c.relnamespace = 2200", "set", ("catalog-oid", None)),
     ("select datname, oid from pg_database", "set", ("catalog-oid", None)),
     # a column not built, all of them, a name of the room's
-    ("select relname, relhasindex from pg_class where relkind = 'r' and relnamespace = 2200", "set", ("catalog-column", None)),
+    ("select relname, relpages from pg_class where relkind = 'r' and relnamespace = 2200", "set", ("catalog-column", None)),
     ("select * from pg_namespace", "set", ("catalog-column", None)),
     ("select n.* from pg_namespace n", "set", ("catalog-column", None)),
     ("select \"#u\" from pg_namespace", "set", ("catalog-column", "42703")),
@@ -117,7 +119,7 @@ MAIN = TABLES + [(s, "order") for s in psql("\\d") + psql("\\dt") + psql("\\dn")
     ("select nspowner::text from pg_namespace", "set", ("catalog-type", None)),
     ("select coalesce(nspname, 'x') from pg_namespace", "set", ("catalog-type", None)),
     # the relations not built, and writes
-    ("select count(*) from pg_attribute", "set", ("catalog-relation", None)),
+    ("select count(*) from pg_type", "set", ("catalog-relation", None)),
     ("select count(*) from pg_catalog.pg_index i join pg_class c on c.oid = i.indrelid where c.relkind = 'r' and c.relnamespace = 2200", "set", ("catalog-relation", None)),
     ("select count(*) from pg_index i join pg_class c on c.oid = i.indrelid where c.relkind = 'r' and c.relnamespace = 2200", "set", ("catalog-relation", None)),
     ("delete from pg_namespace where false", "write", ("catalog-write", None)),
@@ -302,10 +304,11 @@ def tally(ec):
 
 
 def pgcat(pg, ec):
-    """6ee's scenes, `\\l`, and the recordings counted (docs/m3-engine.md 6ee)."""
+    """6ee's scenes, `\\l`, 6ef's `\\d TABLE`, and the recordings counted (docs/m3-engine.md 6ee, 6ef)."""
     fails = 0
     for name, items in SCENES:
         fails += scene(ec, name, items)
     fails += databases(ec)
+    fails += engine_pgdesc.pgdesc(ec)
     tally(ec)
     return fails, []

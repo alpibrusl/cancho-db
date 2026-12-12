@@ -323,6 +323,9 @@ pub fn def_of[&o](sp: &static [byte], out: &!o [byte]) -> [] int {
             ty = row.t_bool();
         } else if c == 't' {
             ty = row.t_text();
+        } else if c == 's' {
+            // (`pg_catalog`'s `int2` columns: docs/m3-engine.md 6ef)
+            ty = row.t_int2();
         }
         out[at] = byte_of(ty);
         out[at + 1] = byte_of(0);
@@ -1207,7 +1210,7 @@ fn udt_name(ty: int) -> [] &static [byte] {
 // `column_default` of a column of type `ty` whose default is the stored value at `da` of `e` (-1: none) into `out` at `at`: (where it ends, whether it is
 // known). PostgreSQL writes the default as it was written (6dt, measured), the engine keeps its value: where two writings give one value and two texts, the
 // text is not known (a null in the row, the column refused).
-fn default_text[&o, &e](out: &!o [byte], at: int, e: &e [byte], ty: int, da: int) -> [] (int, bool) {
+pub fn default_text[&o, &e](out: &!o [byte], at: int, e: &e [byte], ty: int, da: int) -> [] (int, bool) {
     if da < 0 {
         return (null_v(out, at), true);
     }

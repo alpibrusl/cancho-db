@@ -68,7 +68,8 @@ transaction):
     `substr` and `repeat`, in a join's conditions too where the pattern is written in the statement;
   - `information_schema.tables` and `information_schema.columns`, read-only, for the branch's tables, wherever a table is read (6dt);
   - psql's `\d`, `\dt`, `\dn` and `\l`: `pg_class`, `pg_namespace`, `pg_am` and `pg_database` as far as they read them, read-only, `\l`
-    listing the branches (6ee);
+    listing the branches (6ee); and the first three statements of `\d TABLE`, its lookup, its row of `pg_class` and its columns in
+    `pg_attribute`, with a relation's oid the engine's own (6ef);
   - `check` constraints of any expression it computes, including `~`, `!~` and `length`;
   - references to another table's key, with `on delete cascade` and `set null`.
 - **History**: `AS OF` a commit, and an erase that removes a row and every past version of it from the file,
@@ -119,8 +120,9 @@ the engine. Its later checks are to be counted again.
 - past 48 values, an `in` of a UNION one of whose parts has GROUP BY, HAVING, an aggregate, ORDER BY or LIMIT or names the statement around
   it, or whose left side is a cast column; a write's `in` past 63 values or 16 KiB of values (refused `engine-too-big`,
   `engine-unsupported` for the cast, `subquery` for a part that names the statement around it; 6dw);
-- the rest of the catalogue: psql's `\d TABLE`, `\di`, `\du` and `\df`, pgJDBC's metadata (what DBeaver and DataGrip read), `pg_catalog`'s other
-  relations (`pg_attribute`, `pg_tables`), a relation's oid, every other view of `information_schema`, the views'
+- the rest of the catalogue: psql's `\d TABLE` past its first three statements (indexes and constraints first: psql prints nothing until all
+  twelve are answered), `\di`, `\du` and `\df`, pgJDBC's metadata (what DBeaver and DataGrip read), `pg_catalog`'s other relations (`pg_index`,
+  `pg_tables`), an identity's `attidentity`, a relation's oid as PostgreSQL numbers it, every other view of `information_schema`, the views'
   `..._catalog` columns, PostgreSQL's own rows in them (a statement they could reach is refused `catalog-system`), a temporary table's rows
   (a view read while one is held is refused `catalog-temporary`), `column_default` where it depends on how a default was written, an identity's
   columns, `generation_expression`, `coalesce` or a CASE of a view's column (6dt); a Describe gives `text` for an uncast parameter compared
