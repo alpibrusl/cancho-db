@@ -1,0 +1,486 @@
+edition 9;
+module cdb.jdbcmeta;
+
+import cdb.exec;
+import cdb.eval;
+import cdb.codes;
+import cdb.pager;
+import cdb.subq;
+import cdb.pgfoot;
+import cdb.jdbcrows;
+import cdb.temp;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// pgJDBC's metadata as a GUI's schema browser reads it (docs/m3-engine.md 6ei): `getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getIndexInfo`,
+// `getImportedKeys`, `getExportedKeys`, `getProcedures`, `getFunctions` and the `max_index_keys` the keys ask first. Each statement is recognised whole in
+// pgJDBC 42.7.15's text with the filters it may carry, its parameters' values read, and answered from a table of the room computed for them (src/jdbcrows.cho,
+// which matches LIKE's patterns); where a system schema or the connection's temporary tables could add rows, refused.
+
+// The families: 0 `getSchemas`, 1 `getTables`, 2 `getColumns`, 3 `getPrimaryKeys`, 4 `getIndexInfo`, 5 `getImportedKeys`, 6 `getExportedKeys`,
+// 7 `getProcedures`, 8 `getFunctions`, 9 `max_index_keys`. What `matched` finds is in `ps`: [0] the family, [1] the parameter of the schema's filter (0:
+// none), [2] the relation's (a procedure's), [3] the column's, [4] 1 for `getIndexInfo`'s unique alone, [5] 1 if `getTables` names table types, [6] which
+// (a bit for each `clause`), [7] how many parameters.
+pub fn max_text() -> [] int {
+    return 4096;
+}
+
+// pgJDBC 42.7.15's text of each (`PgDatabaseMetaData`, as sent to PostgreSQL 16: docs/m3-engine.md 6ei 1), its runs of white space made one space, up to
+// where its filters begin.
+fn prefix(f: int) -> [] &static [byte] {
+    if f == 0 {
+        return "SELECT nspname AS \"TABLE_SCHEM\", current_database() AS \"TABLE_CATALOG\" FROM pg_catalog.pg_namespace WHERE nspname <> 'pg_toast' AND (nspname OPERATOR(pg_catalog.!~) '^pg_temp_' OR nspname = (pg_catalog.current_schemas(true))[1]) AND (nspname OPERATOR(pg_catalog.!~) '^pg_toast_temp_' OR nspname OPERATOR(pg_catalog.=) pg_catalog.replace((pg_catalog.current_schemas(true))[1], 'pg_temp_', 'pg_toast_temp_'))";
+    }
+    if f == 1 {
+        return "SELECT current_database() AS \"TABLE_CAT\", n.nspname AS \"TABLE_SCHEM\", c.relname AS \"TABLE_NAME\", CASE n.nspname OPERATOR(pg_catalog.~) '^pg_' OR n.nspname = 'information_schema' WHEN true THEN CASE WHEN n.nspname = 'pg_catalog' OR n.nspname = 'information_schema' THEN CASE c.relkind WHEN 'r' THEN 'SYSTEM TABLE' WHEN 'v' THEN 'SYSTEM VIEW' WHEN 'i' THEN 'SYSTEM INDEX' ELSE NULL END WHEN n.nspname = 'pg_toast' THEN CASE c.relkind WHEN 'r' THEN 'SYSTEM TOAST TABLE' WHEN 'i' THEN 'SYSTEM TOAST INDEX' ELSE NULL END ELSE CASE c.relkind WHEN 'r' THEN 'TEMPORARY TABLE' WHEN 'p' THEN 'TEMPORARY TABLE' WHEN 'i' THEN 'TEMPORARY INDEX' WHEN 'S' THEN 'TEMPORARY SEQUENCE' WHEN 'v' THEN 'TEMPORARY VIEW' ELSE NULL END END WHEN false THEN CASE c.relkind WHEN 'r' THEN 'TABLE' WHEN 'p' THEN 'PARTITIONED TABLE' WHEN 'i' THEN 'INDEX' WHEN 'P' then 'PARTITIONED INDEX' WHEN 'S' THEN 'SEQUENCE' WHEN 'v' THEN 'VIEW' WHEN 'c' THEN 'TYPE' WHEN 'f' THEN 'FOREIGN TABLE' WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE NULL END ELSE NULL END AS \"TABLE_TYPE\", d.description AS \"REMARKS\", '' as \"TYPE_CAT\", '' as \"TYPE_SCHEM\", '' as \"TYPE_NAME\", '' AS \"SELF_REFERENCING_COL_NAME\", '' AS \"REF_GENERATION\" FROM pg_catalog.pg_namespace n, pg_catalog.pg_class c LEFT JOIN pg_catalog.pg_description d ON (c.oid = d.objoid AND d.objsubid = 0 and d.classoid OPERATOR(pg_catalog.=) 'pg_class'::regclass) WHERE c.relnamespace = n.oid";
+    }
+    if f == 2 {
+        return "SELECT * FROM (SELECT current_database() AS current_database, n.nspname,c.relname,a.attname,a.atttypid,a.attnotnull OR (t.typtype = 'd' AND t.typnotnull) AS attnotnull,a.atttypmod,a.attlen,t.typtypmod,row_number() OVER (PARTITION BY a.attrelid ORDER BY a.attnum) AS attnum, nullif(a.attidentity, '') as attidentity,nullif(a.attgenerated, '') as attgenerated,pg_catalog.pg_get_expr(def.adbin, def.adrelid) AS adsrc,dsc.description,t.typbasetype,t.typtype FROM pg_catalog.pg_namespace n JOIN pg_catalog.pg_class c ON (c.relnamespace = n.oid) JOIN pg_catalog.pg_attribute a ON (a.attrelid=c.oid) JOIN pg_catalog.pg_type t ON (a.atttypid = t.oid) LEFT JOIN pg_catalog.pg_attrdef def ON (a.attrelid=def.adrelid AND a.attnum = def.adnum) LEFT JOIN pg_catalog.pg_description dsc ON (c.oid=dsc.objoid AND a.attnum = dsc.objsubid) LEFT JOIN pg_catalog.pg_class dc ON (dc.oid=dsc.classoid AND dc.relname='pg_class') LEFT JOIN pg_catalog.pg_namespace dn ON (dc.relnamespace=dn.oid AND dn.nspname='pg_catalog') WHERE c.relkind in ('r','p','v','f','m') and a.attnum > 0 AND NOT a.attisdropped";
+    }
+    if f == 3 {
+        return "SELECT result.TABLE_CAT AS \"TABLE_CAT\", result.TABLE_SCHEM AS \"TABLE_SCHEM\", result.TABLE_NAME AS \"TABLE_NAME\", result.COLUMN_NAME AS \"COLUMN_NAME\", result.KEY_SEQ AS \"KEY_SEQ\", result.PK_NAME AS \"PK_NAME\"FROM (SELECT current_database() AS TABLE_CAT, n.nspname AS TABLE_SCHEM, ct.relname AS TABLE_NAME, a.attname AS COLUMN_NAME, (information_schema._pg_expandarray(con.conkey)).n AS KEY_SEQ, con.conname AS PK_NAME, information_schema._pg_expandarray(con.conkey) AS KEYS, a.attnum AS A_ATTNUM FROM pg_catalog.pg_constraint con JOIN pg_catalog.pg_class ct ON (con.conrelid = ct.oid) JOIN pg_catalog.pg_namespace n ON (ct.relnamespace = n.oid) JOIN pg_catalog.pg_attribute a ON (a.attrelid = ct.oid) WHERE con.contype = 'p'";
+    }
+    if f == 4 {
+        return "SELECT tmp.TABLE_CAT AS \"TABLE_CAT\", tmp.TABLE_SCHEM AS \"TABLE_SCHEM\", tmp.TABLE_NAME AS \"TABLE_NAME\", tmp.NON_UNIQUE AS \"NON_UNIQUE\", tmp.INDEX_QUALIFIER AS \"INDEX_QUALIFIER\", tmp.INDEX_NAME AS \"INDEX_NAME\", tmp.TYPE AS \"TYPE\", tmp.ORDINAL_POSITION AS \"ORDINAL_POSITION\", trim(both '\"' from pg_catalog.pg_get_indexdef(tmp.CI_OID, tmp.ORDINAL_POSITION, false)) AS \"COLUMN_NAME\", CASE tmp.AM_NAME WHEN 'btree' THEN CASE tmp.I_INDOPTION[tmp.ORDINAL_POSITION - 1] & 1::smallint WHEN 1 THEN 'D' ELSE 'A' END ELSE NULL END AS \"ASC_OR_DESC\", tmp.CARDINALITY AS \"CARDINALITY\", tmp.PAGES AS \"PAGES\", tmp.FILTER_CONDITION AS \"FILTER_CONDITION\", tmp.REMARKS AS \"REMARKS\"FROM (SELECT current_database() AS TABLE_CAT, n.nspname AS TABLE_SCHEM, ct.relname AS TABLE_NAME, NOT i.indisunique AS NON_UNIQUE, NULL AS INDEX_QUALIFIER, ci.relname AS INDEX_NAME, CASE i.indisclustered WHEN true THEN 1 ELSE CASE am.amname WHEN 'hash' THEN 2 ELSE 3 END END AS TYPE, (information_schema._pg_expandarray(i.indkey)).n AS ORDINAL_POSITION, ci.reltuples AS CARDINALITY, ci.relpages AS PAGES, pg_catalog.pg_get_expr(i.indpred, i.indrelid) AS FILTER_CONDITION, ci.oid AS CI_OID, i.indoption AS I_INDOPTION, am.amname AS AM_NAME, d.description AS REMARKS FROM pg_catalog.pg_class ct JOIN pg_catalog.pg_namespace n ON (ct.relnamespace = n.oid) JOIN pg_catalog.pg_index i ON (ct.oid = i.indrelid) JOIN pg_catalog.pg_class ci ON (ci.oid = i.indexrelid) JOIN pg_catalog.pg_am am ON (ci.relam = am.oid) LEFT JOIN pg_catalog.pg_description d ON (ci.oid = d.objoid) WHERE true";
+    }
+    if f == 5 || f == 6 {
+        return "SELECT current_database() AS \"PKTABLE_CAT\", pkn.nspname AS \"PKTABLE_SCHEM\", pkc.relname AS \"PKTABLE_NAME\", pka.attname AS \"PKCOLUMN_NAME\", current_database() AS \"FKTABLE_CAT\", fkn.nspname AS \"FKTABLE_SCHEM\", fkc.relname AS \"FKTABLE_NAME\", fka.attname AS \"FKCOLUMN_NAME\", pos.n AS \"KEY_SEQ\", CASE con.confupdtype WHEN 'c' THEN 0 WHEN 'n' THEN 2 WHEN 'd' THEN 4 WHEN 'r' THEN 1 WHEN 'p' THEN 1 WHEN 'a' THEN 3 ELSE NULL END AS \"UPDATE_RULE\", CASE con.confdeltype WHEN 'c' THEN 0 WHEN 'n' THEN 2 WHEN 'd' THEN 4 WHEN 'r' THEN 1 WHEN 'p' THEN 1 WHEN 'a' THEN 3 ELSE NULL END AS \"DELETE_RULE\", con.conname AS \"FK_NAME\", pkic.relname AS \"PK_NAME\", CASE WHEN con.condeferrable AND con.condeferred THEN 5 WHEN con.condeferrable THEN 6 ELSE 7 END AS \"DEFERRABILITY\" FROM pg_catalog.pg_namespace pkn, pg_catalog.pg_class pkc, pg_catalog.pg_attribute pka, pg_catalog.pg_namespace fkn, pg_catalog.pg_class fkc, pg_catalog.pg_attribute fka, pg_catalog.pg_constraint con, pg_catalog.generate_series(1, 32) pos(n), pg_catalog.pg_class pkic WHERE pkn.oid = pkc.relnamespace AND pkc.oid = pka.attrelid AND pka.attnum = con.confkey[pos.n] AND con.confrelid = pkc.oid AND fkn.oid = fkc.relnamespace AND fkc.oid = fka.attrelid AND fka.attnum = con.conkey[pos.n] AND con.conrelid = fkc.oid AND con.contype = 'f' AND (pkic.relkind = 'i' OR pkic.relkind = 'I') AND pkic.oid = con.conindid";
+    }
+    if f == 7 {
+        return "SELECT current_database() AS \"PROCEDURE_CAT\", n.nspname AS \"PROCEDURE_SCHEM\", p.proname AS \"PROCEDURE_NAME\", NULL, NULL, NULL, d.description AS \"REMARKS\", 2 AS \"PROCEDURE_TYPE\", p.proname OPERATOR(pg_catalog.||) '_' OPERATOR(pg_catalog.||) p.oid AS \"SPECIFIC_NAME\" FROM pg_catalog.pg_namespace n, pg_catalog.pg_proc p LEFT JOIN pg_catalog.pg_description d ON (p.oid=d.objoid) LEFT JOIN pg_catalog.pg_class c ON (d.classoid=c.oid AND c.relname='pg_proc') LEFT JOIN pg_catalog.pg_namespace pn ON (c.relnamespace=pn.oid AND pn.nspname='pg_catalog') WHERE p.pronamespace=n.oid AND p.prokind='p'";
+    }
+    return "SELECT current_database() AS \"FUNCTION_CAT\", n.nspname AS \"FUNCTION_SCHEM\", p.proname AS \"FUNCTION_NAME\", d.description AS \"REMARKS\", CASE WHEN (pg_catalog.format_type(p.prorettype, null) = 'unknown') THEN 0 WHEN (substring(pg_get_function_result(p.oid) from 0 for 6) = 'TABLE') OR (substring(pg_get_function_result(p.oid) from 0 for 6) = 'SETOF') THEN 2 ELSE 1 END AS \"FUNCTION_TYPE\", p.proname OPERATOR(pg_catalog.||) '_' OPERATOR(pg_catalog.||) p.oid AS \"SPECIFIC_NAME\" FROM pg_catalog.pg_proc p INNER JOIN pg_catalog.pg_namespace n ON p.pronamespace=n.oid LEFT JOIN pg_catalog.pg_description d ON p.oid=d.objoid WHERE true AND p.prokind='f'";
+}
+
+// The 18 clauses of `getTables`'s table types (pgJDBC's `tableTypeClauses`), in the order of `clause_kind`.
+fn clause(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "( c.relkind = 'r' AND n.nspname OPERATOR(pg_catalog.!~) '^pg_' AND n.nspname <> 'information_schema' )";
+    }
+    if k == 1 {
+        return "( c.relkind = 'v' AND n.nspname <> 'pg_catalog' AND n.nspname <> 'information_schema' )";
+    }
+    if k == 2 {
+        return "( c.relkind = 'f' )";
+    }
+    if k == 3 {
+        return "( c.relkind = 'i' AND n.nspname OPERATOR(pg_catalog.!~) '^pg_' AND n.nspname <> 'information_schema' )";
+    }
+    if k == 4 {
+        return "( c.relkind = 'm' )";
+    }
+    if k == 5 {
+        return "( c.relkind = 'I' AND n.nspname OPERATOR(pg_catalog.!~) '^pg_' AND n.nspname <> 'information_schema' )";
+    }
+    if k == 6 {
+        return "( c.relkind = 'p' AND n.nspname OPERATOR(pg_catalog.!~) '^pg_' AND n.nspname <> 'information_schema' )";
+    }
+    if k == 7 {
+        return "( c.relkind = 'S' )";
+    }
+    if k == 8 {
+        return "( c.relkind = 'i' AND (n.nspname = 'pg_catalog' OR n.nspname = 'information_schema') )";
+    }
+    if k == 9 {
+        return "( c.relkind = 'r' AND (n.nspname = 'pg_catalog' OR n.nspname = 'information_schema') )";
+    }
+    if k == 10 {
+        return "( c.relkind = 'i' AND n.nspname = 'pg_toast' )";
+    }
+    if k == 11 {
+        return "( c.relkind = 'r' AND n.nspname = 'pg_toast' )";
+    }
+    if k == 12 {
+        return "( c.relkind = 'v' AND (n.nspname = 'pg_catalog' OR n.nspname = 'information_schema') )";
+    }
+    if k == 13 {
+        return "( c.relkind = 'i' AND n.nspname OPERATOR(pg_catalog.~) '^pg_temp_' )";
+    }
+    if k == 14 {
+        return "( c.relkind = 'S' AND n.nspname OPERATOR(pg_catalog.~) '^pg_temp_' )";
+    }
+    if k == 15 {
+        return "( c.relkind IN ('r','p') AND n.nspname OPERATOR(pg_catalog.~) '^pg_temp_' )";
+    }
+    if k == 16 {
+        return "( c.relkind = 'v' AND n.nspname OPERATOR(pg_catalog.~) '^pg_temp_' )";
+    }
+    return "( c.relkind = 'c' AND n.nspname OPERATOR(pg_catalog.!~) '^pg_' AND n.nspname <> 'information_schema' )";
+}
+
+// ---- the statement
+
+fn digit(c: int) -> [] bool {
+    return c >= '0' && c <= '9';
+}
+
+// `t` at `i` of `s`: where it ends, or -1.
+fn lit[&s](s: &s [byte], i: int, t: &static [byte]) -> [] int {
+    if i < 0 || i + len(t) > len(s) {
+        return 0 - 1;
+    }
+    var k = 0;
+    while k < len(t) {
+        if int_of(s[i + k]) != int_of(t[k]) {
+            return 0 - 1;
+        }
+        k = k + 1;
+    }
+    return i + len(t);
+}
+
+// `t` and then `$n` at `i` of `s`: where it ends, or -1.
+fn param[&s](s: &s [byte], i: int, t: &static [byte], n: int) -> [] int {
+    var j = lit(s, i, t);
+    if j < 0 || j >= len(s) || int_of(s[j]) != '$' {
+        return 0 - 1;
+    }
+    j = j + 1;
+    let d = j;
+    var v = 0;
+    while j < len(s) && digit(int_of(s[j])) && j - d < 3 {
+        v = v * 10 + int_of(s[j]) - '0';
+        j = j + 1;
+    }
+    if j == d || v != n || j < len(s) && digit(int_of(s[j])) {
+        return 0 - 1;
+    }
+    return j;
+}
+
+// A filter `t` with the next parameter, if it is at `i`: where it ends (`ps[slot]` its parameter), else `i`.
+fn take[&s, &p](s: &s [byte], i: int, t: &static [byte], ps: &!p [int], slot: int) -> [] int {
+    if i < 0 {
+        return i;
+    }
+    let j = param(s, i, t, ps[7] + 1);
+    if j < 0 {
+        return i;
+    }
+    ps[7] = ps[7] + 1;
+    ps[slot] = ps[7];
+    return j;
+}
+
+// Whether `s` ends with `t` at `i`, and nothing after.
+fn ends[&s](s: &s [byte], i: int, t: &static [byte]) -> [] bool {
+    return i >= 0 && lit(s, i, t) == len(s);
+}
+
+fn max_keys() -> [] &static [byte] {
+    return "SELECT setting FROM pg_catalog.pg_settings WHERE name='max_index_keys'";
+}
+
+// The family of the squashed text `s` (`ps` filled as above), or -1 if it is none of them.
+fn matched[&s, &p](s: &s [byte], ps: &!p [int]) -> [] int {
+    var k = 0;
+    while k < 8 {
+        ps[k] = 0;
+        k = k + 1;
+    }
+    if ends(s, 0, max_keys()) {
+        ps[0] = 9;
+        return 9;
+    }
+    var f = 0;
+    while f < 9 {
+        if f != 6 {
+            let i = lit(s, 0, prefix(f));
+            if i >= 0 {
+                let r = rest(s, i, f, ps);
+                if r >= 0 {
+                    ps[0] = r;
+                }
+                return r;
+            }
+        }
+        f = f + 1;
+    }
+    return 0 - 1;
+}
+
+// The filters and the end of family `f` (5 either key family), after its prefix at `i`.
+fn rest[&s, &p](s: &s [byte], i: int, f: int, ps: &!p [int]) -> [] int {
+    if f == 0 {
+        let j = take(s, i, " AND nspname OPERATOR(pg_catalog.~~) ", ps, 1);
+        if ends(s, j, " ORDER BY \"TABLE_SCHEM\"") {
+            return 0;
+        }
+        return 0 - 1;
+    }
+    if f == 1 {
+        var j = take(s, i, " AND n.nspname OPERATOR(pg_catalog.~~) ", ps, 1);
+        j = take(s, j, " AND c.relname OPERATOR(pg_catalog.~~) ", ps, 2);
+        let t = lit(s, j, " AND (false");
+        if t >= 0 {
+            ps[5] = 1;
+            j = clauses(s, t, ps);
+            j = lit(s, j, " )");
+        }
+        if ends(s, j, " ORDER BY \"TABLE_TYPE\",\"TABLE_SCHEM\",\"TABLE_NAME\"") {
+            return 1;
+        }
+        return 0 - 1;
+    }
+    if f == 2 {
+        var j = take(s, i, " AND n.nspname OPERATOR(pg_catalog.~~) ", ps, 1);
+        j = take(s, j, " AND c.relname OPERATOR(pg_catalog.~~) ", ps, 2);
+        j = lit(s, j, ") c WHERE true");
+        j = take(s, j, " AND attname OPERATOR(pg_catalog.~~) ", ps, 3);
+        if ends(s, j, " ORDER BY nspname,c.relname,attnum") {
+            return 2;
+        }
+        return 0 - 1;
+    }
+    if f == 3 {
+        var j = take(s, i, " AND n.nspname OPERATOR(pg_catalog.=) ", ps, 1);
+        j = take(s, j, " AND ct.relname OPERATOR(pg_catalog.=) ", ps, 2);
+        if ends(s, j, " ) result where result.A_ATTNUM = (result.KEYS).x ORDER BY result.table_name, result.pk_name, result.key_seq") {
+            return 3;
+        }
+        return 0 - 1;
+    }
+    if f == 4 {
+        var j = take(s, i, " AND n.nspname OPERATOR(pg_catalog.=) ", ps, 1);
+        j = take(s, j, " AND ct.relname OPERATOR(pg_catalog.=) ", ps, 2);
+        let u = lit(s, j, " AND i.indisunique )");
+        if u >= 0 {
+            ps[4] = 1;
+            j = u;
+        } else {
+            j = lit(s, j, ")");
+        }
+        if ends(s, j, " AS tmp ORDER BY \"NON_UNIQUE\", \"TYPE\", \"INDEX_NAME\", \"ORDINAL_POSITION\"") {
+            return 4;
+        }
+        return 0 - 1;
+    }
+    if f == 5 {
+        // the imported keys (the referencing table's filters), else the exported (the referenced table's)
+        var j = take(s, i, " AND fkn.nspname OPERATOR(pg_catalog.=) ", ps, 1);
+        j = take(s, j, " AND fkc.relname OPERATOR(pg_catalog.=) ", ps, 2);
+        if ends(s, j, " ORDER BY pkn.nspname,pkc.relname, con.conname,pos.n") {
+            return 5;
+        }
+        if ps[7] > 0 {
+            return 0 - 1;
+        }
+        j = take(s, i, " AND pkn.nspname OPERATOR(pg_catalog.=) ", ps, 1);
+        j = take(s, j, " AND pkc.relname OPERATOR(pg_catalog.=) ", ps, 2);
+        if ends(s, j, " ORDER BY fkn.nspname,fkc.relname,con.conname,pos.n") {
+            return 6;
+        }
+        return 0 - 1;
+    }
+    var j = take(s, i, " AND n.nspname OPERATOR(pg_catalog.~~) ", ps, 1);
+    j = take(s, j, " AND p.proname OPERATOR(pg_catalog.~~) ", ps, 2);
+    if f == 7 && ends(s, j, " ORDER BY \"PROCEDURE_SCHEM\", \"PROCEDURE_NAME\", p.oid::text") {
+        return 7;
+    }
+    if f == 8 && ends(s, j, " ORDER BY \"FUNCTION_SCHEM\", \"FUNCTION_NAME\", p.oid::text") {
+        return 8;
+    }
+    return 0 - 1;
+}
+
+// `getTables`'s ` OR ( ... )` for each table type, from `i`: where they end (each a bit of `ps[6]`).
+fn clauses[&s, &p](s: &s [byte], i: int, ps: &!p [int]) -> [] int {
+    var j = i;
+    var going = true;
+    while going {
+        going = false;
+        let o = lit(s, j, " OR ");
+        var k = 0;
+        while o >= 0 && k < 18 && !going {
+            let e = lit(s, o, clause(k));
+            if e >= 0 {
+                ps[6] = bit_set(ps[6], k);
+                j = e;
+                going = true;
+            }
+            k = k + 1;
+        }
+    }
+    return j;
+}
+
+fn bit_set(m: int, k: int) -> [] int {
+    if jdbcrows.has(m, k) {
+        return m;
+    }
+    var v = 1;
+    var i = 0;
+    while i < k {
+        v = v * 2;
+        i = i + 1;
+    }
+    return m + v;
+}
+
+// Whether `sql` is one of pgJDBC's metadata statements: a Parse that declares its parameters `varchar` is taken for it (docs/m3-engine.md 6ei 2).
+pub fn recognized[&s](sql: &s [byte]) -> [] bool {
+    if len(sql) > max_text() {
+        return false;
+    }
+    var f = 0 - 1;
+    region r {
+        let sq = alloc_slice[r](max_text(), byte_of(0));
+        let ps = alloc_slice[r](8, 0);
+        let l = pgfoot.squash(sql, sq);
+        if l > 0 {
+            f = matched(sq[0..l], ps);
+        }
+    }
+    return f >= 0;
+}
+
+// ---- the answer
+
+// The parameter `k` (0: no filter) into `out`: its length, -2 for none, -1 for a null; or a refusal past `out`.
+// The text of parameter `k` (`$1` first) of the statement into `out`: its length; -1 if it is a null or is not bound (a Describe's, before its values),
+// -2 if it does not fit.
+fn param_of[&q, &o](w: &q exec.Work, k: int, out: &!o [byte]) -> [] int {
+    let n = contents(w.cx)[eval.params_at()];
+    if k < 1 || k > n {
+        return 0 - 1;
+    }
+    let a = contents(w.cx)[eval.params_at() + 2 * (k - 1) + 1];
+    let l = contents(w.cx)[eval.params_at() + 2 * (k - 1) + 2];
+    if l < 0 {
+        return 0 - 1;
+    }
+    if l > len(out) || a < 0 || a + l > len(contents(w.ar)) {
+        return 0 - 2;
+    }
+    return exec.copy(contents(w.ar), a, l, out, 0);
+}
+
+fn value_of[&q, &o](w: &q exec.Work, k: int, out: &!o [byte]) -> [] int {
+    if k == 0 {
+        return 0 - 2;
+    }
+    let l = param_of(w, k, out);
+    if l == 0 - 2 {
+        return exec.too_big();
+    }
+    return l;
+}
+
+// What PostgreSQL could add from its own schemas or from the connection's temporary tables (`held`), with filters of the schema `ns` and the relation `rel`
+// (`eq`: `=`, else LIKE): 0 if nothing, else the refusal.
+fn beyond[&p, &a, &b](f: int, ps: &p [int], ns: &a [byte], nl: int, rel: &b [byte], rl: int, held: bool) -> [] int {
+    let eq = f >= 3 && f <= 6;
+    // (every relation of `pg_catalog` and `pg_toast` is named `pg_...`; `information_schema`'s are its 69, and none of them has an index or a key: measured,
+    // 6ei 3)
+    let cat = jdbcrows.passes_s(ns, nl, "pg_catalog", eq) && jdbcrows.may_s(rel, rl, "pg_", eq);
+    let toast = jdbcrows.passes_s(ns, nl, "pg_toast", eq) && jdbcrows.may_s(rel, rl, "pg_", eq);
+    let info_s = jdbcrows.passes_s(ns, nl, "information_schema", eq);
+    let info_t = info_s && jdbcrows.info_may(rel, rl, eq, false);
+    let info_v = info_s && jdbcrows.info_may(rel, rl, eq, true);
+    let info = info_t || info_v;
+    let temp = held && (jdbcrows.may_s(ns, nl, "pg_temp_", eq) || jdbcrows.may_s(ns, nl, "pg_toast_temp_", eq));
+    if f == 0 {
+        if held {
+            return codes.cat_temporary();
+        }
+        return 0;
+    }
+    if f == 1 {
+        if ps[5] == 0 {
+            if cat || toast || info {
+                return codes.cat_system();
+            }
+            if temp {
+                return codes.cat_temporary();
+            }
+            return 0;
+        }
+        let m = ps[6];
+        // SYSTEM INDEX; SYSTEM TABLE and SYSTEM VIEW; the two of TOAST
+        if jdbcrows.has(m, 8) && cat || jdbcrows.has(m, 9) && (cat || info_t) || jdbcrows.has(m, 12) && (cat || info_v) || (jdbcrows.has(m, 10) || jdbcrows.has(m, 11)) && toast {
+            return codes.cat_system();
+        }
+        // a SEQUENCE of any schema; TEMPORARY INDEX, SEQUENCE and TABLE (a view is none of the engine's)
+        if temp && (jdbcrows.has(m, 7) || jdbcrows.has(m, 13) || jdbcrows.has(m, 14) || jdbcrows.has(m, 15)) {
+            return codes.cat_temporary();
+        }
+        return 0;
+    }
+    if f == 2 {
+        if cat || info {
+            return codes.cat_system();
+        }
+        if temp {
+            return codes.cat_temporary();
+        }
+        return 0;
+    }
+    if f == 3 || f == 4 {
+        if cat || toast {
+            return codes.cat_system();
+        }
+        if temp {
+            return codes.cat_temporary();
+        }
+        return 0;
+    }
+    if f == 5 || f == 6 {
+        if temp {
+            return codes.cat_temporary();
+        }
+        return 0;
+    }
+    if f == 7 || f == 8 {
+        // (`pg_catalog`'s functions, and `information_schema`'s, are named anything)
+        if jdbcrows.passes_s(ns, nl, "pg_catalog", false) || jdbcrows.passes_s(ns, nl, "information_schema", false) {
+            return codes.cat_system();
+        }
+    }
+    return 0;
+}
+
+// If `sql` is one of pgJDBC's metadata statements: the room's table computed for its parameters and the statement over it written into `out` (its length);
+// -1 if it is none of them; a refusal.
+pub fn rewrite[&z, &q, &b, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &b subq.Sub, sql: &s [byte], root: int, out: &!o [byte]) -> [file_read] int {
+    if len(sql) > max_text() {
+        return 0 - 1;
+    }
+    var rc = 0 - 1;
+    region r {
+        let sq = alloc_slice[r](max_text(), byte_of(0));
+        let ps = alloc_slice[r](8, 0);
+        let l = pgfoot.squash(sql, sq);
+        var f = 0 - 1;
+        if l > 0 {
+            f = matched(sq[0..l], ps);
+        }
+        if f >= 0 {
+            let ns = alloc_slice[r](256, byte_of(0));
+            let rel = alloc_slice[r](256, byte_of(0));
+            let col = alloc_slice[r](256, byte_of(0));
+            let nl = value_of(w, ps[1], ns);
+            let rl = value_of(w, ps[2], rel);
+            let cl = value_of(w, ps[3], col);
+            let eq = f >= 3 && f <= 6;
+            if nl < 0 - 2 || rl < 0 - 2 || cl < 0 - 2 {
+                rc = exec.too_big();
+            } else if !eq && (nl >= 0 && jdbcrows.bad_pattern(ns[0..nl]) || rl >= 0 && jdbcrows.bad_pattern(rel[0..rl]) || cl >= 0 && jdbcrows.bad_pattern(col[0..cl])) {
+                // (PostgreSQL's error for it, 22025, would be the answer)
+                rc = codes.cat_pattern();
+            } else {
+                // a null parameter: no row passes its filter
+                let none = nl == 0 - 1 || rl == 0 - 1 || cl == 0 - 1;
+                var no = 0;
+                if !none {
+                    no = beyond(f, ps, ns, nl, rel, rl, temp.owned(w) > 0);
+                }
+                if no < 0 {
+                    rc = no;
+                } else {
+                    rc = jdbcrows.answer(pg, w, root, subq.current(b), f, ps, ns, nl, rel, rl, col, cl, none, out);
+                }
+            }
+        }
+    }
+    return rc;
+}

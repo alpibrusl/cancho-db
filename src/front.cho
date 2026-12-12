@@ -16,6 +16,7 @@ import cdb.isch;
 import cdb.pgcat;
 import cdb.pgfoot;
 import cdb.sessq;
+import cdb.jdbcmeta;
 import cdb.pager;
 
 // SPDX-License-Identifier: EUPL-1.2
@@ -113,6 +114,16 @@ pub fn rewrite[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
             fl = body(pg, w, b, sx[0..sl], true, root);
         } else if sl != 0 - 1 {
             fl = told(b, sl);
+        }
+    }
+    // pgJDBC's metadata, each of its statements recognised whole with its filters' values (docs/m3-engine.md 6ei)
+    region j {
+        let jx = alloc_slice[j](1024, byte_of(0));
+        let jl = jdbcmeta.rewrite(pg, w, b, sql, root, jx);
+        if jl >= 0 {
+            fl = body(pg, w, b, jx[0..jl], true, root);
+        } else if jl != 0 - 1 {
+            fl = told(b, jl);
         }
     }
     if fl != 0 - 1 {

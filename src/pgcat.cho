@@ -792,6 +792,102 @@ pub fn named_so[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int) -> [fi
     return rc;
 }
 
+// The branch's relations as `pg_class` names them (`named_so` holds first): into `out`, for each a kind byte (`r` a table, `S` a sequence or an identity's,
+// `i` an index or a key's), a length byte and its name. Its length, or a refusal (docs/m3-engine.md 6ei: pgJDBC's `getTables`).
+pub fn relations[&z, &q, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, out: &!o [byte]) -> [file_read] int {
+    let nr = named_so(pg, w, root);
+    if nr < 0 {
+        return nr;
+    }
+    var o = 0;
+    var rc = 0;
+    region g {
+        let fs = alloc_slice[g](3 * 512, 0);
+        let idx = alloc_slice[g](16384, byte_of(0));
+        let (nf, il) = pgdesc.facts(pg, w, root, fs, idx);
+        if nf < 0 {
+            rc = nf;
+        }
+        // the indexes of the tree
+        var at = 0;
+        while rc == 0 && at < il {
+            let l = int_of(idx[at]);
+            o = rel_put(out, o, 'i', idx[at + 1..at + 1 + l]);
+            at = at + 2 + l + int_of(idx[at + 1 + l]);
+        }
+        let nm = alloc_slice[g](80, byte_of(0));
+        build.put_be(contents(w.key), 0, 0, 4);
+        var kl = 4;
+        var going = rc == 0;
+        while going {
+            let (nk, nv) = isch.next_table(pg, w, root, kl);
+            if nk < 0 {
+                rc = nk;
+                going = false;
+            } else if nk == 0 || nv < 4 {
+                going = false;
+            } else {
+                kl = nk;
+                let name = contents(w.key2)[4..nk];
+                o = rel_put(out, o, 'r', name);
+                let kn = pgdesc.key_name(nm, 0, name);
+                if kn > 0 {
+                    o = rel_put(out, o, 'i', nm[1..kn]);
+                }
+                let ic = tables.identity_col(contents(w.ent)[0..nv]);
+                if ic >= 0 {
+                    let sl = listed(nm, 0, name, row.col_name(contents(w.ent)[6..6 + tables.def_len(contents(w.ent))], ic));
+                    if sl > 0 {
+                        o = rel_put(out, o, 'S', nm[1..sl]);
+                    }
+                }
+                if o < 0 {
+                    going = false;
+                }
+            }
+        }
+        build.put_be(contents(w.key), 0, 0, 4);
+        contents(w.key)[4] = byte_of(3);
+        kl = 5;
+        going = rc == 0 && o >= 0 && root != 0;
+        while going {
+            let r = btree.next_after(pg, contents(w.sc), root, contents(w.key)[0..kl], false, contents(w.key2), contents(w.ent));
+            if r == btree.not_found() {
+                going = false;
+            } else if r < 0 {
+                rc = exec.tree_err(r);
+                going = false;
+            } else {
+                let nk = r / 1024;
+                if nk < 6 || nk > 255 || commit.be(contents(w.key2), 0, 4) != 0 || int_of(contents(w.key2)[4]) != 3 {
+                    going = false;
+                } else {
+                    exec.copy(contents(w.key2), 0, nk, contents(w.key), 0);
+                    kl = nk;
+                    o = rel_put(out, o, 'S', contents(w.key2)[5..nk]);
+                    going = o >= 0;
+                }
+            }
+        }
+    }
+    if rc < 0 {
+        return rc;
+    }
+    if o < 0 {
+        return exec.too_big();
+    }
+    return o;
+}
+
+fn rel_put[&o, &m](out: &!o [byte], at: int, kind: int, name: &m [byte]) -> [] int {
+    if at < 0 || len(name) > 63 || at + 2 + len(name) > len(out) {
+        return 0 - 1;
+    }
+    out[at] = byte_of(kind);
+    out[at + 1] = byte_of(len(name));
+    return exec.copy(name, 0, len(name), out, at + 2);
+}
+
 // Whether an identity's sequence of `seqs` (`build_class`: its table's number, a length byte, its name) is named `name`.
 fn ident_named[&o, &m](seqs: &o [byte], sl: int, name: &m [byte]) -> [] bool {
     var at = 0;

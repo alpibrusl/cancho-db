@@ -623,7 +623,9 @@ def extended_protocol(srv):
     refusals = [("describe-statement", parse(b"", "insert into ext values (9, $1) returning k") + M(b"D", b"S\0") + sync, b"1EZ"),
                 ("parameter-types", M(b"P", b"\0select $1 from ext\0" + struct.pack(">HI", 1, 1700)) + sync, b"EZ"),   # a type the engine has not (6cz)
                 ("binary-format", parse(b"", "select v from ext where k = $1") + M(b"B", b"\0\0" + struct.pack(">HHHi", 1, 1, 1, 4) + struct.pack(">i", 1) + struct.pack(">H", 0)) + execute + sync, b"1EZ"),
-                ("binary-format", parse(b"", "select v from ext") + M(b"B", b"\0\0" + struct.pack(">HHHH", 0, 0, 1, 1)) + execute + sync, b"1EZ"),
+                ("binary-format", parse(b"", "select v from ext") + M(b"B", b"\0\0" + struct.pack(">HHHH", 0, 0, 1, 2)) + execute + sync, b"1EZ"),   # a result format of 2
+                # (a column whose binary form the engine does not write, 6ei 4: refused when it would be described)
+                ("binary-format", parse(b"", "select v, interval '1 day' from ext") + M(b"B", b"\0\0" + struct.pack(">HHHH", 0, 0, 1, 1)) + execute + sync, b"12EZ"),
                 ("named-portal", parse(b"", "select v from ext") + M(b"B", b"cur\0\0" + struct.pack(">HHH", 0, 0, 0)) + execute + sync, b"1EZ"),
                 ("row-limit", parse(b"", "select v from ext") + Client.bind(b"", []) + M(b"E", b"\0" + struct.pack(">I", 2)) + sync, b"12EZ"),
                 ("pipeline", parse(b"", "insert into ext values (50, 'p', 0)") + Client.bind(b"", []) + execute + Client.bind(b"", []) + execute + sync, b"12C2EZ"),

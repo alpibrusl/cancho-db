@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// pgJDBC's metadata as a GUI's schema browser reads it (docs/m3-engine.md 6ei, tests/engine_jdbcmeta.py): invented tables made, then getSchemas, getTables,
+// getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, getProcedures and getFunctions, each ResultSet printed whole (its columns'
+// labels and type names, then every value as getString gives it). The same program against PostgreSQL 16.15 and the engine's server prints the same text.
+// java -cp postgresql-42.7.15.jar JdbcMeta.java PORT DATABASE [ddl]
+import java.sql.*;
+import java.util.Properties;
+
+public class JdbcMeta {
+    static final String[] DDL = {
+        "create table depot (id bigint primary key, label text not null unique, qty integer default 0, note text)",
+        "create table crate (k integer primary key, depot_id bigint references depot (id) on delete cascade, made timestamptz default now(), "
+            + "flag boolean, small smallint not null, body json)",
+        "create index crate_flag on crate (flag)",
+        "create unique index crate_two on crate (small, k)",
+        "create table \"Mixed\" (\"Key\" text primary key, ref integer references crate (k) on delete set null, t timestamp)",
+        "create table plank (a integer primary key, b text default 'it''s')",
+    };
+
+    static void print(String what, ResultSet rs) throws SQLException {
+        System.out.println("== " + what);
+        ResultSetMetaData md = rs.getMetaData();
+        StringBuilder h = new StringBuilder();
+        for (int i = 1; i <= md.getColumnCount(); i++) {
+            h.append(i > 1 ? " | " : "").append(md.getColumnLabel(i)).append(':').append(md.getColumnTypeName(i));
+        }
+        System.out.println(h);
+        while (rs.next()) {
+            StringBuilder r = new StringBuilder();
+            for (int i = 1; i <= md.getColumnCount(); i++) {
+                r.append(i > 1 ? " | " : "").append(rs.getString(i));
+            }
+            System.out.println(r);
+        }
+        rs.close();
+    }
+
+    public static void main(String[] a) throws Exception {
+        Properties p = new Properties();
+        p.setProperty("user", "postgres");
+        try (Connection c = DriverManager.getConnection("jdbc:postgresql://127.0.0.1:" + a[0] + "/" + a[1], p)) {
+            if (a.length > 2 && a[2].equals("ddl")) {
+                try (Statement s = c.createStatement()) {
+                    for (String d : DDL) {
+                        s.execute(d);
+                    }
+                }
+            }
+            DatabaseMetaData m = c.getMetaData();
+            print("getSchemas", m.getSchemas());
+            print("getTables(public, %, TABLE VIEW)", m.getTables(null, "public", "%", new String[] {"TABLE", "VIEW"}));
+            print("getTables(public, %, null)", m.getTables(null, "public", "%", null));
+            print("getTables(public, cr%, null)", m.getTables(null, "public", "cr%", null));
+            for (String t : new String[] {"depot", "crate", "Mixed", "plank", "nothing"}) {
+                print("getColumns(public, " + t + ", %)", m.getColumns(null, "public", t, "%"));
+                print("getPrimaryKeys(public, " + t + ")", m.getPrimaryKeys(null, "public", t));
+                print("getIndexInfo(public, " + t + ", false)", m.getIndexInfo(null, "public", t, false, true));
+                print("getImportedKeys(public, " + t + ")", m.getImportedKeys(null, "public", t));
+                print("getExportedKeys(public, " + t + ")", m.getExportedKeys(null, "public", t));
+            }
+            print("getColumns(public, %, l%)", m.getColumns(null, "public", "%", "l%"));
+            print("getProcedures(public, %)", m.getProcedures(null, "public", "%"));
+            print("getFunctions(public, %)", m.getFunctions(null, "public", "%"));
+        }
+    }
+}

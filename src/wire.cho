@@ -8,6 +8,7 @@ import cdb.answer;
 import cdb.session;
 import cdb.time;
 import cdb.cut;
+import cdb.row;
 
 // The messages of PostgreSQL's protocol (version 3.0) that the engine's server sends and reads (docs/m3-engine.md 6al). Each `put` writes one whole message into `out` from `at`
 // and gives where it ends, or -1 if it does not fit. Nothing here touches a socket.
@@ -192,7 +193,7 @@ fn type_size(oid: int) -> [] int {
         // (a boolean, and `pg_catalog`'s `"char"`, docs/m3-engine.md 6ee 3)
         return 1;
     }
-    if oid == 26 || oid == 2205 {
+    if oid == 26 || oid == 2205 || oid == 700 {
         return 4;
     }
     if oid == 19 {
@@ -205,9 +206,166 @@ fn type_size(oid: int) -> [] int {
     return 65535;
 }
 
+// The result formats of a Bind from `at` of `body` (a `u16` count, then a `u16` code for each) into `fm` (the count, then the codes): where they end; -1 if
+// they are not whole, -2 if a code is neither text (0) nor binary (1) or they are more than 64 (docs/m3-engine.md 6ei 4).
+pub fn result_formats[&b, &f](body: &b [byte], at: int, fm: &!f [int]) -> [] int {
+    if at < 0 || at + 2 > len(body) {
+        return 0 - 1;
+    }
+    let n = commit.be(body, at, 2);
+    if at + 2 + 2 * n > len(body) {
+        return 0 - 1;
+    }
+    if n + 1 > len(fm) {
+        return 0 - 2;
+    }
+    fm[0] = n;
+    var i = 0;
+    while i < n {
+        let c = commit.be(body, at + 2 + 2 * i, 2);
+        if c > 1 {
+            fm[0] = 0;
+            return 0 - 2;
+        }
+        fm[1 + i] = c;
+        i = i + 1;
+    }
+    return at + 2 + 2 * n;
+}
+
+// The format of column `c` by the codes `fm` (`result_formats`): 0 text, 1 binary.
+fn format_of[&f](fm: &f [int], c: int) -> [] int {
+    if len(fm) < 2 || fm[0] == 0 {
+        return 0;
+    }
+    if fm[0] == 1 {
+        return fm[1];
+    }
+    if c + 1 < len(fm) && c < fm[0] {
+        return fm[1 + c];
+    }
+    return 0;
+}
+
+// Whether any of the codes `fm` is binary.
+pub fn any_binary[&f](fm: &f [int]) -> [] bool {
+    var i = 0;
+    while len(fm) > 0 && i < fm[0] && i + 1 < len(fm) {
+        if fm[1 + i] == 1 {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// The types whose binary form a value is written in (PostgreSQL's `send` of each): the integers and `oid`, a boolean, the times (microseconds from
+// 2000-01-01, as the engine keeps them), `real`, `bytea`, and the texts (`text`, `name`, `varchar`, `"char"`, `json`), whose binary form is their text.
+fn binary_type(oid: int) -> [] bool {
+    return oid == 20 || oid == 23 || oid == 21 || oid == 26 || oid == 16 || oid == 1114 || oid == 1184 || oid == 700 || oid == 17 || oid == 25 || oid == 19 || oid == 1043 || oid == 18 || oid == 114;
+}
+
+// Whether the answer in `w` can be sent in the formats `fm`: as many codes as columns (or none, or one for all), and a binary one only of a `binary_type`.
+pub fn formats_fit[&f, &q](fm: &f [int], w: &!q exec.Work) -> [] bool {
+    let nc = exec.columns_of(w);
+    if len(fm) < 1 || fm[0] == 0 {
+        return true;
+    }
+    if fm[0] > 1 && fm[0] != nc {
+        return false;
+    }
+    var c = 0;
+    while c < nc {
+        if format_of(fm, c) == 1 && !binary_type(answer.oid(exec.type_of(w, c))) {
+            return false;
+        }
+        c = c + 1;
+    }
+    return true;
+}
+
+// A `real`'s binary form (IEEE 754, single) of its text `t`, as `float4send` gives it: 0 for `0`, the only `real` the engine answers (`CARDINALITY`,
+// src/jdbcrows.cho); -1 for any other.
+fn float4_bits[&t](t: &t [byte]) -> [] int {
+    if len(t) == 1 && int_of(t[0]) == '0' {
+        return 0;
+    }
+    return 0 - 1;
+}
+
+fn pow2(k: int) -> [] int {
+    var v = 1;
+    var i = 0;
+    while i < k {
+        v = v * 2;
+        i = i + 1;
+    }
+    return v;
+}
+
+// The binary form of the value at `at` of `rows`, of a column whose type is `oid` (a `binary_type`), into `out` from `oat`: its length, -1 for a null, -2
+// if it does not fit or cannot be written.
+fn binary_value[&r, &o](oid: int, rows: &r [byte], at: int, out: &!o [byte], oat: int) -> [] int {
+    let tag = int_of(rows[at]);
+    if tag == 0 {
+        return 0 - 1;
+    }
+    if oat + 8 > len(out) {
+        return 0 - 2;
+    }
+    if tag == 1 {
+        let v = row.int_at(rows, at + 1);
+        var size = 8;
+        if oid == 23 || oid == 26 {
+            size = 4;
+        } else if oid == 21 {
+            size = 2;
+        } else if oid != 20 && oid != 1114 && oid != 1184 {
+            return 0 - 2;
+        }
+        // (two's complement, the low bytes of the value)
+        var u = v;
+        if u < 0 {
+            if size == 8 {
+                // the sign bit and the rest
+                let lo = u + 9223372036854775807 + 1;
+                build.put_be(out, oat, lo / 4294967296 + 2147483648, 4);
+                build.put_be(out, oat + 4, lo % 4294967296, 4);
+                return 8;
+            }
+            u = u + pow2(8 * size);
+        }
+        if size == 8 {
+            build.put_be(out, oat, u / 4294967296, 4);
+            build.put_be(out, oat + 4, u % 4294967296, 4);
+            return 8;
+        }
+        build.put_be(out, oat, u, size);
+        return size;
+    }
+    if tag == 2 {
+        out[oat] = rows[at + 1];
+        return 1;
+    }
+    let n = commit.be(rows, at + 1, 2);
+    if oid == 700 {
+        let b = float4_bits(rows[at + 3..at + 3 + n]);
+        if b < 0 {
+            return 0 - 2;
+        }
+        build.put_be(out, oat, b, 4);
+        return 4;
+    }
+    if oat + n > len(out) {
+        return 0 - 2;
+    }
+    exec.copy(rows, at + 3, n, out, oat);
+    return n;
+}
+
 // RowDescription for the answer in `w`: `names` holds each column's name (a `u16` length and the bytes, as `drive.names` gives them). A column is said to come from no table
-// (table 0, column 0), with its type's oid and size, no modifier, in text.
-pub fn row_description[&o, &n, &q](out: &!o [byte], at: int, names: &n [byte], w: &!q exec.Work) -> [] int {
+// (table 0, column 0), with its type's oid and size, no modifier, in the format `fm` gives it (text, or binary: 6ei 4).
+pub fn row_description[&o, &n, &q, &f](out: &!o [byte], at: int, names: &n [byte], w: &!q exec.Work, fm: &f [int]) -> [] int {
     let nc = exec.columns_of(w);
     var p = be(out, open(out, at, 'T'), nc, 2);
     var na = 0;
@@ -225,14 +383,14 @@ pub fn row_description[&o, &n, &q](out: &!o [byte], at: int, names: &n [byte], w
         let oid = answer.oid(exec.type_of(w, c));
         p = be(out, be(out, p, 0, 4), 0, 2);
         p = be(out, be(out, p, oid, 4), type_size(oid), 2);
-        p = be(out, be(out, p, 4294967295, 4), 0, 2);
+        p = be(out, be(out, p, 4294967295, 4), format_of(fm, c), 2);
         c = c + 1;
     }
     return shut(out, at, p);
 }
 
-// DataRow for row `k` of the answer in `w`: each value as text, a null as a length of -1.
-pub fn data_row[&o, &q](out: &!o [byte], at: int, w: &!q exec.Work, k: int) -> [] int {
+// DataRow for row `k` of the answer in `w`: each value as text, or binary where `fm` says (`formats_fit`), a null as a length of -1.
+pub fn data_row[&o, &q, &f](out: &!o [byte], at: int, w: &!q exec.Work, k: int, fm: &f [int]) -> [] int {
     let nc = exec.columns_of(w);
     var p = be(out, open(out, at, 'D'), nc, 2);
     var ra = exec.row_at(w, k);
@@ -241,7 +399,12 @@ pub fn data_row[&o, &q](out: &!o [byte], at: int, w: &!q exec.Work, k: int) -> [
         if p < 0 || p + 4 > len(out) {
             return 0 - 1;
         }
-        let n = answer.text(exec.type_of(w, c), exec.rows_of(w), ra, out, p + 4);
+        var n = 0;
+        if format_of(fm, c) == 1 {
+            n = binary_value(answer.oid(exec.type_of(w, c)), exec.rows_of(w), ra, out, p + 4);
+        } else {
+            n = answer.text(exec.type_of(w, c), exec.rows_of(w), ra, out, p + 4);
+        }
         if n == 0 - 1 {
             p = build.put_be(out, p, 4294967295, 4);
         } else if n < 0 {
@@ -313,6 +476,22 @@ pub fn declared(oid: int) -> [] &static [byte] {
         return "timestamptz";
     }
     return "";
+}
+
+// Whether each of the `n` types declared from `at` of `body` is one `declared` names or `varchar` (1043), and one is `varchar`.
+pub fn some_varchar[&b](body: &b [byte], at: int, n: int) -> [] bool {
+    var some = false;
+    var i = 0;
+    while i < n {
+        let oid = commit.be(body, at + 4 * i, 4);
+        if oid == 1043 {
+            some = true;
+        } else if len(declared(oid)) == 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return some;
 }
 
 // Whether every one of the `n` types from `at` of `body` (4 bytes each) is one `declared` names or none.
@@ -407,6 +586,10 @@ pub fn param_oid[&s](text: &s [byte], num: int) -> [] int {
 
 // The oid a declared type is described by: the first that `declared` gives its name, as `cast_oid` reads a cast; 0 for none (6dq 1).
 fn described(oid: int) -> [] int {
+    if oid == 1043 {
+        // (`varchar`, which pgJDBC declares its metadata's parameters: taken for those statements alone, docs/m3-engine.md 6ei 2)
+        return 1043;
+    }
     let name = declared(oid);
     if len(name) <= 1 {
         return 0;

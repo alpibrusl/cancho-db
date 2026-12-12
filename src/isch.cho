@@ -329,6 +329,11 @@ pub fn def_of[&p, &o](sp: &p [byte], out: &!o [byte]) -> [] int {
         } else if c == 's' {
             // (`pg_catalog`'s `int2` columns: docs/m3-engine.md 6ef)
             ty = row.t_int2();
+        } else if c == 'l' {
+            // (a `bigint`, and a `real`: pgJDBC's metadata, docs/m3-engine.md 6ei)
+            ty = row.t_int();
+        } else if c == 'f' {
+            ty = row.t_float4();
         }
         out[at] = byte_of(ty);
         out[at + 1] = byte_of(0);

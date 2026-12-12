@@ -199,9 +199,10 @@ pub fn max_pending() -> [] int {
     return 16;
 }
 
-// (after the token's length, the count of the types each statement's Parse declared: the unnamed's, then the 64 named', src/messages.cho `declared_at`, 6dq 1)
+// (after the token's length, the count of the types each statement's Parse declared: the unnamed's, then the 64 named', src/messages.cho `declared_at`, 6dq 1;
+// then the result formats of the last Bind, a count and a code for each of 64 columns, `formats_at`, docs/m3-engine.md 6ei 4)
 pub fn index_size() -> [] int {
-    return 8 + 4 * 64 + 1 + 1 + 64;
+    return 8 + 4 * 64 + 1 + 1 + 64 + 1 + 64;
 }
 
 pub fn token_len() -> [] int {

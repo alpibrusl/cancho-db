@@ -6,6 +6,7 @@ import cdb.exec;
 import cdb.wire;
 import cdb.cut;
 import cdb.session;
+import cdb.jdbcmeta;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -27,6 +28,12 @@ pub fn values_at() -> [] int {
 
 pub fn max_named() -> [] int {
     return 64;
+}
+
+// Where the result formats of the last Bind are kept (docs/m3-engine.md 6ei 4): how many codes (0: every column text, 1: the one for every column), then
+// the codes (0 text, 1 binary), after the types the Parses declared.
+pub fn formats_at() -> [] int {
+    return 8 + 4 * max_named() + 2 + max_named();
 }
 
 // The named statement `name`: its number, or -1.
@@ -113,7 +120,8 @@ pub fn parse_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &!a [byte], xi: &!
     }
     // the types it declares (6cz) are written into its text as casts; one the engine has not is refused
     let nt = commit.be(body, se + 1, 2);
-    if !wire.types_known(body, se + 3, nt) {
+    // (`varchar`, which pgJDBC declares the parameters of its metadata: for those statements alone, which read their values as text, docs/m3-engine.md 6ei 2)
+    if !wire.types_known(body, se + 3, nt) && !(wire.some_varchar(body, se + 3, nt) && jdbcmeta.recognized(body[ne + 1..se])) {
         return fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "parameter-types");
     }
     let sl = cut.query_end(body[ne + 1..se + 1]);
@@ -183,7 +191,7 @@ pub fn bind_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &!a [byte], xi: &!x
         if ve < 0 {
             return broken(out, at, st);
         }
-        re = wire.zeros_end(body, ve, 2);
+        re = wire.result_formats(body, ve, xi[formats_at()..formats_at() + 65]);
         if re == 0 - 1 || re >= 0 && re != len(body) {
             return broken(out, at, st);
         }

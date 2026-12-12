@@ -1,0 +1,549 @@
+#!/usr/bin/env python3
+"""pgJDBC's metadata on the engine's server (docs/m3-engine.md 6ei).
+
+    PG_E2E_PORT=5532 [JDBC_JAR=postgresql-42.7.15.jar] python3 tests/engine_jdbcmeta.py ENGINE_SERVER ENGINECHECK
+    PG_E2E_PORT=5532 python3 tests/engine_jdbcmeta.py --record      (a PostgreSQL 16 on the port: writes tests/clients/jdbcmeta16.json)
+
+  * Message by message, what pgJDBC 42.7.15 sends for `getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`,
+    `getExportedKeys`, `getProcedures`, `getFunctions` and `max_index_keys` (its texts are tests/clients/pgjdbc.sql's, with the filters and table types it
+    may add), on invented tables: Parse declaring each parameter `varchar`, as pgJDBC does, Bind, Describe of the portal, Execute, Sync. The engine's
+    answer (its columns' names, types, sizes and formats; its rows; its tag) is held to PostgreSQL 16.15's, recorded in tests/clients/jdbcmeta16.json, and
+    with a PostgreSQL 16 on the port to its live answer too; another major's live answers that differ are printed, not judged. A column's table and number
+    in RowDescription are left out: PostgreSQL names `pg_catalog`'s, the engine none (6ei 1).
+  * The same with every column asked in binary (6ei 4), and a SELECT of each type the engine writes in binary.
+  * A Describe of a metadata statement, as pgJDBC sends one once it prepares it on the server.
+  * Refused, with their tags, where PostgreSQL answers: a system schema reachable, a pattern ending in its escape, the connection's temporary table, a
+    column whose default the engine does not know; and `varchar` declared for any other statement.
+  * pgJDBC itself (`JDBC_JAR`, java): tests/clients/JdbcMeta.java's printed ResultSets against the server are tests/clients/jdbcmeta16.txt, PostgreSQL
+    16.15's; against a PostgreSQL 16 on the port too.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CLIENTS = os.path.join(ROOT, "tests", "clients")
+RECORDING = os.path.join(CLIENTS, "jdbcmeta16.json")
+JAVA_OUT = os.path.join(CLIENTS, "jdbcmeta16.txt")
+PG = int(os.environ.get("PG_E2E_PORT", "5532"))
+JDBC_SHA1 = "b914f940d45e3a661e9faab38b0091f432b65c27"
+VARCHAR = 1043
+
+DDL = [
+    "create table depot (id bigint primary key, label text not null unique, qty integer default 0, note text)",
+    "create table crate (k integer primary key, depot_id bigint references depot (id) on delete cascade, made timestamptz default now(), flag boolean, "
+    "small smallint not null, body json)",
+    "create index crate_flag on crate (flag)",
+    "create unique index crate_two on crate (small, k)",
+    "create table \"Mixed\" (\"Key\" text primary key, ref integer references crate (k) on delete set null, t timestamp)",
+    "create table plank (a integer primary key, b text default 'it''s')",
+    "create sequence part_no",
+    "create table seqd (id integer generated always as identity primary key, n integer)",
+    "create table shelf (id integer primary key, \"On\" boolean, w text)",
+    "create index shelf_on on shelf (w) where \"On\"",
+    "create table gen (id integer primary key, d integer generated always as (id * 2) stored)",
+    "create table pair (b integer, a integer, primary key (a, b))",
+    "create table bins (k integer primary key, a smallint, b bigint, c boolean, d text, e timestamptz, f timestamp, g json)",
+    "insert into bins values (-2147483648, -32768, -9223372036854775807, true, 'x', '2001-02-03 04:05:06.789+00', '1999-12-31 23:59:59.5', '{\"a\": 1}')",
+    "insert into bins values (0, 32767, 9223372036854775807, false, '', '1970-01-01 00:00:00+00', '2000-01-01 00:00:00', '[]')",
+    "insert into bins values (7, null, -1, null, null, null, null, null)",
+]
+
+
+def message(t, body):
+    return t + struct.pack(">I", len(body) + 4) + body
+
+
+def squash(s):
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def recorded():
+    """tests/clients/pgjdbc.sql's statements by their call, each squashed (the first of a call that has more than one is not a metadata statement's)."""
+    out, call, cur = {}, None, None
+    for line in open(os.path.join(CLIENTS, "pgjdbc.sql")).read().split("\n"):
+        if line.startswith("-- call: ") or re.match(r"-- statement \d+$", line):
+            if cur is not None:
+                out.setdefault(cur[0], []).append(squash(" ".join(cur[1])).rstrip(";").rstrip())
+            cur = None
+            if line.startswith("-- call: "):
+                call = line[len("-- call: "):]
+            else:
+                cur = (call, [])
+        elif line.startswith("-- ") or cur is None:
+            continue
+        elif line.strip():
+            cur[1].append(line.strip())
+    if cur is not None:
+        out.setdefault(cur[0], []).append(squash(" ".join(cur[1])).rstrip(";").rstrip())
+    return out
+
+
+# pgJDBC's clauses of `getTables`'s table types (`PgDatabaseMetaData.tableTypeClauses`), as it sends them
+CLAUSES = {
+    "TABLE": "( c.relkind = 'r' AND n.nspname OPERATOR(pg_catalog.!~) '^pg_' AND n.nspname <> 'information_schema' )",
+    "VIEW": "( c.relkind = 'v' AND n.nspname <> 'pg_catalog' AND n.nspname <> 'information_schema' )",
+    "FOREIGN TABLE": "( c.relkind = 'f' )",
+    "INDEX": "( c.relkind = 'i' AND n.nspname OPERATOR(pg_catalog.!~) '^pg_' AND n.nspname <> 'information_schema' )",
+    "MATERIALIZED VIEW": "( c.relkind = 'm' )",
+    "PARTITIONED INDEX": "( c.relkind = 'I' AND n.nspname OPERATOR(pg_catalog.!~) '^pg_' AND n.nspname <> 'information_schema' )",
+    "PARTITIONED TABLE": "( c.relkind = 'p' AND n.nspname OPERATOR(pg_catalog.!~) '^pg_' AND n.nspname <> 'information_schema' )",
+    "SEQUENCE": "( c.relkind = 'S' )",
+    "SYSTEM INDEX": "( c.relkind = 'i' AND (n.nspname = 'pg_catalog' OR n.nspname = 'information_schema') )",
+    "SYSTEM TABLE": "( c.relkind = 'r' AND (n.nspname = 'pg_catalog' OR n.nspname = 'information_schema') )",
+    "SYSTEM TOAST INDEX": "( c.relkind = 'i' AND n.nspname = 'pg_toast' )",
+    "SYSTEM TOAST TABLE": "( c.relkind = 'r' AND n.nspname = 'pg_toast' )",
+    "SYSTEM VIEW": "( c.relkind = 'v' AND (n.nspname = 'pg_catalog' OR n.nspname = 'information_schema') )",
+    "TEMPORARY INDEX": "( c.relkind = 'i' AND n.nspname OPERATOR(pg_catalog.~) '^pg_temp_' )",
+    "TEMPORARY SEQUENCE": "( c.relkind = 'S' AND n.nspname OPERATOR(pg_catalog.~) '^pg_temp_' )",
+    "TEMPORARY TABLE": "( c.relkind IN ('r','p') AND n.nspname OPERATOR(pg_catalog.~) '^pg_temp_' )",
+    "TEMPORARY VIEW": "( c.relkind = 'v' AND n.nspname OPERATOR(pg_catalog.~) '^pg_temp_' )",
+    "TYPE": "( c.relkind = 'c' AND n.nspname OPERATOR(pg_catalog.!~) '^pg_' AND n.nspname <> 'information_schema' )",
+}
+
+
+def statements():
+    """Each family's text as pgJDBC writes it, with `{ns}`, `{rel}`, `{col}`, `{types}`, `{unique}` where its filters go (each filled by `fill`)."""
+    r = recorded()
+    one = lambda call, k=0: r[call][k]
+    S = {}
+    S["schemas"] = one("getSchemas").replace(' ORDER BY "TABLE_SCHEM"', '{ns} ORDER BY "TABLE_SCHEM"')
+    t = one("getTables(public, %, null)")
+    S["tables"] = t.replace(" AND n.nspname OPERATOR(pg_catalog.~~) $1 AND c.relname OPERATOR(pg_catalog.~~) $2 ORDER BY", "{ns}{rel}{types} ORDER BY")
+    c = one("getColumns(public, gadget, %)", 1)
+    S["columns"] = c.replace(" AND n.nspname OPERATOR(pg_catalog.~~) $1 AND c.relname OPERATOR(pg_catalog.~~) $2) c WHERE true AND attname OPERATOR(pg_catalog.~~) $3",
+                             "{ns}{rel}) c WHERE true{col}")
+    S["pkeys"] = one("getPrimaryKeys(public, gadget)").replace(" AND n.nspname OPERATOR(pg_catalog.=) $1 AND ct.relname OPERATOR(pg_catalog.=) $2 )", "{ns}{rel} )")
+    S["index"] = one("getIndexInfo(public, gadget)").replace(" AND n.nspname OPERATOR(pg_catalog.=) $1 AND ct.relname OPERATOR(pg_catalog.=) $2) AS tmp",
+                                                            "{ns}{rel}{unique}) AS tmp")
+    S["maxkeys"] = one("getImportedKeys(public, gadget)", 0)
+    S["imported"] = one("getImportedKeys(public, gadget)", 1).replace(" AND fkn.nspname OPERATOR(pg_catalog.=) $1 AND fkc.relname OPERATOR(pg_catalog.=) $2", "{ns}{rel}")
+    S["exported"] = one("getExportedKeys(public, gadget)").replace(" AND pkn.nspname OPERATOR(pg_catalog.=) $1 AND pkc.relname OPERATOR(pg_catalog.=) $2", "{ns}{rel}")
+    S["procs"] = one("getProcedures(public, %)").replace(" AND n.nspname OPERATOR(pg_catalog.~~) $1 AND p.proname OPERATOR(pg_catalog.~~) $2", "{ns}{rel}")
+    S["funcs"] = one("getFunctions(public, %)").replace(" AND n.nspname OPERATOR(pg_catalog.~~) $1 AND p.proname OPERATOR(pg_catalog.~~) $2", "{ns}{rel}")
+    for k, v in S.items():
+        if k != "maxkeys" and "{" not in v:
+            raise SystemExit("engine_jdbcmeta: pgJDBC's %s in tests/clients/pgjdbc.sql is not the text this test reads" % k)
+    return S
+
+
+# where each family's filters are, and the operator of each: (schema's, relation's, column's)
+FILTERS = {
+    "schemas": (" AND nspname OPERATOR(pg_catalog.~~) ", None, None),
+    "tables": (" AND n.nspname OPERATOR(pg_catalog.~~) ", " AND c.relname OPERATOR(pg_catalog.~~) ", None),
+    "columns": (" AND n.nspname OPERATOR(pg_catalog.~~) ", " AND c.relname OPERATOR(pg_catalog.~~) ", " AND attname OPERATOR(pg_catalog.~~) "),
+    "pkeys": (" AND n.nspname OPERATOR(pg_catalog.=) ", " AND ct.relname OPERATOR(pg_catalog.=) ", None),
+    "index": (" AND n.nspname OPERATOR(pg_catalog.=) ", " AND ct.relname OPERATOR(pg_catalog.=) ", None),
+    "imported": (" AND fkn.nspname OPERATOR(pg_catalog.=) ", " AND fkc.relname OPERATOR(pg_catalog.=) ", None),
+    "exported": (" AND pkn.nspname OPERATOR(pg_catalog.=) ", " AND pkc.relname OPERATOR(pg_catalog.=) ", None),
+    "procs": (" AND n.nspname OPERATOR(pg_catalog.~~) ", " AND p.proname OPERATOR(pg_catalog.~~) ", None),
+    "funcs": (" AND n.nspname OPERATOR(pg_catalog.~~) ", " AND p.proname OPERATOR(pg_catalog.~~) ", None),
+}
+
+
+def fill(S, fam, ns=None, rel=None, col=None, types=None, unique=False):
+    """The statement pgJDBC sends for these arguments (None: no filter, as pgJDBC writes none for a null or empty one) and its parameters."""
+    params, parts = [], {}
+    for key, v, op in (("ns", ns, FILTERS.get(fam, (None,) * 3)[0]), ("rel", rel, FILTERS.get(fam, (None,) * 3)[1]), ("col", col, FILTERS.get(fam, (None,) * 3)[2])):
+        if v is None or op is None:
+            parts[key] = ""
+        else:
+            params.append(v)
+            parts[key] = op + "$%d" % len(params)
+    parts["types"] = "" if types is None else " AND (false" + "".join(" OR " + CLAUSES[t] for t in types) + " )"
+    parts["unique"] = " AND i.indisunique " if unique else ""
+    sql = S[fam]
+    for k, v in parts.items():
+        sql = sql.replace("{" + k + "}", v)
+    return squash(sql), params
+
+
+def cases(S):
+    """(label, statement, parameters): every call of a GUI's schema browser on the invented tables, and the filters' edges."""
+    out = []
+
+    def add(label, fam, **kw):
+        sql, params = fill(S, fam, **kw)
+        out.append((label, sql, params))
+    add("getSchemas", "schemas")
+    for p in ("p%", "pub_ic", "%schema", "x"):
+        add("getSchemas(%s)" % p, "schemas", ns=p)
+    add("getTables(public, %, TABLE VIEW)", "tables", ns="public", rel="%", types=["TABLE", "VIEW"])
+    add("getTables(public, %, null)", "tables", ns="public", rel="%")
+    add("getTables(public, cr%, null)", "tables", ns="public", rel="cr%")
+    add("getTables(public, %, SEQUENCE INDEX)", "tables", ns="public", rel="%", types=["SEQUENCE", "INDEX"])
+    add("getTables(public, %, every type)", "tables", ns="public", rel="%", types=list(CLAUSES))
+    add("getTables(public, %, no type)", "tables", ns="public", rel="%", types=[])
+    add("getTables(public, s_e%, null)", "tables", ns="public", rel="s_e%")
+    add("getTables(public, s\\_e%, null)", "tables", ns="public", rel="s\\_e%")
+    add("getTables(p_bli%, c%, TABLE)", "tables", ns="p_bli%", rel="c%", types=["TABLE"])
+    add("getTables(null, cr%, TABLE)", "tables", rel="cr%", types=["TABLE"])
+    add("getTables(public, null, TABLE)", "tables", ns="public", types=["TABLE"])
+    for t in ("depot", "crate", "Mixed", "plank", "shelf", "bins", "pair", "nothing"):
+        add("getColumns(public, %s, %%)" % t, "columns", ns="public", rel=t, col="%")
+        add("getPrimaryKeys(public, %s)" % t, "pkeys", ns="public", rel=t)
+        add("getIndexInfo(public, %s, false)" % t, "index", ns="public", rel=t)
+        add("getIndexInfo(public, %s, true)" % t, "index", ns="public", rel=t, unique=True)
+        add("getImportedKeys(public, %s)" % t, "imported", ns="public", rel=t)
+        add("getExportedKeys(public, %s)" % t, "exported", ns="public", rel=t)
+    add("getColumns(public, %, l%)", "columns", ns="public", rel="%", col="l%")
+    add("getColumns(null, depot, null)", "columns", rel="depot")
+    add("getColumns(public, _rate, %e%)", "columns", ns="public", rel="_rate", col="%e%")
+    add("getColumns(public, Mixed, K__)", "columns", ns="public", rel="Mixed", col="K__")
+    add("getPrimaryKeys(null, depot)", "pkeys", rel="depot")
+    add("getIndexInfo(null, crate, false)", "index", rel="crate")
+    add("getImportedKeys(null, crate)", "imported", rel="crate")
+    add("getExportedKeys(null, depot)", "exported", rel="depot")
+    add("getPrimaryKeys(PUBLIC, depot)", "pkeys", ns="PUBLIC", rel="depot")
+    add("max_index_keys", "maxkeys")
+    add("getProcedures(public, %)", "procs", ns="public", rel="%")
+    add("getFunctions(public, %)", "funcs", ns="public", rel="%")
+    add("getFunctions(public, null)", "funcs", ns="public")
+    return out
+
+
+# a null parameter: no row passes its filter
+NULLS = [("getTables(public, null-valued)", "tables", dict(ns="public", rel="%"), [None, "%"])]
+
+# (label, family, filters, tag): refused, PostgreSQL answering
+REFUSED = [
+    ("getTables(null, %, null)", "tables", dict(rel="%"), "catalog-system"),
+    ("getTables(%, %, SYSTEM TABLE)", "tables", dict(ns="%", rel="%", types=["SYSTEM TABLE"]), "catalog-system"),
+    ("getTables(pg_catalog, pg%, SYSTEM INDEX)", "tables", dict(ns="pg_catalog", rel="pg%", types=["SYSTEM INDEX"]), "catalog-system"),
+    ("getTables(information_schema, %s, SYSTEM VIEW)", "tables", dict(ns="information_schema", rel="%s", types=["SYSTEM VIEW"]), "catalog-system"),
+    ("getTables(null, pg_t%, SYSTEM TOAST TABLE)", "tables", dict(rel="pg_t%", types=["SYSTEM TOAST TABLE"]), "catalog-system"),
+    ("getTables(information_schema, %, null)", "tables", dict(ns="information_schema", rel="%"), "catalog-system"),
+    ("getTables(information_schema, sql%, SYSTEM TABLE)", "tables", dict(ns="information_schema", rel="sql%", types=["SYSTEM TABLE"]), "catalog-system"),
+    ("getColumns(null, _g_class, %)", "columns", dict(rel="_g_class", col="%"), "catalog-system"),
+    ("getColumns(null, %, %)", "columns", dict(rel="%", col="%"), "catalog-system"),
+    ("getColumns(null, tables, %)", "columns", dict(rel="tables", col="%"), "catalog-system"),
+    ("getColumns(pg_catalog, pg_class, %)", "columns", dict(ns="pg_catalog", rel="pg_class", col="%"), "catalog-system"),
+    ("getPrimaryKeys(null, pg_class)", "pkeys", dict(rel="pg_class"), "catalog-system"),
+    ("getIndexInfo(pg_catalog, pg_class)", "index", dict(ns="pg_catalog", rel="pg_class"), "catalog-system"),
+    ("getProcedures(%, %)", "procs", dict(ns="%", rel="%"), "catalog-system"),
+    ("getFunctions(null, abs)", "funcs", dict(rel="abs"), "catalog-system"),
+    ("getColumns(public, seqd, %): an identity column", "columns", dict(ns="public", rel="seqd", col="%"), "catalog-column"),
+    ("getColumns(public, gen, %): a generated column", "columns", dict(ns="public", rel="gen", col="%"), "catalog-column"),
+]
+# a pattern that ends in its escape, which the engine refuses: PostgreSQL 16 answers `c%\\` with 22025 and
+# `crate\\` with no rows (its planner makes the pattern an equality, and the matcher never reaches the escape)
+BAD_PATTERNS = [("getTables(public, c%\\)", "tables", dict(ns="public", rel="c%\\"), "catalog-pattern"),
+                ("getTables(public, crate\\)", "tables", dict(ns="public", rel="crate\\"), "catalog-pattern")]
+# while the connection holds a temporary table
+TEMPORARY = [("getSchemas", "schemas", {}, "catalog-temporary"),
+             ("getColumns(null, depot, %)", "columns", dict(rel="depot", col="%"), "catalog-temporary"),
+             ("getTables(pg_temp%, %, TEMPORARY TABLE)", "tables", dict(ns="pg_temp%", rel="%", types=["TEMPORARY TABLE"]), "catalog-temporary")]
+
+
+class Conn:
+    def __init__(self, port, db):
+        self.s = socket.create_connection(("127.0.0.1", port), timeout=30)
+        body = struct.pack(">I", 196608) + b"user\0postgres\0database\0" + db.encode() + b"\0client_encoding\0UTF8\0DateStyle\0ISO\0TimeZone\0Etc/UTC\0\0"
+        self.s.sendall(struct.pack(">I", len(body) + 4) + body)
+        self.buf = b""
+        self.read()
+
+    def read(self):
+        out = []
+        while True:
+            while len(self.buf) < 5 or len(self.buf) < 1 + struct.unpack(">I", self.buf[1:5])[0]:
+                d = self.s.recv(65536)
+                if not d:
+                    return out
+                self.buf += d
+            n = struct.unpack(">I", self.buf[1:5])[0]
+            t, b = self.buf[:1].decode(), self.buf[5:1 + n]
+            self.buf = self.buf[1 + n:]
+            out.append((t, b))
+            if t == "Z":
+                return out
+
+    def simple(self, sql):
+        self.s.sendall(message(b"Q", sql.encode() + b"\0"))
+        return self.read()
+
+    def extended(self, sql, params, binary=False, types=None):
+        """Parse (each parameter declared `varchar`, as pgJDBC declares its metadata's), Bind (the values as text; the results in text, all binary, or by a code for each column),
+        Describe of the portal, Execute, Sync."""
+        types = [VARCHAR] * len(params) if types is None else types
+        p = b"\0" + sql.encode() + b"\0" + struct.pack(">H", len(types)) + b"".join(struct.pack(">I", t) for t in types)
+        b = b"\0\0" + struct.pack(">HH", 0, len(params))
+        for v in params:
+            b += struct.pack(">i", -1) if v is None else struct.pack(">i", len(v.encode())) + v.encode()
+        if isinstance(binary, list):
+            b += struct.pack(">H", len(binary)) + b"".join(struct.pack(">H", f) for f in binary)
+        else:
+            b += struct.pack(">HH", 1, 1) if binary else struct.pack(">H", 0)
+        self.s.sendall(message(b"P", p) + message(b"B", b) + message(b"D", b"P\0") + message(b"E", b"\0\0\0\0\0") + message(b"S", b""))
+        return self.read()
+
+    def described(self, name, sql, n):
+        """Parse of a named statement and a Describe of it, as pgJDBC prepares a statement on the server; then Close."""
+        p = name + b"\0" + sql.encode() + b"\0" + struct.pack(">H", n) + struct.pack(">I", VARCHAR) * n
+        self.s.sendall(message(b"P", p) + message(b"D", b"S" + name + b"\0") + message(b"S", b""))
+        got = self.read()
+        self.s.sendall(message(b"C", b"S" + name + b"\0") + message(b"S", b""))
+        self.read()
+        return got
+
+    def close(self):
+        try:
+            self.s.sendall(message(b"X", b""))
+            self.s.close()
+        except OSError:
+            pass
+
+
+def answer(msgs, db=None):
+    """An answer as [description, rows, tag] (each column's name, type, size, modifier and format: not its table and number, 6ei 1), or ["E", code,
+    message]. The database's name `db` is the branch's, `main`, in a value."""
+    desc, rows, tag = None, [], None
+    for t, b in msgs:
+        if t == "E":
+            fields = dict((f[:1], f[1:]) for f in b.split(b"\0") if f)
+            return ["E", fields.get(b"C", b"").decode(), fields.get(b"M", b"").decode()]
+        if t == "T":
+            n, at, desc = struct.unpack(">H", b[:2])[0], 2, []
+            for _ in range(n):
+                e = b.index(b"\0", at)
+                name = b[at:e].decode()
+                _, _, oid, size, mod, fmt = struct.unpack(">IhIhih", b[e + 1:e + 19])
+                desc.append([name, oid, size, mod, fmt])
+                at = e + 19
+        elif t == "D":
+            n, at, vals = struct.unpack(">H", b[:2])[0], 2, []
+            for _ in range(n):
+                ln = struct.unpack(">i", b[at:at + 4])[0]
+                v = b[at + 4:at + 4 + ln] if ln >= 0 else None
+                at += 4 + max(ln, 0)
+                if v is not None and db is not None and v == db.encode():
+                    v = b"main"
+                vals.append(None if v is None else v.hex())
+            rows.append(vals)
+        elif t == "C":
+            tag = b.rstrip(b"\0").decode()
+    return [desc, rows, tag]
+
+
+BINS = "select k, a, b, c, d, e, f, g from bins order by k"
+
+
+def run_all(conn, S, db=None):
+    """Every case's answer, in text and in binary; the SELECT of `bins` in binary; the Describe of each family's statement."""
+    got = {}
+    for label, sql, params in cases(S):
+        got[label] = answer(conn.extended(sql, params), db)
+        got[label + " [binary]"] = answer(conn.extended(sql, params, True), db)
+    for label, fam, kw, vals in NULLS:
+        sql, _ = fill(S, fam, **kw)
+        got[label] = answer(conn.extended(sql, vals), db)
+    got["select of bins [binary]"] = answer(conn.extended(BINS, [], True), db)
+    got["select of bins"] = answer(conn.extended(BINS, []), db)
+    got["select of bins [binary, text, ...]"] = answer(conn.extended(BINS, [], [1, 0] * 4), db)
+    for fam in ("schemas", "tables", "columns", "pkeys", "index", "imported", "exported"):
+        sql, params = fill(S, fam, ns="public", rel="crate", col="%")
+        msgs = conn.described(b"S_1", sql, len(params))
+        got["Describe of %s" % fam] = [[t, b.hex()] for t, b in msgs if t in "t"] + [answer(msgs)]
+    return got
+
+
+def ddl(conn):
+    for d in DDL:
+        r = answer(conn.simple(d))
+        if r[0] == "E":
+            raise SystemExit("engine_jdbcmeta: %r: %r" % (d, r))
+
+
+def fresh_pg(name):
+    q = ["psql", "-X", "-q", "-h", "127.0.0.1", "-p", str(PG), "-U", "postgres", "-d", "postgres"]
+    subprocess.run(q + ["-c", "drop database if exists %s" % name, "-c", "create database %s encoding 'UTF8' lc_collate 'C' lc_ctype 'C' template template0" % name],
+                   capture_output=True)
+
+
+def drop_pg(name):
+    subprocess.run(["psql", "-X", "-q", "-h", "127.0.0.1", "-p", str(PG), "-U", "postgres", "-d", "postgres", "-c", "drop database if exists %s" % name],
+                   capture_output=True)
+
+
+def pg_major():
+    if subprocess.run(["pg_isready", "-h", "127.0.0.1", "-p", str(PG)], capture_output=True).returncode != 0:
+        return 0
+    q = ["psql", "-X", "-q", "-h", "127.0.0.1", "-p", str(PG), "-U", "postgres", "-d", "postgres", "-Atc", "show server_version_num"]
+    return int(subprocess.run(q, capture_output=True, text=True).stdout.strip() or "0") // 10000
+
+
+def record():
+    if pg_major() != 16:
+        raise SystemExit("engine_jdbcmeta --record: no PostgreSQL 16 on port %d" % PG)
+    db = os.environ.get("E2E_DB", "cdb_e2e") + "_jdbcmeta"
+    fresh_pg(db)
+    c = Conn(PG, db)
+    ddl(c)
+    got = run_all(c, statements(), db)
+    c.close()
+    drop_pg(db)
+    with open(RECORDING, "w") as f:
+        # (one answer to a line)
+        f.write("{\n" + ",\n".join("%s: %s" % (json.dumps(k), json.dumps(got[k])) for k in sorted(got)) + "\n}\n")
+        f.write("\n")
+    print("engine_jdbcmeta: %d answers of PostgreSQL 16 recorded in %s" % (len(got), RECORDING))
+
+
+def tag_of(r):
+    return r[2].replace("cancho-db: refused ", "") if r[0] == "E" and r[2].startswith("cancho-db: refused ") else None
+
+
+def compare(srv_port, pg_db, major, S):
+    fails = 0
+    want = json.load(open(RECORDING))
+    en = Conn(srv_port, "main")
+    ddl(en)
+    got = run_all(en, S)
+    for label in sorted(set(want) | set(got)):
+        if got.get(label) != want.get(label):
+            fails += 1
+            print("FAIL 6ei %s: the engine answers %s\n     PostgreSQL 16.15's (recorded): %s" % (label, json.dumps(got.get(label))[:1500], json.dumps(want.get(label))[:1500]))
+    print("engine_jdbcmeta: %d answers of the server held to PostgreSQL 16.15's (%d statements, in text and in binary; Describes; a null value)"
+          % (len(want), len(cases(S))))
+    pg = None
+    if pg_db:
+        pg = Conn(PG, pg_db)
+        ddl(pg)
+        live = run_all(pg, S, pg_db)
+        for label in sorted(want):
+            if live.get(label) != want[label]:
+                if major == 16:
+                    fails += 1
+                    print("FAIL 6ei %s: PostgreSQL 16 answers %s, not what is recorded" % (label, json.dumps(live.get(label))[:800]))
+                else:
+                    print("     6ei %s: PostgreSQL %d answers %s (16.15's is recorded)" % (label, major, json.dumps(live.get(label))[:800]))
+    # refused, each with its tag; PostgreSQL answers each
+    refused = REFUSED + BAD_PATTERNS
+    for label, fam, kw, tag in refused:
+        sql, params = fill(S, fam, **kw)
+        r = answer(en.extended(sql, params))
+        if tag_of(r) != tag or r[1] != "0A000":
+            fails += 1
+            print("FAIL 6ei %s: refused %s, not %r" % (label, tag, r))
+        if pg:
+            p = answer(pg.extended(sql, params))
+            # a pattern ending in its escape: PostgreSQL's answer depends on its plan (22025 when the
+            # matcher reaches the escape with text left, else no rows); every other refusal is answered
+            if p[0] == "E" and (tag != "catalog-pattern" or p[1] != "22025"):
+                fails += 1
+                print("FAIL 6ei %s: PostgreSQL does not answer it: %r" % (label, p))
+    # `varchar` for a statement that is not one of pgJDBC's metadata: as before (6cz)
+    r = answer(en.extended("select label from depot where label = $1", ["x"]))
+    if tag_of(r) != "parameter-types":
+        fails += 1
+        print("FAIL 6ei a varchar parameter of another statement: %r" % r)
+    # a column asked in binary whose binary form the engine does not write; and a write asked so
+    r = answer(en.extended("select k, interval '1 day' from bins order by k", [], True))
+    w = answer(en.extended("insert into plank values (90, 'x') returning a", [], True))
+    after = answer(en.extended("select count(*) from plank where a = 90", []))
+    if tag_of(r) != "binary-format" or tag_of(w) != "binary-format" or after[1] != [[b"0".hex()]]:
+        fails += 1
+        print("FAIL 6ei binary results: an interval %r, a write %r (then %r)" % (r, w, after))
+    # the connection's temporary table: what PostgreSQL lists under its backend's schema
+    t = Conn(srv_port, "main")
+    if answer(t.simple("create temp table scratch as select 1 as k"))[0] == "E":
+        fails += 1
+        print("FAIL 6ei a temporary table is not made")
+    for label, fam, kw, tag in TEMPORARY:
+        sql, params = fill(S, fam, **kw)
+        r = answer(t.extended(sql, params))
+        if tag_of(r) != tag:
+            fails += 1
+            print("FAIL 6ei with a temporary table, %s: %r, not %s" % (label, r, tag))
+    sql, params = fill(S, "tables", ns="public", rel="%")
+    if answer(t.extended(sql, params)) != want["getTables(public, %, null)"]:
+        fails += 1
+        print("FAIL 6ei with a temporary table, getTables(public, %, null) is not answered as without one")
+    t.close()
+    print("engine_jdbcmeta: %d refused with their tags (PostgreSQL answers each, a pattern ending in its escape by its plan), %d with the connection's temporary table; varchar for another statement "
+          "refused parameter-types; an interval and a write asked in binary refused binary-format" % (len(refused), len(TEMPORARY)))
+    en.close()
+    if pg:
+        pg.close()
+    return fails
+
+
+def jdbc(major):
+    jar = os.environ.get("JDBC_JAR", "")
+    if not jar or shutil.which("java") is None:
+        print("skip pgJDBC's metadata: no JDBC_JAR, or no java")
+        return 0
+    with open(jar, "rb") as f:
+        if hashlib.sha1(f.read()).hexdigest() != JDBC_SHA1:
+            print("FAIL 6ei: the pgJDBC jar is not the one recorded (tools/record_clients.sh)")
+            return 1
+    want = open(JAVA_OUT).read()
+    fails = 0
+
+    def java(port, db):
+        r = subprocess.run(["java", "-cp", jar, os.path.join(CLIENTS, "JdbcMeta.java"), str(port), db, "ddl"], capture_output=True, text=True, timeout=300)
+        return r.returncode, "".join(l + "\n" for l in r.stdout.split("\n") if l and not l.startswith("Picked up JAVA_TOOL_OPTIONS"))
+    with tempfile.TemporaryDirectory() as d:
+        srv = ew.Server(os.path.join(d, "j.db"))
+        try:
+            rc, out = java(srv.port, "main")
+        finally:
+            srv.stop()
+    if rc != 0 or out != want:
+        fails += 1
+        print("FAIL 6ei pgJDBC's metadata against the server (%d):\n%s" % (rc, "".join(l + "\n" for l in out.split("\n")[:12])))
+    else:
+        print("engine_jdbcmeta: pgJDBC 42.7.15's getSchemas, getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, "
+              "getProcedures and getFunctions on the server print what they print on PostgreSQL 16.15 (%d lines)" % len(want.splitlines()))
+    if major:
+        db = os.environ.get("E2E_DB", "cdb_e2e") + "_jdbcmeta_j"
+        fresh_pg(db)
+        rc, out = java(PG, db)
+        drop_pg(db)
+        out = out.replace(db, "main")
+        if rc != 0 or out != want:
+            if major == 16:
+                fails += 1
+                print("FAIL 6ei pgJDBC's metadata against PostgreSQL 16 is not what is recorded (%d)" % rc)
+            else:
+                print("     6ei pgJDBC's metadata against PostgreSQL %d differs from 16.15's recorded" % major)
+    return fails
+
+
+def main():
+    S = statements()
+    major = pg_major()
+    pg_db = None
+    if major:
+        pg_db = os.environ.get("E2E_DB", "cdb_e2e") + "_jdbcmeta"
+        fresh_pg(pg_db)
+    else:
+        print("skip PostgreSQL's live answers: none on port %d" % PG)
+    with tempfile.TemporaryDirectory() as d:
+        srv = ew.Server(os.path.join(d, "m.db"))
+        try:
+            fails = compare(srv.port, pg_db, major, S)
+        finally:
+            srv.stop()
+    if pg_db:
+        drop_pg(pg_db)
+    fails += jdbc(major)
+    print("FAILED: %d" % fails if fails else "all jdbc metadata checks passed")
+    sys.exit(1 if fails else 0)
+
+
+if len(sys.argv) > 1 and sys.argv[1] == "--record":
+    record()
+else:
+    ENGINE, HARNESS = sys.argv[1], sys.argv[2]
+    sys.argv = ["engine_wire.py", ENGINE, HARNESS, "1", "1"]
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import engine_wire as ew  # noqa: E402  (the server)
+    main()

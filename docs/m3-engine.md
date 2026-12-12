@@ -548,7 +548,7 @@ or lowered (`unknown-construct`, `syntax`), in an index condition (`engine-unsup
   `server_version`, `server_encoding` and `client_encoding` `UTF8`, `DateStyle`, `integer_datetimes`, `standard_conforming_strings`, `BackendKeyData`
   (zeros: nothing to cancel), `ReadyForQuery`. A cancel request is closed. Bytes sent after the startup before its answer are kept.
 - *A query* (`Q`), of one statement or several (6cm, one implicit transaction): `session.open`, `drive.prepare`, `drive.run`, `session.close`;
-  `RowDescription` (no table or column numbers), `DataRow`s in text, `CommandComplete`, or `ErrorResponse`; then `ReadyForQuery` with `I`/`T`/`E`. An empty
+  `RowDescription` (no table or column numbers), `DataRow`s in text (by the extended protocol, binary where `Bind` asks it: 6ei 4), `CommandComplete`, or `ErrorResponse`; then `ReadyForQuery` with `I`/`T`/`E`. An empty
   query is `EmptyQueryResponse`.
 - *A refusal* is `0A000` with `cancho-db: refused <tag>`; in a transaction it fails it.
 - *Durable before acknowledged*: a commit's `pstore.commit` precedes `CommandComplete`; if it fails, `58030` and the server stops.
@@ -570,7 +570,7 @@ values (PostgreSQL answers `1 2 T D.. C Z`), prepares and runs by name, and desc
 - *`Parse`* stores the text under its name (unnamed replaced by the next; a name twice `42P05`) and reads none of it: **what PostgreSQL finds at `Parse`
   the engine finds when it runs the statement**, since 6ae's text pass needs the values. Declared types are casts (6cz).
 - *`Bind`* keeps values for the unnamed portal (named portal `named-portal`; an unreadable binary format `binary-format`, 6cz; more than 64 values or
-  65,280 bytes `too-many-values`). An unprepared statement is `26000`.
+  65,280 bytes `too-many-values`), and its result formats (6ei 4). An unprepared statement is `26000`.
 - *`Execute`* runs it as a simple query is run (`serve.answer`) and then sends the portal's description if asked (`RowDescription` or `NoData`), the rows
   and `CommandComplete`: PostgreSQL's order for a statement that succeeds; for one that fails, PostgreSQL has already sent the description and the engine
   has not. A `Flush` between `Describe` and `Execute` would hang the client: `describe-before-execute`.
@@ -1744,18 +1744,19 @@ What each Python driver sends (seen at a relay in front of PostgreSQL 16) and wh
 | psycopg2 | text it has filled in itself: simple queries | answered |
 | psycopg 3 | `Parse` declaring each parameter's type; `Bind` with an integer in binary | answered (this section) |
 | pg8000 | `Parse` with no types, `Describe` of the statement, text values | answered (6da) |
-| asyncpg | `Parse` with no types, `Describe` of the statement, binary values and binary results | refused: it reads the parameters' types (6da), and binary results are not built |
+| asyncpg | `Parse` with no types, `Describe` of the statement, binary values and binary results | refused: it reads the parameters' types (6da); binary results are written for the types of 6ei 4 alone |
 
 **Declared types are casts.** PostgreSQL gives a parameter whose type `Parse` declares that type, exactly as `$n::type` would. So the server writes the
 declaration into the statement's text when it keeps it: each `$n` outside a string, a quoted name or a comment, whose declared type is one of the engine's
 (16 `boolean`, 20 `bigint`, 21 `smallint`, 23 `integer`, 25 `text`, 1114 `timestamp`, 1184 `timestamptz`), is followed by `::` and the type's name. A type
-of 0 (and 705, unknown) declares nothing. Any other type (`numeric`, `varchar`, `bytea`, `json`, `interval`) is refused `parameter-types`. A `$` after a
+of 0 (and 705, unknown) declares nothing. Any other type (`numeric`, `varchar`, `bytea`, `json`, `interval`) is refused `parameter-types` (`varchar` is
+taken for pgJDBC's metadata statements alone, 6ei 2). A `$` after a
 name is not looked for apart: the engine's lexer refuses a name with a `$` in it.
 
 **Binary values are turned into text.** A value `Bind` sends in binary is read by its parameter's declared type and written in the form the engine reads
 text in: `int2`, `int4`, `int8` as big-endian two's complement, `bool` one byte, `text` the bytes, `timestamp` and `timestamptz` microseconds since
 2000-01-01 as an `int8` (written with no zone, read through the declared type's cast; a time with none is UTC to the engine). A binary value of a parameter
-with no declared type, of a length its type does not have, or of a time out of the engine's range, is refused `binary-format`. Results are text.
+with no declared type, of a length its type does not have, or of a time out of the engine's range, is refused `binary-format`. Results are text, or binary for the types 6ei 4 names.
 
 **Also:** `deallocate [prepare] all` in a Query alone forgets the connection's named statements (psycopg 3 sends it after every rollback); in a failed
 transaction it is `25P02`. `deallocate` of one name is refused. A `timestamp` and a `timestamptz` column are described with size 8, as PostgreSQL does.
@@ -3950,7 +3951,8 @@ connecting and browsing: `SET application_name` and `SHOW TRANSACTION ISOLATION 
 | 6ef: `\d TABLE`'s first three | its lookup, its `pg_class` row, its columns | `pg_attribute` (with psql's subqueries over `pg_attrdef`, `pg_type`, `pg_collation`); `pg_class`'s `relchecks`, `relhasindex`, `relhasrules`, `relhastriggers`, `relrowsecurity`, `reltablespace`, `reloftype`, `relreplident` | `format_type`, `pg_get_expr`; `::regtype`; `OPERATOR(pg_catalog.~)`, `COLLATE pg_catalog.default`; a relation's oid answered and read back by the next statement | |
 | 6eg: the rest of `\d TABLE` | its other 9 statements, and the checks' | `pg_index`, `pg_constraint`, `pg_policy`, `pg_roles`, `pg_statistic_ext`, `pg_publication*`, `pg_trigger`, `pg_inherits`; `pg_class`'s `reloptions` | `pg_get_indexdef`, `pg_get_constraintdef`, `pg_get_triggerdef`, `pg_partition_ancestors`; `::regclass` | |
 | 6eh: the session | pgJDBC's connect | | `version()`, `current_schema()`, `current_database()`, `current_catalog`, `current_user`, `session_user` | `SET application_name`, `SHOW` of 9 settings and the isolation level |
-| then: JDBC metadata | `getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`, `getExportedKeys`, `getTypeInfo`, `getProcedures`, `getFunctions` | `pg_description`, `pg_settings`, `pg_proc`, and the next slice's | `current_schemas`, `pg_type_is_visible`, `pg_get_function_result` | |
+| 6ei: JDBC metadata | `getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`, `getExportedKeys`, `getProcedures`, `getFunctions` (recognized by their text, not computed from these relations) | `pg_description`, `pg_settings`, `pg_proc`, and the next slice's | `current_schemas`, `pg_type_is_visible`, `pg_get_function_result` | |
+| then: `getTypeInfo` | `getTypeInfo` | `pg_type` | | |
 | then: `\di` | `\di` | `pg_index`, indexes as rows of `pg_class` | | |
 | then: `\du`, `\df` | `\du`, `\df` | `pg_roles`, `pg_proc` | `pg_function_is_visible`, `pg_get_function_arguments` | |
 
@@ -4291,8 +4293,8 @@ or a `serial` column, refused at S5 (6ef 3).
 **Mutants.** `PG_E2E_PORT=5673 MUTANT_ONLY='pgcat: ' python3 tests/mutants.py engine $(which cancho)`, judged by `pgcat`: 153, all killed
 (64 of them this slice's).
 
-**Open.** psql 18's text of these statements, recorded beside 16's. Then the rest of 6ee 1 after the session (6eh): `\di`, `\du`, `\df`, pgJDBC's
-metadata.
+**Open.** psql 18's text of these statements, recorded beside 16's. Then the rest of 6ee 1: `\di`, `\du`, `\df`,
+`getTypeInfo`.
 
 ## 6eh. The session pgJDBC opens: `SET application_name`, `SHOW`, and the session's functions
 
@@ -4346,7 +4348,7 @@ refusal does, and in a failed transaction a `SHOW` or a `SET` is 25P02.
 
 **Out of scope here.** `application_name` and `TimeZone` given in the startup message are not read (psql sends the first; pgJDBC the second, which
 the engine answers as `Etc/UTC` whatever it was); a user other than `postgres`; where a ParameterStatus falls when Executes follow a `SET` in one
-Sync. pgJDBC's metadata (statements 16 to 18 and 20 to 34): next.
+Sync. pgJDBC's metadata (statements 16 to 18 and 20 to 34): 6ei.
 
 **Where.** `src/sessq.cho` (new: the settings, `which`, the value kept, `rewrite`), `src/serve.cho` (`session_step`, the Describe of a `SHOW`, the
 branch given to the statement), `src/front.cho` (the hook), `src/wire.cho` (`one_text_as`, `text_column`, `parameter_v`), `src/subq.cho` (`current`),
@@ -4368,13 +4370,115 @@ branch given to the statement), `src/front.cho` (the hook), `src/wire.cho` (`one
    - pgJDBC 42.7.15 itself (`tests/clients/JdbcConnect.java`, the jar held to its SHA-1): `DriverManager.getConnection`, `getMetaData().getCatalogs()`
      gives `main`, `select 1 + 1` gives 2, against the server.
 2. The recordings through the test program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5675 python3 tests/engine_check.py build/enginecheck`): pgJDBC's
-   34, **16 answered** (1 before this slice: `getCatalogs`), 17 `catalog-relation`, 1 `catalog-function`; psql's 31, 28 answered, as in 6eg.
+   34, **16 answered** by this slice (1 before it: `getCatalogs`; 31 since 6ei), 17 `catalog-relation`, 1 `catalog-function`; psql's 31, 28
+   answered, as in 6eg.
 
 **Mutants.** `PG_E2E_PORT=5675 MUTANT_ONLY='sesq: ' python3 tests/mutants.py wire $(which cancho)`, each a server held to
 `tests/engine_session.py`: 38, all killed.
 
 **Open.** PostgreSQL 18's answers to these statements, recorded beside 16's where they differ: not measured here (CI's run prints them). Then
-pgJDBC's metadata, psql 18's text of `\d TABLE`, `\di`, `\du`, `\df`.
+psql 18's text of `\d TABLE`, `\di`, `\du`, `\df` (pgJDBC's metadata: 6ei).
+
+## 6ei. pgJDBC's metadata: schemas, tables, columns, keys and indexes, as a GUI's schema browser asks
+
+*Each statement is a choice (marked), a read (with the file), measured (with its command), or open.*
+
+**Why (choice).** A GUI's schema browser (DBeaver, DataGrip) asks pgJDBC, in this order: `getSchemas`, `getTables`, then for the table opened
+`getColumns`, `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys` and `getExportedKeys`. Before this slice each was refused `catalog-relation`
+(pgJDBC 16 of its 34 recorded statements answered). pgJDBC 42.7.15 asks each by one fixed text over `pg_catalog` (read:
+`tests/clients/pgjdbc.sql`, statements 16 to 34), with the filters as parameters it declares `varchar`.
+
+**1. Recognized by their text, answered from the engine's catalogue (choice; measured).** A statement whose text, with its blanks squashed
+(`pgfoot.squash`), is one of pgJDBC's (`jdbcmeta.matched`) is written over a table of the room (`jdbcrows.answer`, hooked in `front.rewrite` after
+6eh's): `SELECT A.c0 AS "TABLE_SCHEM", ... FROM "#dN" A ORDER BY ...`, its columns named, typed and ordered as PostgreSQL 16.15 answers it. A text is
+pgJDBC's fixed start for its call, then the filters pgJDBC writes only when it is given one (`AND n.nspname OPERATOR(pg_catalog.~~) $1` and the
+like, LIKE for `getSchemas`, `getTables`, `getColumns`, `getProcedures` and `getFunctions`, `=` for the keys and indexes), `getTables`' types (any
+of its 18 clauses, `AND (false OR ... )`), `getIndexInfo`'s `AND i.indisunique`, then its fixed end; anything else is no such statement and goes on as
+any statement does. The calls and their rows:
+
+| Call | Rows |
+|---|---|
+| `getSchemas` | `information_schema`, `pg_catalog`, `public` (a branch's three: PostgreSQL lists no `pg_toast` and no temporary schema), the branch as `TABLE_CATALOG` |
+| `getTables` | each table (`TABLE`), index (`INDEX`: a key's `T_pkey`, a `unique`'s, each `create index`) and sequence (`SEQUENCE`, an identity's too) of the branch, of the types asked |
+| `getColumns` | each column: its type's oid, `attnotnull` (a key's columns too), `attlen`, its number, its default as PostgreSQL prints it (6dt 3, `now()`), `typtype` `b` |
+| `getPrimaryKeys` | the key's columns in the key's order, `KEY_SEQ` from 1, named `T_pkey` |
+| `getIndexInfo` | the key, then each index, a row for each column: `NON_UNIQUE`, `TYPE` 3, the column as `quote_ident` gives it without its outer quotes, `A`, a partial index's condition column |
+| `getImportedKeys`, `getExportedKeys` | each reference: `KEY_SEQ` 1, `UPDATE_RULE` 3, `DELETE_RULE` 0 for `cascade`, 2 for `set null`, else 3, named `T_C_fkey`, `DEFERRABILITY` 7 |
+| `getProcedures`, `getFunctions` | none (a branch has none) |
+| `max_index_keys` (`pg_settings`, which `getIndexInfo` reads first) | `32` |
+
+`getIndexInfo`'s `CARDINALITY` (`real`, oid 700) is `0` and `PAGES` 1: what PostgreSQL 16.15 answers for an index just built on a table, empty or not
+(measured: `create table zz (k int primary key, v text); create index zz_v on zz(v); select relname, reltuples, relpages from pg_class where relname
+in ('zz_pkey','zz_v')` gives 0 and 1 for both). After `ANALYZE` or autovacuum PostgreSQL's are its estimates and differ: a known divergence, which
+no GUI shows as more than a hint. A RowDescription names no table or column number (as every answer of the engine), where PostgreSQL names
+`pg_catalog`'s; pgJDBC prints the same.
+
+**2. `varchar` parameters, for these statements alone (choice).** `Parse` refuses a declared type the engine has not (6cz), `varchar` (1043)
+among them. It is taken when the statement is one of 1's (`wire.some_varchar` and `jdbcmeta.recognized`): the values are read as their bytes
+(`jdbcmeta.param_of`) when the statement runs, never cast. A Describe of the statement gives its parameters as `varchar`, as PostgreSQL does. A null
+value passes no filter: no rows, as PostgreSQL's `x LIKE NULL`.
+
+**3. What is refused (choice; measured).** The engine holds none of PostgreSQL's own relations. Measured on PostgreSQL 16.15 (`psql -At -c` on a
+throwaway database): every relation of `pg_catalog` (264) and `pg_toast` (88) is named `pg_...` (`select n.nspname, count(*) filter (where
+c.relname not like 'pg\_%'), count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in
+('pg_catalog','pg_toast','information_schema') group by 1`); `information_schema` holds 4 tables and 65 views (`jdbcrows.info_names`: `select
+relkind, relname ...`), and no index; no system schema holds a foreign key (`select count(*) from pg_constraint where contype='f' and connamespace
+in (...)` is 0). So a call is refused `catalog-system` (0A000) when its filters may let through a system row: a schema filter that `pg_catalog`
+or `pg_toast` passes with a relation filter that may begin `pg_`, or that `information_schema` passes with one of its names passing the relation
+filter (for `getTables`, by the types asked: `SYSTEM TABLE`, `SYSTEM INDEX`, `SYSTEM VIEW`, `SYSTEM TOAST TABLE`, `SYSTEM TOAST INDEX`; with no
+types, any); for `getProcedures` and `getFunctions` a schema filter that `pg_catalog` or `information_schema` passes. While the connection holds a
+temporary table (6dr), `getSchemas` is refused `catalog-temporary`, and so is any other call whose schema filter may begin `pg_temp_` or
+`pg_toast_temp_` (for `getTables`, by the types `TEMPORARY TABLE`, `TEMPORARY INDEX`, `TEMPORARY SEQUENCE`, `SEQUENCE`). `getColumns` of a table
+with an identity column (the engine keeps a `bigserial` the same way: its default and `attidentity` are not known), a generated one, or a default
+whose text the engine does not keep is refused `catalog-column`. A LIKE filter ending in its escape is refused `catalog-pattern` (new): PostgreSQL's
+answer to it is 22025 when its matcher reaches the escape with text left (`c%\`), and no rows when its planner makes the pattern an equality
+(`crate\`); the engine has no plan to follow. A filter over 256 bytes is `engine-too-big`.
+
+**4. Binary results (choice; measured).** pgJDBC runs a statement by its name after five times (`prepareThreshold`), and then binds its results in
+binary: the sixth `getColumns` of a browser was refused `binary-format`. The result formats of a Bind (none, one for every column, or one for each)
+are now kept with the portal (`messages.formats_at`, 65 ints of the index that were zeros; `subq.Sub.fm` while it runs), written in the
+RowDescription, and a value of a binary column is written in PostgreSQL's binary form (`wire.binary_value`): `int2`, `int4`, `int8` and `oid`
+big-endian two's complement, `bool` one byte, `timestamp` and `timestamptz` an `int8` of microseconds from 2000-01-01 (as the engine keeps them),
+`real` 0 (the only `real` is 1's `CARDINALITY`), and `bytea`, `text`, `name`, `varchar`, `"char"` and `json` their bytes.
+A binary column of any other type (`interval`, `numeric`) is refused `binary-format` before the RowDescription (the engine answers no
+`real` but 0); a statement that
+writes is refused so before it runs, whatever its columns.
+
+**Out of scope here.** `getTypeInfo` (statements 31 and 32: `pg_type`, refused `catalog-relation`), `getCrossReference`, `getTablePrivileges`,
+`getBestRowIdentifier`, `getVersionColumns`, `getUDTs`; pgJDBC's simple-protocol mode (`preferQueryMode=simple`), which writes the values into the
+text and is not recognized; a schema other than `public` (a branch has none); `getColumns` of a `serial` or identity column (statement 20).
+
+**Where.** `src/jdbcmeta.cho` (new: the texts, `matched`, `recognized`, the values `param_of`, the refusals `beyond`, `rewrite`), `src/jdbcrows.cho` (new: LIKE, each
+call's rows, `answer`), `src/pgcat.cho` (`relations`: the branch's relations as PostgreSQL names them), `src/front.cho` (the hook),
+`src/messages.cho` (`varchar` at `Parse`, the result formats at `Bind`), `src/wire.cho` (`some_varchar`, `result_formats`, `formats_fit`,
+`binary_value`), `src/serve.cho` (the formats for an Execute), `src/row.cho` and `src/answer.cho` (`real`, a column of
+the room only), `src/codes.cho` (`catalog-pattern`), `src/layout.cho` (the index, 65 ints longer).
+
+**Measured.**
+
+1. `PG_E2E_PORT=5679 JDBC_JAR=postgresql-42.7.15.jar python3 tests/engine_jdbcmeta.py build/engine build/enginecheck` (run by
+   `scripts/check.sh`, without `JDBC_JAR`), on tables invented for it (`depot`, `crate`, `"Mixed"`, `plank`, `shelf` with a partial index, `pair`
+   with a key of two columns in the other order, `bins`, a sequence, an identity and a generated column):
+   - **165 answers equal to PostgreSQL 16.15's recorded ones** (`tests/clients/jdbcmeta16.json`, written by `--record`): 77 statements built
+     from the recording's texts, each in text and in binary, over every call of a browser on each table and the filters' edges (`_`, `%`, `\_`,
+     a schema `p_bli%`, `PUBLIC` for `=`, no filter, no type, every type), a `select` of the integers, booleans, times and `json` of `bins` in
+     binary, all and column by column, a null value, and a Describe of each call's statement. On 16 the live answers must equal the recording;
+     on another major (CI's 18.7) the differences are printed beside 16's, not judged.
+   - **19 refused with their tags**, each answered by PostgreSQL (the escape's `c%\` by 22025); 3 more while the connection holds a temporary
+     table; `varchar` for another statement still `parameter-types`; an `interval` and a write asked in binary `binary-format`, the write not done.
+   - **pgJDBC 42.7.15 itself** (`tests/clients/JdbcMeta.java`, the jar held to its SHA-1): `getSchemas`, `getTables` three ways, then for each
+     table `getColumns`, `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`, `getExportedKeys`, then `getProcedures` and `getFunctions`, its
+     ResultSets printed, column names and types too: **118 lines, identical** against the server and against PostgreSQL 16.15
+     (`tests/clients/jdbcmeta16.txt`), the database's name aside.
+2. The recordings through the test program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5679 python3 tests/engine_check.py build/enginecheck`): pgJDBC's
+   34, **31 answered** (16 before this slice), 1 `catalog-column` (statement 20), 2 `catalog-relation` (`getTypeInfo`); psql's 31, 28 answered,
+   as in 6eg.
+
+**Mutants.** `PG_E2E_PORT=5679 JDBC_JAR=postgresql-42.7.15.jar MUTANT_ONLY='jdbc: ' python3 tests/mutants.py wire $(which cancho)`, each a server
+held to `tests/engine_jdbcmeta.py`: 72, all killed.
+
+**Open.** `getTypeInfo`, then `getCrossReference` and the rest of `DatabaseMetaData`; PostgreSQL 18's answers to these statements, recorded beside
+16's where they differ (CI's run prints them); pgJDBC's simple-protocol mode; binary results of `numeric`, `interval` and a `real` other than 0.
 
 ## 7. Taking over, safely
 
