@@ -110,26 +110,6 @@ pub fn string_end[&b](body: &b [byte], at: int) -> [] int {
     return 0 - 1;
 }
 
-// A list of format codes or of type oids at `at` of `body` (a `u16` count, then that many numbers of `size` bytes): where it ends if every one is 0 (text; a type to
-// infer), -2 if one is not, -1 if the list is not whole.
-pub fn zeros_end[&b](body: &b [byte], at: int, size: int) -> [] int {
-    if at < 0 || at + 2 > len(body) {
-        return 0 - 1;
-    }
-    let n = commit.be(body, at, 2);
-    if at + 2 + size * n > len(body) {
-        return 0 - 1;
-    }
-    var i = 0;
-    while i < n {
-        if commit.be(body, at + 2 + size * i, size) != 0 {
-            return 0 - 2;
-        }
-        i = i + 1;
-    }
-    return at + 2 + size * n;
-}
-
 // The values of a Bind at `at` of `body` (a `u16` count, then for each a length and the bytes; a length of -1 is a null): where they end, or -1 if they are not whole.
 pub fn values_end[&b](body: &b [byte], at: int) -> [] int {
     if at < 0 || at + 2 > len(body) {
