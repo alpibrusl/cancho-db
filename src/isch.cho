@@ -1115,7 +1115,7 @@ fn column_row[&o, &m, &e, &d](out: &!o [byte], name: &m [byte], e: &e [byte], de
     // dtd_identifier
     o = num_v(out, o, c + 1);
     o = text_s(out, o, "NO");
-    // is_identity and the identity's: not known for an identity (a `serial` gives the same mark)
+    // is_identity and the identity's: not known for an identity (the view does not read how it was declared, docs/m3-engine.md 6ej)
     if ident {
         o = nulls(out, o, 6);
     } else {

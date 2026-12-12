@@ -15,6 +15,7 @@ import cdb.pgdesc;
 import cdb.pgexpr;
 import cdb.pgfoot;
 import cdb.pgcat;
+import cdb.pgtypes;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -47,6 +48,13 @@ fn spec(f: int) -> [] &static [byte] {
     if f == 8 {
         return "c0:n c1:n c2:n c3:t c4:i c5:t";
     }
+    if f == 10 {
+        return "c0:n c1:o";
+    }
+    if f == 11 {
+        // (`c4`, not shown: `pg_type_is_visible`, which it is ordered by)
+        return "c0:b c1:c c2:n c3:o c4:b";
+    }
     return "c0:t";
 }
 
@@ -75,6 +83,12 @@ fn items(f: int) -> [] &static [byte] {
     }
     if f == 8 {
         return "SELECT A.c0 AS \"FUNCTION_CAT\", A.c1 AS \"FUNCTION_SCHEM\", A.c2 AS \"FUNCTION_NAME\", A.c3 AS \"REMARKS\", A.c4 AS \"FUNCTION_TYPE\", A.c5 AS \"SPECIFIC_NAME\" FROM ";
+    }
+    if f == 10 {
+        return "SELECT A.c0 AS \"typname\", A.c1 AS \"oid\" FROM ";
+    }
+    if f == 11 {
+        return "SELECT A.c0 AS \"is_array\", A.c1 AS \"typtype\", A.c2 AS \"typname\", A.c3 AS \"oid\" FROM ";
     }
     return "SELECT A.c0 AS \"setting\" FROM ";
 }
@@ -107,6 +121,9 @@ fn order(f: int) -> [] &static [byte] {
     }
     if f == 8 {
         return " A";
+    }
+    if f == 11 {
+        return " A ORDER BY A.c4 DESC, A.c3 DESC";
     }
     return " A";
 }
@@ -330,6 +347,9 @@ fn rows[&z, &q, &c, &p, &a, &r, &l, &n](pg: &!z pager.Pager, w: &!q exec.Work, r
     if f == 0 {
         return schemas(w, cur, ns, nl);
     }
+    if f == 10 || f == 11 {
+        return type_rows(pg, w, root, f == 11);
+    }
     // (the branch's relations are all `public`'s; the procedures and functions none)
     if f >= 7 || !passes_s(ns, nl, "public", eq) {
         return 0;
@@ -365,6 +385,163 @@ fn rows[&z, &q, &c, &p, &a, &r, &l, &n](pg: &!z pager.Pager, w: &!q exec.Work, r
                 }
             }
             at = at + 2 + l;
+        }
+    }
+    return rc;
+}
+
+// ---- `getTypeInfo` (docs/m3-engine.md 6ej 3)
+
+// A table's array type's oid, and after it its row type's: past every relation's and sequence's, by the table's number, so that they are ordered as
+// PostgreSQL's (the array first).
+pub fn array_oid(num: int) -> [] int {
+    return 3000000000 + 2 * num;
+}
+
+// Where the word of `p` at `at` ends (at a space, src/pgtypes.cho).
+fn word_end(p: &static [byte], at: int) -> [] int {
+    var e = at;
+    while e < len(p) && int_of(p[e]) != ' ' {
+        e = e + 1;
+    }
+    return e;
+}
+
+fn number_in(p: &static [byte], at: int, end: int) -> [] int {
+    var v = 0;
+    var i = at;
+    while i < end {
+        v = v * 10 + int_of(p[i]) - '0';
+        i = i + 1;
+    }
+    return v;
+}
+
+// Whether `pg_catalog` has a type named `a`: the search path finds it before a branch's of that name, which is then not visible.
+fn catalog_has[&a](a: &a [byte]) -> [] bool {
+    var k = 0;
+    while k < pgtypes.parts() {
+        let p = pgtypes.part(k);
+        var at = 0;
+        while at < len(p) {
+            let ne = word_end(p, at);
+            let te = word_end(p, ne + 1);
+            let fe = word_end(p, te + 1);
+            let oe = word_end(p, fe + 1);
+            if ne - at == len(a) && number_in(p, te + 1, fe) / 8 % 2 == 1 && exec.same(p, at, len(a), a, 0, len(a)) {
+                return true;
+            }
+            at = oe + 1;
+        }
+        k = k + 1;
+    }
+    return false;
+}
+
+// PostgreSQL 16.15's types of a new database (src/pgtypes.cho): those statement 31 lists (`kinds` false), or every one with what statement 32 reads.
+fn built_in_rows[&q](w: &!q exec.Work, kinds: bool) -> [] int {
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](256, byte_of(0));
+        var k = 0;
+        while rc == 0 && k < pgtypes.parts() {
+            let p = pgtypes.part(k);
+            var at = 0;
+            while rc == 0 && at < len(p) {
+                let ne = word_end(p, at);
+                let te = word_end(p, ne + 1);
+                let fe = word_end(p, te + 1);
+                let oe = word_end(p, fe + 1);
+                let flags = number_in(p, te + 1, fe);
+                let oid = number_in(p, fe + 1, oe);
+                if kinds {
+                    var o = bool_v(one, 0, flags % 2 == 1);
+                    o = isch.text_v(one, o, p[ne + 1..te]);
+                    o = isch.text_v(one, o, p[at..ne]);
+                    o = isch.int_v(one, o, oid);
+                    rc = add(w, one, bool_v(one, o, flags / 4 % 2 == 1));
+                } else if flags / 2 % 2 == 1 {
+                    rc = add(w, one, isch.int_v(one, isch.text_v(one, 0, p[at..ne]), oid));
+                }
+                at = oe + 1;
+            }
+            k = k + 1;
+        }
+    }
+    return rc;
+}
+
+// `getTypeInfo`'s rows: the built-in types, then each table's row type (`c`, which statement 31 does not list: its `typrelid` is a table) and array (`_`
+// and its name), in the order the tables were made. A table whose array PostgreSQL would name otherwise (its name begins with `_`, or is 63 bytes and the
+// array's would be cut) is refused.
+fn type_rows[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, kinds: bool) -> [file_read] int {
+    var rc = built_in_rows(w, kinds);
+    region g {
+        // (a region holds 64 KiB)
+        let most = 512;
+        let nums = alloc_slice[g](most, 0);
+        let ats = alloc_slice[g](most, 0);
+        let names = alloc_slice[g](most * 64, byte_of(0));
+        var n = 0;
+        var nl = 0;
+        build.put_be(contents(w.key), 0, 0, 4);
+        var kl = 4;
+        var going = rc == 0;
+        while going {
+            let (nk, nv) = isch.next_table(pg, w, root, kl);
+            if nk < 0 {
+                rc = nk;
+                going = false;
+            } else if nk == 0 || nv < 4 {
+                going = false;
+            } else {
+                kl = nk;
+                let name = contents(w.key2)[4..nk];
+                if len(name) >= tables.max_name() || len(name) > 0 && int_of(name[0]) == '_' {
+                    rc = codes.cat_system();
+                    going = false;
+                } else if n == most {
+                    rc = exec.too_big();
+                    going = false;
+                } else {
+                    // (in the order of their numbers: an insertion)
+                    let num = commit.be(contents(w.ent), 0, 4);
+                    var i = n;
+                    while i > 0 && nums[i - 1] > num {
+                        nums[i] = nums[i - 1];
+                        ats[i] = ats[i - 1];
+                        i = i - 1;
+                    }
+                    nums[i] = num;
+                    ats[i] = nl;
+                    names[nl] = byte_of(len(name));
+                    nl = exec.copy(name, 0, len(name), names, nl + 1);
+                    n = n + 1;
+                }
+            }
+        }
+        let one = alloc_slice[g](256, byte_of(0));
+        let arr = alloc_slice[g](64, byte_of(0));
+        arr[0] = byte_of('_');
+        var i = 0;
+        while rc == 0 && i < n {
+            let l = int_of(names[ats[i]]);
+            let name = names[ats[i] + 1..ats[i] + 1 + l];
+            let al = exec.copy(name, 0, l, arr, 1);
+            let oid = array_oid(nums[i]);
+            if kinds {
+                var o = isch.text_s(one, bool_v(one, 0, true), "b");
+                o = isch.int_v(one, isch.text_v(one, o, arr[0..al]), oid);
+                rc = add(w, one, bool_v(one, o, !catalog_has(arr[0..al])));
+                if rc == 0 {
+                    o = isch.text_s(one, bool_v(one, 0, false), "c");
+                    o = isch.int_v(one, isch.text_v(one, o, name), oid + 1);
+                    rc = add(w, one, bool_v(one, o, !catalog_has(name)));
+                }
+            } else {
+                rc = add(w, one, isch.int_v(one, isch.text_v(one, 0, arr[0..al]), oid));
+            }
+            i = i + 1;
         }
     }
     return rc;
@@ -467,14 +644,16 @@ fn type_len(oid: int) -> [] int {
     return 0 - 1;
 }
 
-// `getColumns`: the columns of the table `name` (entry `e`) whose names pass `col`. Refused `catalog-column` for an identity column (the engine keeps a
-// `serial` and an identity alike: its default and `attidentity` are not known), a generated one, and a default whose text the engine does not keep (6dt 3).
+// `getColumns`: the columns of the table `name` (entry `e`) whose names pass `col`; an identity column as it was declared (6ej 2: a `serial`'s `nextval`
+// default, `generated always as identity`'s `attidentity` `a`). Refused `catalog-column` for an identity column made before its declaration was kept, a
+// generated one, and a default whose text the engine does not keep (6dt 3).
 fn column_rows[&q, &c, &n, &e, &l](w: &!q exec.Work, cur: &c [byte], name: &n [byte], e: &e [byte], col: &l [byte], cl: int) -> [] int {
     let def = e[6..6 + tables.def_len(e)];
     let idc = tables.identity_col(e);
     var rc = 0;
     region g {
         let one = alloc_slice[g](2048, byte_of(0));
+        let nv = alloc_slice[g](300, byte_of(0));
         var c = 0;
         while rc == 0 && c < row.columns(def) {
             let cn = row.col_name(def, c);
@@ -486,14 +665,31 @@ fn column_rows[&q, &c, &n, &e, &l](w: &!q exec.Work, cur: &c [byte], name: &n [b
                 var o = place(one, 0, cur);
                 o = isch.text_v(one, isch.text_v(one, o, name), cn);
                 o = isch.int_v(one, o, oid);
-                o = bool_v(one, o, tables.not_null(e, c) || row.col_pk(def, c) > 0);
+                o = bool_v(one, o, tables.not_null(e, c) || row.col_pk(def, c) > 0 || idc == c);
                 o = isch.int_v(one, o, 0 - 1);
                 o = isch.int_v(one, o, type_len(oid));
                 o = isch.int_v(one, o, 0 - 1);
                 o = isch.int_v(one, o, c + 1);
-                o = isch.nulls(one, o, 2);
-                var known = idc != c && !tables.generated(e, c);
-                if now {
+                var decl = 0 - 1;
+                if idc == c {
+                    decl = tables.declared(e, c);
+                }
+                if decl == 2 {
+                    o = isch.text_s(one, o, "a");
+                } else {
+                    o = isch.null_v(one, o);
+                }
+                o = isch.null_v(one, o);
+                var known = decl != 0 && !tables.generated(e, c);
+                // (`generated always as identity` has no default: the stored one is none)
+                if decl == 1 {
+                    let nl = pgdesc.nextval_of(nv, 0, name, cn);
+                    if nl < 0 {
+                        o = 0 - 1;
+                    } else {
+                        o = isch.text_v(one, o, nv[0..nl]);
+                    }
+                } else if now {
                     o = isch.text_s(one, o, "now()");
                 } else {
                     let (o2, k2) = isch.default_text(one, o, e, ty, da);

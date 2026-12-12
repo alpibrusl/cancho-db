@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""pgJDBC's metadata on the engine's server (docs/m3-engine.md 6ei).
+"""pgJDBC's metadata on the engine's server (docs/m3-engine.md 6ei, 6ej).
 
     PG_E2E_PORT=5532 [JDBC_JAR=postgresql-42.7.15.jar] python3 tests/engine_jdbcmeta.py ENGINE_SERVER ENGINECHECK
     PG_E2E_PORT=5532 python3 tests/engine_jdbcmeta.py --record      (a PostgreSQL 16 on the port: writes tests/clients/jdbcmeta16.json)
 
   * Message by message, what pgJDBC 42.7.15 sends for `getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`,
-    `getExportedKeys`, `getProcedures`, `getFunctions` and `max_index_keys` (its texts are tests/clients/pgjdbc.sql's, with the filters and table types it
-    may add), on invented tables: Parse declaring each parameter `varchar`, as pgJDBC does, Bind, Describe of the portal, Execute, Sync. The engine's
-    answer (its columns' names, types, sizes and formats; its rows; its tag) is held to PostgreSQL 16.15's, recorded in tests/clients/jdbcmeta16.json, and
-    with a PostgreSQL 16 on the port to its live answer too; another major's live answers that differ are printed, not judged. A column's table and number
-    in RowDescription are left out: PostgreSQL names `pg_catalog`'s, the engine none (6ei 1).
+    `getExportedKeys`, `getProcedures`, `getFunctions`, `max_index_keys` and `getTypeInfo` (its texts are tests/clients/pgjdbc.sql's, with the filters and
+    table types it may add), on invented tables (`serial`, `bigserial`, `smallserial` and identity columns among them): Parse declaring each parameter
+    `varchar`, as pgJDBC does, Bind, Describe of the portal, Execute, Sync. The engine's answer (its columns' names, types, sizes and formats; its rows; its
+    tag) is held to PostgreSQL 16.15's, recorded in tests/clients/jdbcmeta16.json, and with a PostgreSQL 16 on the port to its live answer too; another
+    major's live answers that differ are printed, not judged. A column's table and number in RowDescription are left out: PostgreSQL names `pg_catalog`'s,
+    the engine none (6ei 1); the oid of a type a table made is written `table's` (6ej 3).
   * The same with every column asked in binary (6ei 4), and a SELECT of each type the engine writes in binary.
   * A Describe of a metadata statement, as pgJDBC sends one once it prepares it on the server.
   * Refused, with their tags, where PostgreSQL answers: a system schema reachable, a pattern ending in its escape, the connection's temporary table, a
-    column whose default the engine does not know; and `varchar` declared for any other statement.
+    column whose default the engine does not know, `getTypeInfo` with a table whose array PostgreSQL names otherwise; and `varchar` declared for any
+    other statement.
   * pgJDBC itself (`JDBC_JAR`, java): tests/clients/JdbcMeta.java's printed ResultSets against the server are tests/clients/jdbcmeta16.txt, PostgreSQL
     16.15's; against a PostgreSQL 16 on the port too.
 """
@@ -49,6 +51,12 @@ DDL = [
     "create table shelf (id integer primary key, \"On\" boolean, w text)",
     "create index shelf_on on shelf (w) where \"On\"",
     "create table gen (id integer primary key, d integer generated always as (id * 2) stored)",
+    "create table reel (id serial primary key, n integer)",
+    "create table \"Tally\" (\"Id\" bigserial primary key, w text)",
+    "create table nib (id integer primary key, s smallserial)",
+    # (named as a type of pg_catalog: its row type and its array are not visible, 6ej 3; as one of information_schema, they are)
+    "create table line (k integer primary key)",
+    "create table views (k integer primary key)",
     "create table pair (b integer, a integer, primary key (a, b))",
     "create table bins (k integer primary key, a smallint, b bigint, c boolean, d text, e timestamptz, f timestamp, g json)",
     "insert into bins values (-2147483648, -32768, -9223372036854775807, true, 'x', '2001-02-03 04:05:06.789+00', '1999-12-31 23:59:59.5', '{\"a\": 1}')",
@@ -128,8 +136,10 @@ def statements():
     S["exported"] = one("getExportedKeys(public, gadget)").replace(" AND pkn.nspname OPERATOR(pg_catalog.=) $1 AND pkc.relname OPERATOR(pg_catalog.=) $2", "{ns}{rel}")
     S["procs"] = one("getProcedures(public, %)").replace(" AND n.nspname OPERATOR(pg_catalog.~~) $1 AND p.proname OPERATOR(pg_catalog.~~) $2", "{ns}{rel}")
     S["funcs"] = one("getFunctions(public, %)").replace(" AND n.nspname OPERATOR(pg_catalog.~~) $1 AND p.proname OPERATOR(pg_catalog.~~) $2", "{ns}{rel}")
+    S["typenames"] = squash(one("getTypeInfo", 0))
+    S["typekinds"] = squash(one("getTypeInfo", 1))
     for k, v in S.items():
-        if k != "maxkeys" and "{" not in v:
+        if k not in ("maxkeys", "typenames", "typekinds") and "{" not in v:
             raise SystemExit("engine_jdbcmeta: pgJDBC's %s in tests/clients/pgjdbc.sql is not the text this test reads" % k)
     return S
 
@@ -186,7 +196,7 @@ def cases(S):
     add("getTables(p_bli%, c%, TABLE)", "tables", ns="p_bli%", rel="c%", types=["TABLE"])
     add("getTables(null, cr%, TABLE)", "tables", rel="cr%", types=["TABLE"])
     add("getTables(public, null, TABLE)", "tables", ns="public", types=["TABLE"])
-    for t in ("depot", "crate", "Mixed", "plank", "shelf", "bins", "pair", "nothing"):
+    for t in ("depot", "crate", "Mixed", "plank", "shelf", "bins", "pair", "seqd", "reel", "Tally", "nib", "nothing"):
         add("getColumns(public, %s, %%)" % t, "columns", ns="public", rel=t, col="%")
         add("getPrimaryKeys(public, %s)" % t, "pkeys", ns="public", rel=t)
         add("getIndexInfo(public, %s, false)" % t, "index", ns="public", rel=t)
@@ -206,6 +216,8 @@ def cases(S):
     add("getProcedures(public, %)", "procs", ns="public", rel="%")
     add("getFunctions(public, %)", "funcs", ns="public", rel="%")
     add("getFunctions(public, null)", "funcs", ns="public")
+    out.append(("getTypeInfo: each type's name and oid", S["typenames"], []))
+    out.append(("getTypeInfo: every type", S["typekinds"], []))
     return out
 
 
@@ -229,7 +241,6 @@ REFUSED = [
     ("getIndexInfo(pg_catalog, pg_class)", "index", dict(ns="pg_catalog", rel="pg_class"), "catalog-system"),
     ("getProcedures(%, %)", "procs", dict(ns="%", rel="%"), "catalog-system"),
     ("getFunctions(null, abs)", "funcs", dict(rel="abs"), "catalog-system"),
-    ("getColumns(public, seqd, %): an identity column", "columns", dict(ns="public", rel="seqd", col="%"), "catalog-column"),
     ("getColumns(public, gen, %): a generated column", "columns", dict(ns="public", rel="gen", col="%"), "catalog-column"),
 ]
 # a pattern that ends in its escape, which the engine refuses: PostgreSQL 16 answers `c%\\` with 22025 and
@@ -239,7 +250,9 @@ BAD_PATTERNS = [("getTables(public, c%\\)", "tables", dict(ns="public", rel="c%\
 # while the connection holds a temporary table
 TEMPORARY = [("getSchemas", "schemas", {}, "catalog-temporary"),
              ("getColumns(null, depot, %)", "columns", dict(rel="depot", col="%"), "catalog-temporary"),
-             ("getTables(pg_temp%, %, TEMPORARY TABLE)", "tables", dict(ns="pg_temp%", rel="%", types=["TEMPORARY TABLE"]), "catalog-temporary")]
+             ("getTables(pg_temp%, %, TEMPORARY TABLE)", "tables", dict(ns="pg_temp%", rel="%", types=["TEMPORARY TABLE"]), "catalog-temporary"),
+             ("getTypeInfo: each type's name and oid", "typenames", None, "catalog-temporary"),
+             ("getTypeInfo: every type", "typekinds", None, "catalog-temporary")]
 
 
 class Conn:
@@ -335,12 +348,28 @@ def answer(msgs, db=None):
 BINS = "select k, a, b, c, d, e, f, g from bins order by k"
 
 
+def own_oids(r, binary):
+    """`getTypeInfo`'s answer with the oid of each type a table made written `table's`: PostgreSQL's are its next free ones, the engine's its own (6ej 3).
+    Their order is in the answer."""
+    if r[0] == "E":
+        return r
+    at = len(r[0]) - 1 if r[0] else 0
+    for v in r[1]:
+        o = int(v[at], 16) if binary else int(bytes.fromhex(v[at]).decode())
+        if o >= 16384:
+            v[at] = "table's"
+    return r
+
+
 def run_all(conn, S, db=None):
     """Every case's answer, in text and in binary; the SELECT of `bins` in binary; the Describe of each family's statement."""
     got = {}
     for label, sql, params in cases(S):
         got[label] = answer(conn.extended(sql, params), db)
         got[label + " [binary]"] = answer(conn.extended(sql, params, True), db)
+        if label.startswith("getTypeInfo"):
+            got[label] = own_oids(got[label], False)
+            got[label + " [binary]"] = own_oids(got[label + " [binary]"], True)
     for label, fam, kw, vals in NULLS:
         sql, _ = fill(S, fam, **kw)
         got[label] = answer(conn.extended(sql, vals), db)
@@ -457,7 +486,7 @@ def compare(srv_port, pg_db, major, S):
         fails += 1
         print("FAIL 6ei a temporary table is not made")
     for label, fam, kw, tag in TEMPORARY:
-        sql, params = fill(S, fam, **kw)
+        sql, params = (S[fam], []) if kw is None else fill(S, fam, **kw)
         r = answer(t.extended(sql, params))
         if tag_of(r) != tag:
             fails += 1
@@ -469,6 +498,23 @@ def compare(srv_port, pg_db, major, S):
     t.close()
     print("engine_jdbcmeta: %d refused with their tags (PostgreSQL answers each, a pattern ending in its escape by its plan), %d with the connection's temporary table; varchar for another statement "
           "refused parameter-types; an interval and a write asked in binary refused binary-format" % (len(refused), len(TEMPORARY)))
+    # a table whose array PostgreSQL names otherwise than `_` and its name (6ej 3): refused while it is there; PostgreSQL answers
+    for name in ("_under", "l" * 63):
+        for fam in ("typenames", "typekinds"):
+            made = answer(en.simple('create table "%s" (k integer primary key)' % name))
+            r = answer(en.extended(S[fam], []))
+            answer(en.simple('drop table "%s"' % name))
+            if made[0] == "E" or tag_of(r) != "catalog-system":
+                fails += 1
+                print("FAIL 6ej getTypeInfo with a table %s: %r (made: %r), not catalog-system" % (name[:8], r, made))
+            if pg:
+                answer(pg.simple('create table "%s" (k integer primary key)' % name))
+                p = answer(pg.extended(S[fam], []))
+                answer(pg.simple('drop table "%s"' % name))
+                if p[0] == "E":
+                    fails += 1
+                    print("FAIL 6ej PostgreSQL does not answer getTypeInfo with a table %s: %r" % (name[:8], p))
+    print("engine_jdbcmeta: getTypeInfo with a table named `_under`, or of 63 bytes, refused catalog-system")
     en.close()
     if pg:
         pg.close()
@@ -501,7 +547,7 @@ def jdbc(major):
         print("FAIL 6ei pgJDBC's metadata against the server (%d):\n%s" % (rc, "".join(l + "\n" for l in out.split("\n")[:12])))
     else:
         print("engine_jdbcmeta: pgJDBC 42.7.15's getSchemas, getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, "
-              "getProcedures and getFunctions on the server print what they print on PostgreSQL 16.15 (%d lines)" % len(want.splitlines()))
+              "getProcedures, getFunctions and getTypeInfo on the server print what they print on PostgreSQL 16.15 (%d lines)" % len(want.splitlines()))
     if major:
         db = os.environ.get("E2E_DB", "cdb_e2e") + "_jdbcmeta_j"
         fresh_pg(db)

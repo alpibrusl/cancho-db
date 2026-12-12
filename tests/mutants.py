@@ -887,7 +887,7 @@ STMT = [
      '    if parse.kw(sql, toks, p, end, "bigserial") {\n        serial = 3;',
      '    if false {\n        serial = 3;'),
     ('stmt: a serial column may be an identity column as well', 'src/stmt.cho',
-     '    if serial > 0 {\n        flags = 32;\n    }\n',
+     '    if serial > 0 {\n        // (256: declared `serial`, kept beside the identity\'s mark, docs/m3-engine.md 6ej 1)\n        flags = 32 + 256;\n    }\n',
      ''),
     ('stmt: serial is a form of the proxy grammar', 'src/stmt.cho',
      '        st[8] = 0 - 1;\n        engine_form(st, parse.e_unsupported_statement());\n        p = p + 1;',
@@ -2758,8 +2758,8 @@ ENGINE = [
      '    if there && !ine {',
      '    if there {'),
     ('identity: no column is an identity column', 'src/tables.cho',
-     '        if int_of(ent[marks_at(ent, i)]) / 8 == 1 {',
-     '        if int_of(ent[marks_at(ent, i)]) / 8 == 2 {'),
+     '        if int_of(ent[marks_at(ent, i)]) / 8 % 2 == 1 {',
+     '        if int_of(ent[marks_at(ent, i)]) / 8 % 2 == 2 {'),
     ("identity: a table's counter is read as a table", 'src/tables.cho',
      '            } else if int_of(key2[4]) == 2 || int_of(key2[4]) == 3 || int_of(key2[4]) == 4 || int_of(key2[4]) == 11 {',
      '            } else if int_of(key2[4]) == 3 || int_of(key2[4]) == 4 || int_of(key2[4]) == 11 {'),
@@ -3512,7 +3512,17 @@ ENGINE = [
     ('now: a column that is no time takes DEFAULT now()', 'src/execc.cho', '            if !row.is_time(ty) || c0 != 0 {\n                return exec.unsupported();\n            }\n            marks = marks + 16;', '            if c0 != 0 {\n                return exec.unsupported();\n            }\n            marks = marks + 16;'),
     ('now: a column added to a table takes DEFAULT now(), and its rows nothing', 'src/execc.cho', '            if !row.is_time(ty) || c0 != 0 {\n                return exec.unsupported();\n            }\n            marks = marks + 16;', '            if !row.is_time(ty) {\n                return exec.unsupported();\n            }\n            marks = marks + 16;'),
     ('now: DEFAULT now() is no default', 'src/execc.cho', '            marks = marks + 16;\n            literal = false;', '            literal = false;'),
-    ('now: an entry with a column of DEFAULT now() is not one', 'src/tables.cho', '        if m > 63 || m / 16 % 2 == 1 && m / 2 % 2 == 1', '        if m > 63 || m / 16 % 2 == 1 || m / 16 % 2 == 1 && m / 2 % 2 == 1'),
+    ('now: an entry with a column of DEFAULT now() is not one', 'src/tables.cho', '        if m / 16 % 2 == 1 && m / 2 % 2 == 1 ||', '        if m / 16 % 2 == 1 ||'),
+    ('pgcat: an entry with a serial is not one', 'src/tables.cho', ' || decl == 3 || decl > 0 && m / 8 % 2 == 0 {', ' || decl == 1 || decl > 0 && m / 8 % 2 == 0 {'),
+    ('pgcat: an entry with an identity declared is not one', 'src/tables.cho', ' || decl == 3 || decl > 0 && m / 8 % 2 == 0 {', ' || decl == 3 || decl > 0 {'),
+    ('pgcat: a serial is read as declared always', 'src/tables.cho', '    if m / 64 % 2 == 1 {\n        return 1;', '    if m / 64 % 2 == 1 {\n        return 2;'),
+    ('pgcat: generated always is not read', 'src/tables.cho', '    if m / 128 == 1 {\n        return 2;', '    if m / 128 == 1 {\n        return 0;'),
+    ('pgcat: a serial is not marked as declared so', 'src/stmt.cho', '        flags = 32 + 256;', '        flags = 32;'),
+    ('pgcat: a serial is kept as declared always', 'src/execc.cho', '                marks = marks + 8 + 64;', '                marks = marks + 8 + 128;'),
+    ("pgcat: generated always has no attidentity", 'src/pgdesc.cho', '        ia = "a";', '        ia = "";'),
+    ("pgcat: generated always has a default", 'src/pgdesc.cho', 'notnull, hasdef || ident && decl != 2, ia, gl);', 'notnull, hasdef || ident, ia, gl);'),
+    ("pgcat: a serial's default is not known", 'src/pgdesc.cho', '    } else if decl == 1 {\n        region g {', '    } else if false {\n        region g {'),
+    ("pgcat: a serial's sequence is not quoted", 'src/pgdesc.cho', '            ql = pgexpr.ident(q, 0, nm[1..l]);', '            ql = exec.copy(nm, 1, l - 1, q, 0);'),
     ('now: any call is a default, and is now()', 'src/stmt.cho', ' && nodes[6 * root + 3] == 0 && parse.word_is(sql, parse.tstart(toks, nodes[6 * root + 1]), parse.tlen(toks, nodes[6 * root + 1]), "now") {', ' && nodes[6 * root + 3] == 0 {'),
     ('via: an UPDATE does not look for an index', 'src/execw.cho', '    // the rows are found as a SELECT finds them: by an index, if the WHERE has a value or a small range of one (6bo)\n    via.choose(w, e, kinds);\n', ''),
     ('via: a DELETE does not look for an index', 'src/execw.cho', '    via.choose(w, e, kinds);\n    if w.code != 0 {\n        return exec.verdict(w);\n    }\n    var nroot = root;', '    if w.code != 0 {\n        return exec.verdict(w);\n    }\n    var nroot = root;'),
@@ -4683,9 +4693,29 @@ WIRE = [
     ('jdbc: a sequence is listed whatever the types', 'src/jdbcrows.cho', "            } else if kind == 'S' && (all || has(ps[6], 7)) {", "            } else if kind == 'S' {"),
     ("jdbc: getTables' names are not filtered", 'src/jdbcrows.cho', '            if len(ty) > 0 && passes(rel, rl, name, false) {', '            if len(ty) > 0 {'),
     ('jdbc: an integer is 8 bytes long', 'src/jdbcrows.cho', '    if oid == 23 {\n        return 4;', '    if oid == 23 {\n        return 8;'),
-    ("jdbc: a key's column may be null", 'src/jdbcrows.cho', '        o = bool_v(one, o, tables.not_null(e, c) || row.col_pk(def, c) > 0);', '        o = bool_v(one, o, tables.not_null(e, c));'),
-    ('jdbc: an identity column is answered', 'src/jdbcrows.cho', '        var known = idc != c && !tables.generated(e, c);', '        var known = !tables.generated(e, c);'),
-    ('jdbc: a generated column is answered', 'src/jdbcrows.cho', '        var known = idc != c && !tables.generated(e, c);', '        var known = idc != c;'),
+    ("jdbc: a key's column may be null", 'src/jdbcrows.cho', '                o = bool_v(one, o, tables.not_null(e, c) || row.col_pk(def, c) > 0 || idc == c);', '                o = bool_v(one, o, tables.not_null(e, c) || idc == c);'),
+    ("jdbc: an identity column may be null", 'src/jdbcrows.cho', '                o = bool_v(one, o, tables.not_null(e, c) || row.col_pk(def, c) > 0 || idc == c);', '                o = bool_v(one, o, tables.not_null(e, c) || row.col_pk(def, c) > 0);'),
+    ('jdbc: a generated column is answered', 'src/jdbcrows.cho', '                var known = decl != 0 && !tables.generated(e, c);', '                var known = decl != 0;'),
+    ('jdbc: generated always has no attidentity', 'src/jdbcrows.cho', '                if decl == 2 {\n                    o = isch.text_s(one, o, "a");', '                if false {\n                    o = isch.text_s(one, o, "a");'),
+    ("jdbc: a serial's default is not known", 'src/jdbcrows.cho', '                if decl == 1 {\n                    let nl', '                if false {\n                    let nl'),
+    ("jdbc: getTypeInfo's names are not recognized", 'src/jdbcmeta.cho', '        ps[0] = 10;\n        return 10;', '        ps[0] = 10;\n        return 0 - 1;'),
+    ("jdbc: getTypeInfo's types are not recognized", 'src/jdbcmeta.cho', '        ps[0] = 11;\n        return 11;', '        ps[0] = 11;\n        return 0 - 1;'),
+    ('jdbc: getTypeInfo with a temporary table is answered', 'src/jdbcmeta.cho', '    if f == 10 || f == 11 {\n        // (a temporary table\'s row type and array are in its temporary schema)\n        if held {', '    if f == 10 || f == 11 {\n        if false {'),
+    ("jdbc: getTypeInfo's types are in the order of their oids", 'src/jdbcrows.cho', '        return " A ORDER BY A.c4 DESC, A.c3 DESC";', '        return " A ORDER BY A.c4 DESC, A.c3";'),
+    ("jdbc: getTypeInfo's tables' types are ordered backwards", 'src/jdbcrows.cho', '    return 3000000000 + 2 * num;', '    return 3000000000 - 2 * num;'),
+    ("jdbc: getTypeInfo's tables are in their names' order", 'src/jdbcrows.cho', '                    while i > 0 && nums[i - 1] > num {', '                    while false {'),
+    ("jdbc: a table's array named as pg_catalog's is visible", 'src/jdbcrows.cho', '                rc = add(w, one, bool_v(one, o, !catalog_has(arr[0..al])));', '                rc = add(w, one, bool_v(one, o, true));'),
+    ("jdbc: a table's row type named as pg_catalog's is visible", 'src/jdbcrows.cho', '                    rc = add(w, one, bool_v(one, o, !catalog_has(name)));', '                    rc = add(w, one, bool_v(one, o, true));'),
+    ("jdbc: a type of information_schema hides a table's", 'src/jdbcrows.cho', ' && number_in(p, te + 1, fe) / 8 % 2 == 1 && exec.same(p, at, len(a), a, 0, len(a)) {', ' && exec.same(p, at, len(a), a, 0, len(a)) {'),
+    ("jdbc: a table's row type is an array", 'src/jdbcrows.cho', '                    o = isch.text_s(one, bool_v(one, 0, false), "c");', '                    o = isch.text_s(one, bool_v(one, 0, true), "c");'),
+    ("jdbc: a table's row type is a base type", 'src/jdbcrows.cho', '                    o = isch.text_s(one, bool_v(one, 0, false), "c");', '                    o = isch.text_s(one, bool_v(one, 0, false), "b");'),
+    ("jdbc: statement 31 lists every built-in type", 'src/jdbcrows.cho', '                } else if flags / 2 % 2 == 1 {', '                } else if true {'),
+    ("jdbc: no built-in type is an array", 'src/jdbcrows.cho', '                    var o = bool_v(one, 0, flags % 2 == 1);', '                    var o = bool_v(one, 0, false);'),
+    ("jdbc: every built-in type is visible", 'src/jdbcrows.cho', '                    rc = add(w, one, bool_v(one, o, flags / 4 % 2 == 1));', '                    rc = add(w, one, bool_v(one, o, true));'),
+    ("jdbc: statement 31 leaves the tables' arrays out", 'src/jdbcrows.cho', '                rc = add(w, one, isch.int_v(one, isch.text_v(one, 0, arr[0..al]), oid));', '                rc = 0;'),
+    ("jdbc: a table named _ is answered in getTypeInfo", 'src/jdbcrows.cho', " || len(name) > 0 && int_of(name[0]) == '_' {", ' {'),
+    ("jdbc: a table of 63 bytes is answered in getTypeInfo", 'src/jdbcrows.cho', '                if len(name) >= tables.max_name() ||', '                if len(name) > tables.max_name() ||'),
+    ("jdbc: a built-in type's oid is read wrong", 'src/jdbcrows.cho', "        v = v * 10 + int_of(p[i]) - '0';", "        v = v * 10 + int_of(p[i]) - '1';"),
     ('jdbc: now() is written now', 'src/jdbcrows.cho', '            o = isch.text_s(one, o, "now()");', '            o = isch.text_s(one, o, "now");'),
     ("jdbc: a key's columns are in the table's order", 'src/jdbcrows.cho', '            if row.col_pk(def, c) == place {', '            if row.col_pk(def, c) > 0 && place == 1 {'),
     ('jdbc: KEY_SEQ counts from 0', 'src/jdbcrows.cho', '            o = isch.int_v(one, o, i + 1);\n            o = isch.text_v(one, o, pk[1..kl]);', '            o = isch.int_v(one, o, i);\n            o = isch.text_v(one, o, pk[1..kl]);'),
@@ -5939,7 +5969,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "sessq.cho", "jdbcrows.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -6009,7 +6039,7 @@ SHADOW_ENGINE_TEEONLY = [
 # What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
 ENGINE_SRCS = ("lex", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "aggd", "oagg", "checks", "refs", "gencol",
-               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "sessq", "jdbcrows", "jdbcmeta", "pgcat",
+               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "sessq", "jdbcrows", "pgtypes", "jdbcmeta", "pgcat",
                "front", "temp", "wipe", "drive", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
                "merge", "tlsio", "tlsid")
 
@@ -6243,7 +6273,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "sessq.cho", "jdbcrows.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
