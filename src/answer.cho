@@ -57,6 +57,13 @@ pub fn oid(ty: int) -> [] int {
         // its `character_data` and `yes_or_no`
         return 1043;
     }
+    if ty == row.t_char() {
+        // `pg_catalog`'s `"char"` and `oid` (docs/m3-engine.md 6ee 3)
+        return 18;
+    }
+    if ty == row.t_oid() || ty == row.t_oidk() {
+        return 26;
+    }
     // a literal that never met a type: PostgreSQL's `unknown`, which it does not send for a column (the executor makes it text first)
     return 705;
 }

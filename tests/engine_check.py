@@ -34,6 +34,7 @@ import engine_hard  # noqa: E402  (hardening, docs/m3-engine.md 6dq)
 import engine_sibling  # noqa: E402  (what the private sibling's checks found, docs/m3-engine.md 6dr)
 import engine_nested  # noqa: E402  (what they found after 6dr, docs/m3-engine.md 6ds)
 import engine_catalog  # noqa: E402  (a read-only catalogue, docs/m3-engine.md 6dt)
+import engine_pgcat  # noqa: E402  (pg_catalog's relations that psql's commands read, docs/m3-engine.md 6ee)
 import engine_insub  # noqa: E402  (an `in` subquery of more than a few dozen rows, docs/m3-engine.md 6dw)
 import engine_keyjoin  # noqa: E402  (a joined table searched by its key, docs/m3-engine.md 6dx)
 import engine_jcol  # noqa: E402  (a json column, docs/m3-engine.md 6ec)
@@ -5480,6 +5481,15 @@ def main():
             print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
         if afails:
             raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (afails, version))
+        print("engine_check: ok (PostgreSQL %s)" % version)
+        return
+    if os.environ.get("ENGINE_CHECK_ONLY") == "pgcat":
+        # (6ee's part, run alone by scripts/check.sh and by its mutants: tests/mutants.py)
+        gfails, notes = engine_pgcat.pgcat(pg, sys.modules[__name__])
+        for note in notes:
+            print("engine_check: NOTE (PostgreSQL %s) %s" % (version, note))
+        if gfails:
+            raise SystemExit("engine_check: %d disagreements (PostgreSQL %s)" % (gfails, version))
         print("engine_check: ok (PostgreSQL %s)" % version)
         return
     if os.environ.get("ENGINE_CHECK_ONLY") == "insub":

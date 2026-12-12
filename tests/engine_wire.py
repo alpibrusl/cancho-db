@@ -1167,6 +1167,10 @@ def with_psql(d):
               "select k, name from ps where name like '%a%' or k in (3, 4) order by k limit 3",
               "alter table ps add column extra text default 'x'",
               "select * from ps order by k desc",
+              # psql's own commands, whose statements read `pg_catalog` (docs/m3-engine.md 6ee): the list of relations, of tables, of schemas
+              "create table pt (id bigserial primary key, label text)",
+              "\\d", "\\dt", "\\dn",
+              "drop table pt",
               "drop table ps"]
     args = []
     for s in script:

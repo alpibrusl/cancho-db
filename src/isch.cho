@@ -25,40 +25,40 @@ import cdb.pgnames;
 // the frame that reads a view, over PostgreSQL's own rows (src/pgnames.cho), must hold for none (`probe`). Everything else of the catalogue is refused, and so
 // is a write to it.
 
-fn kw[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, word: &static [byte]) -> [] bool {
+pub fn kw[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, word: &static [byte]) -> [] bool {
     return i >= 0 && parse.kw(sql, toks, i, n, word);
 }
 
-fn is[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, c: int) -> [] bool {
+pub fn is[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, c: int) -> [] bool {
     return subq.tok_is(sql, toks, i, n, c);
 }
 
-fn named[&t](toks: &t [int], i: int, n: int) -> [] bool {
+pub fn named[&t](toks: &t [int], i: int, n: int) -> [] bool {
     return i >= 0 && i < n && (toks[4 * i] == lex.t_ident() || toks[4 * i] == lex.t_quoted());
 }
 
-fn tb[&t](toks: &t [int], i: int) -> [] int {
+pub fn tb[&t](toks: &t [int], i: int) -> [] int {
     if toks[4 * i] == lex.t_quoted() || toks[4 * i] == lex.t_string() {
         return toks[4 * i + 1] - 1;
     }
     return toks[4 * i + 1];
 }
 
-fn te[&t](toks: &t [int], i: int) -> [] int {
+pub fn te[&t](toks: &t [int], i: int) -> [] int {
     if toks[4 * i] == lex.t_quoted() || toks[4 * i] == lex.t_string() {
         return toks[4 * i + 1] + toks[4 * i + 2] + 1;
     }
     return toks[4 * i + 1] + toks[4 * i + 2];
 }
 
-fn put[&o, &s](out: &!o [byte], at: int, src: &s [byte]) -> [] int {
+pub fn put[&o, &s](out: &!o [byte], at: int, src: &s [byte]) -> [] int {
     if at < 0 || at + len(src) > len(out) {
         return 0 - 1;
     }
     return exec.copy(src, 0, len(src), out, at);
 }
 
-fn put_s[&o](out: &!o [byte], at: int, src: &static [byte]) -> [] int {
+pub fn put_s[&o](out: &!o [byte], at: int, src: &static [byte]) -> [] int {
     if at < 0 || at + len(src) > len(out) {
         return 0 - 1;
     }
@@ -70,7 +70,7 @@ fn put_s[&o](out: &!o [byte], at: int, src: &static [byte]) -> [] int {
     return at + len(src);
 }
 
-fn same[&a](a: &a [byte], w: &static [byte]) -> [] bool {
+pub fn same[&a](a: &a [byte], w: &static [byte]) -> [] bool {
     if len(a) != len(w) {
         return false;
     }
@@ -84,7 +84,7 @@ fn same[&a](a: &a [byte], w: &static [byte]) -> [] bool {
     return true;
 }
 
-fn same2[&a, &b](a: &a [byte], b: &b [byte]) -> [] bool {
+pub fn same2[&a, &b](a: &a [byte], b: &b [byte]) -> [] bool {
     if len(a) != len(b) {
         return false;
     }
@@ -99,7 +99,7 @@ fn same2[&a, &b](a: &a [byte], b: &b [byte]) -> [] bool {
 }
 
 // Whether token `i` is a name (quoted or not) whose text, as PostgreSQL folds it, is `word`.
-fn name_is[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, word: &static [byte]) -> [] bool {
+pub fn name_is[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, word: &static [byte]) -> [] bool {
     if !named(toks, i, n) || toks[4 * i + 2] > 63 {
         return false;
     }
@@ -113,7 +113,7 @@ fn name_is[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int, word: &static
 }
 
 // Whether names `i` and `j` are one name.
-fn names_same[&s, &t](sql: &s [byte], toks: &t [int], i: int, j: int, n: int) -> [] bool {
+pub fn names_same[&s, &t](sql: &s [byte], toks: &t [int], i: int, j: int, n: int) -> [] bool {
     if !named(toks, i, n) || !named(toks, j, n) || toks[4 * i + 2] > 63 || toks[4 * j + 2] > 63 {
         return false;
     }
@@ -129,7 +129,7 @@ fn names_same[&s, &t](sql: &s [byte], toks: &t [int], i: int, j: int, n: int) ->
 }
 
 // Whether token `i` names a relation of `pg_catalog`'s (src/pgnames.cho).
-fn in_pg_catalog[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+pub fn in_pg_catalog[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
     if !named(toks, i, n) || toks[4 * i + 2] > 63 {
         return false;
     }
@@ -145,7 +145,7 @@ fn in_pg_catalog[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] b
 }
 
 // Whether `pg_catalog` has a relation named `nm`, as src/pgnames.cho lists it.
-fn listed[&m](nm: &m [byte]) -> [] bool {
+pub fn listed[&m](nm: &m [byte]) -> [] bool {
     let t = pgnames.text();
     var a = 0;
     while a < len(t) {
@@ -170,7 +170,7 @@ fn listed[&m](nm: &m [byte]) -> [] bool {
 }
 
 // Whether token `i` stands where a table is read: after FROM or JOIN, or after a comma of a FROM's list.
-fn place[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+pub fn place[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
     if kw(sql, toks, i - 1, n, "from") || kw(sql, toks, i - 1, n, "join") {
         return true;
     }
@@ -201,12 +201,12 @@ fn place[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
 }
 
 // A word that ends a FROM (and so a WHERE, but for `where` itself).
-fn clause_word[&s, &t](sql: &s [byte], toks: &t [int], j: int, n: int) -> [] bool {
+pub fn clause_word[&s, &t](sql: &s [byte], toks: &t [int], j: int, n: int) -> [] bool {
     return kw(sql, toks, j, n, "where") || kw(sql, toks, j, n, "group") || kw(sql, toks, j, n, "order") || kw(sql, toks, j, n, "having") || kw(sql, toks, j, n, "limit") || kw(sql, toks, j, n, "offset") || kw(sql, toks, j, n, "union") || kw(sql, toks, j, n, "intersect") || kw(sql, toks, j, n, "except") || kw(sql, toks, j, n, "window") || kw(sql, toks, j, n, "fetch") || kw(sql, toks, j, n, "for") || kw(sql, toks, j, n, "returning");
 }
 
 // Whether an alias follows the relation at token `i`.
-fn aliased[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+pub fn aliased[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
     let j = i + 1;
     if j >= n {
         return false;
@@ -294,7 +294,7 @@ fn spec(kind: int) -> [] &static [byte] {
 }
 
 // The definition (src/row.cho) of `spec`'s columns into `out`: its length, or -1.
-fn def_of[&o](sp: &static [byte], out: &!o [byte]) -> [] int {
+pub fn def_of[&o](sp: &static [byte], out: &!o [byte]) -> [] int {
     var at = 2;
     var nc = 0;
     var a = 0;
@@ -312,6 +312,17 @@ fn def_of[&o](sp: &static [byte], out: &!o [byte]) -> [] int {
             ty = row.t_name();
         } else if c == 'v' {
             ty = row.t_varchar();
+        } else if c == 'c' {
+            // (`pg_catalog`'s: docs/m3-engine.md 6ee 3)
+            ty = row.t_char();
+        } else if c == 'o' {
+            ty = row.t_oid();
+        } else if c == 'k' {
+            ty = row.t_oidk();
+        } else if c == 'b' {
+            ty = row.t_bool();
+        } else if c == 't' {
+            ty = row.t_text();
         }
         out[at] = byte_of(ty);
         out[at + 1] = byte_of(0);
@@ -485,7 +496,7 @@ fn finish[&s, &t, &v, &o](sql: &s [byte], toks: &t [int], n: int, vs: &v [int], 
     return o;
 }
 
-fn digits[&o](out: &!o [byte], at: int, v: int) -> [] int {
+pub fn digits[&o](out: &!o [byte], at: int, v: int) -> [] int {
     if at < 0 || at + 2 > len(out) {
         return 0 - 1;
     }
@@ -499,7 +510,7 @@ fn digits[&o](out: &!o [byte], at: int, v: int) -> [] int {
 }
 
 // The frame of the view at token `i`: the SELECT whose FROM holds it. (where its SELECT is, its FROM, where it ends), the FROM -1 if no SELECT holds it.
-fn frame[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] (int, int, int) {
+pub fn frame[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] (int, int, int) {
     var d = 0;
     var j = i - 1;
     var fr = 0 - 1;
@@ -545,7 +556,7 @@ fn frame[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] (int, int
 }
 
 // The first token from `a` to `z` at the depth of `a` that `which` names (1 `where`; 2 a word that ends a FROM; 3 one that ends a WHERE), or `z`.
-fn first_at[&s, &t](sql: &s [byte], toks: &t [int], a: int, z: int, n: int, which: int) -> [] int {
+pub fn first_at[&s, &t](sql: &s [byte], toks: &t [int], a: int, z: int, n: int, which: int) -> [] int {
     var d = 0;
     var j = a;
     while j < z {
@@ -757,7 +768,7 @@ fn probed[&s, &t](sql: &s [byte], toks: &t [int], j: int, n: int, kind: int) -> 
 }
 
 // A word of an expression, which names no column.
-fn word[&s, &t](sql: &s [byte], toks: &t [int], j: int, n: int) -> [] bool {
+pub fn word[&s, &t](sql: &s [byte], toks: &t [int], j: int, n: int) -> [] bool {
     return kw(sql, toks, j, n, "and") || kw(sql, toks, j, n, "or") || kw(sql, toks, j, n, "not") || kw(sql, toks, j, n, "like") || kw(sql, toks, j, n, "ilike") || kw(sql, toks, j, n, "in") || kw(sql, toks, j, n, "is") || kw(sql, toks, j, n, "null") || kw(sql, toks, j, n, "true") || kw(sql, toks, j, n, "false") || kw(sql, toks, j, n, "between") || kw(sql, toks, j, n, "similar") || kw(sql, toks, j, n, "to") || kw(sql, toks, j, n, "escape") || kw(sql, toks, j, n, "any") || kw(sql, toks, j, n, "all") || kw(sql, toks, j, n, "array") || kw(sql, toks, j, n, "distinct") || kw(sql, toks, j, n, "from") || kw(sql, toks, j, n, "case") || kw(sql, toks, j, n, "when") || kw(sql, toks, j, n, "then") || kw(sql, toks, j, n, "else") || kw(sql, toks, j, n, "end") || kw(sql, toks, j, n, "symmetric");
 }
 
@@ -836,7 +847,7 @@ fn run_probe[&z, &q, &b, &x](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.
 
 // ---- the rows
 
-fn text_v[&o, &s](out: &!o [byte], at: int, s: &s [byte]) -> [] int {
+pub fn text_v[&o, &s](out: &!o [byte], at: int, s: &s [byte]) -> [] int {
     if at < 0 || at + 3 + len(s) > len(out) {
         return 0 - 1;
     }
@@ -845,7 +856,7 @@ fn text_v[&o, &s](out: &!o [byte], at: int, s: &s [byte]) -> [] int {
     return exec.copy(s, 0, len(s), out, at + 3);
 }
 
-fn text_s[&o](out: &!o [byte], at: int, s: &static [byte]) -> [] int {
+pub fn text_s[&o](out: &!o [byte], at: int, s: &static [byte]) -> [] int {
     if at < 0 || at + 3 + len(s) > len(out) {
         return 0 - 1;
     }
@@ -854,7 +865,7 @@ fn text_s[&o](out: &!o [byte], at: int, s: &static [byte]) -> [] int {
     return put_s(out, at + 3, s);
 }
 
-fn null_v[&o](out: &!o [byte], at: int) -> [] int {
+pub fn null_v[&o](out: &!o [byte], at: int) -> [] int {
     if at < 0 || at + 1 > len(out) {
         return 0 - 1;
     }
@@ -862,7 +873,7 @@ fn null_v[&o](out: &!o [byte], at: int) -> [] int {
     return at + 1;
 }
 
-fn int_v[&o](out: &!o [byte], at: int, v: int) -> [] int {
+pub fn int_v[&o](out: &!o [byte], at: int, v: int) -> [] int {
     if at < 0 || at + 9 > len(out) {
         return 0 - 1;
     }
@@ -871,7 +882,7 @@ fn int_v[&o](out: &!o [byte], at: int, v: int) -> [] int {
     return at + 9;
 }
 
-fn nulls[&o](out: &!o [byte], at: int, k: int) -> [] int {
+pub fn nulls[&o](out: &!o [byte], at: int, k: int) -> [] int {
     var o = at;
     var i = 0;
     while i < k {
@@ -899,7 +910,7 @@ fn begin_view[&q](w: &!q exec.Work, kind: int) -> [] int {
 
 // The next table of the tree after the key in `w.key` (`kl` bytes): (the length of its key in `w.key2`, of its entry in `w.ent`), (0, 0) past the last, or
 // (an error, 0). The key read is copied to `w.key` for the next.
-fn next_table[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, kl: int) -> [file_read] (int, int) {
+pub fn next_table[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, kl: int) -> [file_read] (int, int) {
     var k = kl;
     var going = root != 0;
     while going {

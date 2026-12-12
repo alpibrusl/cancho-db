@@ -4236,12 +4236,12 @@ ENGINE = [
     # 3: the types (src/otype.cho, src/eval.cho, src/answer.cho, src/row.cho, src/derived.cho, src/temp.cho)
     ("cat: a view's column is answered as a text", 'src/otype.cho', '        if row.is_catalogue(c) {\n            return c;', '        if false {\n            return c;'),
     ('cat: coalesce of a view\'s column is a text', 'src/otype.cho', '    return word(f, "coalesce") || word(f, "nullif")', '    return word(f, "nullif")'),
-    ("cat: a CASE of a view's column is a text", 'src/otype.cho', '    if tag == 9 || tag == 4 && follows(e, at) {', '    if tag == 4 && follows(e, at) {'),
+    ("cat: a CASE of a view's column is a text", 'src/otype.cho', '    if tag == 9 && results_catalogue(w, e, at) ||', '    if tag == 9 && false ||'),
     ("cat: a grouped item's type is the evaluator's", 'src/execs.cho', '            ty = otype.item(w, e, expr_at(w, i), ty);', '            ty = ty + 0;'),
     ("cat: an item's type is the evaluator's", 'src/execs.cho', '            ty = otype.item(w, e, contents(w.pos)[exec.p_item() + i], ty);', '            ty = ty + 0;'),
     ("cat: a name is sent as a text", 'src/answer.cho', '        // the catalogue\'s `sql_identifier`, sent as its base type (docs/m3-engine.md 6dt 3)\n        return 19;', '        return 25;'),
     ("cat: a character varying is sent as a text", 'src/answer.cho', "        // its `character_data` and `yes_or_no`\n        return 1043;", '        return 25;'),
-    ("cat: the evaluator reads a view's column as its own type", 'src/eval.cho', '        if row.is_catalogue(ty) {\n            // (a column of the catalogue\'s is a text to every operator: docs/m3-engine.md 6dt 3)\n            ty = 3;', '        if false {\n            ty = 3;'),
+    ("cat: the evaluator reads a view's column as its own type", 'src/row.cho', '    if is_catalogue(ty) {\n        return 3;', '    if false {\n        return 3;'),
     ("cat: a derived table of a view's column is refused", 'src/derived.cho', '        if (ty < 1 || ty > 8) && !row.is_catalogue(ty) {', '        if ty < 1 || ty > 8 {'),
     ("cat: a temporary table of a view's column is refused", 'src/temp.cho', ' || (ty < 1 || ty > 8) && !row.is_catalogue(ty) {', ' || ty < 1 || ty > 8 {'),
     ("cat: catalog-type is engine-unsupported", 'src/codes.cho', '        return "catalog-type";', '        return "engine-unsupported";'),
@@ -4251,6 +4251,44 @@ ENGINE = [
     # (not a mutant: without `join_load`'s 0 the count is found at 0 at each statement's start all the same, by a path not found; measured with
     # `tests/engine_catalog.py`'s 24 joins of about a tenth of the work each, docs/m3-engine.md 6dt as built)
     ("cat: the WHERE's sets of rows cost nothing", 'src/execs.cho', 'contents(w.pos)[exec.p_tab() + 1] + len(e) / 2;', 'contents(w.pos)[exec.p_tab() + 1];'),
+    # pg_catalog's relations that psql's \d, \dt, \dn and \l read (docs/m3-engine.md 6ee), judged by its part of the differential (ENGINE_CHECK_ONLY=pgcat)
+    ("pgcat: the probe holds no index of public's", 'src/pgcat.cho', '        ok = ok && pr(w, one, "i", 2200, true, "public");', '        ok = ok;'),
+    ('pgcat: the probe holds no TOAST table', 'src/pgcat.cho', '        ok = ok && pr(w, one, "t", 99, false, "pg_toast") && pr(w', '        ok = ok && pr(w'),
+    ('pgcat: a TOAST table is visible', 'src/pgcat.cho', 'pr(w, one, "t", 99, false, "pg_toast")', 'pr(w, one, "t", 99, true, "pg_toast")'),
+    ('pgcat: the probe holds no view of information_schema', 'src/pgcat.cho', ' && pr(w, one, "v", 13256, false, "information_schema");', ';'),
+    ("pgcat: a probe that counts PostgreSQL's rows is let through", 'src/pgcat.cho', '            if exec.row_byte(w, at) == 1 && row.int_at(exec.rows_of(w), at + 1) == 0 {', '            if exec.row_byte(w, at) == 1 {'),
+    ('pgcat: pg_class on the null side of a LEFT JOIN is read', 'src/pgcat.cho', '(kw(sql, toks, i0 - 2, n, "left") ||', '(kw(sql, toks, i0 - 2, n, "lefty") ||'),
+    ('pgcat: a RIGHT JOIN is read', 'src/pgcat.cho', '            if kw(sql, toks, j, n, "right") ||', '            if kw(sql, toks, j, n, "righty") ||'),
+    ('pgcat: an ON that says more joins the schemas', 'src/pgcat.cho', '            if kw(sql, toks, b, n, "on") && (after && !kw(sql, toks, e, n, "and")) {', '            if kw(sql, toks, b, n, "on") && after {'),
+    ("pgcat: the schema's oid is written as the kind", 'src/pgcat.cho', '                p = isch.put_s(text, p, ".relnamespace");', '                p = isch.put_s(text, p, ".relkind");'),
+    ("pgcat: the schema's name is written as the kind", 'src/pgcat.cho', '                p = isch.put_s(text, p, ".nspname");', '                p = isch.put_s(text, p, ".relkind");'),
+    ('pgcat: two oids compared are refused', 'src/pgcat.cho', '    if eq(sql, toks, j + 3, n) && oid_at(sql, toks, n, occ, no, j + 4) {', '    if false && oid_at(sql, toks, n, occ, no, j + 4) {'),
+    ('pgcat: every relation has one oid', 'src/pgcat.cho', '                    let o = class_row(one, rel_oid(num), name, "r", 2);', '                    let o = class_row(one, rel_oid(0), name, "r", 2);'),
+    ("pgcat: an oid in an expression is the evaluator's integer", 'src/otype.cho', '    if ty != row.t_bool() && any_oid(w, e, at) {', '    if false {'),
+    ("pgcat: a CASE's conditions are its results", 'src/otype.cho', '        if i % 2 == 1 || i == 2 * pairs {', '        if true {'),
+    ('pgcat: an oid is a text to the evaluator', 'src/row.cho', '    if ty == 21 || ty == 22 {\n        return 1;', '    if ty == 21 || ty == 22 {\n        return 3;'),
+    ('pgcat: an oid is sent as an integer', 'src/answer.cho', '    if ty == row.t_oid() || ty == row.t_oidk() {\n        return 26;', '    if ty == row.t_oid() || ty == row.t_oidk() {\n        return 23;'),
+    ('pgcat: a "char" is sent as a text', 'src/answer.cho', '        // `pg_catalog`\'s `"char"` and `oid` (docs/m3-engine.md 6ee 3)\n        return 18;', '        return 25;'),
+    ('pgcat: the owner is read from another column', 'src/pgcat.cho', 'kind == 5 && isch.name_is(sql, toks, c, n, "relowner")', 'kind == 5 && isch.name_is(sql, toks, c, n, "relname")'),
+    ('pgcat: pg_table_is_visible is another function', 'src/pgcat.cho', '    if isch.name_is(sql, toks, f, n, "pg_table_is_visible") {', '    if isch.name_is(sql, toks, f, n, "pg_table_is_visibl") {'),
+    ('pgcat: an unaliased call is named by its column', 'src/pgcat.cho', '    if !(e + 1 >= n || is(sql, toks, e + 1, n, \',\') || kw(sql, toks, e + 1, n, "from")', '    if true || !(e + 1 >= n || is(sql, toks, e + 1, n, \',\') || kw(sql, toks, e + 1, n, "from")'),
+    ("pgcat: an E'\\n' is marked where it is not", 'src/pgcat.cho', '            marks[nm] = i;', '            marks[nm] = i + 1;'),
+    ('pgcat: a statement the lexer refuses is not read again', 'src/front.cho', '        let m = pgcat.escaped(sql, contents(b.fb), contents(b.fk));\n        if m < 1 {', '        let m = pgcat.escaped(sql, contents(b.fb), contents(b.fk));\n        if true {'),
+    ("pgcat: the branch's encoding is SQL_ASCII", 'src/pgcat.cho', '                o = isch.text_s(one, o, "UTF8");', '                o = isch.text_s(one, o, "SQL_ASCII");'),
+    ('pgcat: a branch allows no connection', 'src/pgcat.cho', '                o = bool_v(one, o, false);\n                o = bool_v(one, o, true);', '                o = bool_v(one, o, false);\n                o = bool_v(one, o, false);'),
+    ('pgcat: public is owned by postgres', 'src/pgcat.cho', 'ns(w, one, 2200, "public", 6171, "pg_database_owner")', 'ns(w, one, 2200, "public", 10, "postgres")'),
+    ("pgcat: heap is an index's method", 'src/pgcat.cho', 'am(w, one, 2, "heap", "t")', 'am(w, one, 2, "heap", "i")'),
+    ('pgcat: a table is temporary', 'src/pgcat.cho', '    o = isch.text_s(one, o, "p");', '    o = isch.text_s(one, o, "t");'),
+    ('pgcat: an identity has no sequence', 'src/pgcat.cho', '                if ic >= 0 {', '                if false {'),
+    ("pgcat: a sequence's name past 63 bytes is taken", 'src/pgcat.cho', '            if l > 63 || hidden(name) || has(names, nl, name) {', '            if hidden(name) || has(names, nl, name) {'),
+    ("pgcat: a sequence's name that is taken is taken again", 'src/pgcat.cho', '            if l > 63 || hidden(name) || has(names, nl, name) {', '            if l > 63 || hidden(name) {'),
+    ('pgcat: a table named pg_ is read', 'src/pgcat.cho', "int_of(name[1]) == 'g' && int_of(name[2]) == '_';", "int_of(name[1]) == 'g' && int_of(name[2]) == '-';"),
+    ('pgcat: a temporary table is held beside pg_catalog', 'src/pgcat.cho', '        } else if no > 0 && contents(w.tmi)[0] != 0 && vtab.kept(contents(w.vti)) > 0 {', '        } else if false {'),
+    ("pgcat: a name of the room's is read", 'src/pgcat.cho', '        } else if no > 0 && spelled(contents(b.fb)[0..l], contents(b.fk), n) {', '        } else if false {'),
+    ('pgcat: a relation not built is read beside one that is', 'src/pgcat.cho', ' || rel == i && isch.in_pg_catalog(sql, toks, i, n)) {', ' || false) {'),
+    ('pgcat: the test program lists no database', 'src/drive.cho', '        subq.main_only(b);', '        subq.main_only(b);\n        contents(b.dbs)[0] = byte_of(0);'),
+    ('pgcat: catalog-function is engine-unsupported', 'src/codes.cho', '        return "catalog-function";', '        return "engine-unsupported";'),
+    ('pgcat: catalog-oid is engine-unsupported', 'src/codes.cho', '        return "catalog-oid";', '        return "engine-unsupported";'),
     # 7: a pattern of branches (src/regex.cho)
     ('regex: a pattern of branches is its first', 'src/regex.cho', '                if found == 0 {\n                    let m = matches(p[a..z], prog, s);', '                if a == 0 {\n                    let m = matches(p[a..z], prog, s);'),
     ("regex: `|` in a bracket expression cuts the pattern", 'src/regex.cho', "        } else if c == '[' {\n            var k = i + 1;\n            if k < n && int_of(p[k]) == '^' {\n                k = k + 1;\n            }\n            if k < n && int_of(p[k]) == ']' {\n                k = k + 1;\n            }\n            var open = true;\n            while open && k < n {\n                if int_of(p[k]) == '[' && k + 1 < n && int_of(p[k + 1]) == ':' {\n                    k = k + 2;\n                    while k + 1 < n && !(int_of(p[k]) == ':' && int_of(p[k + 1]) == ']') {\n                        k = k + 1;\n                    }\n                    k = k + 2;\n                } else if int_of(p[k]) == '\\\\' {\n                    k = k + 2;\n                } else if int_of(p[k]) == ']' {\n                    open = false;\n                } else {\n                    k = k + 1;\n                }\n            }\n            i = k + 1;", "        } else if c == '#' {\n            i = i + 1;"),
@@ -4512,6 +4550,8 @@ WIRE = [
     ('merge: a table the token may not write is merged', 'src/branches.cho', '            if !drive.may_write(tk, name[0..nl]) {', '            if false {'),
     ('merge: the commit is not told the call', 'src/branches.cho', '        if !exec.stmt_add(w, ir) {', '        if false {'),
     # branches on the engine's server (docs/m3-engine.md 6dc, stage A): held to tests/engine_branches.py
+    ('branches: pg_database lists main alone', 'src/serve.cho', '        ok = subq.set_databases(sub, names[0..nl], c);', '        ok = subq.set_databases(sub, names[0..nl], 1);'),
+    ('branches: pg_database is told no branch', 'src/serve.cho', '                databases(gs, sub);\n', ''),
     ('branches: the first commit of a branch follows the numbers of main', 'src/facts.cho', '                seq = 0;\n', ''),
     ('branches: the records of a branch are under their seq', 'src/facts.cho', 'place = commit.be(contents(w.cur), 1 + bl + 40, 8) + 1 + seq;', 'place = seq;'),
     ('branches: the commits of a branch are named main', 'src/facts.cho', '            exec.copy(contents(w.cur), 1, bl, bname, 0);\n', '            bl = exec.copy("main", 0, 4, bname, 0);\n'),
@@ -5671,7 +5711,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -5741,7 +5781,7 @@ SHADOW_ENGINE_TEEONLY = [
 # What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
 ENGINE_SRCS = ("lex", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "aggd", "oagg", "checks", "refs", "gencol",
-               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch",
+               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch", "pgcat",
                "front", "temp", "wipe", "drive", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
                "merge", "tlsio", "tlsid")
 
@@ -5975,7 +6015,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -6087,6 +6127,13 @@ def run_engine(cancho):
             if label.startswith("cat: "):
                 # the catalogue (docs/m3-engine.md 6dt) is judged by its part of the differential, which runs alone
                 r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=1500, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="catalog"))
+                if r.returncode != 0:
+                    first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
+                    return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+                return label, "SURVIVED %-46s every statement agrees" % label, True
+            if label.startswith("pgcat: "):
+                # pg_catalog's relations as psql reads them (docs/m3-engine.md 6ee) are judged by their part of the differential, which runs alone
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_check.py"), str(exe)], capture_output=True, text=True, timeout=900, env=dict(os.environ, E2E_DB=db, ENGINE_CHECK_ONLY="pgcat"))
                 if r.returncode != 0:
                     first = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("FAIL")] or [l for l in (r.stdout + r.stderr).splitlines() if l.startswith("engine_check:")][-1:]
                     return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
