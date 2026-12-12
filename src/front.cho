@@ -14,6 +14,7 @@ import cdb.codes;
 import cdb.eval;
 import cdb.isch;
 import cdb.pgcat;
+import cdb.pgfoot;
 import cdb.pager;
 
 // SPDX-License-Identifier: EUPL-1.2
@@ -91,6 +92,20 @@ fn told[&b](b: &!b subq.Sub, r: int) -> [] int {
 pub fn rewrite[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Sub, sql: &s [byte], root: int) -> [file_read] int {
     if len(sql) + 256 > 16384 || 4 * (len(sql) + 8) > len(contents(b.fk)) {
         return 0 - 1;
+    }
+    // the rest of psql's `\d TABLE`, each of its statements recognised whole (docs/m3-engine.md 6eg)
+    var fl = 0 - 1;
+    region f {
+        let ft = alloc_slice[f](1024, byte_of(0));
+        fl = pgfoot.rewrite(pg, w, sql, root, ft);
+        if fl >= 0 {
+            fl = body(pg, w, b, ft[0..fl], true, root);
+        } else if fl != 0 - 1 {
+            fl = told(b, fl);
+        }
+    }
+    if fl != 0 - 1 {
+        return fl;
     }
     let n = lex.tokenize(sql, contents(b.fk));
     if n < 1 {

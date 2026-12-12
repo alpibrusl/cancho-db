@@ -1,0 +1,612 @@
+edition 9;
+module cdb.pgexpr;
+
+import cdb.commit;
+import cdb.exec;
+import cdb.eval;
+import cdb.row;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// What PostgreSQL 16 prints of a definition (docs/m3-engine.md 6eg): a name as `quote_ident` gives it, an integer as a constant of the type PostgreSQL gives
+// it, and a check's expression as `pg_get_constraintdef(oid, true)` prints it, from the IR the engine keeps (src/checks.cho). Only the forms measured are
+// printed; any other is -1, which the caller refuses.
+
+// ---- names
+
+// The words PostgreSQL 16 quotes as names: its keywords of every category but the unreserved (measured: `select word from pg_get_keywords() where catcode <>
+// 'U'`, 156 of them).
+fn keywords() -> [] &static [byte] {
+    return " all analyse analyze and any array as asc asymmetric authorization between bigint binary bit boolean both case cast char character check coalesce collate collation column concurrently constraint create cross current_catalog current_date current_role current_schema current_time current_timestamp current_user dec decimal default deferrable desc distinct do else end except exists extract false fetch float for foreign freeze from full grant greatest group grouping having ilike in initially inner inout int integer intersect interval into is isnull join json_array json_arrayagg json_object json_objectagg lateral leading least left like limit localtime localtimestamp national natural nchar none normalize not notnull null nullif numeric offset on only or order out outer overlaps overlay placing position precision primary real references returning right row select session_user setof similar smallint some substring symmetric system_user table tablesample then time timestamp to trailing treat trim true union unique user using values varchar variadic verbose when where window with xmlattributes xmlconcat xmlelement xmlexists xmlforest xmlnamespaces xmlparse xmlpi xmlroot xmlserialize xmltable ";
+}
+
+fn keyword[&m](name: &m [byte]) -> [] bool {
+    let k = keywords();
+    var i = 0;
+    while i + len(name) + 1 < len(k) {
+        if int_of(k[i]) == ' ' && int_of(k[i + len(name) + 1]) == ' ' {
+            var j = 0;
+            var same = true;
+            while j < len(name) && same {
+                same = int_of(k[i + 1 + j]) == int_of(name[j]);
+                j = j + 1;
+            }
+            if same {
+                return true;
+            }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Whether `quote_ident` leaves `name` as it is: a lower-case letter or `_` first, then lower-case letters, digits and `_`, and no keyword it quotes.
+pub fn plain[&m](name: &m [byte]) -> [] bool {
+    if len(name) < 1 {
+        return false;
+    }
+    var i = 0;
+    while i < len(name) {
+        let c = int_of(name[i]);
+        let ok = c >= 'a' && c <= 'z' || c == '_' || i > 0 && c >= '0' && c <= '9';
+        if !ok {
+            return false;
+        }
+        i = i + 1;
+    }
+    return !keyword(name);
+}
+
+// `name` as `quote_ident` gives it, into `out` at `at`: where it ends, or -1.
+pub fn ident[&o, &m](out: &!o [byte], at: int, name: &m [byte]) -> [] int {
+    if at < 0 || at + 2 + 2 * len(name) > len(out) {
+        return 0 - 1;
+    }
+    if plain(name) {
+        return exec.copy(name, 0, len(name), out, at);
+    }
+    var o = at;
+    out[o] = byte_of('"');
+    o = o + 1;
+    var i = 0;
+    while i < len(name) {
+        out[o] = name[i];
+        o = o + 1;
+        if int_of(name[i]) == '"' {
+            out[o] = name[i];
+            o = o + 1;
+        }
+        i = i + 1;
+    }
+    out[o] = byte_of('"');
+    return o + 1;
+}
+
+// `s` into `out` at `at`: where it ends, or -1.
+pub fn put_s[&o](out: &!o [byte], at: int, s: &static [byte]) -> [] int {
+    if at < 0 || at + len(s) > len(out) {
+        return 0 - 1;
+    }
+    return exec.copy(s, 0, len(s), out, at);
+}
+
+fn put_b[&o, &m](out: &!o [byte], at: int, s: &m [byte]) -> [] int {
+    if at < 0 || at + len(s) > len(out) {
+        return 0 - 1;
+    }
+    return exec.copy(s, 0, len(s), out, at);
+}
+
+// The decimal digits of `v` (any sign) into `out` at `at`: where they end, or -1.
+fn decimal[&o](out: &!o [byte], at: int, v: int) -> [] int {
+    if at < 0 || at + 21 > len(out) {
+        return 0 - 1;
+    }
+    var o = at;
+    var neg = v < 0;
+    if neg {
+        out[o] = byte_of('-');
+        o = o + 1;
+    }
+    var digs = 1;
+    var t = v / 10;
+    while t != 0 {
+        digs = digs + 1;
+        t = t / 10;
+    }
+    var rest = v;
+    var i = digs - 1;
+    while i >= 0 {
+        var d = rest % 10;
+        if d < 0 {
+            d = 0 - d;
+        }
+        out[o + i] = byte_of('0' + d);
+        rest = rest / 10;
+        i = i - 1;
+    }
+    return o + digs;
+}
+
+// An integer constant as PostgreSQL prints it: an `integer` (one that fits) of no sign as its digits, of a sign as `'-N'::integer`; a `bigint` as
+// `'N'::bigint` (measured: docs/m3-engine.md 6eg 3).
+pub fn int_const[&o](out: &!o [byte], at: int, v: int) -> [] int {
+    let small = v >= 0 - 2147483648 && v <= 2147483647;
+    if small && v >= 0 {
+        return decimal(out, at, v);
+    }
+    var o = put_s(out, at, "'");
+    o = decimal(out, o, v);
+    if small {
+        return put_s(out, o, "'::integer");
+    }
+    return put_s(out, o, "'::bigint");
+}
+
+// ---- a check's expression
+
+// The type of column `name` of `def` (-1: no such column).
+fn col_type_named[&d, &m](def: &d [byte], name: &m [byte]) -> [] int {
+    var c = 0;
+    while c < row.columns(def) {
+        let cn = row.col_name(def, c);
+        if len(cn) == len(name) && exec.same(cn, 0, len(cn), name, 0, len(name)) {
+            return row.col_type(def, c);
+        }
+        c = c + 1;
+    }
+    return 0 - 1;
+}
+
+// Where the expression at `at` of `e` ends (-1: it is not one).
+fn skip[&x](e: &x [byte], at: int) -> [] int {
+    var owed = 1;
+    var p = at;
+    var steps = 0;
+    while owed > 0 {
+        let (size, ops) = eval.node_of(e, p);
+        if size < 0 || ops > len(e) || steps > 512 {
+            return 0 - 1;
+        }
+        p = p + size;
+        owed = owed - 1 + ops;
+        steps = steps + 1;
+    }
+    return p;
+}
+
+// The kind the notes of `notes` (3 bytes each: a position in `e`, a kind) give the constant at `at`: 0 if none.
+fn note_at[&n](notes: &n [byte], at: int) -> [] int {
+    var i = 0;
+    while i + 3 <= len(notes) {
+        if commit.be(notes, i, 2) == at {
+            return int_of(notes[i + 2]);
+        }
+        i = i + 3;
+    }
+    return 0;
+}
+
+// The classes of what a comparison compares: 1 an integer, 2 a text, 3 a boolean; and the column of a column (to type its constants).
+fn class_of(ty: int) -> [] int {
+    if ty == row.t_int() || ty == row.t_int4() || ty == row.t_int2() {
+        return 1;
+    }
+    if ty == row.t_text() {
+        return 2;
+    }
+    if ty == row.t_bool() {
+        return 3;
+    }
+    return 0;
+}
+
+// The class of the operand at `at` (0: not one this prints): a column by its type, an integer constant (or a negated one), `length`, arithmetic of integers;
+// a text or a boolean constant is 0 here, as its class is the other side's.
+fn operand_class[&x, &n, &d](e: &x [byte], notes: &n [byte], def: &d [byte], at: int) -> [] int {
+    let tag = int_of(e[at]);
+    if tag == 0 {
+        let a = commit.be(e, at + 1, 2);
+        let b = commit.be(e, at + 3 + a, 2);
+        return class_of(col_type_named(def, e[at + 5 + a..at + 5 + a + b]));
+    }
+    if tag == 1 && int_of(e[at + 1]) == 1 {
+        return 1;
+    }
+    if tag == 7 && int_of(e[at + 1]) == 1 && int_of(e[at + 2]) == 1 && int_of(e[at + 3]) == 1 {
+        return 1;
+    }
+    if tag == 4 && called(e, at, "length") {
+        return 1;
+    }
+    if tag == 5 && arith(int_of(e[at + 1])) {
+        return 1;
+    }
+    return 0;
+}
+
+fn arith(op: int) -> [] bool {
+    return op >= 8 && op <= 11 || op == 17;
+}
+
+fn called[&x](e: &x [byte], at: int, fname: &static [byte]) -> [] bool {
+    let a = commit.be(e, at + 1, 2);
+    return a == len(fname) && exec.same(e, at + 3, a, fname, 0, a);
+}
+
+// The column at `at` (tag 0), its name quoted, into `out` at `o`: where it ends, or -1 if it is no column of `def` of a class this prints.
+fn column[&x, &d, &o](e: &x [byte], def: &d [byte], at: int, out: &!o [byte], o: int) -> [] int {
+    if int_of(e[at]) != 0 {
+        return 0 - 1;
+    }
+    let a = commit.be(e, at + 1, 2);
+    let b = commit.be(e, at + 3 + a, 2);
+    let name = e[at + 5 + a..at + 5 + a + b];
+    if class_of(col_type_named(def, name)) == 0 {
+        return 0 - 1;
+    }
+    return ident(out, o, name);
+}
+
+// A constant at `at` of the class `cls` (the other side's), into `out` at `o`: where it ends, or -1.
+fn constant[&x, &n, &o](e: &x [byte], notes: &n [byte], at: int, cls: int, out: &!o [byte], o: int) -> [] int {
+    let tag = int_of(e[at]);
+    if tag == 7 && int_of(e[at + 1]) == 1 && int_of(e[at + 2]) == 1 && int_of(e[at + 3]) == 1 && cls == 1 {
+        return int_const(out, o, 0 - row.int_at(e, at + 4));
+    }
+    if tag != 1 {
+        return 0 - 1;
+    }
+    let vt = int_of(e[at + 1]);
+    if vt == 1 && cls == 1 {
+        return int_const(out, o, row.int_at(e, at + 2));
+    }
+    if vt != 2 {
+        return 0 - 1;
+    }
+    let n = commit.be(e, at + 2, 4);
+    let kind = note_at(notes, at);
+    if cls == 3 && kind == 4 {
+        return put_s(out, o, "true");
+    }
+    if cls == 3 && kind == 5 {
+        return put_s(out, o, "false");
+    }
+    if cls != 2 || kind != 0 {
+        return 0 - 1;
+    }
+    // a text, its quotes doubled, then its type
+    if o < 0 || o + 2 * n + 9 > len(out) {
+        return 0 - 1;
+    }
+    var p = o;
+    out[p] = byte_of('\'');
+    p = p + 1;
+    var i = 0;
+    while i < n {
+        out[p] = e[at + 6 + i];
+        p = p + 1;
+        if int_of(e[at + 6 + i]) == '\'' {
+            out[p] = byte_of('\'');
+            p = p + 1;
+        }
+        i = i + 1;
+    }
+    return put_s(out, p, "'::text");
+}
+
+// An operand of a comparison of the class `cls` into `out` at `o`: a column, a constant, `length(column)`, or arithmetic of a column and a constant (or two
+// columns) in parentheses. Where it ends, or -1.
+fn operand[&x, &n, &d, &o](e: &x [byte], notes: &n [byte], def: &d [byte], at: int, cls: int, out: &!o [byte], o: int) -> [] int {
+    let tag = int_of(e[at]);
+    if tag == 0 {
+        return column(e, def, at, out, o);
+    }
+    if tag == 4 {
+        // `length(text column)`
+        if !called(e, at, "length") || commit.be(e, at + 9, 4) != 1 || operand_class(e, notes, def, at + 13) != 2 || int_of(e[at + 13]) != 0 {
+            return 0 - 1;
+        }
+        var p = put_s(out, o, "length(");
+        p = column(e, def, at + 13, out, p);
+        return put_s(out, p, ")");
+    }
+    if tag == 5 {
+        let op = int_of(e[at + 1]);
+        if !arith(op) || cls != 1 {
+            return 0 - 1;
+        }
+        let l = at + 2;
+        let r = skip(e, l);
+        if r < 0 {
+            return 0 - 1;
+        }
+        // (no arithmetic within it: a column or a constant each side)
+        if !leaf(e, l) || !leaf(e, r) || operand_class(e, notes, def, l) != 1 || operand_class(e, notes, def, r) != 1 {
+            return 0 - 1;
+        }
+        var p = put_s(out, o, "(");
+        p = operand(e, notes, def, l, 1, out, p);
+        p = put_s(out, p, arith_text(op));
+        p = operand(e, notes, def, r, 1, out, p);
+        return put_s(out, p, ")");
+    }
+    return constant(e, notes, at, cls, out, o);
+}
+
+fn leaf[&x](e: &x [byte], at: int) -> [] bool {
+    let tag = int_of(e[at]);
+    return tag == 0 || tag == 1 || tag == 7 && int_of(e[at + 1]) == 1 && int_of(e[at + 2]) == 1;
+}
+
+fn arith_text(op: int) -> [] &static [byte] {
+    if op == 8 {
+        return " + ";
+    }
+    if op == 9 {
+        return " - ";
+    }
+    if op == 10 {
+        return " * ";
+    }
+    if op == 11 {
+        return " / ";
+    }
+    return " % ";
+}
+
+fn compare_text(op: int) -> [] &static [byte] {
+    if op == 0 {
+        return " = ";
+    }
+    if op == 1 {
+        return " <> ";
+    }
+    if op == 2 {
+        return " < ";
+    }
+    if op == 3 {
+        return " <= ";
+    }
+    if op == 4 {
+        return " > ";
+    }
+    if op == 5 {
+        return " >= ";
+    }
+    if op == 12 {
+        return " ~~ ";
+    }
+    if op == 13 {
+        return " ~~* ";
+    }
+    if op == 14 {
+        return " !~~ ";
+    }
+    return " !~~* ";
+}
+
+// The class two operands are compared as (0: none this prints): a column's, an integer's; a text or a boolean constant takes the other side's.
+fn pair_class[&x, &n, &d](e: &x [byte], notes: &n [byte], def: &d [byte], l: int, r: int) -> [] int {
+    let a = operand_class(e, notes, def, l);
+    let b = operand_class(e, notes, def, r);
+    if a != 0 && b != 0 {
+        if a == b {
+            return a;
+        }
+        return 0;
+    }
+    if a != 0 && int_of(e[l]) == 0 {
+        return a;
+    }
+    if b != 0 && int_of(e[r]) == 0 {
+        return b;
+    }
+    return 0;
+}
+
+// The boolean expression at `at` as `pg_get_constraintdef(oid, true)` prints it inside `CHECK (...)`, into `out` at `o`; `parent` is what holds it (0
+// nothing, 6 an AND, 7 an OR, 1 a NOT), which says whether it is put in parentheses: an OR in an AND, and an AND, an OR or a NOT in a NOT (measured:
+// docs/m3-engine.md 6eg 3). (where its text ends, where the expression ends), the first -1 if it is a form not printed.
+pub fn boolean[&x, &n, &d, &o](e: &x [byte], notes: &n [byte], def: &d [byte], at: int, parent: int, out: &!o [byte], o: int, depth: int) -> [] (int, int) {
+    let end = skip(e, at);
+    if end < 0 || depth > 32 || o < 0 {
+        return (0 - 1, 0);
+    }
+    let tag = int_of(e[at]);
+    if tag == 5 && (int_of(e[at + 1]) == 6 || int_of(e[at + 1]) == 7) {
+        let op = int_of(e[at + 1]);
+        let r = skip(e, at + 2);
+        if r < 0 {
+            return (0 - 1, 0);
+        }
+        // parentheses: an OR in an AND, either in a NOT
+        let paren = op == 7 && parent == 6 || parent == 1;
+        var p = o;
+        if paren {
+            p = put_s(out, p, "(");
+        }
+        let (p1, e1) = boolean(e, notes, def, at + 2, op, out, p, depth + 1);
+        p = p1;
+        if op == 6 {
+            p = put_s(out, p, " AND ");
+        } else {
+            p = put_s(out, p, " OR ");
+        }
+        let (p2, e2) = boolean(e, notes, def, r, op, out, p, depth + 1);
+        p = p2;
+        if paren {
+            p = put_s(out, p, ")");
+        }
+        if p1 < 0 || p2 < 0 || p < 0 || e1 != r || e2 != end {
+            return (0 - 1, 0);
+        }
+        return (p, end);
+    }
+    if tag == 7 && int_of(e[at + 1]) == 0 {
+        // (a NOT in a NOT in parentheses, as an AND or an OR is)
+        var p = o;
+        if parent == 1 {
+            p = put_s(out, p, "(");
+        }
+        p = put_s(out, p, "NOT ");
+        let (p1, e1) = boolean(e, notes, def, at + 2, 1, out, p, depth + 1);
+        p = p1;
+        if parent == 1 {
+            p = put_s(out, p, ")");
+        }
+        if p1 < 0 || p < 0 || e1 != end {
+            return (0 - 1, 0);
+        }
+        return (p, end);
+    }
+    if tag == 7 && (int_of(e[at + 1]) == 2 || int_of(e[at + 1]) == 3) {
+        // `column IS [NOT] NULL`
+        var p = column(e, def, at + 2, out, o);
+        if int_of(e[at + 1]) == 2 {
+            p = put_s(out, p, " IS NULL");
+        } else {
+            p = put_s(out, p, " IS NOT NULL");
+        }
+        if p < 0 || skip(e, at + 2) != end {
+            return (0 - 1, 0);
+        }
+        return (p, end);
+    }
+    if tag == 0 {
+        // a boolean column alone
+        if operand_class(e, notes, def, at) != 3 {
+            return (0 - 1, 0);
+        }
+        return (column(e, def, at, out, o), end);
+    }
+    if tag == 5 && (int_of(e[at + 1]) <= 5 || int_of(e[at + 1]) >= 12 && int_of(e[at + 1]) <= 15) {
+        let op = int_of(e[at + 1]);
+        let l = at + 2;
+        let r = skip(e, l);
+        if r < 0 {
+            return (0 - 1, 0);
+        }
+        let cls = pair_class(e, notes, def, l, r);
+        // LIKE and its kind: a text and a text; the others: any class
+        if cls == 0 || op >= 12 && cls != 2 {
+            return (0 - 1, 0);
+        }
+        var p = operand(e, notes, def, l, cls, out, o);
+        p = put_s(out, p, compare_text(op));
+        p = operand(e, notes, def, r, cls, out, p);
+        if p < 0 || skip(e, r) != end {
+            return (0 - 1, 0);
+        }
+        return (p, end);
+    }
+    if tag == 4 {
+        // `~`, `!~`, `~*`, `!~*` (src/lower.cho writes them as PostgreSQL's functions): a text column and a text
+        var opt = "";
+        if called(e, at, "textregexeq") {
+            opt = " ~ ";
+        } else if called(e, at, "textregexne") {
+            opt = " !~ ";
+        } else if called(e, at, "texticregexeq") {
+            opt = " ~* ";
+        } else if called(e, at, "texticregexne") {
+            opt = " !~* ";
+        } else {
+            return (0 - 1, 0);
+        }
+        let a = commit.be(e, at + 1, 2);
+        if commit.be(e, at + 3 + a, 4) != 2 {
+            return (0 - 1, 0);
+        }
+        let l = at + 7 + a;
+        let r = skip(e, l);
+        if r < 0 || int_of(e[l]) != 0 || operand_class(e, notes, def, l) != 2 {
+            return (0 - 1, 0);
+        }
+        var p = column(e, def, l, out, o);
+        p = put_s(out, p, opt);
+        p = constant(e, notes, r, 2, out, p);
+        if p < 0 || skip(e, r) != end {
+            return (0 - 1, 0);
+        }
+        return (p, end);
+    }
+    if tag == 8 {
+        // `column IN (constants)`: `= ANY (ARRAY[...])`, NOT IN `<> ALL (ARRAY[...])`; an integer column of no more than four bytes, or a text one
+        let neg = int_of(e[at + 1]) == 1;
+        let n = commit.be(e, at + 2, 4);
+        let l = at + 6;
+        if int_of(e[l]) != 0 || n < 1 {
+            return (0 - 1, 0);
+        }
+        let ty = col_type_named(def, col_name_at(e, l));
+        let cls = class_of(ty);
+        if cls != 1 && cls != 2 || ty == row.t_int() {
+            return (0 - 1, 0);
+        }
+        var p = column(e, def, l, out, o);
+        if neg {
+            p = put_s(out, p, " <> ALL (ARRAY[");
+        } else {
+            p = put_s(out, p, " = ANY (ARRAY[");
+        }
+        var m = skip(e, l);
+        var i = 0;
+        while i < n && m >= 0 && p >= 0 {
+            if i > 0 {
+                p = put_s(out, p, ", ");
+            }
+            if !leaf(e, m) || int_of(e[m]) == 0 {
+                return (0 - 1, 0);
+            }
+            p = constant(e, notes, m, cls, out, p);
+            m = skip(e, m);
+            i = i + 1;
+        }
+        p = put_s(out, p, "])");
+        if p < 0 || m != end {
+            return (0 - 1, 0);
+        }
+        return (p, end);
+    }
+    return (0 - 1, 0);
+}
+
+fn col_name_at[&x](e: &x [byte], at: int) -> [] &x [byte] {
+    let a = commit.be(e, at + 1, 2);
+    let b = commit.be(e, at + 3 + a, 2);
+    return e[at + 5 + a..at + 5 + a + b];
+}
+
+// A check's value (`tables.check_ok`: its notes, then its expression) as `CHECK (...)`, into `out` at `o`: where it ends, or -1 for a form not printed.
+pub fn check_def[&v, &d, &o](v: &v [byte], def: &d [byte], out: &!o [byte], o: int) -> [] int {
+    if len(v) < 2 {
+        return 0 - 1;
+    }
+    let nk = int_of(v[0]);
+    let start = 1 + 3 * nk;
+    if start >= len(v) {
+        return 0 - 1;
+    }
+    let notes = v[1..start];
+    let e = v[start..len(v)];
+    var p = put_s(out, o, "CHECK (");
+    let (p1, end) = boolean(e, notes, def, 0, 0, out, p, 0);
+    if p1 < 0 || end != len(e) {
+        return 0 - 1;
+    }
+    return put_s(out, p1, ")");
+}
+
+// A range (6x: `column between lo and hi`, kept as two integers) as PostgreSQL prints the check it makes of it: `CHECK (c >= lo AND c <= hi)`.
+pub fn range_def[&m, &o](name: &m [byte], lo: int, hi: int, out: &!o [byte], o: int) -> [] int {
+    var p = put_s(out, o, "CHECK (");
+    p = ident(out, p, name);
+    p = put_s(out, p, " >= ");
+    p = int_const(out, p, lo);
+    p = put_s(out, p, " AND ");
+    p = ident(out, p, name);
+    p = put_s(out, p, " <= ");
+    p = int_const(out, p, hi);
+    return put_s(out, p, ")");
+}

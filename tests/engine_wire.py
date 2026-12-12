@@ -1172,6 +1172,14 @@ def with_psql(d):
               "\\d", "\\dt", "\\dn",
               "drop table pt",
               "drop table ps"]
+    version = subprocess.run(["psql", "--version"], capture_output=True, text=True).stdout.split()
+    if len(version) > 2 and version[2].startswith("16."):
+        # `\d TABLE` whole, as psql 16 writes its statements (docs/m3-engine.md 6eg: another major's text is not read)
+        script[-2:-2] = ["create table depot (id integer primary key, code text not null unique, label text default 'x', qty integer default 5 "
+                         "check (qty >= 0))",
+                         "create index depot_label_idx on depot (label)",
+                         "create table crate (id integer primary key, depot_id integer references depot(id) on delete cascade, note text)",
+                         "create index crate_note_idx on crate (note)", "\\d depot", "\\d crate", "drop table crate", "drop table depot"]
     args = []
     for s in script:
         args += ["-c", s]

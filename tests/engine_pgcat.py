@@ -11,6 +11,7 @@ import re
 import tempfile
 
 import engine_pgdesc
+import engine_pgfoot
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLIENTS = os.path.join(HERE, "clients")
@@ -304,11 +305,12 @@ def tally(ec):
 
 
 def pgcat(pg, ec):
-    """6ee's scenes, `\\l`, 6ef's `\\d TABLE`, and the recordings counted (docs/m3-engine.md 6ee, 6ef)."""
+    """6ee's scenes, `\\l`, 6ef's and 6eg's `\\d TABLE`, and the recordings counted (docs/m3-engine.md 6ee, 6ef, 6eg)."""
     fails = 0
     for name, items in SCENES:
         fails += scene(ec, name, items)
     fails += databases(ec)
     fails += engine_pgdesc.pgdesc(ec)
+    fails += engine_pgfoot.pgfoot(ec)
     tally(ec)
     return fails, []

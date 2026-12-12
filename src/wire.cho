@@ -192,7 +192,7 @@ fn type_size(oid: int) -> [] int {
         // (a boolean, and `pg_catalog`'s `"char"`, docs/m3-engine.md 6ee 3)
         return 1;
     }
-    if oid == 26 {
+    if oid == 26 || oid == 2205 {
         return 4;
     }
     if oid == 19 {
