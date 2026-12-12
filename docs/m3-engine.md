@@ -2914,8 +2914,8 @@ character; an empty branch and an alternation in a group are refused. Held by `t
 303 rows joined by a comma refused in 2.2 and 2.7 s; 3, 4 and 8 views of 301 rows in 3.3 to 4.8 s. The test program holds the long forms to 120 s.
 
 **Measured.** `ENGINE_CHECK_ONLY=catalog PG_E2E_PORT=5594 python3 tests/engine_check.py build/enginecheck` (lists in `tests/engine_catalog.py`):
-lists `main` 100, `marks` 11, `known` 2, `bigd` 3, `worded` 2, `empty` 3 (18 `agree-ddl`, 58 `agree-rows`, 5 `agree-changes`, 3 `agree-facts`), and 44 refused on purpose beside PostgreSQL's answer (13
-`catalog-column`, 10 `catalog-system`, 7 `catalog-write`, 5 `catalog-relation`, 4 `catalog-type`, 1 `catalog-temporary`, 1 `subquery`, 1
+lists `main` 102, `marks` 11, `known` 2, `bigd` 3, `worded` 2, `empty` 3 (18 `agree-ddl`, 58 `agree-rows`, 5 `agree-changes`, 3 `agree-facts`), and 46 refused on purpose beside PostgreSQL's answer (13
+`catalog-column`, 10 `catalog-system`, 7 `catalog-write`, 7 `catalog-relation`, 4 `catalog-type`, 1 `catalog-temporary`, 1 `subquery`, 1
 `cannot-lower`, 1 `unknown-column`); `cat_long` 350 forms (338 answered, 7 `engine-too-big`, 2 `cannot-lower`, 2 `subquery`, 1 `catalog-system`; none
 `engine-malformed`). `tests/engine_corr.py`: 16 statements with PostgreSQL's rows and types, 6 refused with their tags, the Describe, the 350 forms
 by both protocols. `tests/regex_check.py`, seeds 1 and 2: 266 patterns as PostgreSQL's, 36 outside the subset refused. Histories: no statement moves.
@@ -4027,7 +4027,10 @@ letters); `src/codes.cho` (`catalog-function`, `catalog-oid`).
    to `pg_namespace` by an ON and by a WHERE, a LEFT JOIN to `pg_am`, a parameter, `c.oid = d.oid`, a table joined, `pg_table_is_visible`, a table
    dropped); **38 refused on purpose**, each beside PostgreSQL's answer: 17 `catalog-system`, 5 `catalog-column`, 4 `catalog-function`, 3 `catalog-oid`,
    2 `catalog-type`, 3 `catalog-relation`, 2 `catalog-write`, 1 `catalog-temporary`, 1 `escape-string`. psql's recorded `\l`: the branch's row is PostgreSQL's row of its
-   own database made as above (9 columns, their names and types).
+   own database made as above (9 columns, their names and types). Where a later major changes the answer, PostgreSQL 16's is recorded beside the
+   statement (`PG16`, `L16` in `tests/engine_pgcat.py`): on 16 the live answer must equal it, on another major (CI's PostgreSQL is 18.7) the engine is
+   held to it. Two statements: `select oid, nspname from pg_namespace order by oid` (18 gives `information_schema` the oid 13330) and `\l` (17 renamed
+   `daticulocale`, so psql 16's statement is 42703 there).
 2. The recordings through the test program (the same command): psql's 31, **4 answered** (`\d`, `\dt`, `\dn`, `\l`), 23 `catalog-relation`, 2
    `catalog-column`, 2 `catalog-oid`; pgJDBC's 34, **1 answered** (`getCatalogs`), 17 `catalog-relation`, 11 `unsupported-statement` (`SET`, `SHOW`), 3
    `reserved-word`, 1 `catalog-function`, 1 `engine-unsupported` (`version()`).

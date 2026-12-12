@@ -135,6 +135,9 @@ MAIN = [
     ("select count(*) from information_schema.schemata", "set", ("catalog-relation", None)),
     ("select count(*) from pg_tables where schemaname = 'public'", "set", ("catalog-relation", None)),
     ("select count(*) from gadget g join pg_attribute a on a.attnum = g.id", "set", ("catalog-relation", None)),
+    # (a string `'#nl'`, which 6ee's reading of `pg_catalog` leaves to this one: docs/m3-engine.md 6ee 3)
+    ("select count(*) from pg_index where '#nl' <> 'x'", "set", ("catalog-relation", None)),
+    ("select count(*) from pg_catalog.pg_index where '#nl' <> 'x'", "set", ("catalog-relation", None)),
     ("insert into information_schema.tables (table_name) values ('x')", "write", ("catalog-write", "55000")),
     ("update information_schema.columns set column_name = 'x'", "write", ("catalog-write", "55000")),
     ("delete from information_schema.tables", "write", ("catalog-write", "55000")),

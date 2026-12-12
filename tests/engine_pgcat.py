@@ -151,6 +151,21 @@ EMPTY = [(s, "order") for s in psql("\\d") + psql("\\dt") + psql("\\dn")]
 
 SCENES = [("main", MAIN), ("hidden", HIDDEN), ("taken", TAKEN), ("long", LONG), ("empty", EMPTY)]
 
+# PostgreSQL 16's answer, as a statement any later server answers the same way, for each statement whose answer another major version changes: the engine
+# answers as 16 does. On 16 the live answer is compared and must be this one too; on another major, this is what the engine is held to. (PostgreSQL 18 gives
+# `information_schema` the oid 13330.)
+PG16 = {
+    "select oid, nspname from pg_namespace order by oid":
+        "select oid, nspname from (values (11::oid, 'pg_catalog'::name), (99::oid, 'pg_toast'::name), (2200::oid, 'public'::name), "
+        "(13256::oid, 'information_schema'::name)) v (oid, nspname) order by oid",
+}
+
+# psql 16's `\l`, the row of PostgreSQL 16's own database made as a branch is (UTF8, collation C, from template0), named as the branch: its column names, types
+# and values. PostgreSQL 17 renamed `daticulocale` (`datlocale`), so psql 16's statement is an error there (42703); on 16 the live row must be this one.
+L16 = ([b"Name", b"Owner", b"Encoding", b"Locale Provider", b"Collate", b"Ctype", b"ICU Locale", b"ICU Rules", b"Access privileges"],
+       [19, 19, 19, 25, 25, 25, 25, 25, 25],
+       [b"main", b"postgres", b"UTF8", b"libc", b"C", b"C", None, None, None])
+
 
 def as_stmt(ec, s):
     if isinstance(s, tuple):
@@ -174,8 +189,11 @@ def scene(ec, name, items):
     stmts = [as_stmt(ec, x[0]) for x in items]
     with tempfile.TemporaryDirectory() as d:
         eng = ec.run_engine(os.path.join(d, name + ".db"), ec.lines(stmts))
+    fails = recorded16(ec, pg, stmts)
+    theirs = [PG16[s] if s in PG16 and ec.PGMAJOR[0] != 16 else s for s in stmts]
     ec.ERRS[:] = []
-    counts, fails, _, _ = ec.compare(pg, [(s, x[1], "gadget") for s, x in zip(stmts, items)], eng, False)
+    counts, more, _, _ = ec.compare(pg, [(s, x[1], "gadget") for s, x in zip(theirs, items)], eng, False)
+    fails += more
     errs = list(ec.ERRS)
     refused = 0
     for i, x in enumerate(items):
@@ -201,6 +219,20 @@ def scene(ec, name, items):
     return fails
 
 
+def recorded16(ec, pg, stmts):
+    """On PostgreSQL 16, each statement of `stmts` that PG16 records an answer for: the live answer and the recorded one agree (names, types, rows)."""
+    fails = 0
+    for s in stmts:
+        if s in PG16 and ec.PGMAJOR[0] == 16:
+            live = pg.query(s)
+            ln = list(pg.names)
+            rec = pg.query(PG16[s])
+            if (live, ln) != (rec, list(pg.names)):
+                fails += 1
+                print("FAIL 6ee: %s: PostgreSQL 16 answers %s, the answer recorded for it is %s" % (s, (live, ln), (rec, list(pg.names))))
+    return fails
+
+
 def databases(ec):
     """`\\l`: the branch's row is PostgreSQL's row of a database made as a branch is (UTF8, collation C, from template0), with its types and names; the
     statement's text is psql's, and PostgreSQL's side is read for its own database alone, named as the branch."""
@@ -214,12 +246,19 @@ def databases(ec):
     names = list(pg.names)
     pg.s.close()
     ec.admin("drop database if exists %s with (force)" % db)
+    fails = 0
+    if ec.PGMAJOR[0] == 16:
+        if err or len(rows) != 1 or (names, oids, [b"main"] + list(rows[0][1:])) != L16:
+            fails += 1
+            print("FAIL 6ee \\l: PostgreSQL 16's row of its own database is %s, the row recorded for it %s" % ((err, names, oids, rows), L16))
+    else:
+        # (psql 16's statement is no statement of this server's: the engine is held to 16's row)
+        err, names, oids, rows = None, L16[0], L16[1], [L16[2]]
     with tempfile.TemporaryDirectory() as d:
         eng = ec.run_engine(os.path.join(d, "l.db"), [sql, "select datname, datallowconn, datistemplate, datconnlimit from pg_catalog.pg_database where datallowconn = true order by datname"])
     want = ["ok SELECT 1", "G SELECT 1", "N " + " ".join(n.hex() if isinstance(n, bytes) else n.encode().hex() for n in names),
             "T " + " ".join(str(o) for o in oids), "R " + " ".join(ec_hex(v) for v in [b"main"] + list(rows[0][1:]))] if not err and len(rows) == 1 else None
     got = [l for l in eng[0] if not l.startswith("S ")]
-    fails = 0
     if want is None or got != want:
         fails += 1
         print("FAIL 6ee \\l: the engine says %s\n     PostgreSQL's row of its own database (as the branch): %s" % (got, want or (err, rows)))
