@@ -4740,7 +4740,7 @@ WIRE = [
     ('drivers: nextval: a setval is described', 'src/drive.cho', 'if parse.tkind(toks, i) == lex.t_semicolon() || parse.kw(sql, toks, i, n, "setval") || ', 'if parse.tkind(toks, i) == lex.t_semicolon() || '),
     ('drivers: nextval: a quiet run draws', 'src/pass.cho', '            if v >= 0 && !draw.quiet(w) && (', '            if v >= 0 && ('),
     ('drivers: nextval: a Describe raises 2200H', 'src/pass.cho', '(id < 0 || past && !draw.quiet(w))', '(id < 0 || past)'),
-    ('drivers: a select that writes is run to be described', 'src/serve.cho', 'kind == 1 && (!drive.reads_only(sub, ar[sa..sa + sl]) && !quiet || drive.locks(', 'kind == 1 && (drive.locks('),
+    ('drivers: a select that writes is run to be described', 'src/serve.cho', 'kind == 1 && !shown && (!drive.reads_only(sub, ar[sa..sa + sl]) && !quiet || drive.locks(', 'kind == 1 && !shown && (drive.locks('),
     ("drivers: an advisory lock's select is run to be described", 'src/serve.cho', ' || drive.locks(sub, ar[sa..sa + sl])) {', ') {'),
     ('drivers: a parameter with no cast is described as unknown', 'src/wire.cho', '            oid = 25;', '            oid = 0;'),
     ('drivers: a statement by name is described as the unnamed one', 'src/serve.cho', '    if len(body) > 2 {\n        let k = messages.named(', '    if false {\n        let k = messages.named('),
