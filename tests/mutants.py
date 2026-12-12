@@ -1344,7 +1344,8 @@ def run_store(cancho):
 SQL = [
     ("sql: the delta rows do not say their schema", "sql/capture.sql", "sc text := TG_TABLE_SCHEMA;", "sc text := 'public';"),
     ("sql: a table made in a branch schema is not tracked", "sql/capture.sql", "ns not like 'cdb\\_b\\_%')", "ns not like 'zzz')"),
-    ("sql: track_all skips the branches", "sql/capture.sql", "where (s.nspname = 'public' or s.nspname like 'cdb\\_b\\_%') and c.relkind = 'r' loop", "where s.nspname = 'public' and c.relkind = 'r' loop"),
+    ("sql: track_all skips the branches", "sql/capture.sql", "where (s.nspname = 'public' or s.nspname like 'cdb\\_b\\_%') and c.relkind = 'r' order by c.oid loop", "where s.nspname = 'public' and c.relkind = 'r' order by c.oid loop"),
+    ("sql: two installs at once are not one after the other", "sql/capture.sql", "    perform pg_advisory_xact_lock(hashtext('cdb.track_all'));\n", ""),
     ("sql: untrackable skips the branches", "sql/capture.sql", "     where (n.nspname = 'public' or n.nspname like 'cdb\\_b\\_%') and c.relkind in ('r', 'p')\n       and (c.relkind", "     where n.nspname = 'public' and c.relkind in ('r', 'p')\n       and (c.relkind"),
     ("sql fork: the copy is tracked while it is filled (it records facts)", "sql/capture.sql", "        continue when current_setting('cdb.forking', true) = 'on';", "        continue when false;"),
     ("sql fork: the copy is not tracked afterwards", "sql/capture.sql", "        perform cdb.track(r.t);\n    end loop;\n    perform set_config('cdb.forking', 'off', true);", "        null;\n    end loop;\n    perform set_config('cdb.forking', 'off', true);"),

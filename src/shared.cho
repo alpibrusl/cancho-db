@@ -43,6 +43,12 @@ pub fn login_ms() -> [] int {
     return 5000;
 }
 
+// How long a statement of the capture's install at the start may be silent: it takes every table's lock, and waits behind what holds one (a comparator's load, until it
+// gives way; a killed proxy's backend still installing). Nothing is served meanwhile.
+pub fn install_ms() -> [] int {
+    return 60000;
+}
+
 // The most of PostgreSQL's login answer (parameter statuses, key data, ready) the proxy will hold to relay.
 pub fn relay_max() -> [] int {
     return 16384;

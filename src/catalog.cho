@@ -322,7 +322,7 @@ fn retriable[&c](core: &c shared.Core) -> [] bool {
 fn install_once[&t, &c](tab: &!t conns.Table, core: &!c shared.Core, slot: int) -> [conn_read, conn_write, poll] int {
     var i = 0;
     while i < capture_sql.count() {
-        let r = commitpath.upstream_exec(tab, core, slot, capture_sql.stmt(i));
+        let r = commitpath.upstream_exec_waiting(tab, core, slot, capture_sql.stmt(i), shared.install_ms());
         if r < 0 {
             return 0 - 1;
         }
@@ -331,7 +331,7 @@ fn install_once[&t, &c](tab: &!t conns.Table, core: &!c shared.Core, slot: int) 
         }
         i = i + 1;
     }
-    var r = commitpath.upstream_exec(tab, core, slot, "select cdb.untrackable()");
+    var r = commitpath.upstream_exec_waiting(tab, core, slot, "select cdb.untrackable()", shared.install_ms());
     if r < 0 {
         return 0 - 1;
     }
@@ -341,7 +341,7 @@ fn install_once[&t, &c](tab: &!t conns.Table, core: &!c shared.Core, slot: int) 
     if commitpath.first_text_at(contents(core.snapin)) >= 0 {
         return 1;
     }
-    r = commitpath.upstream_exec(tab, core, slot, "select cdb.track_all()");
+    r = commitpath.upstream_exec_waiting(tab, core, slot, "select cdb.track_all()", shared.install_ms());
     if r < 0 {
         return 0 - 1;
     }
