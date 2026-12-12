@@ -778,6 +778,20 @@ fn build_class[&z, &q, &x](pg: &!z pager.Pager, w: &!q exec.Work, root: int, ina
     return (k, il);
 }
 
+// Whether the branch's relations and indexes are named as PostgreSQL would have named them (`build_class`, whose table of the room stays, read by nothing):
+// 0, or a refusal (docs/m3-engine.md 6eg 1).
+pub fn named_so[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_read] int {
+    var rc = 0;
+    region g {
+        let inames = alloc_slice[g](16384, byte_of(0));
+        let (k, il) = build_class(pg, w, root, inames);
+        if k < 0 {
+            rc = k;
+        }
+    }
+    return rc;
+}
+
 // Whether an identity's sequence of `seqs` (`build_class`: its table's number, a length byte, its name) is named `name`.
 fn ident_named[&o, &m](seqs: &o [byte], sl: int, name: &m [byte]) -> [] bool {
     var at = 0;

@@ -46,6 +46,11 @@ fn put_name[&m, &s](m: &!m [byte], at: int, text: &s [byte]) -> [] int {
 // Run `sql` on upstream connection `b` and wait, bounded, for its `ReadyForQuery`. 0 if it ran, 1 if PostgreSQL answered with an error, -1 if the
 // connection failed or was silent. The server must be quiet (nothing owed from it): lockstep (src/extended.cho) and the simple path both see to that.
 pub fn upstream_exec[&t, &c, &q](tab: &!t conns.Table, core: &!c shared.Core, b: int, sql: &q [byte]) -> [conn_read, conn_write, poll] int {
+    return upstream_exec_waiting(tab, core, b, sql, shared.login_ms());
+}
+
+// `upstream_exec`, silent for at most `wait_ms` at a time: the capture's install at the start waits on the tables' locks (shared.install_ms()).
+pub fn upstream_exec_waiting[&t, &c, &q](tab: &!t conns.Table, core: &!c shared.Core, b: int, sql: &q [byte], wait_ms: int) -> [conn_read, conn_write, poll] int {
     var sent = false;
     region r {
         let m = alloc_slice[r](len(sql) + 160, byte_of(0));
@@ -81,7 +86,7 @@ pub fn upstream_exec[&t, &c, &q](tab: &!t conns.Table, core: &!c shared.Core, b:
         return 0 - 1;
     }
     let si = contents(core.snapin);
-    let n = upstream.read_until_ready(tab, b, si, shared.login_ms());
+    let n = upstream.read_until_ready(tab, b, si, wait_ms);
     if n < 0 {
         return 0 - 1;
     }

@@ -319,6 +319,9 @@ pub fn def_of[&o](sp: &static [byte], out: &!o [byte]) -> [] int {
             ty = row.t_oid();
         } else if c == 'k' {
             ty = row.t_oidk();
+        } else if c == 'r' {
+            // (`regclass`: docs/m3-engine.md 6eg 1)
+            ty = row.t_regclass();
         } else if c == 'b' {
             ty = row.t_bool();
         } else if c == 't' {

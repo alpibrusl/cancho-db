@@ -711,7 +711,7 @@ t_before = int(time.time() * 1000)
 try:
     cw = Wire(cport, good)
 except OSError as e:
-    # seen once in CI (a reset on the first connection to a fresh proxy, not reproduced locally in 400 attempts under load): say what the proxy was doing
+    # a reset on the first connection to a fresh proxy is the proxy exiting at its start (the listener opens before the capture's install): say why
     time.sleep(0.3)
     print("FAIL P2d: the first connection to a fresh proxy failed: %r; the proxy %s" % (e, "is running" if cp.poll() is None else "exited with %s: %s" % (cp.poll(), cp.stderr.read()[:600])))
     raise

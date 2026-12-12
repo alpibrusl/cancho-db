@@ -329,6 +329,24 @@ r = psql("select cdb.ord('%s')" % hexid(2), db=ADB)
 check("asof: delta rows stamped before ord existed make the history unavailable: 55000 as-of-unavailable", "as-of-unavailable" in r.stderr, r.stderr)
 psql("drop database if exists %s" % ADB, db="postgres")
 
+# ---- two installs at once (proxies started together): one after the other, never a deadlock. Three `select cdb.track_all()` at once, 30 times, on five tables
+# (without the advisory lock in cdb.track_all, 15 of 120 calls died `deadlock detected` with deadlock_timeout at 200 ms)
+CDB = DB + "_conc"
+psql("drop database if exists %s" % CDB, db="postgres")
+psql("create database %s" % CDB, db="postgres")
+psql(None, db=CDB, file=str(ROOT / "sql/capture.sql"))
+psql("".join("create table conc_%d(k int primary key, v text);" % i for i in range(5)), db=CDB)
+died = []
+for _ in range(30):
+    ps = [subprocess.Popen(["psql", "-h", "127.0.0.1", "-p", PORT, "-U", "postgres", "-d", CDB, "-At", "-q", "-v", "ON_ERROR_STOP=1", "-c", "select cdb.track_all()"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(3)]
+    for q in ps:
+        out, err = q.communicate(timeout=300)
+        if q.returncode != 0 or out.strip() != "5":
+            died.append(err.strip()[:120])
+check("track_all: three installs at once, 30 times: each tracks the five tables, none dies (%d did)" % len(died), not died, died[:3])
+psql("drop database if exists %s" % CDB, db="postgres")
+
 psql("drop database if exists %s" % DB, db="postgres")
 print("\n%d checks failed" % len(FAILED) if FAILED else "\nall capture checks passed")
 sys.exit(1 if FAILED else 0)

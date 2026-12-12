@@ -1344,7 +1344,8 @@ def run_store(cancho):
 SQL = [
     ("sql: the delta rows do not say their schema", "sql/capture.sql", "sc text := TG_TABLE_SCHEMA;", "sc text := 'public';"),
     ("sql: a table made in a branch schema is not tracked", "sql/capture.sql", "ns not like 'cdb\\_b\\_%')", "ns not like 'zzz')"),
-    ("sql: track_all skips the branches", "sql/capture.sql", "where (s.nspname = 'public' or s.nspname like 'cdb\\_b\\_%') and c.relkind = 'r' loop", "where s.nspname = 'public' and c.relkind = 'r' loop"),
+    ("sql: track_all skips the branches", "sql/capture.sql", "where (s.nspname = 'public' or s.nspname like 'cdb\\_b\\_%') and c.relkind = 'r' order by c.oid loop", "where s.nspname = 'public' and c.relkind = 'r' order by c.oid loop"),
+    ("sql: two installs at once are not one after the other", "sql/capture.sql", "    perform pg_advisory_xact_lock(hashtext('cdb.track_all'));\n", ""),
     ("sql: untrackable skips the branches", "sql/capture.sql", "     where (n.nspname = 'public' or n.nspname like 'cdb\\_b\\_%') and c.relkind in ('r', 'p')\n       and (c.relkind", "     where n.nspname = 'public' and c.relkind in ('r', 'p')\n       and (c.relkind"),
     ("sql fork: the copy is tracked while it is filled (it records facts)", "sql/capture.sql", "        continue when current_setting('cdb.forking', true) = 'on';", "        continue when false;"),
     ("sql fork: the copy is not tracked afterwards", "sql/capture.sql", "        perform cdb.track(r.t);\n    end loop;\n    perform set_config('cdb.forking', 'off', true);", "        null;\n    end loop;\n    perform set_config('cdb.forking', 'off', true);"),
@@ -4342,6 +4343,71 @@ ENGINE = [
     ('pgcat: the test program lists no database', 'src/drive.cho', '        subq.main_only(b);', '        subq.main_only(b);\n        contents(b.dbs)[0] = byte_of(0);'),
     ('pgcat: catalog-function is engine-unsupported', 'src/codes.cho', '        return "catalog-function";', '        return "engine-unsupported";'),
     ('pgcat: catalog-oid is engine-unsupported', 'src/codes.cho', '        return "catalog-oid";', '        return "engine-unsupported";'),
+    # the rest of psql's \d TABLE (docs/m3-engine.md 6eg), judged by the same part of the differential
+    ("pgcat: psql's white space is kept", 'src/pgfoot.cho', '            gap = o > 0;', '            gap = false;'),
+    ('pgcat: two oids of a statement may differ', 'src/pgfoot.cho', '            } else if k - i != dl || !exec.same(s, i, dl, s, da, dl) {', '            } else if false {'),
+    ("pgcat: a statement may go on after psql's", 'src/pgfoot.cho', '    if i != len(s) {\n        return 0 - 1;\n    }\n    return oid;', '    return oid;'),
+    ("pgcat: the indexes of PostgreSQL's own relations are the room's", 'src/pgfoot.cho', '    if oid < pgdesc.first_oid() {', '    if oid < 0 {'),
+    ('pgcat: the footer is not read', 'src/front.cho', '        fl = pgfoot.rewrite(pg, w, sql, root, ft);', '        fl = 0 - 1;'),
+    ("pgcat: a policy's expressions keep the room's names", 'src/pgfoot.cho', 'A.e2 AS pg_get_expr, A.e3 AS pg_get_expr', 'A.e2, A.e3'),
+    ('pgcat: the indexes in the order of their names', 'src/pgfoot.cho', '        return " A ORDER BY A.indisprimary DESC, A.relname";', '        return " A ORDER BY A.relname";'),
+    ('pgcat: the checks in the order kept', 'src/pgfoot.cho', '    if k == 1 || k == 2 || k == 3 {', '    if k == 2 || k == 3 {'),
+    ('pgcat: the references in the order of their columns', 'src/pgfoot.cho', '    if k == 1 || k == 2 || k == 3 {', '    if k == 1 || k == 3 {'),
+    ('pgcat: the references to a table in the order kept', 'src/pgfoot.cho', '    if k == 1 || k == 2 || k == 3 {', '    if k == 1 || k == 2 {'),
+    ("pgcat: a reference's table is a text", 'src/pgfoot.cho', 'sametable:b conname:n condef:t ontable:r', 'sametable:b conname:n condef:t ontable:t'),
+    ('pgcat: contype is a text', 'src/pgfoot.cho', 'pg_get_constraintdef:t contype:c condeferrable:b', 'pg_get_constraintdef:t contype:t condeferrable:b'),
+    ('pgcat: regclass is sent as oid', 'src/answer.cho', "    if ty == row.t_regclass() {\n        // (`pg_catalog`'s `regclass`: docs/m3-engine.md 6eg 1)\n        return 2205;", "    if ty == row.t_regclass() {\n        // (`pg_catalog`'s `regclass`: docs/m3-engine.md 6eg 1)\n        return 26;"),
+    ('pgcat: the references to a table are not read', 'src/pgfoot.cho', '    if kind <= 3 && oid < pgdesc.seq_oid(0) {', '    if kind <= 2 && oid < pgdesc.seq_oid(0) {'),
+    ("pgcat: another table's rows", 'src/pgfoot.cho', '            if commit.be(contents(w.ent), 0, 4) == num && nk - 4 <= len(name)', '            if commit.be(contents(w.ent), 0, 4) >= num && nk - 4 <= len(name)'),
+    ('pgcat: a key is a unique constraint', 'src/pgfoot.cho', "            rc = index_row(w, pk, true, true, idef[0..dl], cdef[0..cl], 'p');", "            rc = index_row(w, pk, true, true, idef[0..dl], cdef[0..cl], 'u');"),
+    ('pgcat: an index is not valid', 'src/pgfoot.cho', '        o = bool_v(one, o, false);\n        o = bool_v(one, o, true);\n        o = isch.text_v(one, o, idef);', '        o = bool_v(one, o, false);\n        o = bool_v(one, o, false);\n        o = isch.text_v(one, o, idef);'),
+    ("pgcat: a plain index has a constraint's columns", 'src/pgfoot.cho', '            o = isch.nulls(one, o, 4);', '            o = isch.nulls(one, o, 3);\n            o = isch.text_s(one, o, "x");'),
+    ('pgcat: a unique index is not', 'src/pgfoot.cho', '    let unique = flags / 2 % 2 == 1;', '    let unique = false;'),
+    ('pgcat: a unique constraint is an index', 'src/pgfoot.cho', '    let constraint = flags / 4 % 2 == 1;', '    let constraint = false;'),
+    ('pgcat: a partial index is whole', 'src/pgfoot.cho', '    if flags % 2 == 1 {\n        c = cond;', '    if false {\n        c = cond;'),
+    ("pgcat: an index's columns run together", 'src/pgfoot.cho', '            p = pgexpr.put_s(out, p, ", ");', '            p = pgexpr.put_s(out, p, ",");'),
+    ('pgcat: an index of a table of the same length', 'src/pgfoot.cho', '                    if tl == len(name) && exec.same(vb, 0, tl, name, 0, tl) {', '                    if tl == len(name) {'),
+    ('pgcat: an index is not USING btree', 'src/pgfoot.cho', '    p = pgexpr.put_s(out, p, " USING btree ");', '    p = pgexpr.put_s(out, p, " ");'),
+    ("pgcat: a range is no check of the footer's", 'src/pgfoot.cho', '            if ra >= 0 {\n                let cn = row.col_name(def, c);', '            if false {\n                let cn = row.col_name(def, c);'),
+    ('pgcat: a range beside a check of its column', 'src/pgfoot.cho', '    if nk >= kl && exec.same(next, 0, kl, key, 0, kl) {\n        return 1;', '    if false {\n        return 1;'),
+    ('pgcat: a check the engine does not print is left out', 'src/pgfoot.cho', '                        rc = codes.cat_function();\n                        going = false;\n                    } else {\n                        var o = isch.text_v(one, 0, next[9..nk]);', '                        going = false;\n                    } else {\n                        var o = isch.text_v(one, 0, next[9..nk]);'),
+    ("pgcat: a range's bounds are not both", 'src/pgexpr.cho', '    p = put_s(out, p, " <= ");\n    p = int_const(out, p, hi);', '    p = put_s(out, p, " < ");\n    p = int_const(out, p, hi);'),
+    ('pgcat: a reference is not on its table', 'src/pgfoot.cho', '            o = bool_v(one, o, true);\n            o = isch.text_v(one, o, cname);', '            o = bool_v(one, o, false);\n            o = isch.text_v(one, o, cname);'),
+    ('pgcat: a reference is named otherwise', 'src/pgfoot.cho', '    return exec.copy("_fkey", 0, 5, out, o);', '    return exec.copy("_fke", 0, 4, out, o);'),
+    ("pgcat: a reference's name is not cut", 'src/pgfoot.cho', '    if l > 63 || l > len(out) {', '    if l > len(out) {'),
+    ('pgcat: a reference cascades', 'src/pgfoot.cho', '    if action == 1 {\n        p = pgexpr.put_s(out, p, " ON DELETE CASCADE");', '    if action == 2 {\n        p = pgexpr.put_s(out, p, " ON DELETE CASCADE");'),
+    ('pgcat: a reference sets nothing null', 'src/pgfoot.cho', '    } else if action == 2 {', '    } else if action == 3 {'),
+    ('pgcat: the reference to a table forgets its action', 'src/pgfoot.cho', '                            let dl = fkey_def(col[0..cl], name, mycol[0..mc], int_of(rval[0]), cdef);', '                            let dl = fkey_def(col[0..cl], name, mycol[0..mc], 0, cdef);'),
+    ('pgcat: two constraints may have one name', 'src/pgfoot.cho', '                if m == l && exec.same(names, at + 1, l, names, p + 1, m) {\n                    rc = codes.cat_system();', '                if false {\n                    rc = codes.cat_system();'),
+    ("pgcat: a key's name is no constraint's", 'src/pgfoot.cho', '                nl = pgdesc.key_name(names, nl, tn);', '                nl = nl;'),
+    ("pgcat: a range's name is no constraint's", 'src/pgfoot.cho', '                        nl = part3(names, nl, tn, row.col_name(def, c), "_check");', '                        nl = nl;'),
+    ("pgcat: a unique constraint's name is no constraint's", 'src/pgfoot.cho', '                        if tl + 6 < nv && int_of(vb[tl + 5]) / 4 % 2 == 1 {', '                        if false {'),
+    ("pgcat: a check's name is no constraint's", 'src/pgfoot.cho', '                    } else if t == 9 && nk > 9 {', '                    } else if t == 99 && nk > 9 {'),
+    ("pgcat: a reference's name is no constraint's", 'src/pgfoot.cho', '                    } else if t == 10 && nk == 11 && nv > 5 {', '                    } else if t == 99 && nk == 11 && nv > 5 {'),
+    ('pgcat: an index named as a key', 'src/pgfoot.cho', '        let nr = pgcat.named_so(pg, w, root);\n        if nr < 0 {\n            return nr;', '        let nr = pgcat.named_so(pg, w, root);\n        if false {\n            return nr;'),
+    ('pgcat: a keyword is a plain name', 'src/pgexpr.cho', '    return !keyword(name);', '    return true;'),
+    ('pgcat: a capital is a plain name', 'src/pgexpr.cho', "        let ok = c >= 'a' && c <= 'z' || c == '_' || i > 0 && c >= '0' && c <= '9';", "        let ok = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || i > 0 && c >= '0' && c <= '9';"),
+    ('pgcat: a negative integer is plain', 'src/pgexpr.cho', '    if small && v >= 0 {\n        return decimal(out, at, v);', '    if small {\n        return decimal(out, at, v);'),
+    ('pgcat: a bigint is an integer', 'src/pgexpr.cho', '    if small {\n        return put_s(out, o, "\'::integer");', '    if true {\n        return put_s(out, o, "\'::integer");'),
+    ('pgcat: an OR in an AND has no parentheses', 'src/pgexpr.cho', '        let paren = op == 7 && parent == 6 || parent == 1;', '        let paren = parent == 1;'),
+    ('pgcat: an AND in an OR has parentheses', 'src/pgexpr.cho', '        let paren = op == 7 && parent == 6 || parent == 1;', '        let paren = op == 7 && parent == 6 || parent == 1 || op == 6 && parent == 7;'),
+    ('pgcat: an AND in a NOT has no parentheses', 'src/pgexpr.cho', '        let paren = op == 7 && parent == 6 || parent == 1;', '        let paren = op == 7 && parent == 6;'),
+    ('pgcat: a NOT in a NOT has no parentheses', 'src/pgexpr.cho', '        if parent == 1 {\n            p = put_s(out, p, "(");\n        }\n        p = put_s(out, p, "NOT ");', '        if false {\n            p = put_s(out, p, "(");\n        }\n        p = put_s(out, p, "NOT ");'),
+    ('pgcat: IS NOT NULL is IS NULL', 'src/pgexpr.cho', '        if int_of(e[at + 1]) == 2 {\n            p = put_s(out, p, " IS NULL");', '        if int_of(e[at + 1]) >= 2 {\n            p = put_s(out, p, " IS NULL");'),
+    ('pgcat: <> is !=', 'src/pgexpr.cho', '        return " <> ";', '        return " != ";'),
+    ('pgcat: LIKE is written LIKE', 'src/pgexpr.cho', '        return " ~~ ";', '        return " LIKE ";'),
+    ('pgcat: NOT ILIKE is NOT LIKE', 'src/pgexpr.cho', '    return " !~~* ";', '    return " !~~ ";'),
+    ('pgcat: % is /', 'src/pgexpr.cho', '    return " % ";', '    return " / ";'),
+    ('pgcat: arithmetic has no parentheses', 'src/pgexpr.cho', '        var p = put_s(out, o, "(");\n        p = operand(e, notes, def, l, 1, out, p);', '        var p = o;\n        p = operand(e, notes, def, l, 1, out, p);'),
+    ("pgcat: a text's quote is not doubled", 'src/pgexpr.cho', "        if int_of(e[at + 6 + i]) == '\\'' {\n            out[p] = byte_of('\\'');", "        if false {\n            out[p] = byte_of('\\'');"),
+    ('pgcat: a text has no type', 'src/pgexpr.cho', '    return put_s(out, p, "\'::text");', '    return put_s(out, p, "\'");'),
+    ('pgcat: true is false', 'src/pgexpr.cho', '    if cls == 3 && kind == 4 {\n        return put_s(out, o, "true");', '    if cls == 3 && kind == 4 {\n        return put_s(out, o, "false");'),
+    ('pgcat: ~* is ~', 'src/pgexpr.cho', '            opt = " ~* ";', '            opt = " ~ ";'),
+    ('pgcat: NOT IN is IN', 'src/pgexpr.cho', '        let neg = int_of(e[at + 1]) == 1;', '        let neg = false;'),
+    ('pgcat: an IN of a bigint is printed', 'src/pgexpr.cho', '        if cls != 1 && cls != 2 || ty == row.t_int() {', '        if cls != 1 && cls != 2 {'),
+    ("pgcat: length is not known as a comparison's", 'src/pgexpr.cho', '    if tag == 4 && called(e, at, "length") {', '    if tag == 4 && called(e, at, "lengthx") {'),
+    ('pgcat: length is not printed', 'src/pgexpr.cho', '        if !called(e, at, "length") || commit.be(e, at + 9, 4) != 1', '        if !called(e, at, "lengthx") || commit.be(e, at + 9, 4) != 1'),
+    ('pgcat: a negated constant is its value', 'src/pgexpr.cho', '        return int_const(out, o, 0 - row.int_at(e, at + 4));', '        return int_const(out, o, row.int_at(e, at + 4));'),
     # 7: a pattern of branches (src/regex.cho)
     ('regex: a pattern of branches is its first', 'src/regex.cho', '                if found == 0 {\n                    let m = matches(p[a..z], prog, s);', '                if a == 0 {\n                    let m = matches(p[a..z], prog, s);'),
     ("regex: `|` in a bracket expression cuts the pattern", 'src/regex.cho', "        } else if c == '[' {\n            var k = i + 1;\n            if k < n && int_of(p[k]) == '^' {\n                k = k + 1;\n            }\n            if k < n && int_of(p[k]) == ']' {\n                k = k + 1;\n            }\n            var open = true;\n            while open && k < n {\n                if int_of(p[k]) == '[' && k + 1 < n && int_of(p[k + 1]) == ':' {\n                    k = k + 2;\n                    while k + 1 < n && !(int_of(p[k]) == ':' && int_of(p[k + 1]) == ']') {\n                        k = k + 1;\n                    }\n                    k = k + 2;\n                } else if int_of(p[k]) == '\\\\' {\n                    k = k + 2;\n                } else if int_of(p[k]) == ']' {\n                    open = false;\n                } else {\n                    k = k + 1;\n                }\n            }\n            i = k + 1;", "        } else if c == '#' {\n            i = i + 1;"),
@@ -5764,7 +5830,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -5834,7 +5900,7 @@ SHADOW_ENGINE_TEEONLY = [
 # What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
 ENGINE_SRCS = ("lex", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "aggd", "oagg", "checks", "refs", "gencol",
-               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch", "pgdesc", "pgcat",
+               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "pgcat",
                "front", "temp", "wipe", "drive", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
                "merge", "tlsio", "tlsid")
 
@@ -6068,7 +6134,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant

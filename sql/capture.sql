@@ -181,7 +181,10 @@ declare
     r record;
     n int := 0;
 begin
-    for r in select c.oid::regclass as t from pg_class c join pg_namespace s on s.oid = c.relnamespace where (s.nspname = 'public' or s.nspname like 'cdb\_b\_%') and c.relkind = 'r' loop
+    -- one install at a time per database: two proxies starting together each drop and make the same triggers, and `drop trigger` takes the table's lock in two
+    -- steps, so two installs at once deadlock (15 of 120 calls, three at once; tests/capture_check.py). In oid order, the order a comparator's load reads the tables
+    perform pg_advisory_xact_lock(hashtext('cdb.track_all'));
+    for r in select c.oid::regclass as t from pg_class c join pg_namespace s on s.oid = c.relnamespace where (s.nspname = 'public' or s.nspname like 'cdb\_b\_%') and c.relkind = 'r' order by c.oid loop
         perform cdb.track(r.t);
         n := n + 1;
     end loop;

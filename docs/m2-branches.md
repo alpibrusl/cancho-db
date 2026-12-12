@@ -268,6 +268,10 @@ the 13 statements of `sql/capture.sql` (turned into `src/capture_sql.cho` by `to
   refused for a keyless table; tables made while it was off are tracked by the start's `track_all`. (`tests/proxy_e2e.py` checks both.)
 * **`cdb.untrackable()`** lists what the capture cannot track: tables without a primary key and partitioned tables with their partitions. If there are any, **the proxy refuses to start (exit 7) and says which**.
 * **A failed install** names the statement and says what the event trigger needs (a superuser upstream role), exit 7.
+* **Installs wait their turn.** `cdb.track_all` takes a transaction's advisory lock first and tracks the tables in oid order (the order a comparator's load reads them), so
+  two proxies starting on one database, or a new one and the backend of one killed while it was installing, run one after the other instead of deadlocking (`drop trigger`
+  takes its table's lock in two steps). A statement of the install may be silent for 60 s (`shared.install_ms`), not the 5 s of a login: it waits behind what holds a
+  table's lock, and nothing is served meanwhile. A deadlock or serialization failure that still happens is retried (C143).
 
 **Found while building it:**
 

@@ -1970,7 +1970,8 @@ def part_suites():
         t0 = time.time()
         r = subprocess.run(argv, capture_output=True, text=True, cwd=ROOT_DIR, env=env, timeout=1800)
         secs = time.time() - t0
-        check("suites, %s: passes with a comparator on each of its proxies" % suite, r.returncode == 0, (r.stdout + r.stderr)[-600:])
+        said = [l for l in r.stdout.splitlines() if l.startswith("FAIL")]
+        check("suites, %s: passes with a comparator on each of its proxies" % suite, r.returncode == 0, "\n".join(said[:5] + [(r.stdout + r.stderr)[-600:]]))
         sums = dict((k, 0) for k in SUMMED)
         tags, ends, divergences, bad = {}, {}, [], []
         subs = sorted(where.iterdir())
