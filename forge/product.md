@@ -36,7 +36,7 @@ Derived by the program from the repository's own files; each says where it came 
   (from the operator's `git log`, cancho-forge `spike/product-init/run.sh`).
 - The effects of each program (`cancho authority`) were handed to the question; a line naming `authority` comes from
   that report, which the pull request that started this folder quotes.
-- Compiler pin: `1506cec8bc353dadb62c6bc29dd1aa0bf9ab831d` (from `cancho.toml`).
+- Compiler pin: `431f76288e9bbcfa361f608e1355b55b2de25523` (from `cancho.toml`).
 - What CI runs, from `.github/workflows/ci.yml`:
     - `` sh scripts/build-standalone.sh --seed --rev "$CANCHO_REV" --out target/release ``
     - `` grep -qx "cancho = \"$CANCHO_REV\"" cancho.toml ``
