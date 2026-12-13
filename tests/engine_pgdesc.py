@@ -263,6 +263,42 @@ def pgdesc(ec):
         refused += 1
     print("engine_check: 6ef: %d statements answered as PostgreSQL 16 answers them (%s), %d refused on purpose with their tags"
           % (answered, "live" if live16 else "recorded answers", refused))
+    return fails + undeclared(ec)
+
+
+# A file made before the engine kept how an identity column was declared (docs/m3-engine.md 6ej 1): tests/fixtures/pre6ej.db, written by 6ei's
+# build/enginecheck (9760a42) from `create table tally (id integer generated always as identity primary key, n integer)`, `create table spool (id serial
+# primary key, tag text)` and `!commit`. Both columns are marked identity alone: their `attidentity`, `atthasdef` and default are refused, the rest answered.
+PRE6EJ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "pre6ej.db")
+UNDECLARED = [
+    ("attidentity", "select a.attname, a.attidentity from pg_catalog.pg_attribute a where a.attrelid = '{t}' and a.attnum > 0", "refused catalog-column"),
+    ("atthasdef", "select a.attname, a.atthasdef from pg_catalog.pg_attribute a where a.attrelid = '{t}' and a.attnum > 0", "refused catalog-column"),
+    ("default", "SELECT a.attname, (SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid, true) FROM pg_catalog.pg_attrdef d WHERE d.adrelid = a.attrelid "
+     "AND d.adnum = a.attnum AND a.atthasdef) FROM pg_catalog.pg_attribute a WHERE a.attrelid = '{t}' AND a.attnum > 0", "refused catalog-column"),
+    ("names", "select a.attname, a.attnotnull from pg_catalog.pg_attribute a where a.attrelid = '{t}' and a.attnum > 0 order by a.attnum", "ok"),
+]
+
+
+def undeclared(ec):
+    """An identity column of a file made before 6ej, whose declaration the engine did not keep: refused where it would matter. How many disagreements."""
+    fails = 0
+    find = "SELECT c.oid, c.relname FROM pg_catalog.pg_class c WHERE c.relkind = 'r' AND c.relnamespace = 2200 ORDER BY 2"
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "pre6ej.db")
+        with open(PRE6EJ, "rb") as f, open(path, "wb") as g:
+            g.write(f.read())
+        found = answer(ec.run_engine(path, [find])[0])
+        oids = {r[1]: r[0] for r in found[3]} if found[0] == "ok" else {}
+        if sorted(oids) != ["spool", "tally"]:
+            print("FAIL 6ej: the file made before 6ej lists %r" % (found,))
+            return 1
+        stmts = [(t, lab, sql.replace("{t}", oids[t]), want) for t in ("tally", "spool") for lab, sql, want in UNDECLARED]
+        got = [answer(x) for x in ec.run_engine(path, [s for _, _, s, _ in stmts])]
+    for (t, lab, _, want), a in zip(stmts, got):
+        if a[0] != want:
+            fails += 1
+            print("FAIL 6ej %s of %s, made before 6ej: the engine says %s, expected %s" % (lab, t, a[0], want))
+    print("engine_check: 6ej: an identity column of a file made before 6ej: %d statements, its declaration's three refused catalog-column" % len(stmts))
     return fails
 
 
