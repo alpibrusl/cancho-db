@@ -5,7 +5,7 @@
 
 [package]
 name = "cancho-db"
-cancho = "1506cec8bc353dadb62c6bc29dd1aa0bf9ab831d"
+cancho = "431f76288e9bbcfa361f608e1355b55b2de25523"
 
 [dependencies.cancho-token]
 git = "https://github.com/alpibrusl/cancho-token"

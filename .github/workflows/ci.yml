@@ -13,7 +13,7 @@ concurrency:
 
 env:
   # The compiler these sources are built with. Also `[package] cancho` in cancho.toml (checked below).
-  CANCHO_REV: 1506cec8bc353dadb62c6bc29dd1aa0bf9ab831d
+  CANCHO_REV: 431f76288e9bbcfa361f608e1355b55b2de25523
   # The capability token (docs/spec/token.md). Also `[dependencies.cancho-token] rev` in cancho.toml (checked below).
   TOKEN_REV: 9fab9c0f444791785f0612549bb5c73ac23e9874
 
