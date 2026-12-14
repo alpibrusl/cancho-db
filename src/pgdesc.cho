@@ -12,6 +12,7 @@ import cdb.btree;
 import cdb.tables;
 import cdb.pager;
 import cdb.isch;
+import cdb.pgexpr;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -45,6 +46,85 @@ pub fn seq_oid(num: int) -> [] int {
 
 pub fn ident_oid(num: int) -> [] int {
     return 2000000000 + num;
+}
+
+// `a`, then `_`, `b` and `_seq` where `b` is not empty, into `out` at `p` (a length byte first): where it ends, or -1. A name of 64 bytes stands for any longer.
+pub fn listed[&o, &a, &c](out: &!o [byte], p: int, a: &a [byte], b: &c [byte]) -> [] int {
+    if p < 0 || p + 1 + 64 > len(out) {
+        return 0 - 1;
+    }
+    var l = len(a);
+    if len(b) > 0 {
+        l = l + len(b) + 5;
+    }
+    if l > 64 {
+        l = 64;
+    }
+    var q = p + 1;
+    var i = 0;
+    while i < len(a) && q < p + 1 + l {
+        out[q] = a[i];
+        q = q + 1;
+        i = i + 1;
+    }
+    if len(b) > 0 {
+        q = text_to(out, q, p + 1 + l, "_");
+        i = 0;
+        while i < len(b) && q < p + 1 + l {
+            out[q] = b[i];
+            q = q + 1;
+            i = i + 1;
+        }
+        q = text_to(out, q, p + 1 + l, "_seq");
+    }
+    out[p] = byte_of(l);
+    return p + 1 + l;
+}
+
+fn text_to[&o](out: &!o [byte], q0: int, z: int, t: &static [byte]) -> [] int {
+    var q = q0;
+    var i = 0;
+    while i < len(t) && q < z {
+        out[q] = byte_of(int_of(t[i]));
+        q = q + 1;
+        i = i + 1;
+    }
+    return q;
+}
+
+// An identity column's default as PostgreSQL prints it when the column was declared `serial` (docs/m3-engine.md 6ej 2): `nextval('SEQ'::regclass)`, `SEQ`
+// the name of its sequence (`listed`) as `quote_ident` gives it, a quote in it doubled for the literal; into `out` from `at`: where it ends, or -1.
+pub fn nextval_of[&o, &t, &c](out: &!o [byte], at: int, table: &t [byte], col: &c [byte]) -> [] int {
+    var o = at;
+    region g {
+        let nm = alloc_slice[g](80, byte_of(0));
+        let q = alloc_slice[g](160, byte_of(0));
+        let l = listed(nm, 0, table, col);
+        var ql = 0 - 1;
+        if l > 0 {
+            ql = pgexpr.ident(q, 0, nm[1..l]);
+        }
+        o = pgexpr.put_s(out, o, "nextval('");
+        var i = 0;
+        while o >= 0 && i < ql {
+            if o + 2 > len(out) {
+                o = 0 - 1;
+            } else {
+                out[o] = q[i];
+                o = o + 1;
+                if int_of(q[i]) == '\'' {
+                    out[o] = q[i];
+                    o = o + 1;
+                }
+            }
+            i = i + 1;
+        }
+        if ql < 0 {
+            o = 0 - 1;
+        }
+        o = pgexpr.put_s(out, o, "'::regclass)");
+    }
+    return o;
 }
 
 // The least oid the engine gives; every relation of PostgreSQL's own has one below it (measured: docs/m3-engine.md 6ef 1).
@@ -253,8 +333,8 @@ fn pinned[&p](pins: &p [int], np: int, v: int) -> [] bool {
 
 // `pg_attribute`: the rows of the relations whose oids are `pins` (a table, a sequence, an identity's sequence of the tree), and no other: (its number in
 // the room, flags), or (a refusal, 0). The flags: 1 a default's text the engine does not know (it keeps the value, PostgreSQL the text: 6dt 3; a generated
-// column's expression), 2 an identity column (the engine keeps a `serial` and an identity alike, PostgreSQL does not: whether it has a default, which, and
-// what `attidentity` is are not known).
+// column's expression), 2 an identity column made before its declaration was kept (6ej 1: whether it has a default, which, and what `attidentity` is are
+// not known).
 pub fn build_attribute[&z, &q, &p](pg: &!z pager.Pager, w: &!q exec.Work, root: int, pins: &p [int], np: int) -> [file_read] (int, int) {
     let k = begin_room(w, spec(10));
     if k < 0 {
@@ -265,6 +345,7 @@ pub fn build_attribute[&z, &q, &p](pg: &!z pager.Pager, w: &!q exec.Work, root: 
     region g {
         let one = alloc_slice[g](1536, byte_of(0));
         let ent = alloc_slice[g](1024, byte_of(0));
+        let tn = alloc_slice[g](64, byte_of(0));
         build.put_be(contents(w.key), 0, 0, 4);
         var kl = 4;
         var going = np > 0;
@@ -278,6 +359,7 @@ pub fn build_attribute[&z, &q, &p](pg: &!z pager.Pager, w: &!q exec.Work, root: 
             } else {
                 kl = nk;
                 exec.copy(contents(w.ent), 0, nv, ent, 0);
+                let tl = exec.copy(contents(w.key2), 4, nk - 4, tn, 0);
                 let e = ent[0..nv];
                 let num = tables.id_of(e);
                 let def = e[6..6 + tables.def_len(e)];
@@ -289,7 +371,7 @@ pub fn build_attribute[&z, &q, &p](pg: &!z pager.Pager, w: &!q exec.Work, root: 
                     }
                     var c = 0;
                     while c < row.columns(def) && rc == 0 {
-                        let (o, f) = column(one, e, def, c, rel, idc == c);
+                        let (o, f) = column(one, e, def, c, rel, idc == c, tn[0..tl]);
                         flags = either(flags, f);
                         if !add(w, one, o) {
                             rc = exec.too_big();
@@ -341,9 +423,10 @@ pub fn build_attribute[&z, &q, &p](pg: &!z pager.Pager, w: &!q exec.Work, root: 
     return (k, flags);
 }
 
-// Column `c` of the table of entry `e` as a row of `pg_attribute` into `one`: (its length, the flags of what is not known of it). Its default's text where
-// the engine knows it (6dt 3's, as `pg_get_expr(adbin, adrelid, true)` writes it; `now()`), its collation none of its own (the type's).
-fn column[&o, &e, &d](one: &!o [byte], e: &e [byte], def: &d [byte], c: int, rel: int, ident: bool) -> [] (int, int) {
+// Column `c` of the table `table` of entry `e` as a row of `pg_attribute` into `one`: (its length, the flags of what is not known of it). Its default's
+// text where the engine knows it (6dt 3's, as `pg_get_expr(adbin, adrelid, true)` writes it; `now()`; a `serial`'s `nextval`, 6ej 2), its collation none
+// of its own (the type's).
+fn column[&o, &e, &d, &t](one: &!o [byte], e: &e [byte], def: &d [byte], c: int, rel: int, ident: bool, table: &t [byte]) -> [] (int, int) {
     let ty = row.col_type(def, c);
     let gen = tables.generated(e, c);
     let da = tables.default_at(e, c);
@@ -354,11 +437,32 @@ fn column[&o, &e, &d](one: &!o [byte], e: &e [byte], def: &d [byte], c: int, rel
         gl = "s";
     }
     let notnull = tables.not_null(e, c) || row.col_pk(def, c) > 0 || ident;
-    var o = attr_row(one, rel, row.col_name(def, c), type_oid(ty), c + 1, notnull, hasdef || ident, "", gl);
-    var f = 0;
+    // (an identity: 1 `serial`, a default and no `attidentity`; 2 `generated always as identity`, `a` and no default; 0 not known)
+    var decl = 0;
     if ident {
+        decl = tables.declared(e, c);
+    }
+    var ia = "";
+    if decl == 2 {
+        ia = "a";
+    }
+    var o = attr_row(one, rel, row.col_name(def, c), type_oid(ty), c + 1, notnull, hasdef || ident && decl != 2, ia, gl);
+    var f = 0;
+    if ident && decl == 0 {
         o = isch.null_v(one, o);
         f = 2;
+    } else if decl == 2 {
+        o = isch.null_v(one, o);
+    } else if decl == 1 {
+        region g {
+            let nv = alloc_slice[g](300, byte_of(0));
+            let l = nextval_of(nv, 0, table, row.col_name(def, c));
+            if l < 0 {
+                o = 0 - 1;
+            } else {
+                o = isch.text_v(one, o, nv[0..l]);
+            }
+        }
     } else if gen {
         o = isch.null_v(one, o);
         f = 1;

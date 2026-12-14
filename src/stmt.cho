@@ -1162,7 +1162,8 @@ fn coldef[&s, &t, &n, &k, &v, &o, &g, &x](sql: &s [byte], toks: &t [int], pos: i
     }
     var flags = 0;
     if serial > 0 {
-        flags = 32;
+        // (256: declared `serial`, kept beside the identity's mark, docs/m3-engine.md 6ej 1)
+        flags = 32 + 256;
     }
     var refd = false;
     var gend = false;
@@ -1313,7 +1314,8 @@ fn coldef[&s, &t, &n, &k, &v, &o, &g, &x](sql: &s [byte], toks: &t [int], pos: i
         // a check and no default: nothing came after it
         flags = flags - 64;
     }
-    // the flags a statement of the proxy's grammar has are below 8; the engine's forms (docs/m3-engine.md 6x) are above: 16 a check, 32 an identity, 64 the check is staged before the default
+    // the flags a statement of the proxy's grammar has are below 8; the engine's forms (docs/m3-engine.md 6x) are above: 16 a check, 32 an identity, 64 the check is staged before the default, 256 the identity is a
+    // `serial` (6ej)
     let id = parse.mk(nodes, kids, st, parse.n_coldef(), col, tmp[mark..st[10]], st[10] - mark, flags % 8 + flags / 16 * 16, 0 - 1);
     st[10] = mark;
     if id < 0 {
