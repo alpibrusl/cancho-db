@@ -284,9 +284,10 @@ pub fn has(m: int, k: int) -> [] bool {
 
 // ---- the answer
 
-// The answer of family `f` (src/jdbcmeta.cho: `ps` what was matched; the filters' values `ns`, `rel`, `col` of lengths `nl`, `rl`, `cl`; `none` if a
-// parameter is null) for the branch `cur`: the statement over its table of the room written into `out` (its length), or a refusal.
-pub fn answer[&z, &q, &c, &p, &a, &r, &l, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], f: int, ps: &p [int], ns: &a [byte], nl: int, rel: &r [byte], rl: int, col: &l [byte], cl: int, none: bool, out: &!o [byte]) -> [file_read] int {
+// The answer of family `f` (src/jdbcmeta.cho: `ps` what was matched; the filters' values `ns`, `rel`, `col` of lengths `nl`, `rl`, `cl`, and for the
+// references `fs`, `frel` the referencing table's schema's and name's; `none` if a parameter is null) for the branch `cur`: the statement over its table of
+// the room written into `out` (its length), or a refusal.
+pub fn answer[&z, &q, &c, &p, &a, &r, &l, &s, &t, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], f: int, ps: &p [int], ns: &a [byte], nl: int, rel: &r [byte], rl: int, col: &l [byte], cl: int, fs: &s [byte], fl: int, frel: &t [byte], frl: int, none: bool, out: &!o [byte]) -> [file_read] int {
     var rc = 0;
     var k = 0 - 1;
     region g {
@@ -315,7 +316,11 @@ pub fn answer[&z, &q, &c, &p, &a, &r, &l, &o](pg: &!z pager.Pager, w: &!q exec.W
             if k < 0 {
                 rc = exec.too_big();
             } else if !none {
-                rc = rows(pg, w, root, cur, f, ps, ns, nl, rel, rl, col, cl, names[0..nn]);
+                if f == 5 || f == 6 {
+                    rc = references(pg, w, root, cur, ns, nl, rel, rl, fs, fl, frel, frl, names[0..nn]);
+                } else {
+                    rc = rows(pg, w, root, cur, f, ps, ns, nl, rel, rl, col, cl, names[0..nn]);
+                }
             }
         }
     }
@@ -376,12 +381,8 @@ fn rows[&z, &q, &c, &p, &a, &r, &l, &n](pg: &!z pager.Pager, w: &!q exec.Work, r
                     rc = column_rows(w, cur, name, ent[0..el], col, cl);
                 } else if f == 3 {
                     rc = key_rows(w, cur, name, ent[0..el]);
-                } else if f == 4 {
-                    rc = index_rows(pg, w, root, cur, name, ent[0..el], ps[4] == 1);
-                } else if f == 5 {
-                    rc = imported(pg, w, root, cur, name, ent[0..el]);
                 } else {
-                    rc = exported(pg, w, root, cur, name, ent[0..el]);
+                    rc = index_rows(pg, w, root, cur, name, ent[0..el], ps[4] == 1);
                 }
             }
             at = at + 2 + l;
@@ -929,9 +930,40 @@ fn key_row[&q, &c, &t, &k, &f, &l](w: &!q exec.Work, cur: &c [byte], to: &t [byt
     return rc;
 }
 
-// `getImportedKeys`: the references of the table `name` (`0x00000000 0x0a`, its number and a column: what `on delete` says, the number of the table
-// referenced and its name).
-fn imported[&z, &q, &c, &n, &e](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], name: &n [byte], e: &e [byte]) -> [file_read] int {
+// The references (6el): each of a table the filters `fs` (its schema) and `frel` let through to a table `ns` and `rel` let through (`=` each; -2 for no
+// filter). The branch's relations are all `public`'s.
+fn references[&z, &q, &c, &a, &r, &s, &t, &n](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], ns: &a [byte], nl: int, rel: &r [byte], rl: int, fs: &s [byte], fl: int, frel: &t [byte], frl: int, names: &n [byte]) -> [file_read] int {
+    if !passes_s(ns, nl, "public", true) || !passes_s(fs, fl, "public", true) {
+        return 0;
+    }
+    var rc = 0;
+    var at = 0;
+    region g {
+        let ent = alloc_slice[g](1024, byte_of(0));
+        while rc == 0 && at + 2 <= len(names) {
+            let kind = int_of(names[at]);
+            let l = int_of(names[at + 1]);
+            let name = names[at + 2..at + 2 + l];
+            if kind == 'r' && passes(frel, frl, name, true) {
+                let el = tables.find(pg, contents(w.sc), root, name, contents(w.key), ent);
+                if el < 8 {
+                    rc = codes.cat_function();
+                    if el < 0 && el != btree.not_found() {
+                        rc = exec.tree_err(el);
+                    }
+                } else {
+                    rc = referencing(pg, w, root, cur, name, ent[0..el], rel, rl);
+                }
+            }
+            at = at + 2 + l;
+        }
+    }
+    return rc;
+}
+
+// The references of the table `name` to a table the filter `rel` lets through (`0x00000000 0x0a`, its number and a column: what `on delete` says, the
+// number of the table referenced and its name).
+fn referencing[&z, &q, &c, &n, &e, &r](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], name: &n [byte], e: &e [byte], rel: &r [byte], rl: int) -> [file_read] int {
     let def = e[6..6 + tables.def_len(e)];
     let num = tables.id_of(e);
     var rc = 0;
@@ -958,68 +990,14 @@ fn imported[&z, &q, &c, &n, &e](pg: &!z pager.Pager, w: &!q exec.Work, root: int
                     kl = exec.copy(next, 0, nk, key, 0);
                     let c = 16 * pgfoot.hex_of(int_of(next[9])) + pgfoot.hex_of(int_of(next[10]));
                     let to = vb[5..nv];
-                    let tc = pgfoot.key_col(pg, w, root, to, tocol);
-                    if tc < 0 {
-                        rc = tc;
-                    } else if c < 0 || c >= row.columns(def) {
-                        rc = codes.cat_function();
-                    } else {
-                        rc = key_row(w, cur, to, tocol[0..tc], name, row.col_name(def, c), int_of(vb[0]));
-                    }
-                    going = rc == 0;
-                }
-            }
-        }
-    }
-    return rc;
-}
-
-// `getExportedKeys`: the references to the table `name` (`0x00000000 0x0b`, its number, the referencing table's and its column: that table's name).
-fn exported[&z, &q, &c, &n, &e](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], name: &n [byte], e: &e [byte]) -> [file_read] int {
-    let num = tables.id_of(e);
-    var rc = 0;
-    region g {
-        let key = alloc_slice[g](256, byte_of(0));
-        let next = alloc_slice[g](256, byte_of(0));
-        let vb = alloc_slice[g](1024, byte_of(0));
-        let rkey = alloc_slice[g](256, byte_of(0));
-        let rval = alloc_slice[g](1024, byte_of(0));
-        let fent = alloc_slice[g](1024, byte_of(0));
-        let mycol = alloc_slice[g](80, byte_of(0));
-        let mc = pgfoot.key_col(pg, w, root, name, mycol);
-        var kl = tables.refd_key(num, 0 - 1, 0, key);
-        var going = root != 0;
-        while going {
-            let r = btree.next_after(pg, contents(w.sc), root, key[0..kl], false, next, vb);
-            if r == btree.not_found() {
-                going = false;
-            } else if r < 0 {
-                rc = exec.tree_err(r);
-                going = false;
-            } else {
-                let nk = r / 1024;
-                let nv = r % 1024;
-                if nk != 14 || commit.be(next, 0, 4) != 0 || int_of(next[4]) != 11 || commit.be(next, 5, 4) != num {
-                    going = false;
-                } else {
-                    kl = exec.copy(next, 0, nk, key, 0);
-                    let rid = commit.be(next, 9, 4);
-                    let c = int_of(next[13]);
-                    let from = vb[0..nv];
-                    // the referencing column's name, and what its reference says of `on delete`
-                    let g1 = tables.find(pg, contents(w.sc), root, from, contents(w.key), fent);
-                    let rk = tables.ref_key(rid, c, rkey);
-                    let g2 = btree.get(pg, contents(w.sc), root, rkey[0..rk], rval);
-                    if mc < 0 {
-                        rc = mc;
-                    } else if g1 < 8 || g2 < 1 {
-                        rc = codes.cat_function();
-                    } else {
-                        let rdef = fent[6..6 + tables.def_len(fent[0..g1])];
-                        if c >= row.columns(rdef) {
+                    if passes(rel, rl, to, true) {
+                        let tc = pgfoot.key_col(pg, w, root, to, tocol);
+                        if tc < 0 {
+                            rc = tc;
+                        } else if c < 0 || c >= row.columns(def) {
                             rc = codes.cat_function();
                         } else {
-                            rc = key_row(w, cur, name, mycol[0..mc], from, row.col_name(rdef, c), int_of(rval[0]));
+                            rc = key_row(w, cur, to, tocol[0..tc], name, row.col_name(def, c), int_of(vb[0]));
                         }
                     }
                     going = rc == 0;

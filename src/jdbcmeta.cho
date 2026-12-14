@@ -13,14 +13,16 @@ import cdb.temp;
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
 // pgJDBC's metadata as a GUI's schema browser reads it (docs/m3-engine.md 6ei): `getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getIndexInfo`,
-// `getImportedKeys`, `getExportedKeys`, `getProcedures`, `getFunctions` and the `max_index_keys` the keys ask first. Each statement is recognised whole in
+// `getImportedKeys`, `getExportedKeys`, `getCrossReference` (6el), `getProcedures`, `getFunctions` and the `max_index_keys` the keys ask first. Each statement is recognised whole in
 // pgJDBC 42.7.15's text with the filters it may carry, its parameters' values read, and answered from a table of the room computed for them (src/jdbcrows.cho,
 // which matches LIKE's patterns); where a system schema or the connection's temporary tables could add rows, refused.
 
-// The families: 0 `getSchemas`, 1 `getTables`, 2 `getColumns`, 3 `getPrimaryKeys`, 4 `getIndexInfo`, 5 `getImportedKeys`, 6 `getExportedKeys`,
-// 7 `getProcedures`, 8 `getFunctions`, 9 `max_index_keys`, 10 and 11 `getTypeInfo` (6ej). What `matched` finds is in `ps`: [0] the family, [1] the parameter of the schema's filter (0:
-// none), [2] the relation's (a procedure's), [3] the column's, [4] 1 for `getIndexInfo`'s unique alone, [5] 1 if `getTables` names table types, [6] which
-// (a bit for each `clause`), [7] how many parameters.
+// The families: 0 `getSchemas`, 1 `getTables`, 2 `getColumns`, 3 `getPrimaryKeys`, 4 `getIndexInfo`, 5 and 6 the references (one text, ordered by the
+// referenced table (5: `getImportedKeys`) or by the referencing (6: `getExportedKeys`, `getCrossReference`), 6el), 7 `getProcedures`, 8 `getFunctions`,
+// 9 `max_index_keys`, 10 and 11 `getTypeInfo` (6ej). What `matched` finds is in `ps`: [0] the family, [1] the parameter of the schema's filter (0: none; the
+// referenced table's for 5 and 6), [2] the relation's (a procedure's; the referenced table's), [3] the column's, [4] 1 for `getIndexInfo`'s unique alone,
+// [5] 1 if `getTables` names table types, [6] which (a bit for each `clause`), [7] how many parameters, [8] and [9] the referencing table's schema and
+// name (5 and 6).
 pub fn max_text() -> [] int {
     return 4096;
 }
@@ -167,6 +169,11 @@ fn ends[&s](s: &s [byte], i: int, t: &static [byte]) -> [] bool {
     return i >= 0 && lit(s, i, t) == len(s);
 }
 
+// How many ints `matched` fills.
+fn slots() -> [] int {
+    return 10;
+}
+
 fn max_keys() -> [] &static [byte] {
     return "SELECT setting FROM pg_catalog.pg_settings WHERE name='max_index_keys'";
 }
@@ -183,7 +190,7 @@ fn type_kinds() -> [] &static [byte] {
 // The family of the squashed text `s` (`ps` filled as above), or -1 if it is none of them.
 fn matched[&s, &p](s: &s [byte], ps: &!p [int]) -> [] int {
     var k = 0;
-    while k < 8 {
+    while k < slots() {
         ps[k] = 0;
         k = k + 1;
     }
@@ -273,17 +280,16 @@ fn rest[&s, &p](s: &s [byte], i: int, f: int, ps: &!p [int]) -> [] int {
         return 0 - 1;
     }
     if f == 5 {
-        // the imported keys (the referencing table's filters), else the exported (the referenced table's)
-        var j = take(s, i, " AND fkn.nspname OPERATOR(pg_catalog.=) ", ps, 1);
-        j = take(s, j, " AND fkc.relname OPERATOR(pg_catalog.=) ", ps, 2);
+        // the references (6el): the referenced table's schema, the referencing table's, the referenced table's name, the referencing table's, each written
+        // only when it is given (`getImportedKeys` the referencing table's two, `getExportedKeys` the referenced table's, `getCrossReference` any); then
+        // ordered by the referenced table when pgJDBC was given none (5), else by the referencing (6)
+        var j = take(s, i, " AND pkn.nspname OPERATOR(pg_catalog.=) ", ps, 1);
+        j = take(s, j, " AND fkn.nspname OPERATOR(pg_catalog.=) ", ps, 8);
+        j = take(s, j, " AND pkc.relname OPERATOR(pg_catalog.=) ", ps, 2);
+        j = take(s, j, " AND fkc.relname OPERATOR(pg_catalog.=) ", ps, 9);
         if ends(s, j, " ORDER BY pkn.nspname,pkc.relname, con.conname,pos.n") {
             return 5;
         }
-        if ps[7] > 0 {
-            return 0 - 1;
-        }
-        j = take(s, i, " AND pkn.nspname OPERATOR(pg_catalog.=) ", ps, 1);
-        j = take(s, j, " AND pkc.relname OPERATOR(pg_catalog.=) ", ps, 2);
         if ends(s, j, " ORDER BY fkn.nspname,fkc.relname,con.conname,pos.n") {
             return 6;
         }
@@ -342,7 +348,7 @@ pub fn recognized[&s](sql: &s [byte]) -> [] bool {
     var f = 0 - 1;
     region r {
         let sq = alloc_slice[r](max_text(), byte_of(0));
-        let ps = alloc_slice[r](8, 0);
+        let ps = alloc_slice[r](slots(), 0);
         let l = pgfoot.squash(sql, sq);
         if l > 0 {
             f = matched(sq[0..l], ps);
@@ -385,7 +391,8 @@ fn value_of[&q, &o](w: &q exec.Work, k: int, out: &!o [byte]) -> [] int {
 
 // What PostgreSQL could add from its own schemas or from the connection's temporary tables (`held`), with filters of the schema `ns` and the relation `rel`
 // (`eq`: `=`, else LIKE): 0 if nothing, else the refusal.
-fn beyond[&p, &a, &b](f: int, ps: &p [int], ns: &a [byte], nl: int, rel: &b [byte], rl: int, held: bool) -> [] int {
+// For the references (5 and 6), `fs` is the referencing table's schema's filter (`ns` the referenced table's).
+fn beyond[&p, &a, &b, &c](f: int, ps: &p [int], ns: &a [byte], nl: int, rel: &b [byte], rl: int, fs: &c [byte], fl: int, held: bool) -> [] int {
     let eq = f >= 3 && f <= 6;
     // (every relation of `pg_catalog` and `pg_toast` is named `pg_...`; `information_schema`'s are its 69, and none of them has an index or a key: measured,
     // 6ei 3)
@@ -442,7 +449,8 @@ fn beyond[&p, &a, &b](f: int, ps: &p [int], ns: &a [byte], nl: int, rel: &b [byt
         return 0;
     }
     if f == 5 || f == 6 {
-        if temp {
+        // (a temporary table references only a temporary table, and is referenced by none other: both schemas' filters must let one through)
+        if temp && (jdbcrows.may_s(fs, fl, "pg_temp_", true) || jdbcrows.may_s(fs, fl, "pg_toast_temp_", true)) {
             return codes.cat_temporary();
         }
         return 0;
@@ -472,7 +480,7 @@ pub fn rewrite[&z, &q, &b, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &b 
     var rc = 0 - 1;
     region r {
         let sq = alloc_slice[r](max_text(), byte_of(0));
-        let ps = alloc_slice[r](8, 0);
+        let ps = alloc_slice[r](slots(), 0);
         let l = pgfoot.squash(sql, sq);
         var f = 0 - 1;
         if l > 0 {
@@ -482,26 +490,31 @@ pub fn rewrite[&z, &q, &b, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &b 
             let ns = alloc_slice[r](256, byte_of(0));
             let rel = alloc_slice[r](256, byte_of(0));
             let col = alloc_slice[r](256, byte_of(0));
+            let fs = alloc_slice[r](256, byte_of(0));
+            let frel = alloc_slice[r](256, byte_of(0));
             let nl = value_of(w, ps[1], ns);
             let rl = value_of(w, ps[2], rel);
             let cl = value_of(w, ps[3], col);
+            let fl = value_of(w, ps[8], fs);
+            let frl = value_of(w, ps[9], frel);
             let eq = f >= 3 && f <= 6;
-            if nl < 0 - 2 || rl < 0 - 2 || cl < 0 - 2 {
+            if nl < 0 - 2 || rl < 0 - 2 || cl < 0 - 2 || fl < 0 - 2 || frl < 0 - 2 {
                 rc = exec.too_big();
             } else if !eq && (nl >= 0 && jdbcrows.bad_pattern(ns[0..nl]) || rl >= 0 && jdbcrows.bad_pattern(rel[0..rl]) || cl >= 0 && jdbcrows.bad_pattern(col[0..cl])) {
                 // (PostgreSQL's error for it, 22025, would be the answer)
                 rc = codes.cat_pattern();
             } else {
                 // a null parameter: no row passes its filter
+                // (a null filter of the referencing table lets no table through: `jdbcrows.passes`)
                 let none = nl == 0 - 1 || rl == 0 - 1 || cl == 0 - 1;
                 var no = 0;
                 if !none {
-                    no = beyond(f, ps, ns, nl, rel, rl, temp.owned(w) > 0);
+                    no = beyond(f, ps, ns, nl, rel, rl, fs, fl, temp.owned(w) > 0);
                 }
                 if no < 0 {
                     rc = no;
                 } else {
-                    rc = jdbcrows.answer(pg, w, root, subq.current(b), f, ps, ns, nl, rel, rl, col, cl, none, out);
+                    rc = jdbcrows.answer(pg, w, root, subq.current(b), f, ps, ns, nl, rel, rl, col, cl, fs, fl, frel, frl, none, out);
                 }
             }
         }

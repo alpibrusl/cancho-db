@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
-// pgJDBC's metadata as a GUI's schema browser reads it (docs/m3-engine.md 6ei, 6ej, tests/engine_jdbcmeta.py): invented tables made, then getSchemas,
-// getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, getProcedures, getFunctions and getTypeInfo, each ResultSet
+// pgJDBC's metadata as a GUI's schema browser reads it (docs/m3-engine.md 6ei, 6ej, 6el, tests/engine_jdbcmeta.py): invented tables made, then getSchemas,
+// getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, getCrossReference, getProcedures, getFunctions and getTypeInfo, each ResultSet
 // printed whole (its columns' labels and type names, then every value as getString gives it). The same program against PostgreSQL 16.15 and the engine's server prints the same text.
 // java -cp postgresql-42.7.15.jar JdbcMeta.java PORT DATABASE [ddl]
 import java.sql.*;
@@ -21,6 +21,10 @@ public class JdbcMeta {
         "create table nib (id integer primary key, s smallserial)",
         "create table line (k integer primary key)",
         "create table seqd (id integer generated always as identity primary key, n integer)",
+        "create table bay (id integer primary key, depot_id bigint references depot on delete set null, crate_k integer references crate (k) "
+            + "on update no action on delete no action)",
+        "create table bay_a (id integer primary key, dep bigint references depot (id))",
+        "create table \"Slot\" (\"No\" integer primary key, \"Bay\" integer references bay_a (id) on delete cascade)",
     };
 
     static void print(String what, ResultSet rs) throws SQLException {
@@ -57,12 +61,18 @@ public class JdbcMeta {
             print("getTables(public, %, TABLE VIEW)", m.getTables(null, "public", "%", new String[] {"TABLE", "VIEW"}));
             print("getTables(public, %, null)", m.getTables(null, "public", "%", null));
             print("getTables(public, cr%, null)", m.getTables(null, "public", "cr%", null));
-            for (String t : new String[] {"depot", "crate", "Mixed", "plank", "reel", "Tally", "nib", "seqd", "nothing"}) {
+            for (String t : new String[] {"depot", "crate", "Mixed", "plank", "reel", "Tally", "nib", "seqd", "bay", "bay_a", "Slot", "nothing"}) {
                 print("getColumns(public, " + t + ", %)", m.getColumns(null, "public", t, "%"));
                 print("getPrimaryKeys(public, " + t + ")", m.getPrimaryKeys(null, "public", t));
                 print("getIndexInfo(public, " + t + ", false)", m.getIndexInfo(null, "public", t, false, true));
                 print("getImportedKeys(public, " + t + ")", m.getImportedKeys(null, "public", t));
                 print("getExportedKeys(public, " + t + ")", m.getExportedKeys(null, "public", t));
+            }
+            // the referenced table's schema and name, then the referencing table's (null: any)
+            String[][] cross = {{"public", "depot", "public", "crate"}, {"public", "depot", "public", "bay"}, {"public", "crate", "public", "depot"},
+                {"public", "bay_a", "public", "Slot"}, {null, "depot", null, null}, {null, null, null, "bay"}, {"public", null, "public", null}, {"", "", "", ""}};
+            for (String[] x : cross) {
+                print("getCrossReference(" + x[0] + ", " + x[1] + ", " + x[2] + ", " + x[3] + ")", m.getCrossReference(null, x[0], x[1], null, x[2], x[3]));
             }
             print("getColumns(public, %, l%)", m.getColumns(null, "public", "%", "l%"));
             print("getProcedures(public, %)", m.getProcedures(null, "public", "%"));

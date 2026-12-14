@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""pgJDBC's metadata on the engine's server (docs/m3-engine.md 6ei, 6ej).
+"""pgJDBC's metadata on the engine's server (docs/m3-engine.md 6ei, 6ej, 6el).
 
     PG_E2E_PORT=5532 [JDBC_JAR=postgresql-42.7.15.jar] python3 tests/engine_jdbcmeta.py ENGINE_SERVER ENGINECHECK
     PG_E2E_PORT=5532 python3 tests/engine_jdbcmeta.py --record      (a PostgreSQL 16 on the port: writes tests/clients/jdbcmeta16.json)
 
   * Message by message, what pgJDBC 42.7.15 sends for `getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`,
-    `getExportedKeys`, `getProcedures`, `getFunctions`, `max_index_keys` and `getTypeInfo` (its texts are tests/clients/pgjdbc.sql's, with the filters and
-    table types it may add), on invented tables (`serial`, `bigserial`, `smallserial` and identity columns among them): Parse declaring each parameter
+    `getExportedKeys`, `getCrossReference`, `getProcedures`, `getFunctions`, `max_index_keys` and `getTypeInfo` (its texts are tests/clients/pgjdbc.sql's,
+    with the filters and table types it may add; `getCrossReference`'s is `getImportedKeys`' with the four filters pgJDBC may write), on invented tables (`serial`, `bigserial`, `smallserial` and identity columns among them): Parse declaring each parameter
     `varchar`, as pgJDBC does, Bind, Describe of the portal, Execute, Sync. The engine's answer (its columns' names, types, sizes and formats; its rows; its
     tag) is held to PostgreSQL 16.15's, recorded in tests/clients/jdbcmeta16.json, and with a PostgreSQL 16 on the port to its live answer too; another
     major's live answers that differ are printed, not judged. A column's table and number in RowDescription are left out: PostgreSQL names `pg_catalog`'s,
@@ -14,8 +14,8 @@
   * The same with every column asked in binary (6ei 4), and a SELECT of each type the engine writes in binary.
   * A Describe of a metadata statement, as pgJDBC sends one once it prepares it on the server.
   * Refused, with their tags, where PostgreSQL answers: a system schema reachable, a pattern ending in its escape, the connection's temporary table, a
-    column whose default the engine does not know, `getTypeInfo` with a table whose array PostgreSQL names otherwise; and `varchar` declared for any
-    other statement.
+    column whose default the engine does not know, `getTypeInfo` with a table whose array PostgreSQL names otherwise, a reference whose name PostgreSQL
+    would cut, a filter too long; and `varchar` declared for any other statement.
   * pgJDBC itself (`JDBC_JAR`, java): tests/clients/JdbcMeta.java's printed ResultSets against the server are tests/clients/jdbcmeta16.txt, PostgreSQL
     16.15's; against a PostgreSQL 16 on the port too.
 """
@@ -58,6 +58,11 @@ DDL = [
     "create table line (k integer primary key)",
     "create table views (k integer primary key)",
     "create table pair (b integer, a integer, primary key (a, b))",
+    # references (6el): one table referencing two, explicit `no action`s, a quoted one, and names whose constraints sort otherwise than their tables
+    "create table bay (id integer primary key, depot_id bigint references depot on delete set null, crate_k integer references crate (k) on update no action "
+    "on delete no action)",
+    "create table bay_a (id integer primary key, dep bigint references depot (id))",
+    "create table \"Slot\" (\"No\" integer primary key, \"Bay\" integer references bay_a (id) on delete cascade)",
     "create table bins (k integer primary key, a smallint, b bigint, c boolean, d text, e timestamptz, f timestamp, g json)",
     "insert into bins values (-2147483648, -32768, -9223372036854775807, true, 'x', '2001-02-03 04:05:06.789+00', '1999-12-31 23:59:59.5', '{\"a\": 1}')",
     "insert into bins values (0, 32767, 9223372036854775807, false, '', '1970-01-01 00:00:00+00', '2000-01-01 00:00:00', '[]')",
@@ -134,6 +139,8 @@ def statements():
     S["maxkeys"] = one("getImportedKeys(public, gadget)", 0)
     S["imported"] = one("getImportedKeys(public, gadget)", 1).replace(" AND fkn.nspname OPERATOR(pg_catalog.=) $1 AND fkc.relname OPERATOR(pg_catalog.=) $2", "{ns}{rel}")
     S["exported"] = one("getExportedKeys(public, gadget)").replace(" AND pkn.nspname OPERATOR(pg_catalog.=) $1 AND pkc.relname OPERATOR(pg_catalog.=) $2", "{ns}{rel}")
+    # (pgJDBC writes `getCrossReference` as it writes the two above, with any of the four filters: read from PostgreSQL's log, 6el 1)
+    S["cross"] = S["imported"].replace("{ns}{rel} ORDER BY pkn.nspname,pkc.relname, con.conname,pos.n", "{refs}")
     S["procs"] = one("getProcedures(public, %)").replace(" AND n.nspname OPERATOR(pg_catalog.~~) $1 AND p.proname OPERATOR(pg_catalog.~~) $2", "{ns}{rel}")
     S["funcs"] = one("getFunctions(public, %)").replace(" AND n.nspname OPERATOR(pg_catalog.~~) $1 AND p.proname OPERATOR(pg_catalog.~~) $2", "{ns}{rel}")
     S["typenames"] = squash(one("getTypeInfo", 0))
@@ -153,14 +160,26 @@ FILTERS = {
     "index": (" AND n.nspname OPERATOR(pg_catalog.=) ", " AND ct.relname OPERATOR(pg_catalog.=) ", None),
     "imported": (" AND fkn.nspname OPERATOR(pg_catalog.=) ", " AND fkc.relname OPERATOR(pg_catalog.=) ", None),
     "exported": (" AND pkn.nspname OPERATOR(pg_catalog.=) ", " AND pkc.relname OPERATOR(pg_catalog.=) ", None),
+    "cross": (None, None, None),
     "procs": (" AND n.nspname OPERATOR(pg_catalog.~~) ", " AND p.proname OPERATOR(pg_catalog.~~) ", None),
     "funcs": (" AND n.nspname OPERATOR(pg_catalog.~~) ", " AND p.proname OPERATOR(pg_catalog.~~) ", None),
 }
 
 
-def fill(S, fam, ns=None, rel=None, col=None, types=None, unique=False):
-    """The statement pgJDBC sends for these arguments (None: no filter, as pgJDBC writes none for a null or empty one) and its parameters."""
+def fill(S, fam, ns=None, rel=None, col=None, types=None, unique=False, pk=(None, None), fk=(None, None)):
+    """The statement pgJDBC sends for these arguments (None: no filter, as pgJDBC writes none for a null or empty one) and its parameters. For
+    `getCrossReference`, `pk` and `fk` are the schema and table of the referenced and of the referencing table; its order is by the referencing table
+    when the referenced one is named."""
     params, parts = [], {}
+    if fam == "cross":
+        refs = ""
+        for v, op in ((pk[0], " AND pkn.nspname OPERATOR(pg_catalog.=) "), (fk[0], " AND fkn.nspname OPERATOR(pg_catalog.=) "),
+                      (pk[1], " AND pkc.relname OPERATOR(pg_catalog.=) "), (fk[1], " AND fkc.relname OPERATOR(pg_catalog.=) ")):
+            if v is not None:
+                params.append(v)
+                refs += op + "$%d" % len(params)
+        refs += " ORDER BY fkn.nspname,fkc.relname,con.conname,pos.n" if pk[1] is not None else " ORDER BY pkn.nspname,pkc.relname, con.conname,pos.n"
+        return squash(S[fam].replace("{refs}", refs)), params
     for key, v, op in (("ns", ns, FILTERS.get(fam, (None,) * 3)[0]), ("rel", rel, FILTERS.get(fam, (None,) * 3)[1]), ("col", col, FILTERS.get(fam, (None,) * 3)[2])):
         if v is None or op is None:
             parts[key] = ""
@@ -196,7 +215,7 @@ def cases(S):
     add("getTables(p_bli%, c%, TABLE)", "tables", ns="p_bli%", rel="c%", types=["TABLE"])
     add("getTables(null, cr%, TABLE)", "tables", rel="cr%", types=["TABLE"])
     add("getTables(public, null, TABLE)", "tables", ns="public", types=["TABLE"])
-    for t in ("depot", "crate", "Mixed", "plank", "shelf", "bins", "pair", "seqd", "reel", "Tally", "nib", "nothing"):
+    for t in ("depot", "crate", "Mixed", "plank", "shelf", "bins", "pair", "seqd", "reel", "Tally", "nib", "bay", "bay_a", "Slot", "nothing"):
         add("getColumns(public, %s, %%)" % t, "columns", ns="public", rel=t, col="%")
         add("getPrimaryKeys(public, %s)" % t, "pkeys", ns="public", rel=t)
         add("getIndexInfo(public, %s, false)" % t, "index", ns="public", rel=t)
@@ -212,6 +231,14 @@ def cases(S):
     add("getImportedKeys(null, crate)", "imported", rel="crate")
     add("getExportedKeys(null, depot)", "exported", rel="depot")
     add("getPrimaryKeys(PUBLIC, depot)", "pkeys", ns="PUBLIC", rel="depot")
+    # getCrossReference (6el): (the referenced table's schema and name, the referencing table's)
+    for pk, fk in ((("public", "depot"), ("public", "crate")), (("public", "depot"), ("public", "bay")), (("public", "crate"), ("public", "bay")),
+                   (("public", "crate"), ("public", "depot")), (("public", "bay_a"), ("public", "Slot")), (("public", "crate"), ("public", "Mixed")),
+                   ((None, "depot"), (None, "crate")), ((None, None), (None, "bay")), (("public", None), ("public", None)), ((None, "depot"), (None, None)),
+                   ((None, None), (None, None)), (("", ""), ("", "")), (("PUBLIC", "depot"), ("public", "crate")), (("public", "depot"), ("PUBLIC", "crate")),
+                   (("public", "nothing"), ("public", "crate")), (("public", "depot"), ("public", "Bay")), ((None, "depot"), ("public", None)),
+                   (("public", None), (None, "bay"))):
+        add("getCrossReference(%s, %s, %s, %s)" % tuple("null" if v is None else (v or "''") for v in pk + fk), "cross", pk=pk, fk=fk)
     add("max_index_keys", "maxkeys")
     add("getProcedures(public, %)", "procs", ns="public", rel="%")
     add("getFunctions(public, %)", "funcs", ns="public", rel="%")
@@ -222,7 +249,9 @@ def cases(S):
 
 
 # a null parameter: no row passes its filter
-NULLS = [("getTables(public, null-valued)", "tables", dict(ns="public", rel="%"), [None, "%"])]
+NULLS = [("getTables(public, null-valued)", "tables", dict(ns="public", rel="%"), [None, "%"]),
+         ("getCrossReference(public, depot, public, null-valued)", "cross", dict(pk=("public", "depot"), fk=("public", "crate")), ["public", "public", "depot", None]),
+         ("getCrossReference(null-valued, depot, null, crate)", "cross", dict(pk=("public", "depot"), fk=(None, "crate")), [None, "depot", "crate"])]
 
 # (label, family, filters, tag): refused, PostgreSQL answering
 REFUSED = [
@@ -252,7 +281,14 @@ TEMPORARY = [("getSchemas", "schemas", {}, "catalog-temporary"),
              ("getColumns(null, depot, %)", "columns", dict(rel="depot", col="%"), "catalog-temporary"),
              ("getTables(pg_temp%, %, TEMPORARY TABLE)", "tables", dict(ns="pg_temp%", rel="%", types=["TEMPORARY TABLE"]), "catalog-temporary"),
              ("getTypeInfo: each type's name and oid", "typenames", None, "catalog-temporary"),
-             ("getTypeInfo: every type", "typekinds", None, "catalog-temporary")]
+             ("getTypeInfo: every type", "typekinds", None, "catalog-temporary"),
+             ("getImportedKeys(null, crate)", "imported", dict(rel="crate"), "catalog-temporary"),
+             ("getCrossReference(null, depot, pg_temp_3, crate)", "cross", dict(pk=(None, "depot"), fk=("pg_temp_3", "crate")), "catalog-temporary"),
+             ("getCrossReference(null, depot, pg_toast_temp_3, crate)", "cross", dict(pk=(None, "depot"), fk=("pg_toast_temp_3", "crate")), "catalog-temporary")]
+# answered while the connection holds a temporary table, as without one: a schema filter that no temporary schema passes, on either side
+TEMPORARY_ANSWERED = [("getImportedKeys(public, crate)", "imported", dict(ns="public", rel="crate")),
+                      ("getCrossReference(null, depot, public, null)", "cross", dict(pk=(None, "depot"), fk=("public", None))),
+                      ("getCrossReference(public, null, null, bay)", "cross", dict(pk=("public", None), fk=(None, "bay")))]
 
 
 class Conn:
@@ -376,8 +412,8 @@ def run_all(conn, S, db=None):
     got["select of bins [binary]"] = answer(conn.extended(BINS, [], True), db)
     got["select of bins"] = answer(conn.extended(BINS, []), db)
     got["select of bins [binary, text, ...]"] = answer(conn.extended(BINS, [], [1, 0] * 4), db)
-    for fam in ("schemas", "tables", "columns", "pkeys", "index", "imported", "exported"):
-        sql, params = fill(S, fam, ns="public", rel="crate", col="%")
+    for fam in ("schemas", "tables", "columns", "pkeys", "index", "imported", "exported", "cross"):
+        sql, params = fill(S, fam, ns="public", rel="crate", col="%", pk=("public", "depot"), fk=("public", "crate"))
         msgs = conn.described(b"S_1", sql, len(params))
         got["Describe of %s" % fam] = [[t, b.hex()] for t, b in msgs if t in "t"] + [answer(msgs)]
     return got
@@ -495,6 +531,11 @@ def compare(srv_port, pg_db, major, S):
     if answer(t.extended(sql, params)) != want["getTables(public, %, null)"]:
         fails += 1
         print("FAIL 6ei with a temporary table, getTables(public, %, null) is not answered as without one")
+    for label, fam, kw in TEMPORARY_ANSWERED:
+        sql, params = fill(S, fam, **kw)
+        if answer(t.extended(sql, params)) != want[label]:
+            fails += 1
+            print("FAIL 6el with a temporary table, %s is not answered as without one" % label)
     t.close()
     print("engine_jdbcmeta: %d refused with their tags (PostgreSQL answers each, a pattern ending in its escape by its plan), %d with the connection's temporary table; varchar for another statement "
           "refused parameter-types; an interval and a write asked in binary refused binary-format" % (len(refused), len(TEMPORARY)))
@@ -515,6 +556,34 @@ def compare(srv_port, pg_db, major, S):
                     fails += 1
                     print("FAIL 6ej PostgreSQL does not answer getTypeInfo with a table %s: %r" % (name[:8], p))
     print("engine_jdbcmeta: getTypeInfo with a table named `_under`, or of 63 bytes, refused catalog-system")
+    # a reference whose name PostgreSQL would cut (6el): every call that lists it refused catalog-system; PostgreSQL answers
+    long_t, long_c = "w" * 40, "c" * 20
+    made = answer(en.simple("create table %s (id integer primary key, %s bigint references depot)" % (long_t, long_c)))
+    if pg:
+        answer(pg.simple("create table %s (id integer primary key, %s bigint references depot)" % (long_t, long_c)))
+    for label, fam, kw in (("getImportedKeys(public, w...)", "imported", dict(ns="public", rel=long_t)), ("getExportedKeys(public, depot)", "exported", dict(ns="public", rel="depot")),
+                           ("getCrossReference(public, depot, public, w...)", "cross", dict(pk=("public", "depot"), fk=("public", long_t)))):
+        sql, params = fill(S, fam, **kw)
+        r = answer(en.extended(sql, params))
+        if made[0] == "E" or tag_of(r) != "catalog-system":
+            fails += 1
+            print("FAIL 6el %s with a reference PostgreSQL names cut: %r (made: %r), not catalog-system" % (label, r, made))
+        if pg:
+            p = answer(pg.extended(sql, params))
+            if p[0] == "E" or not p[1]:
+                fails += 1
+                print("FAIL 6el PostgreSQL does not list %s's reference named cut: %r" % (label, p))
+    answer(en.simple("drop table %s" % long_t))
+    if pg:
+        answer(pg.simple("drop table %s" % long_t))
+    # a filter of the referencing table's schema or name too long to be read: engine-too-big (PostgreSQL: no rows)
+    for fk in (("x" * 300, "crate"), ("public", "x" * 300)):
+        sql, params = fill(S, "cross", pk=("public", "depot"), fk=fk)
+        r = answer(en.extended(sql, params))
+        if tag_of(r) != "engine-too-big":
+            fails += 1
+            print("FAIL 6el getCrossReference with a filter of 300 bytes: %r, not engine-too-big" % (r,))
+    print("engine_jdbcmeta: the references of a table whose constraint PostgreSQL would name cut refused catalog-system (3 calls); a filter of 300 bytes, of either, engine-too-big")
     en.close()
     if pg:
         pg.close()
@@ -546,7 +615,7 @@ def jdbc(major):
         fails += 1
         print("FAIL 6ei pgJDBC's metadata against the server (%d):\n%s" % (rc, "".join(l + "\n" for l in out.split("\n")[:12])))
     else:
-        print("engine_jdbcmeta: pgJDBC 42.7.15's getSchemas, getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, "
+        print("engine_jdbcmeta: pgJDBC 42.7.15's getSchemas, getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, getCrossReference, "
               "getProcedures, getFunctions and getTypeInfo on the server print what they print on PostgreSQL 16.15 (%d lines)" % len(want.splitlines()))
     if major:
         db = os.environ.get("E2E_DB", "cdb_e2e") + "_jdbcmeta_j"
