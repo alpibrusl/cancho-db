@@ -72,6 +72,10 @@ pub fn oid(ty: int) -> [] int {
         // (an index's `reltuples`: docs/m3-engine.md 6ei)
         return 700;
     }
+    if ty == row.t_aclitems() {
+        // (`relacl` and `attacl`, never but null: docs/m3-engine.md 6em)
+        return 1034;
+    }
     // a literal that never met a type: PostgreSQL's `unknown`, which it does not send for a column (the executor makes it text first)
     return 705;
 }

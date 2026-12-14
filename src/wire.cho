@@ -240,9 +240,10 @@ pub fn any_binary[&f](fm: &f [int]) -> [] bool {
 }
 
 // The types whose binary form a value is written in (PostgreSQL's `send` of each): the integers and `oid`, a boolean, the times (microseconds from
-// 2000-01-01, as the engine keeps them), `real`, `bytea`, and the texts (`text`, `name`, `varchar`, `"char"`, `json`), whose binary form is their text.
+// 2000-01-01, as the engine keeps them), `real`, `bytea`, and the texts (`text`, `name`, `varchar`, `"char"`, `json`), whose binary form is their text; and `aclitem[]`, whose
+// values are all null (docs/m3-engine.md 6em).
 fn binary_type(oid: int) -> [] bool {
-    return oid == 20 || oid == 23 || oid == 21 || oid == 26 || oid == 16 || oid == 1114 || oid == 1184 || oid == 700 || oid == 17 || oid == 25 || oid == 19 || oid == 1043 || oid == 18 || oid == 114;
+    return oid == 20 || oid == 23 || oid == 21 || oid == 26 || oid == 16 || oid == 1114 || oid == 1184 || oid == 700 || oid == 17 || oid == 25 || oid == 19 || oid == 1043 || oid == 18 || oid == 114 || oid == 1034;
 }
 
 // Whether the answer in `w` can be sent in the formats `fm`: as many codes as columns (or none, or one for all), and a binary one only of a `binary_type`.
@@ -290,7 +291,8 @@ fn binary_value[&r, &o](oid: int, rows: &r [byte], at: int, out: &!o [byte], oat
     if tag == 0 {
         return 0 - 1;
     }
-    if oat + 8 > len(out) {
+    // (an `aclitem[]` is never but null, docs/m3-engine.md 6em: its array's binary form is not written)
+    if oat + 8 > len(out) || oid == 1034 {
         return 0 - 2;
     }
     if tag == 1 {

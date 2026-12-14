@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
 // What a GUI's JDBC metadata sends (docs/m3-engine.md 6ee 0): connect, the reads DBeaver and DataGrip make on connecting, then a schema browsed and each of
-// its tables. Run by tools/record_clients.sh, which reads the statements from PostgreSQL's log; each call is preceded by a statement of the recorder's own,
+// its tables, then (6em) the rest of what a browser asks, the last two calls on a second connection. Run by tools/record_clients.sh, which reads the statements from PostgreSQL's log; each call is preceded by a statement of the recorder's own,
 // `/* recorder: CALL */ select 1`, which names it there and is not part of the recording.
 import java.sql.*;
 import java.util.Properties;
@@ -75,6 +75,29 @@ public class RecordJdbc {
             drain(md.getProcedures(null, "public", "%"));
             call("getFunctions(public, %)");
             drain(md.getFunctions(null, "public", "%"));
+            // the rest a schema browser asks (6em): privileges, the best row identifier, the keywords, the default isolation, a name's length
+            call("getTablePrivileges(public, %)");
+            drain(md.getTablePrivileges(null, "public", "%"));
+            call("getColumnPrivileges(public, gadget, %)");
+            drain(md.getColumnPrivileges(null, "public", "gadget", "%"));
+            call("getBestRowIdentifier(public, gadget)");
+            drain(md.getBestRowIdentifier(null, "public", "gadget", DatabaseMetaData.bestRowSession, true));
+            call("getSQLKeywords");
+            md.getSQLKeywords();
+            call("getDefaultTransactionIsolation");
+            md.getDefaultTransactionIsolation();
+            call("getMaxTableNameLength");
+            md.getMaxTableNameLength();
+            // a second connection, whose pgJDBC has met no type but its own: `getVersionColumns` looks `tid` up, and `getUDTs` names each type pgJDBC knows
+            call("connect: a second connection");
+            try (Connection c2 = DriverManager.getConnection("jdbc:postgresql://127.0.0.1:" + a[0] + "/" + a[1], p)) {
+                mark = c2.createStatement();
+                DatabaseMetaData md2 = c2.getMetaData();
+                call("getVersionColumns(public, gadget)");
+                drain(md2.getVersionColumns(null, "public", "gadget"));
+                call("getUDTs(public, null)");
+                drain(md2.getUDTs(null, "public", null, null));
+            }
         }
     }
 }

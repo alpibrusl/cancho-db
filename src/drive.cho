@@ -39,6 +39,7 @@ import cdb.front;
 import cdb.temp;
 import cdb.cmsg;
 import cdb.wipe;
+import cdb.jdbcmore;
 
 // What the engine does with a statement's text before it parses it (docs/m3-engine.md 6ac, 6ad, 6ae) is src/pass.cho since 6dj: a subquery that stands where a value does is
 // run first and a parameter takes its place; so does the value a `nextval` will draw. Here, running the text it wrote (its mutants are in tests/mutants.py, group `engine`).
@@ -195,7 +196,8 @@ fn lock_word[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool 
 
 pub fn reads_only[&b, &s](b: &!b subq.Sub, sql: &s [byte]) -> [] bool {
     if 4 * (len(sql) + 4) > 32768 {
-        return false;
+        // (pgJDBC's `getUDTs`, whose text grows with every type pgJDBC meets, 6em 5)
+        return jdbcmore.is_udts(sql);
     }
     let toks = contents(b.t2);
     let n = lex.tokenize(sql, toks);

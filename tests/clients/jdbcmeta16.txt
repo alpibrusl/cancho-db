@@ -281,6 +281,354 @@ main | public | depot | label | 12 | text | 2147483647 | null | 0 | 10 | 0 | nul
 PROCEDURE_CAT:name | PROCEDURE_SCHEM:name | PROCEDURE_NAME:name | ?column?:text | ?column?:text | ?column?:text | REMARKS:text | PROCEDURE_TYPE:int4 | SPECIFIC_NAME:text
 == getFunctions(public, %)
 FUNCTION_CAT:name | FUNCTION_SCHEM:name | FUNCTION_NAME:name | REMARKS:text | FUNCTION_TYPE:int4 | SPECIFIC_NAME:text
+== getTablePrivileges(public, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | GRANTOR:varchar | GRANTEE:varchar | PRIVILEGE:varchar | IS_GRANTABLE:varchar
+main | public | Mixed | postgres | postgres | DELETE | YES
+main | public | Mixed | postgres | postgres | INSERT | YES
+main | public | Mixed | postgres | postgres | REFERENCES | YES
+main | public | Mixed | postgres | postgres | SELECT | YES
+main | public | Mixed | postgres | postgres | TRIGGER | YES
+main | public | Mixed | postgres | postgres | TRUNCATE | YES
+main | public | Mixed | postgres | postgres | UPDATE | YES
+main | public | Slot | postgres | postgres | DELETE | YES
+main | public | Slot | postgres | postgres | INSERT | YES
+main | public | Slot | postgres | postgres | REFERENCES | YES
+main | public | Slot | postgres | postgres | SELECT | YES
+main | public | Slot | postgres | postgres | TRIGGER | YES
+main | public | Slot | postgres | postgres | TRUNCATE | YES
+main | public | Slot | postgres | postgres | UPDATE | YES
+main | public | Tally | postgres | postgres | DELETE | YES
+main | public | Tally | postgres | postgres | INSERT | YES
+main | public | Tally | postgres | postgres | REFERENCES | YES
+main | public | Tally | postgres | postgres | SELECT | YES
+main | public | Tally | postgres | postgres | TRIGGER | YES
+main | public | Tally | postgres | postgres | TRUNCATE | YES
+main | public | Tally | postgres | postgres | UPDATE | YES
+main | public | bay | postgres | postgres | DELETE | YES
+main | public | bay | postgres | postgres | INSERT | YES
+main | public | bay | postgres | postgres | REFERENCES | YES
+main | public | bay | postgres | postgres | SELECT | YES
+main | public | bay | postgres | postgres | TRIGGER | YES
+main | public | bay | postgres | postgres | TRUNCATE | YES
+main | public | bay | postgres | postgres | UPDATE | YES
+main | public | bay_a | postgres | postgres | DELETE | YES
+main | public | bay_a | postgres | postgres | INSERT | YES
+main | public | bay_a | postgres | postgres | REFERENCES | YES
+main | public | bay_a | postgres | postgres | SELECT | YES
+main | public | bay_a | postgres | postgres | TRIGGER | YES
+main | public | bay_a | postgres | postgres | TRUNCATE | YES
+main | public | bay_a | postgres | postgres | UPDATE | YES
+main | public | crate | postgres | postgres | DELETE | YES
+main | public | crate | postgres | postgres | INSERT | YES
+main | public | crate | postgres | postgres | REFERENCES | YES
+main | public | crate | postgres | postgres | SELECT | YES
+main | public | crate | postgres | postgres | TRIGGER | YES
+main | public | crate | postgres | postgres | TRUNCATE | YES
+main | public | crate | postgres | postgres | UPDATE | YES
+main | public | depot | postgres | postgres | DELETE | YES
+main | public | depot | postgres | postgres | INSERT | YES
+main | public | depot | postgres | postgres | REFERENCES | YES
+main | public | depot | postgres | postgres | SELECT | YES
+main | public | depot | postgres | postgres | TRIGGER | YES
+main | public | depot | postgres | postgres | TRUNCATE | YES
+main | public | depot | postgres | postgres | UPDATE | YES
+main | public | line | postgres | postgres | DELETE | YES
+main | public | line | postgres | postgres | INSERT | YES
+main | public | line | postgres | postgres | REFERENCES | YES
+main | public | line | postgres | postgres | SELECT | YES
+main | public | line | postgres | postgres | TRIGGER | YES
+main | public | line | postgres | postgres | TRUNCATE | YES
+main | public | line | postgres | postgres | UPDATE | YES
+main | public | nib | postgres | postgres | DELETE | YES
+main | public | nib | postgres | postgres | INSERT | YES
+main | public | nib | postgres | postgres | REFERENCES | YES
+main | public | nib | postgres | postgres | SELECT | YES
+main | public | nib | postgres | postgres | TRIGGER | YES
+main | public | nib | postgres | postgres | TRUNCATE | YES
+main | public | nib | postgres | postgres | UPDATE | YES
+main | public | plank | postgres | postgres | DELETE | YES
+main | public | plank | postgres | postgres | INSERT | YES
+main | public | plank | postgres | postgres | REFERENCES | YES
+main | public | plank | postgres | postgres | SELECT | YES
+main | public | plank | postgres | postgres | TRIGGER | YES
+main | public | plank | postgres | postgres | TRUNCATE | YES
+main | public | plank | postgres | postgres | UPDATE | YES
+main | public | reel | postgres | postgres | DELETE | YES
+main | public | reel | postgres | postgres | INSERT | YES
+main | public | reel | postgres | postgres | REFERENCES | YES
+main | public | reel | postgres | postgres | SELECT | YES
+main | public | reel | postgres | postgres | TRIGGER | YES
+main | public | reel | postgres | postgres | TRUNCATE | YES
+main | public | reel | postgres | postgres | UPDATE | YES
+main | public | seqd | postgres | postgres | DELETE | YES
+main | public | seqd | postgres | postgres | INSERT | YES
+main | public | seqd | postgres | postgres | REFERENCES | YES
+main | public | seqd | postgres | postgres | SELECT | YES
+main | public | seqd | postgres | postgres | TRIGGER | YES
+main | public | seqd | postgres | postgres | TRUNCATE | YES
+main | public | seqd | postgres | postgres | UPDATE | YES
+== getTablePrivileges(public, cr%)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | GRANTOR:varchar | GRANTEE:varchar | PRIVILEGE:varchar | IS_GRANTABLE:varchar
+main | public | crate | postgres | postgres | DELETE | YES
+main | public | crate | postgres | postgres | INSERT | YES
+main | public | crate | postgres | postgres | REFERENCES | YES
+main | public | crate | postgres | postgres | SELECT | YES
+main | public | crate | postgres | postgres | TRIGGER | YES
+main | public | crate | postgres | postgres | TRUNCATE | YES
+main | public | crate | postgres | postgres | UPDATE | YES
+== getColumnPrivileges(public, depot, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | GRANTOR:varchar | GRANTEE:varchar | PRIVILEGE:varchar | IS_GRANTABLE:varchar
+main | public | depot | id | postgres | postgres | DELETE | YES
+main | public | depot | id | postgres | postgres | INSERT | YES
+main | public | depot | id | postgres | postgres | REFERENCES | YES
+main | public | depot | id | postgres | postgres | SELECT | YES
+main | public | depot | id | postgres | postgres | TRIGGER | YES
+main | public | depot | id | postgres | postgres | TRUNCATE | YES
+main | public | depot | id | postgres | postgres | UPDATE | YES
+main | public | depot | label | postgres | postgres | DELETE | YES
+main | public | depot | label | postgres | postgres | INSERT | YES
+main | public | depot | label | postgres | postgres | REFERENCES | YES
+main | public | depot | label | postgres | postgres | SELECT | YES
+main | public | depot | label | postgres | postgres | TRIGGER | YES
+main | public | depot | label | postgres | postgres | TRUNCATE | YES
+main | public | depot | label | postgres | postgres | UPDATE | YES
+main | public | depot | note | postgres | postgres | DELETE | YES
+main | public | depot | note | postgres | postgres | INSERT | YES
+main | public | depot | note | postgres | postgres | REFERENCES | YES
+main | public | depot | note | postgres | postgres | SELECT | YES
+main | public | depot | note | postgres | postgres | TRIGGER | YES
+main | public | depot | note | postgres | postgres | TRUNCATE | YES
+main | public | depot | note | postgres | postgres | UPDATE | YES
+main | public | depot | qty | postgres | postgres | DELETE | YES
+main | public | depot | qty | postgres | postgres | INSERT | YES
+main | public | depot | qty | postgres | postgres | REFERENCES | YES
+main | public | depot | qty | postgres | postgres | SELECT | YES
+main | public | depot | qty | postgres | postgres | TRIGGER | YES
+main | public | depot | qty | postgres | postgres | TRUNCATE | YES
+main | public | depot | qty | postgres | postgres | UPDATE | YES
+== getBestRowIdentifier(public, depot, session)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+2 | id | -5 | int8 | 19 | null | 0 | 1
+== getVersionColumns(public, depot)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+null | ctid | 1111 | tid | null | null | null | 2
+== getColumnPrivileges(public, crate, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | GRANTOR:varchar | GRANTEE:varchar | PRIVILEGE:varchar | IS_GRANTABLE:varchar
+main | public | crate | body | postgres | postgres | DELETE | YES
+main | public | crate | body | postgres | postgres | INSERT | YES
+main | public | crate | body | postgres | postgres | REFERENCES | YES
+main | public | crate | body | postgres | postgres | SELECT | YES
+main | public | crate | body | postgres | postgres | TRIGGER | YES
+main | public | crate | body | postgres | postgres | TRUNCATE | YES
+main | public | crate | body | postgres | postgres | UPDATE | YES
+main | public | crate | depot_id | postgres | postgres | DELETE | YES
+main | public | crate | depot_id | postgres | postgres | INSERT | YES
+main | public | crate | depot_id | postgres | postgres | REFERENCES | YES
+main | public | crate | depot_id | postgres | postgres | SELECT | YES
+main | public | crate | depot_id | postgres | postgres | TRIGGER | YES
+main | public | crate | depot_id | postgres | postgres | TRUNCATE | YES
+main | public | crate | depot_id | postgres | postgres | UPDATE | YES
+main | public | crate | flag | postgres | postgres | DELETE | YES
+main | public | crate | flag | postgres | postgres | INSERT | YES
+main | public | crate | flag | postgres | postgres | REFERENCES | YES
+main | public | crate | flag | postgres | postgres | SELECT | YES
+main | public | crate | flag | postgres | postgres | TRIGGER | YES
+main | public | crate | flag | postgres | postgres | TRUNCATE | YES
+main | public | crate | flag | postgres | postgres | UPDATE | YES
+main | public | crate | k | postgres | postgres | DELETE | YES
+main | public | crate | k | postgres | postgres | INSERT | YES
+main | public | crate | k | postgres | postgres | REFERENCES | YES
+main | public | crate | k | postgres | postgres | SELECT | YES
+main | public | crate | k | postgres | postgres | TRIGGER | YES
+main | public | crate | k | postgres | postgres | TRUNCATE | YES
+main | public | crate | k | postgres | postgres | UPDATE | YES
+main | public | crate | made | postgres | postgres | DELETE | YES
+main | public | crate | made | postgres | postgres | INSERT | YES
+main | public | crate | made | postgres | postgres | REFERENCES | YES
+main | public | crate | made | postgres | postgres | SELECT | YES
+main | public | crate | made | postgres | postgres | TRIGGER | YES
+main | public | crate | made | postgres | postgres | TRUNCATE | YES
+main | public | crate | made | postgres | postgres | UPDATE | YES
+main | public | crate | small | postgres | postgres | DELETE | YES
+main | public | crate | small | postgres | postgres | INSERT | YES
+main | public | crate | small | postgres | postgres | REFERENCES | YES
+main | public | crate | small | postgres | postgres | SELECT | YES
+main | public | crate | small | postgres | postgres | TRIGGER | YES
+main | public | crate | small | postgres | postgres | TRUNCATE | YES
+main | public | crate | small | postgres | postgres | UPDATE | YES
+== getBestRowIdentifier(public, crate, session)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+2 | k | 4 | int4 | 10 | null | 0 | 1
+== getVersionColumns(public, crate)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+null | ctid | 1111 | tid | null | null | null | 2
+== getColumnPrivileges(public, Mixed, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | GRANTOR:varchar | GRANTEE:varchar | PRIVILEGE:varchar | IS_GRANTABLE:varchar
+main | public | Mixed | Key | postgres | postgres | DELETE | YES
+main | public | Mixed | Key | postgres | postgres | INSERT | YES
+main | public | Mixed | Key | postgres | postgres | REFERENCES | YES
+main | public | Mixed | Key | postgres | postgres | SELECT | YES
+main | public | Mixed | Key | postgres | postgres | TRIGGER | YES
+main | public | Mixed | Key | postgres | postgres | TRUNCATE | YES
+main | public | Mixed | Key | postgres | postgres | UPDATE | YES
+main | public | Mixed | ref | postgres | postgres | DELETE | YES
+main | public | Mixed | ref | postgres | postgres | INSERT | YES
+main | public | Mixed | ref | postgres | postgres | REFERENCES | YES
+main | public | Mixed | ref | postgres | postgres | SELECT | YES
+main | public | Mixed | ref | postgres | postgres | TRIGGER | YES
+main | public | Mixed | ref | postgres | postgres | TRUNCATE | YES
+main | public | Mixed | ref | postgres | postgres | UPDATE | YES
+main | public | Mixed | t | postgres | postgres | DELETE | YES
+main | public | Mixed | t | postgres | postgres | INSERT | YES
+main | public | Mixed | t | postgres | postgres | REFERENCES | YES
+main | public | Mixed | t | postgres | postgres | SELECT | YES
+main | public | Mixed | t | postgres | postgres | TRIGGER | YES
+main | public | Mixed | t | postgres | postgres | TRUNCATE | YES
+main | public | Mixed | t | postgres | postgres | UPDATE | YES
+== getBestRowIdentifier(public, Mixed, session)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+2 | Key | 12 | text | 2147483647 | null | 0 | 1
+== getVersionColumns(public, Mixed)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+null | ctid | 1111 | tid | null | null | null | 2
+== getColumnPrivileges(public, nothing, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | GRANTOR:varchar | GRANTEE:varchar | PRIVILEGE:varchar | IS_GRANTABLE:varchar
+== getBestRowIdentifier(public, nothing, session)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+== getVersionColumns(public, nothing)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+null | ctid | 1111 | tid | null | null | null | 2
+== getBestRowIdentifier(null, crate, temporary)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+0 | k | 4 | int4 | 10 | null | 0 | 1
+== getUDTs(public, null)
+TYPE_CAT:name | TYPE_SCHEM:name | TYPE_NAME:name | CLASS_NAME:text | DATA_TYPE:int4 | REMARKS:text | BASE_TYPE:int4
+main | public | Mixed | null | 2002 | null | null
+main | public | Slot | null | 2002 | null | null
+main | public | Tally | null | 2002 | null | null
+main | public | bay | null | 2002 | null | null
+main | public | bay_a | null | 2002 | null | null
+main | public | crate | null | 2002 | null | null
+main | public | depot | null | 2002 | null | null
+main | public | line | null | 2002 | null | null
+main | public | nib | null | 2002 | null | null
+main | public | plank | null | 2002 | null | null
+main | public | reel | null | 2002 | null | null
+main | public | seqd | null | 2002 | null | null
+== getUDTs(null, null)
+TYPE_CAT:name | TYPE_SCHEM:name | TYPE_NAME:name | CLASS_NAME:text | DATA_TYPE:int4 | REMARKS:text | BASE_TYPE:int4
+main | information_schema | cardinal_number | null | 2001 | null | 4
+main | information_schema | character_data | null | 2001 | null | 12
+main | information_schema | sql_identifier | null | 2001 | null | 12
+main | information_schema | time_stamp | null | 2001 | null | 93
+main | information_schema | yes_or_no | null | 2001 | null | 12
+main | information_schema | _pg_foreign_data_wrappers | null | 2002 | null | null
+main | information_schema | _pg_foreign_servers | null | 2002 | null | null
+main | information_schema | _pg_foreign_table_columns | null | 2002 | null | null
+main | information_schema | _pg_foreign_tables | null | 2002 | null | null
+main | information_schema | _pg_user_mappings | null | 2002 | null | null
+main | information_schema | administrable_role_authorizations | null | 2002 | null | null
+main | information_schema | applicable_roles | null | 2002 | null | null
+main | information_schema | attributes | null | 2002 | null | null
+main | information_schema | character_sets | null | 2002 | null | null
+main | information_schema | check_constraint_routine_usage | null | 2002 | null | null
+main | information_schema | check_constraints | null | 2002 | null | null
+main | information_schema | collation_character_set_applicability | null | 2002 | null | null
+main | information_schema | collations | null | 2002 | null | null
+main | information_schema | column_column_usage | null | 2002 | null | null
+main | information_schema | column_domain_usage | null | 2002 | null | null
+main | information_schema | column_options | null | 2002 | null | null
+main | information_schema | column_privileges | null | 2002 | null | null
+main | information_schema | column_udt_usage | null | 2002 | null | null
+main | information_schema | columns | null | 2002 | null | null
+main | information_schema | constraint_column_usage | null | 2002 | null | null
+main | information_schema | constraint_table_usage | null | 2002 | null | null
+main | information_schema | data_type_privileges | null | 2002 | null | null
+main | information_schema | domain_constraints | null | 2002 | null | null
+main | information_schema | domain_udt_usage | null | 2002 | null | null
+main | information_schema | domains | null | 2002 | null | null
+main | information_schema | element_types | null | 2002 | null | null
+main | information_schema | enabled_roles | null | 2002 | null | null
+main | information_schema | foreign_data_wrapper_options | null | 2002 | null | null
+main | information_schema | foreign_data_wrappers | null | 2002 | null | null
+main | information_schema | foreign_server_options | null | 2002 | null | null
+main | information_schema | foreign_servers | null | 2002 | null | null
+main | information_schema | foreign_table_options | null | 2002 | null | null
+main | information_schema | foreign_tables | null | 2002 | null | null
+main | information_schema | information_schema_catalog_name | null | 2002 | null | null
+main | information_schema | key_column_usage | null | 2002 | null | null
+main | information_schema | parameters | null | 2002 | null | null
+main | information_schema | referential_constraints | null | 2002 | null | null
+main | information_schema | role_column_grants | null | 2002 | null | null
+main | information_schema | role_routine_grants | null | 2002 | null | null
+main | information_schema | role_table_grants | null | 2002 | null | null
+main | information_schema | role_udt_grants | null | 2002 | null | null
+main | information_schema | role_usage_grants | null | 2002 | null | null
+main | information_schema | routine_column_usage | null | 2002 | null | null
+main | information_schema | routine_privileges | null | 2002 | null | null
+main | information_schema | routine_routine_usage | null | 2002 | null | null
+main | information_schema | routine_sequence_usage | null | 2002 | null | null
+main | information_schema | routine_table_usage | null | 2002 | null | null
+main | information_schema | routines | null | 2002 | null | null
+main | information_schema | schemata | null | 2002 | null | null
+main | information_schema | sequences | null | 2002 | null | null
+main | information_schema | sql_features | null | 2002 | null | null
+main | information_schema | sql_implementation_info | null | 2002 | null | null
+main | information_schema | sql_parts | null | 2002 | null | null
+main | information_schema | sql_sizing | null | 2002 | null | null
+main | information_schema | table_constraints | null | 2002 | null | null
+main | information_schema | table_privileges | null | 2002 | null | null
+main | information_schema | tables | null | 2002 | null | null
+main | information_schema | transforms | null | 2002 | null | null
+main | information_schema | triggered_update_columns | null | 2002 | null | null
+main | information_schema | triggers | null | 2002 | null | null
+main | information_schema | udt_privileges | null | 2002 | null | null
+main | information_schema | usage_privileges | null | 2002 | null | null
+main | information_schema | user_defined_types | null | 2002 | null | null
+main | information_schema | user_mapping_options | null | 2002 | null | null
+main | information_schema | user_mappings | null | 2002 | null | null
+main | information_schema | view_column_usage | null | 2002 | null | null
+main | information_schema | view_routine_usage | null | 2002 | null | null
+main | information_schema | view_table_usage | null | 2002 | null | null
+main | information_schema | views | null | 2002 | null | null
+main | public | Mixed | null | 2002 | null | null
+main | public | Slot | null | 2002 | null | null
+main | public | Tally | null | 2002 | null | null
+main | public | bay | null | 2002 | null | null
+main | public | bay_a | null | 2002 | null | null
+main | public | crate | null | 2002 | null | null
+main | public | depot | null | 2002 | null | null
+main | public | line | null | 2002 | null | null
+main | public | nib | null | 2002 | null | null
+main | public | plank | null | 2002 | null | null
+main | public | reel | null | 2002 | null | null
+main | public | seqd | null | 2002 | null | null
+== getUDTs(null, %_number, DISTINCT)
+TYPE_CAT:name | TYPE_SCHEM:name | TYPE_NAME:name | CLASS_NAME:text | DATA_TYPE:int4 | REMARKS:text | BASE_TYPE:int4
+main | information_schema | cardinal_number | null | 2001 | null | 4
+== getUDTs(null, information_schema.c%, STRUCT DISTINCT)
+TYPE_CAT:name | TYPE_SCHEM:name | TYPE_NAME:name | CLASS_NAME:text | DATA_TYPE:int4 | REMARKS:text | BASE_TYPE:int4
+main | information_schema | cardinal_number | null | 2001 | null | 4
+main | information_schema | character_data | null | 2001 | null | 12
+main | information_schema | character_sets | null | 2002 | null | null
+main | information_schema | check_constraint_routine_usage | null | 2002 | null | null
+main | information_schema | check_constraints | null | 2002 | null | null
+main | information_schema | collation_character_set_applicability | null | 2002 | null | null
+main | information_schema | collations | null | 2002 | null | null
+main | information_schema | column_column_usage | null | 2002 | null | null
+main | information_schema | column_domain_usage | null | 2002 | null | null
+main | information_schema | column_options | null | 2002 | null | null
+main | information_schema | column_privileges | null | 2002 | null | null
+main | information_schema | column_udt_usage | null | 2002 | null | null
+main | information_schema | columns | null | 2002 | null | null
+main | information_schema | constraint_column_usage | null | 2002 | null | null
+main | information_schema | constraint_table_usage | null | 2002 | null | null
+== getSQLKeywords
+abort,absent,access,aggregate,also,analyse,analyze,attach,backward,bit,cache,checkpoint,class,cluster,columns,comment,comments,compression,concurrently,configuration,conflict,connection,content,conversion,copy,cost,csv,current_catalog,current_schema,database,delimiter,delimiters,depends,detach,dictionary,disable,discard,do,document,enable,encoding,encrypted,enum,event,exclusive,explain,expression,extension,family,finalize,force,format,forward,freeze,functions,generated,greatest,groups,handler,header,if,ilike,immutable,implicit,import,include,indent,index,indexes,inherit,inherits,inline,instead,isnull,json,json_array,json_arrayagg,json_object,json_objectagg,keys,label,leakproof,least,limit,listen,load,location,lock,locked,logged,mapping,materialized,mode,move,nfc,nfd,nfkc,nfkd,nothing,notify,notnull,nowait,off,offset,oids,operator,owned,owner,parallel,parser,passing,password,plans,policy,prepared,procedural,procedures,program,publication,quote,reassign,recheck,refresh,reindex,rename,replace,replica,reset,restrict,returning,routines,rule,scalar,schemas,sequences,server,setof,share,show,skip,snapshot,stable,standalone,statistics,stdin,stdout,storage,stored,strict,strip,subscription,support,sysid,tables,tablespace,temp,template,text,truncate,trusted,types,unencrypted,unlisten,unlogged,until,vacuum,valid,validate,validator,variadic,verbose,version,views,volatile,whitespace,wrapper,xml,xmlattributes,xmlconcat,xmlelement,xmlexists,xmlforest,xmlnamespaces,xmlparse,xmlpi,xmlroot,xmlserialize,xmltable,yes
+== getDefaultTransactionIsolation
+2
+== getMaxTableNameLength
+63 63 63
 == getTypeInfo
 TYPE_NAME:varchar | DATA_TYPE:int2 | PRECISION:int4 | LITERAL_PREFIX:varchar | LITERAL_SUFFIX:varchar | CREATE_PARAMS:varchar | NULLABLE:int2 | CASE_SENSITIVE:bool | SEARCHABLE:int2 | UNSIGNED_ATTRIBUTE:bool | FIXED_PREC_SCALE:bool | AUTO_INCREMENT:bool | LOCAL_TYPE_NAME:varchar | MINIMUM_SCALE:int2 | MAXIMUM_SCALE:int2 | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | NUM_PREC_RADIX:int4
 bool | -7 | 0 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
@@ -702,3 +1050,91 @@ _bay_a | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null |
 _Slot | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
 xml | 2009 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
 refcursor | 2012 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+== getUDTs(null, null) after getTypeInfo
+TYPE_CAT:name | TYPE_SCHEM:name | TYPE_NAME:name | CLASS_NAME:text | DATA_TYPE:int4 | REMARKS:text | BASE_TYPE:int4
+main | information_schema | cardinal_number | null | 2001 | null | 4
+main | information_schema | character_data | null | 2001 | null | 12
+main | information_schema | sql_identifier | null | 2001 | null | 12
+main | information_schema | time_stamp | null | 2001 | null | 93
+main | information_schema | yes_or_no | null | 2001 | null | 12
+main | information_schema | _pg_foreign_data_wrappers | null | 2002 | null | null
+main | information_schema | _pg_foreign_servers | null | 2002 | null | null
+main | information_schema | _pg_foreign_table_columns | null | 2002 | null | null
+main | information_schema | _pg_foreign_tables | null | 2002 | null | null
+main | information_schema | _pg_user_mappings | null | 2002 | null | null
+main | information_schema | administrable_role_authorizations | null | 2002 | null | null
+main | information_schema | applicable_roles | null | 2002 | null | null
+main | information_schema | attributes | null | 2002 | null | null
+main | information_schema | character_sets | null | 2002 | null | null
+main | information_schema | check_constraint_routine_usage | null | 2002 | null | null
+main | information_schema | check_constraints | null | 2002 | null | null
+main | information_schema | collation_character_set_applicability | null | 2002 | null | null
+main | information_schema | collations | null | 2002 | null | null
+main | information_schema | column_column_usage | null | 2002 | null | null
+main | information_schema | column_domain_usage | null | 2002 | null | null
+main | information_schema | column_options | null | 2002 | null | null
+main | information_schema | column_privileges | null | 2002 | null | null
+main | information_schema | column_udt_usage | null | 2002 | null | null
+main | information_schema | columns | null | 2002 | null | null
+main | information_schema | constraint_column_usage | null | 2002 | null | null
+main | information_schema | constraint_table_usage | null | 2002 | null | null
+main | information_schema | data_type_privileges | null | 2002 | null | null
+main | information_schema | domain_constraints | null | 2002 | null | null
+main | information_schema | domain_udt_usage | null | 2002 | null | null
+main | information_schema | domains | null | 2002 | null | null
+main | information_schema | element_types | null | 2002 | null | null
+main | information_schema | enabled_roles | null | 2002 | null | null
+main | information_schema | foreign_data_wrapper_options | null | 2002 | null | null
+main | information_schema | foreign_data_wrappers | null | 2002 | null | null
+main | information_schema | foreign_server_options | null | 2002 | null | null
+main | information_schema | foreign_servers | null | 2002 | null | null
+main | information_schema | foreign_table_options | null | 2002 | null | null
+main | information_schema | foreign_tables | null | 2002 | null | null
+main | information_schema | information_schema_catalog_name | null | 2002 | null | null
+main | information_schema | key_column_usage | null | 2002 | null | null
+main | information_schema | parameters | null | 2002 | null | null
+main | information_schema | referential_constraints | null | 2002 | null | null
+main | information_schema | role_column_grants | null | 2002 | null | null
+main | information_schema | role_routine_grants | null | 2002 | null | null
+main | information_schema | role_table_grants | null | 2002 | null | null
+main | information_schema | role_udt_grants | null | 2002 | null | null
+main | information_schema | role_usage_grants | null | 2002 | null | null
+main | information_schema | routine_column_usage | null | 2002 | null | null
+main | information_schema | routine_privileges | null | 2002 | null | null
+main | information_schema | routine_routine_usage | null | 2002 | null | null
+main | information_schema | routine_sequence_usage | null | 2002 | null | null
+main | information_schema | routine_table_usage | null | 2002 | null | null
+main | information_schema | routines | null | 2002 | null | null
+main | information_schema | schemata | null | 2002 | null | null
+main | information_schema | sequences | null | 2002 | null | null
+main | information_schema | sql_features | null | 2002 | null | null
+main | information_schema | sql_implementation_info | null | 2002 | null | null
+main | information_schema | sql_parts | null | 2002 | null | null
+main | information_schema | sql_sizing | null | 2002 | null | null
+main | information_schema | table_constraints | null | 2002 | null | null
+main | information_schema | table_privileges | null | 2002 | null | null
+main | information_schema | tables | null | 2002 | null | null
+main | information_schema | transforms | null | 2002 | null | null
+main | information_schema | triggered_update_columns | null | 2002 | null | null
+main | information_schema | triggers | null | 2002 | null | null
+main | information_schema | udt_privileges | null | 2002 | null | null
+main | information_schema | usage_privileges | null | 2002 | null | null
+main | information_schema | user_defined_types | null | 2002 | null | null
+main | information_schema | user_mapping_options | null | 2002 | null | null
+main | information_schema | user_mappings | null | 2002 | null | null
+main | information_schema | view_column_usage | null | 2002 | null | null
+main | information_schema | view_routine_usage | null | 2002 | null | null
+main | information_schema | view_table_usage | null | 2002 | null | null
+main | information_schema | views | null | 2002 | null | null
+main | public | Mixed | null | 2002 | null | null
+main | public | Slot | null | 2002 | null | null
+main | public | Tally | null | 2002 | null | null
+main | public | bay | null | 2002 | null | null
+main | public | bay_a | null | 2002 | null | null
+main | public | crate | null | 2002 | null | null
+main | public | depot | null | 2002 | null | null
+main | public | line | null | 2002 | null | null
+main | public | nib | null | 2002 | null | null
+main | public | plank | null | 2002 | null | null
+main | public | reel | null | 2002 | null | null
+main | public | seqd | null | 2002 | null | null

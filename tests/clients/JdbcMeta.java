@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
-// pgJDBC's metadata as a GUI's schema browser reads it (docs/m3-engine.md 6ei, 6ej, 6el, tests/engine_jdbcmeta.py): invented tables made, then getSchemas,
-// getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, getCrossReference, getProcedures, getFunctions and getTypeInfo, each ResultSet
+// pgJDBC's metadata as a GUI's schema browser reads it (docs/m3-engine.md 6ei, 6ej, 6el, 6em, tests/engine_jdbcmeta.py): invented tables made, then getSchemas,
+// getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, getCrossReference, getProcedures, getFunctions, getTablePrivileges,
+// getColumnPrivileges, getBestRowIdentifier, getVersionColumns, getUDTs (before getTypeInfo and after it, when its text names every type), the values of
+// getSQLKeywords, getDefaultTransactionIsolation and getMaxTableNameLength, and getTypeInfo, each ResultSet
 // printed whole (its columns' labels and type names, then every value as getString gives it). The same program against PostgreSQL 16.15 and the engine's server prints the same text.
 // java -cp postgresql-42.7.15.jar JdbcMeta.java PORT DATABASE [ddl]
 import java.sql.*;
@@ -77,7 +79,23 @@ public class JdbcMeta {
             print("getColumns(public, %, l%)", m.getColumns(null, "public", "%", "l%"));
             print("getProcedures(public, %)", m.getProcedures(null, "public", "%"));
             print("getFunctions(public, %)", m.getFunctions(null, "public", "%"));
+            print("getTablePrivileges(public, %)", m.getTablePrivileges(null, "public", "%"));
+            print("getTablePrivileges(public, cr%)", m.getTablePrivileges(null, "public", "cr%"));
+            for (String t : new String[] {"depot", "crate", "Mixed", "nothing"}) {
+                print("getColumnPrivileges(public, " + t + ", %)", m.getColumnPrivileges(null, "public", t, "%"));
+                print("getBestRowIdentifier(public, " + t + ", session)", m.getBestRowIdentifier(null, "public", t, DatabaseMetaData.bestRowSession, true));
+                print("getVersionColumns(public, " + t + ")", m.getVersionColumns(null, "public", t));
+            }
+            print("getBestRowIdentifier(null, crate, temporary)", m.getBestRowIdentifier(null, null, "crate", DatabaseMetaData.bestRowTemporary, false));
+            print("getUDTs(public, null)", m.getUDTs(null, "public", null, null));
+            print("getUDTs(null, null)", m.getUDTs(null, null, null, null));
+            print("getUDTs(null, %_number, DISTINCT)", m.getUDTs(null, null, "%_number", new int[] {Types.DISTINCT}));
+            print("getUDTs(null, information_schema.c%, STRUCT DISTINCT)", m.getUDTs(null, null, "information_schema.c%", new int[] {Types.STRUCT, Types.DISTINCT}));
+            System.out.println("== getSQLKeywords\n" + m.getSQLKeywords());
+            System.out.println("== getDefaultTransactionIsolation\n" + m.getDefaultTransactionIsolation());
+            System.out.println("== getMaxTableNameLength\n" + m.getMaxTableNameLength() + " " + m.getMaxColumnNameLength() + " " + m.getMaxSchemaNameLength());
             print("getTypeInfo", m.getTypeInfo());
+            print("getUDTs(null, null) after getTypeInfo", m.getUDTs(null, null, null, null));
         }
     }
 }
