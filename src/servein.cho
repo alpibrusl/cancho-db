@@ -39,6 +39,11 @@ import tls;
 // The engine's server's connection (docs/m3-engine.md 6al): writing to it, and the steps of its login, moved out of src/serve.cho unchanged (6dy J5e,
 // to keep that file under its ceiling).
 
+// Whether the token `tk` a connection logged in with has expired since (6bd): by the time a commit made now would carry, so none is made that a verifier would find expired.
+pub fn lapsed[&g, &t](gs: &g [int], tk: &t [byte]) -> [] bool {
+    return gs[layout.g_login()] == 1 && token.expired(tk, gs[layout.g_now()] / 4294967296, gs[layout.g_now()] % 4294967296);
+}
+
 // Whether a connection that logged in with the token `tk` may go on now: its token is not revoked, and the list is one to go by.
 pub fn standing[&g, &t](gs: &g [int], tk: &t [byte]) -> [] bool {
     if gs[layout.g_login()] != 1 || gs[layout.g_revoked()] == 0 {

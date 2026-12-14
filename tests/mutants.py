@@ -388,6 +388,10 @@ LOGIN = [
 ]
 
 PROXY = [
+    # a token that expires while its client is connected (docs/m1-proxy.md D13)
+    ("expiry: a message is run for a token that expired", "proxy/proxy.cho", "                if commitpath.lapsed(core, k) {", "                if false {"),
+    ("expiry: a statement running when its token expires is committed", "src/commitpath.cho", "    if lapsed(core, k) {", "    if false {"),
+    ("expiry: the transaction it had open stays open in PostgreSQL", "src/shared.cho", "    if st[stride() * k] == 3 && st[stride() * peer] == 3 {\n        shut(tab, core, peer);", "    if false {\n        shut(tab, core, peer);"),
     # ---- the event loop (proxy/proxy.cho), judged by tests/proxy_e2e.py against a real PostgreSQL
     ("proxy: the signing key is not required", "proxy/proxy.cho", "    if !keyed {\n", "    if false {\n"),
     ("proxy: a write is not prepared first", "src/commitpath.cho", "            if step == 0 && wrote {\n                step = upstream_exec(", "            if false {\n                step = upstream_exec("),
@@ -5478,6 +5482,12 @@ WIRE = [
     ('revoke: a token revoked since its login goes on', 'src/serve.cho',
      "            } else if t != 'X' && !servein.standing(gs, ar[layout.token_at()..layout.token_at() + xi[layout.token_len()]]) {",
      "            } else if t != 'X' && false {"),
+    ('expiry: a token expired since its login goes on', 'src/serve.cho',
+     "            } else if t != 'X' && t != 'a' && servein.lapsed(",
+     "            } else if false && servein.lapsed("),
+    ('attest: a commit is not attested once its token has expired', 'src/serve.cho',
+     "            } else if t != 'X' && t != 'a' && servein.lapsed(",
+     "            } else if t != 'X' && servein.lapsed("),
     ('revoke: only the whole token is looked for, not what it was made from', 'src/revoke.cho',
      '        var k = 1;\n        while k <= blocks && !found {',
      '        var k = blocks;\n        while k <= blocks && !found {'),

@@ -1500,14 +1500,7 @@ def revocations(d):
     # the verifier, given the same list, accepts what the server let through
     c.close()
     time.sleep(0.2)
-    r = subprocess.run([HARNESS, os.path.join(d, "rev.db")], input="!records\n!tokens\n", capture_output=True, text=True).stdout.split("\n")
-    with open(os.path.join(d, "rv.log"), "wb") as fh:
-        fh.write(b"".join(bytes.fromhex(l.split()[1]) for l in r if l.startswith("L ")))
-    with open(os.path.join(d, "rv.tok"), "wb") as fh:
-        toks = [bytes.fromhex(l.split()[1]) for l in r if l.startswith("K ")]
-        fh.write(b"CHODBTK1" + b"".join(struct.pack(">I", len(t)) + t for t in toks))
-    v = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "verify.py"), os.path.join(d, "rv.log"), "--root", ROOT_KEY, "--tokens", os.path.join(d, "rv.tok"), "--revoked", listed],
-                       capture_output=True, text=True).stdout.strip()
+    v = l2_says(d, "rev", "--revoked", listed)
     check("the verifier, given the server's log, its tokens and the same list, accepts every commit: none was made under a token after it was revoked", v.startswith("ok commits=3 ") and v.endswith("level=2"), v)
     # a list that does not check is no list to go by: nobody is let in, and who is in runs nothing more
     c = Client(srv.port, password=pc, database="main")
@@ -1520,6 +1513,56 @@ def revocations(d):
           (bad[0][:2], c.status, bad[1]))
     check("the server is still running", srv.alive())
     srv.stop()
+
+
+def expiry(d):
+    """A token's expiry holds for the connection it opened, not only at the login (6bd): after it nothing is read, written or committed, and the log verifies."""
+    import time
+    srv = Server(os.path.join(d, "exp.db"), login=True)
+    keeps = Client(srv.port, password=mint("password", "--effects", ALL), database="main")
+    keeps.query("create table ex (k integer primary key, v text)")
+    keeps.query("insert into ex values (1, 'before')")
+    ends = int(time.time() * 1000) + 4000
+    short = mint("password", "--effects", ALL, "--expiry", str(ends))
+    child = mint("password", "--effects", ALL, "--expiry", str(ends), "--blocks", "2")         # (its own block has no expiry: the one it was made from has)
+
+    def into(password): return Client(srv.port, password=password, database="main")
+    reads, writes, named, made, opened, waits = into(short), into(short), into(short), into(child), into(short), into(short)
+    named.prepare(b"n", "select v from ex where k = $1")
+    early = [reads.query("select v from ex")[4], writes.query("insert into ex values (2, 'in time')")[5], named.run_named(b"n", ["1"])[4], made.query("select count(*) from ex")[4]]
+    opened.query("begin")
+    early.append(opened.query("insert into ex values (3, 'in a transaction open when its token expires')")[5])
+    waits.ask("insert into ex values (4, 'waited past its expiry')")
+    early.append(waits.answered(0.5))
+    in_time = time.time() * 1000 < ends
+    time.sleep(max(0, ends / 1000 - time.time()) + 0.2)
+    late = [opened.query("commit"), reads.query("select v from ex"), writes.query("insert into ex values (5, 'late')"), named.run_named(b"n", ["1"]), made.query("select count(*) from ex")]
+    late.append(waits.answered(5) or (None, None))
+    gone = ("28P01", "cancho-db: refused token-expired")
+    check("a token's expiry holds for the connections it opened: until then they read, write and run a prepared statement; after it a read, a write, a prepared statement, one of a token made "
+          "from it, the commit of a transaction open when it came and a statement that was waiting are each refused 28P01 token-expired and the connection ended",
+          in_time and early == [[[b"before"]], "INSERT 0 1", [[b"before"]], [[b"2"]], "INSERT 0 1", None] and [x[:2] for x in late] == [gone] * 6
+          and [c.status for c in (reads, writes, named, made, opened, waits)] == ["closed"] * 6, (in_time, early, [x[:2] for x in late]))
+    again = into(short)
+    rows = [keeps.query("select k from ex order by k")[4], keeps.query("insert into ex values (6, 'a token with no expiry goes on')")[5]]
+    check("nothing of what was refused is there; the token is not let in again (login-expired), and one with no expiry goes on",
+          rows == [[[b"1"], [b"2"]], "INSERT 0 1"] and again.answer(again.first)[:2] == ("28P01", "cancho-db: refused login-expired"), (rows, again.answer(again.first)[:2]))
+    keeps.close()
+    time.sleep(0.2)
+    v = l2_says(d, "exp")
+    check("the verifier accepts every commit of it: none was made under a token after its expiry", v.startswith("ok commits=4 ") and v.endswith("level=2"), v)
+    srv.stop()
+
+
+def l2_says(d, name, *more):
+    """What tools/verify.py says at L2 of the log in the page file `name`.db."""
+    r = subprocess.run([HARNESS, os.path.join(d, name + ".db")], input="!records\n!tokens\n", capture_output=True, text=True).stdout.split("\n")
+    log, toks = os.path.join(d, name + ".log"), [bytes.fromhex(l.split()[1]) for l in r if l.startswith("K ")]
+    with open(log, "wb") as fh:
+        fh.write(b"".join(bytes.fromhex(l.split()[1]) for l in r if l.startswith("L ")))
+    with open(log + ".tok", "wb") as fh:
+        fh.write(b"CHODBTK1" + b"".join(struct.pack(">I", len(t)) + t for t in toks))
+    return subprocess.run([sys.executable, os.path.join(ROOT, "tools", "verify.py"), log, "--root", ROOT_KEY, "--tokens", log + ".tok", *more], capture_output=True, text=True).stdout.strip()
 
 
 def history(d):
@@ -2071,6 +2114,7 @@ def main():
         disk_full(d)
         logins(d)
         revocations(d)
+        expiry(d)
         history(d)
         erasing(d)
         erasing_after_the_past(d)

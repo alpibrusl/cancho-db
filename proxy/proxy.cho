@@ -619,6 +619,11 @@ fn finish_autocommit[&t, &c](tab: &!t conns.Table, core: &!c shared.Core, k: int
         shared.answer_error(tab, core, client, 73, "42710", "fork-branch-exists", "a branch of that name was made meanwhile, so the fork was rolled back");
         return 0;
     }
+    if !failed && r == 7 {
+        st[cp + 18] = 0;
+        shared.refuse_expired(tab, core, client);
+        return 0;
+    }
     if !failed && r == 3 {
         st[cp + 18] = 0;
         shared.answer_error(tab, core, client, 73, "54000", "transaction-too-large", "the statement changed more rows than one commit can record, so it was rolled back");
@@ -934,6 +939,8 @@ fn transaction_control[&t, &c](tab: &!t conns.Table, core: &!c shared.Core, k: i
         shared.answer_error(tab, core, k, 73, "58000", "log-unavailable", "the commit could not be written to the log, so it was rolled back");
     } else if r == 3 {
         shared.answer_error(tab, core, k, 73, "54000", "transaction-too-large", "the transaction changed more rows than one commit can record, so it was rolled back");
+    } else if r == 7 {
+        shared.refuse_expired(tab, core, k);
     } else if committing {
         shared.answer_tag(tab, core, k, 'I', "COMMIT");
     } else {
@@ -1147,7 +1154,15 @@ fn serve_all[&h, &c, &n](heap: &!h Heap, tab: conns.Table, core: &!c shared.Core
         while k < 2 * shared.max_clients() {
             let st = contents(core.state);
             if st[shared.stride() * k] == 3 && st[shared.stride() * k + 14] == 1 && st[shared.stride() * k + 17] == 0 {
-                table = serve_one(heap, table, core, net, host, port, k);
+                if commitpath.lapsed(core, k) {
+                    // expired since the login (docs/m1-proxy.md D13): nothing more is run for it; what it had open ends with its connection upstream
+                    borrow mut table as &!tw in {
+                        st[shared.stride() * k + 14] = 0;
+                        shared.refuse_expired(tw, core, k);
+                    }
+                } else {
+                    table = serve_one(heap, table, core, net, host, port, k);
+                }
                 again = true;
             }
             k = k + 1;

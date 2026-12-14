@@ -219,6 +219,80 @@ for tag, margs, db, state in [("login-bad-proof", ("password", "--wrong-seed"), 
     got = raw(lp, startup_packet(db) + password_packet(mint(*margs)), read=400)
     check("%s is SQLSTATE %s on the wire" % (tag, state), error_state(got) == state, str(got[:80]))
 
+# ---------------------------------------------------------------- a token that expires while its client is connected (docs/m1-proxy.md D13)
+class Wire:
+    """One connection of the simple and the extended protocol, kept open."""
+
+    def __init__(self, port, pw):
+        self.s = socket.create_connection(("127.0.0.1", port), timeout=20)
+        self.s.sendall(startup_packet() + password_packet(pw))
+        self.first = self.rest()
+
+    def rest(self):
+        """What comes until ReadyForQuery or the end: (the error's SQLSTATE and tag, or the last command's tag), and how it ended."""
+        buf, said, self.rows = b"", None, 0
+        while True:
+            while len(buf) >= 5 and len(buf) >= 1 + struct.unpack(">I", buf[1:5])[0]:
+                n = 1 + struct.unpack(">I", buf[1:5])[0]
+                t, body, buf = buf[:1], buf[5:n], buf[n:]
+                if t == b"E":
+                    f = {x[:1]: x[1:].decode() for x in body.split(b"\0") if x}
+                    said = (f[b"C"], f[b"M"].split(":")[0])
+                elif t == b"D":
+                    self.rows += 1
+                elif t == b"C" and not isinstance(said, tuple):
+                    said = body[:-1].decode()
+                elif t == b"Z":
+                    return said, body.decode()
+            got = self.s.recv(65536)
+            if not got:
+                return said, "closed"
+            buf += got
+
+    def ask(self, sql): self.s.sendall(b"Q" + struct.pack(">I", len(sql) + 5) + sql.encode() + b"\0")
+
+    def query(self, sql):
+        self.ask(sql)
+        return self.rest()
+
+    def extended(self, sql):
+        parts = [(b"P", b"\0" + sql.encode() + b"\0\0\0"), (b"B", b"\0\0" + struct.pack(">HHH", 0, 0, 0)), (b"E", b"\0" + struct.pack(">I", 0)), (b"S", b"")]
+        self.s.sendall(b"".join(t + struct.pack(">I", len(b) + 4) + b for t, b in parts))
+        return self.rest()
+
+
+ends = int(time.time() * 1000) + 5000
+short = mint("password", "--effects", ALLOW, "--expiry", str(ends))
+wr, ext, txn, slow = (Wire(lp, short) for _ in range(4))
+early = [wr.query("insert into p0_e2e values (50, 'in time')"), ext.extended("select a from p0_e2e where a = 50"), txn.query("begin"), txn.query("insert into p0_e2e values (51, 'open')")]
+read = ext.rows
+# a statement that is still running when its token expires: it waits for a row a connection of PostgreSQL's own holds
+holder = subprocess.Popen(["psql", "-At", "-h", "127.0.0.1", "-p", str(PG_PORT), "-U", "postgres", "-d", DB], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+holder.stdin.write("begin; update p0_e2e set b = b where a = 3; select 'held';\n")
+holder.stdin.flush()
+while holder.stdout.readline().strip() != "held":
+    pass
+slow.ask("update p0_e2e set b = 'late' where a = 3")
+time.sleep(0.5)
+in_time = time.time() * 1000 < ends
+time.sleep(max(0, ends / 1000 - time.time()) + 0.2)
+holder.communicate("commit;\n")
+gone = (("28P01", "token-expired"), "closed")
+late = [slow.rest(), wr.query("insert into p0_e2e values (52, 'late')"), ext.extended("select a from p0_e2e"), txn.query("commit")]
+check("a token's expiry holds for the connections it opened: until then they read and write; after it a write, an extended read, the commit of an open transaction and a statement "
+      "that was still running are each refused 28P01 token-expired and the connection closed, and the read sends no row",
+      in_time and early == [("INSERT 0 1", "I"), ("SELECT 1", "I"), ("BEGIN", "T"), ("INSERT 0 1", "T")] and late == [gone] * 4 and (read, ext.rows) == (1, 0),
+      str((in_time, early, late, read, ext.rows)))
+left = ""
+for _ in range(40):
+    left = direct("select count(*) from pg_stat_activity where datname = current_database() and state like 'idle in transaction%'").stdout.strip()
+    if left == "0":
+        break
+    time.sleep(0.05)
+check("... none of it is in the table, no transaction is left open in PostgreSQL, and the proxy goes on",
+      direct("select a, b from p0_e2e where a >= 50 or a = 3 order by a").stdout.split() == ["3|z", "50|in", "time"] and left == "0"
+      and psql(lp, good, "delete from p0_e2e where a >= 50").returncode == 0, left)
+
 # ---------------------------------------------------------------- the protocol before login
 got = raw(lp, startup_packet() + password_packet(""), read=400)
 check("an empty password is refused with 28P01", error_state(got[9:]) == "28P01" and b"login-bad-token" in got, str(got[:80]))

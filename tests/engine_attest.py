@@ -12,6 +12,7 @@
   * A record changed between the server and the sidecar (a shim that re-signs it with the log's key): another token, branch, time, an earlier seq, one statement
     more, an effect the token does not allow, and one not re-signed: the sidecar attests none of them, says why, and the verifier reports the commit unattested.
   * The server refuses an attestation that is not 96 bytes, one for no commit, one not signed by the token's last key, and one from a password login.
+  * A commit made before its token expired is attested after it.
 """
 import hashlib
 import os
@@ -392,6 +393,25 @@ def timing(d):
     check("a session that logged in with the password is sent no record", "cancho_commit" not in plain.params, list(plain.params))
 
 
+def expiring(d):
+    """A commit made while its token was good is attested after the token has expired (6bd): the attestation is taken, and nothing else is."""
+    path = os.path.join(d, "x.db")
+    srv = Server(path, login=True)
+    ends = int(time.time() * 1000) + 1500
+    tok, seed = ec.split(mint("password", "--effects", ALL, "--expiry", str(ends)))
+    key = Ed25519PrivateKey.from_private_bytes(seed)
+    c = ec.Challenge(srv.port, tok, seed)
+    made = records(c, "create table t (k integer primary key)")
+    time.sleep(max(0, ends / 1000 - time.time()) + 0.2)
+    c.send(message(b"a", made[0] + key.sign(vf.ATTEST_DOMAIN + made[0])))
+    late = c.query("insert into t values (1)")
+    c.s.close()
+    srv.stop()
+    v = verdict(exported(path))
+    check("a commit attested after its token expired: the attestation is taken, the statement after it refused (token-expired), and the log verifies with --require-attest",
+          "token-expired" in late and v.startswith("ok commits=1 ") and "attested=1" in v, (late, v))
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         through_sidecar(d)
@@ -399,6 +419,7 @@ def main():
         shimmed(d)
         refused_by_server(d)
         timing(d)
+        expiring(d)
     if ew.FAILED:
         print("FAIL engine attest: %d failed" % len(ew.FAILED))
         return 1

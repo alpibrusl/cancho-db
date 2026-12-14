@@ -813,7 +813,7 @@ to the erased key's length; it stays if that least key begins with it too (bytes
 commits with exactly their effects, and reads and rollbacks none. *Limits:* a fork sharing a scrubbed page keeps it until swept; an ordinary delete leaves
 its key as a bound, as it leaves the row in the history: only an erase, or 6du's mode, promises otherwise.
 
-## 6bd. The root's list of revoked tokens, read by the server
+## 6bd. A token that ends while its connection is open: the root's list of revoked tokens, and expiry
 
 The specification's list (`docs/spec/token.md` section 3: `CHODBRV1`, entries of a token id, a `since` and the root's signature), given as `engine ...
 IDLE_MS WRITE_MS REVOKEDFILE` with a root key, read at start and whenever its size changes (checked each loop turn, at least once a second; it is only
@@ -825,7 +825,13 @@ appended to).
 - A token is revoked if it or any token it was made from is listed with a `since` that has come.
 - At login `28P01 login-revoked`; after, the next message gets `28P01 token-revoked`, the connection ended and its transaction rolled back.
 
-`tests/engine_wire.py` (`revocations`, with `tools/mint.py revoke`): each rule above; `tools/verify.py --revoked` accepts the log; effect within the
+**An expiry holds the same way**, with no file: a token is expired if any of its blocks is (so one made from it ends with it), by the clock the loop read at
+its turn, which is the time a commit made in that turn carries; so the log has no commit a verifier would refuse `token-expired`. At login `login-expired`;
+after, the next message gets `28P01 token-expired`, the connection ended and its transaction rolled back; a statement that waited for another connection is
+looked at when its turn comes. One message is still taken: the attestation (6de) of a commit made while the token was good. A connection that says nothing
+stays open, its transaction with it, until its next message or its idle time.
+
+`tests/engine_wire.py` (`expiry`; `revocations`, with `tools/mint.py revoke`) and `tests/engine_attest.py` (`expiring`): each rule above; `tools/verify.py --revoked` accepts the log; effect within the
 1.3 s the test waits. A `since` before commits already made makes the verifier refuse them: that is its meaning. *Limits:* up to a second's window; a
 damaged list stops everyone, by design; 256 entries; the server's clock.
 

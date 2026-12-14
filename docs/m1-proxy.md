@@ -180,11 +180,18 @@ reuses their layout code rather than copying it. `cancho-pg` has the framing and
 published package (`cancho.toml` takes stores), so the first slice writes the (small) framing it needs here and names the
 duplication in its PR, to be removed if `cancho-pg` publishes.
 
+**D13. A token's expiry holds for the whole connection, not only at the login.** Before each message the guard would take, and again before a commit is
+built, the proxy compares the token's expiry with the time a commit made now would carry (`commitpath.lapsed`), so the log holds no commit its own
+verifier would refuse as `token-expired`. A client whose token has expired gets `FATAL 28P01 token-expired`, nothing is run, and its connection ends with
+the transaction it had open; a statement still running when the token expires is rolled back. Rows already sent are not taken back, and an idle connection
+is closed at its next message.
+
 ## 5. What a psql user sees
 
 | Input | M1 |
 |---|---|
 | connect with a valid token, branch allowed | works; `application_name` is psql's |
+| the token expires while connected | `FATAL 28P01 token-expired` at the next message or commit, the connection ended, its open transaction rolled back (D13) |
 | wrong token, bad key proof, branch not allowed | `FATAL` at login (`28P01`, `28000`, or `3D000`), nothing reaches Postgres |
 | `select`, `insert`, `update`, `delete`, DDL in the v2 subset | works, in autocommit or a transaction |
 | the same, outside the token's grants | `ERROR: effect-denied: ...`, and **the statement is not in Postgres's log** (measured at P1) |

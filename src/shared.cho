@@ -429,6 +429,18 @@ pub fn refuse[&t, &c, &a, &b, &d, &e](tab: &!t conns.Table, core: &!c Core, k: i
     return 0;
 }
 
+// Tell client `k` its token has expired since its login, and close it, its connection to PostgreSQL first: a transaction it had open ends there. (`k` is then
+// its own peer, so that closing it later touches no connection that has taken the other's place.)
+pub fn refuse_expired[&t, &c](tab: &!t conns.Table, core: &!c Core, k: int) -> [conn_write, poll] int {
+    let st = contents(core.state);
+    let peer = st[stride() * k + 1];
+    if st[stride() * k] == 3 && st[stride() * peer] == 3 {
+        shut(tab, core, peer);
+    }
+    st[stride() * k + 1] = k;
+    return refuse(tab, core, k, "FATAL", "28P01", "token-expired", "the capability token has expired");
+}
+
 // Tell client `k` something went wrong with its query, and that PostgreSQL has not been asked (`ErrorResponse`, then
 // `ReadyForQuery` with the transaction status `status`: `I`, `T` or `E`): the connection stays open.
 pub fn answer_error[&t, &c, &a, &b, &d](tab: &!t conns.Table, core: &!c Core, k: int, status: int, sqlstate: &a [byte], tag: &b [byte], text: &d [byte]) -> [conn_write, poll] int {
