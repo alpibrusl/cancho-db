@@ -12,6 +12,7 @@ import tempfile
 
 import engine_pgdesc
 import engine_pgfoot
+import engine_pglists
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLIENTS = os.path.join(HERE, "clients")
@@ -283,7 +284,7 @@ def ec_hex(v):
 
 def tally(ec):
     """Every statement of the two recordings through the test program, with the tables they were recorded over: how many the engine answers, and each
-    refusal by its tag. The statements of `\\d`, `\\dt`, `\\dn` and `\\l` must be answered (6ee, measured 2)."""
+    refusal by its tag. Every statement of psql's must be answered (6ee to 6ek)."""
     counts = {}
     for client in ("psql", "pgjdbc"):
         st = recorded(client)
@@ -297,7 +298,7 @@ def tally(ec):
         for (call, s, _), h in zip(st, heads):
             k = h if h.startswith("refused") else h.split(" ")[0]
             c[k] = c.get(k, 0) + 1
-            if client == "psql" and call in ("\\d", "\\dt", "\\dn", "\\l") and not h.startswith("ok "):
+            if client == "psql" and not h.startswith("ok "):
                 raise SystemExit("engine_check: 6ee: psql's %s is not answered: %s" % (call, h))
         counts[client] = c
         print("engine_check: 6ee: %s's %d recorded statements: %s" % (client, len(st), ", ".join("%s=%d" % kv for kv in sorted(c.items()))))
@@ -305,12 +306,13 @@ def tally(ec):
 
 
 def pgcat(pg, ec):
-    """6ee's scenes, `\\l`, 6ef's and 6eg's `\\d TABLE`, and the recordings counted (docs/m3-engine.md 6ee, 6ef, 6eg)."""
+    """6ee's scenes, `\\l`, 6ef's and 6eg's `\\d TABLE`, 6ek's `\\di`, `\\du` and `\\df`, and the recordings counted (docs/m3-engine.md 6ee to 6ek)."""
     fails = 0
     for name, items in SCENES:
         fails += scene(ec, name, items)
     fails += databases(ec)
     fails += engine_pgdesc.pgdesc(ec)
     fails += engine_pgfoot.pgfoot(ec)
+    fails += engine_pglists.pglists(ec)
     tally(ec)
     return fails, []

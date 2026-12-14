@@ -1,0 +1,251 @@
+edition 9;
+module cdb.pglists;
+
+import cdb.build;
+import cdb.exec;
+import cdb.codes;
+import cdb.pager;
+import cdb.vtab;
+import cdb.isch;
+import cdb.temp;
+import cdb.pgdesc;
+import cdb.pgexpr;
+import cdb.pgfoot;
+import cdb.pgcat;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// psql's `\di`, `\du` and `\df` (docs/m3-engine.md 6ek): each recognised whole in psql 16's text (`template`), which holds no value of its own, and
+// answered from a table of the room: the branch's indexes, the one role `postgres`, and no function.
+
+// psql 16's text of each (src/bin/psql/describe.c `listTables`, `describeRoles`, `describeFunctions`, as recorded: tests/clients/psql.sql), its runs of
+// white space made one space (`pgfoot.squash`).
+fn template(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "SELECT n.nspname as \"Schema\", c.relname as \"Name\", CASE c.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' WHEN 'i' THEN 'index' WHEN 'S' THEN 'sequence' WHEN 't' THEN 'TOAST table' WHEN 'f' THEN 'foreign table' WHEN 'p' THEN 'partitioned table' WHEN 'I' THEN 'partitioned index' END as \"Type\", pg_catalog.pg_get_userbyid(c.relowner) as \"Owner\", c2.relname as \"Table\" FROM pg_catalog.pg_class c LEFT JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_catalog.pg_am am ON am.oid = c.relam LEFT JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid LEFT JOIN pg_catalog.pg_class c2 ON i.indrelid = c2.oid WHERE c.relkind IN ('i','I','') AND n.nspname <> 'pg_catalog' AND n.nspname !~ '^pg_toast' AND n.nspname <> 'information_schema' AND pg_catalog.pg_table_is_visible(c.oid) ORDER BY 1,2";
+    }
+    if k == 1 {
+        return "SELECT r.rolname, r.rolsuper, r.rolinherit, r.rolcreaterole, r.rolcreatedb, r.rolcanlogin, r.rolconnlimit, r.rolvaliduntil , r.rolreplication , r.rolbypassrls FROM pg_catalog.pg_roles r WHERE r.rolname !~ '^pg_' ORDER BY 1";
+    }
+    if k == 2 {
+        return "SELECT n.nspname as \"Schema\", p.proname as \"Name\", pg_catalog.pg_get_function_result(p.oid) as \"Result data type\", pg_catalog.pg_get_function_arguments(p.oid) as \"Argument data types\", CASE p.prokind WHEN 'a' THEN 'agg' WHEN 'w' THEN 'window' WHEN 'p' THEN 'proc' ELSE 'func' END as \"Type\" FROM pg_catalog.pg_proc p LEFT JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace WHERE pg_catalog.pg_function_is_visible(p.oid) AND n.nspname <> 'pg_catalog' AND n.nspname <> 'information_schema' ORDER BY 1, 2, 4";
+    }
+    return "";
+}
+
+fn kinds() -> [] int {
+    return 3;
+}
+
+// The columns of the answer to each, as a table of the room's (src/isch.cho `def_of`; `z` a `timestamptz`): PostgreSQL 16.15's types (6ek 2).
+fn spec(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "e0:n e1:n e2:t e3:n e4:n";
+    }
+    if k == 1 {
+        return "rolname:n rolsuper:b rolinherit:b rolcreaterole:b rolcreatedb:b rolcanlogin:b rolconnlimit:i rolvaliduntil:z rolreplication:b rolbypassrls:b";
+    }
+    return "e0:n e1:n e2:t e3:t e4:t";
+}
+
+// The statement each is answered by, over the room's table `A`: its items named as PostgreSQL names them, in its order.
+fn items(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "SELECT A.e0 AS \"Schema\", A.e1 AS \"Name\", A.e2 AS \"Type\", A.e3 AS \"Owner\", A.e4 AS \"Table\" FROM ";
+    }
+    if k == 1 {
+        return "SELECT A.rolname, A.rolsuper, A.rolinherit, A.rolcreaterole, A.rolcreatedb, A.rolcanlogin, A.rolconnlimit, A.rolvaliduntil, A.rolreplication, A.rolbypassrls FROM ";
+    }
+    return "SELECT A.e0 AS \"Schema\", A.e1 AS \"Name\", A.e2 AS \"Result data type\", A.e3 AS \"Argument data types\", A.e4 AS \"Type\" FROM ";
+}
+
+fn order(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return " A ORDER BY A.e0, A.e1";
+    }
+    return " A";
+}
+
+// If `sql` is one of the three statements: the room's table computed for it and the statement over it written into `out` (its length); -1 if it is none
+// of them; a refusal.
+pub fn rewrite[&z, &q, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, sql: &s [byte], root: int, out: &!o [byte]) -> [file_read] int {
+    if len(sql) > 2048 {
+        return 0 - 1;
+    }
+    var kind = 0 - 1;
+    region r {
+        let sq = alloc_slice[r](2048, byte_of(0));
+        let l = pgfoot.squash(sql, sq);
+        var k = 0;
+        while l > 0 && k < kinds() && kind < 0 {
+            let t = template(k);
+            if exec.same(sq, 0, l, t, 0, len(t)) {
+                kind = k;
+            }
+            k = k + 1;
+        }
+    }
+    if kind < 0 {
+        return 0 - 1;
+    }
+    let t = build_room(pg, w, root, kind);
+    if t < 0 {
+        return t;
+    }
+    var o = pgexpr.put_s(out, 0, items(kind));
+    o = pgexpr.put_s(out, o, "\"#d");
+    o = isch.digits(out, o, t + 1);
+    o = pgexpr.put_s(out, o, "\"");
+    o = pgexpr.put_s(out, o, order(kind));
+    if o < 0 {
+        return exec.too_big();
+    }
+    return o;
+}
+
+// ---- the rows
+
+fn bool_v[&o](out: &!o [byte], at: int, v: bool) -> [] int {
+    if at < 0 || at + 2 > len(out) {
+        return 0 - 1;
+    }
+    out[at] = byte_of(2);
+    if v {
+        out[at + 1] = byte_of(1);
+    } else {
+        out[at + 1] = byte_of(0);
+    }
+    return at + 2;
+}
+
+fn add[&q, &r](w: &!q exec.Work, one: &r [byte], o: int) -> [] int {
+    if o > 0 && vtab.add(contents(w.vti), contents(w.vt), one[0..o]) {
+        return 0;
+    }
+    return exec.too_big();
+}
+
+// The table of the room for statement `kind`: its number in the room, or a refusal.
+fn build_room[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, kind: int) -> [file_read] int {
+    if kind == 0 {
+        // (every name of a relation and of a constraint as PostgreSQL would have given it: docs/m3-engine.md 6eg 4)
+        var nr = pgcat.named_so(pg, w, root);
+        if nr == 0 {
+            nr = pgfoot.names_once(pg, w, root);
+        }
+        if nr < 0 {
+            return nr;
+        }
+    }
+    var k = 0 - 1;
+    region g {
+        let def = alloc_slice[g](800, byte_of(0));
+        let dl = isch.def_of(spec(kind), def);
+        if dl > 0 {
+            k = vtab.begin(contents(w.vti), contents(w.vt), def[0..dl]);
+        }
+    }
+    if k < 0 {
+        return exec.too_big();
+    }
+    var rc = 0;
+    if kind == 0 {
+        rc = index_rows(pg, w, root);
+    } else if kind == 1 {
+        rc = role_row(w);
+    }
+    if rc < 0 {
+        return rc;
+    }
+    vtab.keep(contents(w.vti));
+    return k;
+}
+
+// `pg_roles`' row of the one role, `postgres`: as the bootstrap superuser of a new cluster (docs/m3-engine.md 6ek 3).
+fn role_row[&q](w: &!q exec.Work) -> [] int {
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](256, byte_of(0));
+        var o = isch.text_s(one, 0, "postgres");
+        var i = 0;
+        while i < 5 {
+            o = bool_v(one, o, true);
+            i = i + 1;
+        }
+        o = isch.int_v(one, o, 0 - 1);
+        o = isch.null_v(one, o);
+        o = bool_v(one, o, true);
+        o = bool_v(one, o, true);
+        rc = add(w, one, o);
+    }
+    return rc;
+}
+
+// A row of `\di`: the index `name` of the table `table`.
+fn index_row[&q, &n, &t](w: &!q exec.Work, name: &n [byte], table: &t [byte]) -> [] int {
+    if len(name) >= 3 && int_of(name[0]) == 'p' && int_of(name[1]) == 'g' && int_of(name[2]) == '_' {
+        // (PostgreSQL's `pg_table_is_visible` hides an index named as one of `pg_catalog`'s)
+        return codes.cat_system();
+    }
+    if temp.find(w, name) > 0 {
+        // (a temporary table of its name, first in PostgreSQL's search path, hides it from `pg_table_is_visible`; a temporary table itself has no
+        // index: the engine makes one only by `create temp table ... as`, and takes no key or index on it)
+        return codes.cat_temporary();
+    }
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](512, byte_of(0));
+        var o = isch.text_s(one, 0, "public");
+        o = isch.text_v(one, o, name);
+        o = isch.text_s(one, o, "index");
+        o = isch.text_s(one, o, "postgres");
+        o = isch.text_v(one, o, table);
+        rc = add(w, one, o);
+    }
+    return rc;
+}
+
+// The branch's indexes: those of the tree (`0x00000000 0x01`, with their tables' names: `pgdesc.facts`), then each table's key, `TABLE_pkey`.
+fn index_rows[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_read] int {
+    var rc = 0;
+    region g {
+        let fs = alloc_slice[g](3 * 512, 0);
+        let idx = alloc_slice[g](16384, byte_of(0));
+        let (nf, il) = pgdesc.facts(pg, w, root, fs, idx);
+        if nf < 0 {
+            rc = nf;
+        }
+        var at = 0;
+        while rc == 0 && at < il {
+            let l = int_of(idx[at]);
+            let tl = int_of(idx[at + 1 + l]);
+            rc = index_row(w, idx[at + 1..at + 1 + l], idx[at + 2 + l..at + 2 + l + tl]);
+            at = at + 2 + l + tl;
+        }
+        let tn = alloc_slice[g](256, byte_of(0));
+        let kn = alloc_slice[g](80, byte_of(0));
+        build.put_be(contents(w.key), 0, 0, 4);
+        var kl = 4;
+        var going = rc == 0;
+        while going {
+            let (nk, nv) = isch.next_table(pg, w, root, kl);
+            if nk < 0 {
+                rc = nk;
+                going = false;
+            } else if nk == 0 || nv < 4 || nk - 4 > len(tn) {
+                going = false;
+            } else {
+                kl = nk;
+                let tl = exec.copy(contents(w.key2), 4, nk - 4, tn, 0);
+                let kk = pgdesc.key_name(kn, 0, tn[0..tl]);
+                if kk < 0 {
+                    rc = exec.too_big();
+                } else {
+                    rc = index_row(w, kn[1..kk], tn[0..tl]);
+                }
+                going = rc == 0;
+            }
+        }
+    }
+    return rc;
+}

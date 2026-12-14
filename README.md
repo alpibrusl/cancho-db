@@ -70,7 +70,8 @@ transaction):
   - psql's `\d`, `\dt`, `\dn` and `\l`: `pg_class`, `pg_namespace`, `pg_am` and `pg_database` as far as they read them, read-only, `\l`
     listing the branches (6ee); and `\d TABLE` whole, as psql 16 prints it against PostgreSQL 16: its lookup, its row of `pg_class` and
     its columns in `pg_attribute`, with a relation's oid the engine's own (6ef), then its indexes, checks, references both ways and the
-    relations a branch has nothing in (policies, statistics, publications, triggers, inheritance; 6eg);
+    relations a branch has nothing in (policies, statistics, publications, triggers, inheritance; 6eg); and `\di` (the branch's indexes),
+    `\du` (the one role, `postgres`) and `\df` (no function), each in psql 16's text (6ek): all 31 statements psql's recording holds;
   - what pgJDBC asks when it connects, as PostgreSQL 16 answers it: `SET application_name`, `SHOW` of ten settings and the isolation level,
     `version()`, `current_schema()`, `current_database()`, `current_catalog`, `current_user` and `session_user`, so that
     `DriverManager.getConnection`, `getMetaData().getCatalogs()` and a plain `select` work (6eh);
@@ -130,12 +131,14 @@ the engine. Its later checks are to be counted again.
   `engine-unsupported` for the cast, `subquery` for a part that names the statement around it; 6dw);
 - the rest of the catalogue: in `\d TABLE`, a table with an identity column made by an engine before 6ej, which did not keep how it was
   declared (its default, `catalog-column`), a check written with a function other than `length` or an `in` of a `bigint` column
-  (`catalog-function`), a constraint's name PostgreSQL would have numbered (`catalog-system`), and psql 18's text of it (6eg); `\di`, `\du`
-  and `\df`; pgJDBC's `getCrossReference` and the rest of its metadata past a schema browser's calls, a call that could reach PostgreSQL's
-  own relations (`catalog-system`), `getColumns` of such an identity column (`catalog-column`), `getTypeInfo` while a table's name begins
-  with `_` or is 63 bytes long (`catalog-system`), a pattern ending in its escape (`catalog-pattern`), binary results of other types
-  (`binary-format`; 6ei); any other `SET` or `SHOW` (`session-setting`), a `SET` in a transaction (`session-in-transaction`), a time zone
-  other than UTC (one given at login is not read), and an `application_name` given at login (6eh); `pg_catalog`'s other relations
+  (`catalog-function`), a constraint's name PostgreSQL would have numbered (`catalog-system`), and psql 18's text of it (6eg); `\di+`,
+  `\du+`, `\df+` and these commands with a pattern (`catalog-relation`), and `\di` where a name is not the one PostgreSQL would have given
+  or a temporary table is named as an index (`catalog-system`, `catalog-temporary`; 6ek); pgJDBC's `getCrossReference` and the rest of its
+  metadata past a schema browser's calls, a call that could reach PostgreSQL's own relations (`catalog-system`), `getColumns` of such an
+  identity column (`catalog-column`), `getTypeInfo` while a table's name begins with `_` or is 63 bytes long (`catalog-system`), a pattern
+  ending in its escape (`catalog-pattern`), binary results of other types (`binary-format`; 6ei); any other `SET` or `SHOW`
+  (`session-setting`), a `SET` in a transaction (`session-in-transaction`), a time zone other than UTC (one given at login is not read),
+  and an `application_name` given at login (6eh); `pg_catalog`'s other relations
   (`pg_index`, `pg_tables`), a relation's oid as PostgreSQL numbers it, every other view of `information_schema`, the views' `..._catalog`
   columns, PostgreSQL's own rows in them (a statement they could reach is refused `catalog-system`), a temporary table's rows (a view read
   while one is held is refused `catalog-temporary`), `column_default` where it depends on how a default was written, an identity's columns,

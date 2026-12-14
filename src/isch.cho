@@ -334,6 +334,9 @@ pub fn def_of[&p, &o](sp: &p [byte], out: &!o [byte]) -> [] int {
             ty = row.t_int();
         } else if c == 'f' {
             ty = row.t_float4();
+        } else if c == 'z' {
+            // (`pg_roles`' `rolvaliduntil`: docs/m3-engine.md 6ek)
+            ty = row.t_tstz();
         }
         out[at] = byte_of(ty);
         out[at + 1] = byte_of(0);

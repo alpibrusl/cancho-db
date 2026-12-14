@@ -4418,6 +4418,29 @@ ENGINE = [
     ("pgcat: length is not known as a comparison's", 'src/pgexpr.cho', '    if tag == 4 && called(e, at, "length") {', '    if tag == 4 && called(e, at, "lengthx") {'),
     ('pgcat: length is not printed', 'src/pgexpr.cho', '        if !called(e, at, "length") || commit.be(e, at + 9, 4) != 1', '        if !called(e, at, "lengthx") || commit.be(e, at + 9, 4) != 1'),
     ('pgcat: a negated constant is its value', 'src/pgexpr.cho', '        return int_const(out, o, 0 - row.int_at(e, at + 4));', '        return int_const(out, o, row.int_at(e, at + 4));'),
+    # psql's \\di, \\du and \\df (docs/m3-engine.md 6ek), judged by the same part of the differential
+    ("pgcat: psql's lists are not read", 'src/front.cho', '        let pl = pglists.rewrite(pg, w, sql, root, px);', '        let pl = 0 - 1;'),
+    ("pgcat: a list may go on after psql's text", 'src/pglists.cho', '            if exec.same(sq, 0, l, t, 0, len(t)) {', '            if l >= len(t) && exec.same(sq, 0, len(t), t, 0, len(t)) {'),
+    ('pgcat: \\df is not one of them', 'src/pglists.cho', '    return 3;', '    return 2;'),
+    ('pgcat: the indexes in the order found', 'src/pglists.cho', '        return " A ORDER BY A.e0, A.e1";', '        return " A";'),
+    ("pgcat: an index's name keeps the room's", 'src/pglists.cho', 'A.e1 AS \\"Name\\", A.e2 AS \\"Type\\"', 'A.e1, A.e2 AS \\"Type\\"'),
+    ("pgcat: \\di's schema is a text", 'src/pglists.cho', '"e0:n e1:n e2:t e3:n e4:n"', '"e0:t e1:n e2:t e3:n e4:n"'),
+    ("pgcat: \\df's type is a name", 'src/pglists.cho', '    return "e0:n e1:n e2:t e3:t e4:t";', '    return "e0:n e1:n e2:t e3:t e4:n";'),
+    ('pgcat: rolvaliduntil is a text', 'src/pglists.cho', 'rolvaliduntil:z', 'rolvaliduntil:t'),
+    ('pgcat: rolvaliduntil is a timestamp', 'src/isch.cho', '            ty = row.t_tstz();\n        }', '            ty = row.t_ts();\n        }'),
+    ("pgcat: postgres has a connection limit", 'src/pglists.cho', '        o = isch.int_v(one, o, 0 - 1);', '        o = isch.int_v(one, o, 0);'),
+    ("pgcat: postgres does not bypass row security", 'src/pglists.cho', '        o = bool_v(one, o, true);\n        o = bool_v(one, o, true);\n        rc = add(w, one, o);', '        o = bool_v(one, o, true);\n        o = bool_v(one, o, false);\n        rc = add(w, one, o);'),
+    ("pgcat: postgres is no superuser", 'src/pglists.cho', '        while i < 5 {', '        o = bool_v(one, o, false);\n        while i < 4 {'),
+    ('pgcat: no role', 'src/pglists.cho', '    } else if kind == 1 {\n        rc = role_row(w);', '    } else if kind == 5 {\n        rc = role_row(w);'),
+    ('pgcat: an index pg_ is listed', 'src/pglists.cho', "    if len(name) >= 3 && int_of(name[0]) == 'p' && int_of(name[1]) == 'g' && int_of(name[2]) == '_' {", '    if false {'),
+    ('pgcat: a temporary table hides no index', 'src/pglists.cho', '    if temp.find(w, name) > 0 {', '    if false {'),
+    ("pgcat: \\di takes any name PostgreSQL gave", 'src/pglists.cho', '        var nr = pgcat.named_so(pg, w, root);', '        var nr = 0;'),
+    ("pgcat: \\di takes constraints of one name", 'src/pglists.cho', '            nr = pgfoot.names_once(pg, w, root);', '            nr = 0;'),
+    ('pgcat: no key is an index', 'src/pglists.cho', '                    rc = index_row(w, kn[1..kk], tn[0..tl]);', '                    rc = 0;'),
+    ("pgcat: an index is its own table", 'src/pglists.cho', '            rc = index_row(w, idx[at + 1..at + 1 + l], idx[at + 2 + l..at + 2 + l + tl]);', '            rc = index_row(w, idx[at + 1..at + 1 + l], idx[at + 1..at + 1 + l]);'),
+    ('pgcat: an index is a table', 'src/pglists.cho', '        o = isch.text_s(one, o, "index");', '        o = isch.text_s(one, o, "table");'),
+    ("pgcat: an index's owner is another", 'src/pglists.cho', '        o = isch.text_s(one, o, "postgres");\n        o = isch.text_v(one, o, table);', '        o = isch.text_s(one, o, "Postgres");\n        o = isch.text_v(one, o, table);'),
+    ("pgcat: an index's schema is another", 'src/pglists.cho', '        var o = isch.text_s(one, 0, "public");', '        var o = isch.text_s(one, 0, "main");'),
     # 7: a pattern of branches (src/regex.cho)
     ('regex: a pattern of branches is its first', 'src/regex.cho', '                if found == 0 {\n                    let m = matches(p[a..z], prog, s);', '                if a == 0 {\n                    let m = matches(p[a..z], prog, s);'),
     ("regex: `|` in a bracket expression cuts the pattern", 'src/regex.cho', "        } else if c == '[' {\n            var k = i + 1;\n            if k < n && int_of(p[k]) == '^' {\n                k = k + 1;\n            }\n            if k < n && int_of(p[k]) == ']' {\n                k = k + 1;\n            }\n            var open = true;\n            while open && k < n {\n                if int_of(p[k]) == '[' && k + 1 < n && int_of(p[k + 1]) == ':' {\n                    k = k + 2;\n                    while k + 1 < n && !(int_of(p[k]) == ':' && int_of(p[k + 1]) == ']') {\n                        k = k + 1;\n                    }\n                    k = k + 2;\n                } else if int_of(p[k]) == '\\\\' {\n                    k = k + 2;\n                } else if int_of(p[k]) == ']' {\n                    open = false;\n                } else {\n                    k = k + 1;\n                }\n            }\n            i = k + 1;", "        } else if c == '#' {\n            i = i + 1;"),
@@ -5969,7 +5992,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -6039,7 +6062,7 @@ SHADOW_ENGINE_TEEONLY = [
 # What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
 ENGINE_SRCS = ("lex", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "aggd", "oagg", "checks", "refs", "gencol",
-               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "sessq", "jdbcrows", "pgtypes", "jdbcmeta", "pgcat",
+               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "pglists", "sessq", "jdbcrows", "pgtypes", "jdbcmeta", "pgcat",
                "front", "temp", "wipe", "drive", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
                "merge", "tlsio", "tlsid")
 
@@ -6273,7 +6296,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
+    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
