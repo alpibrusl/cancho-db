@@ -423,6 +423,13 @@ fn hex_digit(v: int) -> [] int {
     return 'a' + v - 10;
 }
 
+// Whether client `k`'s token has expired since its login (docs/m1-proxy.md D13): by the time a commit made now would carry, so none is made that a verifier would find expired.
+pub fn lapsed[&c](core: &!c shared.Core, k: int) -> [] bool {
+    let now = contents(core.aux)[1];
+    let at = k * shared.token_max();
+    return token.expired(contents(core.tokb)[at..at + contents(core.state)[shared.stride() * k + 12]], now / 4294967296, now % 4294967296);
+}
+
 // End client `k`'s transaction on its upstream connection: build the commit, make it durable, make it permanent. 0 if it is done (or there
 // was nothing to record); 1 if PostgreSQL refused (nothing is in the log); 2 if the log could not be written (PostgreSQL is rolled back and
 // nothing is in the log); -1 if the upstream was lost, or an upstream step after the log append failed (the log has the commit; the next
@@ -443,6 +450,15 @@ pub fn conclude[&t, &c](tab: &!t conns.Table, core: &!c shared.Core, k: int) -> 
         return r;
     }
     let wrote = ai[8 * k + 3] == 1;
+    if lapsed(core, k) {
+        // the token expired while the statement ran (D13)
+        let er = upstream_exec(tab, core, b, "ROLLBACK");
+        reset(core, k);
+        if er < 0 {
+            return 0 - 1;
+        }
+        return 7;
+    }
     if contents(core.store.chain)[2] >= shared.ids_max() {
         // the recovery table is full: no further commit can be made safely (a restart refuses this log too)
         upstream_exec(tab, core, b, "ROLLBACK");
