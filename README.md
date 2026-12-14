@@ -76,9 +76,10 @@ transaction):
     `version()`, `current_schema()`, `current_database()`, `current_catalog`, `current_user` and `session_user`, so that
     `DriverManager.getConnection`, `getMetaData().getCatalogs()` and a plain `select` work (6eh);
   - what a GUI's schema browser asks through pgJDBC, printed as against PostgreSQL 16: `getSchemas`, `getTables`, `getColumns`,
-    `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`, `getExportedKeys`, `getProcedures`, `getFunctions` and `getTypeInfo`, recognized
-    by their text, and results in binary where a driver asks them so, for the integers, booleans, times and texts (6ei, 6ej); a `serial`,
-    `bigserial`, `smallserial` or `generated always as identity` column is shown as it was declared, there and in psql's `\d TABLE` (6ej);
+    `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`, `getExportedKeys`, `getCrossReference`, `getProcedures`, `getFunctions` and
+    `getTypeInfo`, recognized by their text, and results in binary where a driver asks them so, for the integers, booleans, times and texts
+    (6ei, 6ej, 6el); a `serial`, `bigserial`, `smallserial` or `generated always as identity` column is shown as it was declared, there
+    and in psql's `\d TABLE` (6ej);
   - `check` constraints of any expression it computes, including `~`, `!~` and `length`;
   - references to another table's key, with `on delete cascade` and `set null`.
 - **History**: `AS OF` a commit, and an erase that removes a row and every past version of it from the file,
@@ -133,8 +134,8 @@ the engine. Its later checks are to be counted again.
   declared (its default, `catalog-column`), a check written with a function other than `length` or an `in` of a `bigint` column
   (`catalog-function`), a constraint's name PostgreSQL would have numbered (`catalog-system`), and psql 18's text of it (6eg); `\di+`,
   `\du+`, `\df+` and these commands with a pattern (`catalog-relation`), and `\di` where a name is not the one PostgreSQL would have given
-  or a temporary table is named as an index (`catalog-system`, `catalog-temporary`; 6ek); pgJDBC's `getCrossReference` and the rest of its
-  metadata past a schema browser's calls, a call that could reach PostgreSQL's own relations (`catalog-system`), `getColumns` of such an
+  or a temporary table is named as an index (`catalog-system`, `catalog-temporary`; 6ek); the rest of pgJDBC's metadata past a schema
+  browser's calls (`getTablePrivileges`, `getBestRowIdentifier`), a call that could reach PostgreSQL's own relations (`catalog-system`), `getColumns` of such an
   identity column (`catalog-column`), `getTypeInfo` while a table's name begins with `_` or is 63 bytes long (`catalog-system`), a pattern
   ending in its escape (`catalog-pattern`), binary results of other types (`binary-format`; 6ei); any other `SET` or `SHOW`
   (`session-setting`), a `SET` in a transaction (`session-in-transaction`), a time zone other than UTC (one given at login is not read),
