@@ -15,6 +15,7 @@ import cdb.eval;
 import cdb.isch;
 import cdb.pgcat;
 import cdb.pgfoot;
+import cdb.pglists;
 import cdb.sessq;
 import cdb.jdbcmeta;
 import cdb.pager;
@@ -104,6 +105,16 @@ pub fn rewrite[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
             fl = body(pg, w, b, ft[0..fl], true, root);
         } else if fl != 0 - 1 {
             fl = told(b, fl);
+        }
+    }
+    // psql's `\di`, `\du` and `\df`, each recognised whole (docs/m3-engine.md 6ek)
+    region p {
+        let px = alloc_slice[p](512, byte_of(0));
+        let pl = pglists.rewrite(pg, w, sql, root, px);
+        if pl >= 0 {
+            fl = body(pg, w, b, px[0..pl], true, root);
+        } else if pl != 0 - 1 {
+            fl = told(b, pl);
         }
     }
     // a SELECT of the session's functions alone, as a driver asks when it connects (docs/m3-engine.md 6eh)

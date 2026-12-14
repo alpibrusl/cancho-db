@@ -631,7 +631,7 @@ fn db_oid(slot: int) -> [] int {
     return 4000000000 + slot;
 }
 
-// `pg_class`: a row for each table and each sequence of the tree, and for each identity column (a `serial` is one) the sequence PostgreSQL makes for it,
+// `pg_class`: a row for each table and each sequence of the tree, and for each identity column (a `serial` too) the sequence PostgreSQL makes for it,
 // named `TABLE_COLUMN_seq` (its `ChooseRelationName`): its number in the room, or a refusal. A name beginning `pg_`, which PostgreSQL's search path could hide
 // behind one of its own, refuses the statement; so does such a sequence's name where PostgreSQL would have chosen another (one over 63 bytes, which it cuts,
 // or one a relation of the tree already has, which it numbers). Into `inames` the names of the branch's indexes, each with its table's (a length byte
@@ -679,7 +679,7 @@ fn build_class[&z, &q, &x](pg: &!z pager.Pager, w: &!q exec.Work, root: int, ina
                 if ic >= 0 {
                     let col = row.col_name(contents(w.ent)[6..6 + tables.def_len(contents(w.ent))], ic);
                     sl = numbered(seqs, sl, num);
-                    sl = listed(seqs, sl, name, col);
+                    sl = pgdesc.listed(seqs, sl, name, col);
                 }
                 if hidden(name) {
                     rc = codes.cat_system();
@@ -691,7 +691,7 @@ fn build_class[&z, &q, &x](pg: &!z pager.Pager, w: &!q exec.Work, root: int, ina
                     // (every table of the tree has a key: a CREATE TABLE without one is refused; and so an index)
                     let e = contents(w.ent)[0..nv];
                     il = pgdesc.key_name(inames, il, name);
-                    il = listed(inames, il, name, name[0..0]);
+                    il = pgdesc.listed(inames, il, name, name[0..0]);
                     let o = class_row(one, rel_oid(num), name, "r", 2, pgdesc.checks_of(fs, nf, num, e), true, pgdesc.referenced(fs, nf, num));
                     if il < 0 {
                         rc = exec.too_big();
@@ -836,7 +836,7 @@ pub fn relations[&z, &q, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, o
                 }
                 let ic = tables.identity_col(contents(w.ent)[0..nv]);
                 if ic >= 0 {
-                    let sl = listed(nm, 0, name, row.col_name(contents(w.ent)[6..6 + tables.def_len(contents(w.ent))], ic));
+                    let sl = pgdesc.listed(nm, 0, name, row.col_name(contents(w.ent)[6..6 + tables.def_len(contents(w.ent))], ic));
                     if sl > 0 {
                         o = rel_put(out, o, 'S', nm[1..sl]);
                     }
@@ -914,50 +914,6 @@ fn named_after[&x, &m](inames: &x [byte], il: int, at: int, name: &m [byte]) -> 
     return false;
 }
 
-// `a`, then `_`, `b` and `_seq` where `b` is not empty, into `out` at `p` (a length byte first): where it ends, or -1. A name of 64 bytes stands for any longer.
-fn listed[&o, &a, &c](out: &!o [byte], p: int, a: &a [byte], b: &c [byte]) -> [] int {
-    if p < 0 || p + 1 + 64 > len(out) {
-        return 0 - 1;
-    }
-    var l = len(a);
-    if len(b) > 0 {
-        l = l + len(b) + 5;
-    }
-    if l > 64 {
-        l = 64;
-    }
-    var q = p + 1;
-    var i = 0;
-    while i < len(a) && q < p + 1 + l {
-        out[q] = a[i];
-        q = q + 1;
-        i = i + 1;
-    }
-    if len(b) > 0 {
-        q = text_to(out, q, p + 1 + l, "_");
-        i = 0;
-        while i < len(b) && q < p + 1 + l {
-            out[q] = b[i];
-            q = q + 1;
-            i = i + 1;
-        }
-        q = text_to(out, q, p + 1 + l, "_seq");
-    }
-    out[p] = byte_of(l);
-    return p + 1 + l;
-}
-
-fn text_to[&o](out: &!o [byte], q0: int, z: int, t: &static [byte]) -> [] int {
-    var q = q0;
-    var i = 0;
-    while i < len(t) && q < z {
-        out[q] = byte_of(int_of(t[i]));
-        q = q + 1;
-        i = i + 1;
-    }
-    return q;
-}
-
 // The number `num` into `out` at `p`, four bytes: where it ends, or -1.
 fn numbered[&o](out: &!o [byte], p: int, num: int) -> [] int {
     if p < 0 || p + 4 > len(out) {
@@ -970,7 +926,7 @@ fn numbered[&o](out: &!o [byte], p: int, num: int) -> [] int {
 fn seq_named[&o, &a](names: &!o [byte], nl: int, name: &a [byte]) -> [] int {
     let l = len(name);
     if l >= 4 && int_of(name[l - 4]) == '_' && int_of(name[l - 3]) == 's' && int_of(name[l - 2]) == 'e' && int_of(name[l - 1]) == 'q' {
-        return listed(names, nl, name, name[0..0]);
+        return pgdesc.listed(names, nl, name, name[0..0]);
     }
     return nl;
 }

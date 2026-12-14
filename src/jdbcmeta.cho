@@ -18,7 +18,7 @@ import cdb.temp;
 // which matches LIKE's patterns); where a system schema or the connection's temporary tables could add rows, refused.
 
 // The families: 0 `getSchemas`, 1 `getTables`, 2 `getColumns`, 3 `getPrimaryKeys`, 4 `getIndexInfo`, 5 `getImportedKeys`, 6 `getExportedKeys`,
-// 7 `getProcedures`, 8 `getFunctions`, 9 `max_index_keys`. What `matched` finds is in `ps`: [0] the family, [1] the parameter of the schema's filter (0:
+// 7 `getProcedures`, 8 `getFunctions`, 9 `max_index_keys`, 10 and 11 `getTypeInfo` (6ej). What `matched` finds is in `ps`: [0] the family, [1] the parameter of the schema's filter (0:
 // none), [2] the relation's (a procedure's), [3] the column's, [4] 1 for `getIndexInfo`'s unique alone, [5] 1 if `getTables` names table types, [6] which
 // (a bit for each `clause`), [7] how many parameters.
 pub fn max_text() -> [] int {
@@ -171,6 +171,15 @@ fn max_keys() -> [] &static [byte] {
     return "SELECT setting FROM pg_catalog.pg_settings WHERE name='max_index_keys'";
 }
 
+// `getTypeInfo`'s two statements, whole (docs/m3-engine.md 6ej 3): each type's name and oid (10), and what pgJDBC keeps of every type (11).
+fn type_names() -> [] &static [byte] {
+    return "SELECT t.typname,t.oid FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON (t.typnamespace = n.oid) WHERE n.nspname != 'pg_toast' AND (t.typrelid OPERATOR(pg_catalog.=) 0 OR (SELECT c.relkind = 'c' FROM pg_catalog.pg_class c WHERE c.oid = t.typrelid))";
+}
+
+fn type_kinds() -> [] &static [byte] {
+    return "SELECT typinput OPERATOR(pg_catalog.=) 'pg_catalog.array_in'::regproc as is_array, typtype, typname, pg_type.oid FROM pg_catalog.pg_type ORDER BY pg_catalog.pg_type_is_visible(pg_type.oid) DESC, pg_type.oid DESC";
+}
+
 // The family of the squashed text `s` (`ps` filled as above), or -1 if it is none of them.
 fn matched[&s, &p](s: &s [byte], ps: &!p [int]) -> [] int {
     var k = 0;
@@ -181,6 +190,14 @@ fn matched[&s, &p](s: &s [byte], ps: &!p [int]) -> [] int {
     if ends(s, 0, max_keys()) {
         ps[0] = 9;
         return 9;
+    }
+    if ends(s, 0, type_names()) {
+        ps[0] = 10;
+        return 10;
+    }
+    if ends(s, 0, type_kinds()) {
+        ps[0] = 11;
+        return 11;
     }
     var f = 0;
     while f < 9 {
@@ -426,6 +443,13 @@ fn beyond[&p, &a, &b](f: int, ps: &p [int], ns: &a [byte], nl: int, rel: &b [byt
     }
     if f == 5 || f == 6 {
         if temp {
+            return codes.cat_temporary();
+        }
+        return 0;
+    }
+    if f == 10 || f == 11 {
+        // (a temporary table's row type and array are in its temporary schema)
+        if held {
             return codes.cat_temporary();
         }
         return 0;

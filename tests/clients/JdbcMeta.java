@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
-// pgJDBC's metadata as a GUI's schema browser reads it (docs/m3-engine.md 6ei, tests/engine_jdbcmeta.py): invented tables made, then getSchemas, getTables,
-// getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, getProcedures and getFunctions, each ResultSet printed whole (its columns'
-// labels and type names, then every value as getString gives it). The same program against PostgreSQL 16.15 and the engine's server prints the same text.
+// pgJDBC's metadata as a GUI's schema browser reads it (docs/m3-engine.md 6ei, 6ej, tests/engine_jdbcmeta.py): invented tables made, then getSchemas,
+// getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, getProcedures, getFunctions and getTypeInfo, each ResultSet
+// printed whole (its columns' labels and type names, then every value as getString gives it). The same program against PostgreSQL 16.15 and the engine's server prints the same text.
 // java -cp postgresql-42.7.15.jar JdbcMeta.java PORT DATABASE [ddl]
 import java.sql.*;
 import java.util.Properties;
@@ -16,6 +16,11 @@ public class JdbcMeta {
         "create unique index crate_two on crate (small, k)",
         "create table \"Mixed\" (\"Key\" text primary key, ref integer references crate (k) on delete set null, t timestamp)",
         "create table plank (a integer primary key, b text default 'it''s')",
+        "create table reel (id serial primary key, n integer)",
+        "create table \"Tally\" (\"Id\" bigserial primary key, w text)",
+        "create table nib (id integer primary key, s smallserial)",
+        "create table line (k integer primary key)",
+        "create table seqd (id integer generated always as identity primary key, n integer)",
     };
 
     static void print(String what, ResultSet rs) throws SQLException {
@@ -52,7 +57,7 @@ public class JdbcMeta {
             print("getTables(public, %, TABLE VIEW)", m.getTables(null, "public", "%", new String[] {"TABLE", "VIEW"}));
             print("getTables(public, %, null)", m.getTables(null, "public", "%", null));
             print("getTables(public, cr%, null)", m.getTables(null, "public", "cr%", null));
-            for (String t : new String[] {"depot", "crate", "Mixed", "plank", "nothing"}) {
+            for (String t : new String[] {"depot", "crate", "Mixed", "plank", "reel", "Tally", "nib", "seqd", "nothing"}) {
                 print("getColumns(public, " + t + ", %)", m.getColumns(null, "public", t, "%"));
                 print("getPrimaryKeys(public, " + t + ")", m.getPrimaryKeys(null, "public", t));
                 print("getIndexInfo(public, " + t + ", false)", m.getIndexInfo(null, "public", t, false, true));
@@ -62,6 +67,7 @@ public class JdbcMeta {
             print("getColumns(public, %, l%)", m.getColumns(null, "public", "%", "l%"));
             print("getProcedures(public, %)", m.getProcedures(null, "public", "%"));
             print("getFunctions(public, %)", m.getFunctions(null, "public", "%"));
+            print("getTypeInfo", m.getTypeInfo());
         }
     }
 }

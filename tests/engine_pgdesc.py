@@ -24,21 +24,21 @@ TABLES = [
     "create sequence counter_no",
     "create table tally (id integer generated always as identity primary key, n integer)",
     "create table spool (id serial primary key, tag text)",
+    # (a `bigserial` whose sequence's name `quote_ident` quotes, 6ej 2)
+    "create table \"Spindle\" (\"Id\" bigserial primary key)",
     "create table doubled (id integer primary key, a integer, b integer generated always as (a * 2) stored)",
     # (a name of 63 bytes: PostgreSQL names its key with the name cut to 58)
     "create table a_shelf_whose_name_is_long_enough_that_its_key_name_is_cut_shor (id integer primary key)",
 ]
 
-# The tables whose three statements are answered, and those whose third is refused (6ef 3: what the engine does not keep).
-ANSWERED = ["shelf", "bin", "loose", "counter_no"]
-COLUMNS_REFUSED = ["tally", "spool", "doubled"]
+# The tables whose three statements are answered (an identity column's and a `serial`'s as declared, 6ej 1), and those whose third is refused (6ef 3:
+# what the engine does not keep).
+ANSWERED = ["shelf", "bin", "loose", "counter_no", "tally", "spool", "Spindle"]
+COLUMNS_REFUSED = ["doubled"]
 
 # (label, statement, tag[, PostgreSQL's code]): `{T}` is the oid of table T as that side gave it. Refused on purpose; PostgreSQL 16 answers each, or
 # gives the code.
 REFUSED = [
-    # an identity column (and a `serial`, which the engine keeps alike): whether it has a default, which, and `attidentity`
-    ("identity", "select a.attname, a.attidentity from pg_catalog.pg_attribute a where a.attrelid = '{tally}' and a.attnum > 0", "catalog-column"),
-    ("serial", "select a.attname, a.atthasdef from pg_catalog.pg_attribute a where a.attrelid = '{spool}' and a.attnum > 0", "catalog-column"),
     # a generated column's expression, as a default
     ("generated", "SELECT a.attname, (SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid, true) FROM pg_catalog.pg_attrdef d WHERE d.adrelid = a.attrelid "
      "AND d.adnum = a.attnum AND a.atthasdef) FROM pg_catalog.pg_attribute a WHERE a.attrelid = '{doubled}' AND a.attnum > 0", "catalog-column"),
@@ -101,6 +101,10 @@ MORE = [
      "where a.attrelid = '{bin}' and a.attnum > 0 and c.relname = 'bin' and pg_catalog.pg_table_is_visible(c.oid) order by a.attnum"),
     ("the sequence", "select a.attname, a.atttypid, a.attnotnull from pg_catalog.pg_attribute a where a.attrelid = '{counter_no}' and a.attnum > 0 order by 2, 1"),
     ("count", "select count(*) from pg_catalog.pg_attribute a where a.attrelid = '{shelf}'"),
+    # an identity column and a `serial`: whether each has a default, which, and `attidentity` (6ej 1)
+    ("identity", "select a.attname, a.attidentity, a.atthasdef from pg_catalog.pg_attribute a where a.attrelid = '{tally}' and a.attnum > 0 order by 1"),
+    ("serial", "select a.attname, a.attidentity, a.atthasdef, a.attnotnull from pg_catalog.pg_attribute a where a.attrelid = '{spool}' and a.attnum > 0 "
+     "order by 1"),
     ("classes", "SELECT c.relname, c.relchecks, c.relhasindex, c.relhastriggers, c.relreplident, c.relkind FROM pg_catalog.pg_class c "
      "WHERE c.relkind IN ('r', 'S') AND c.relnamespace = 2200 ORDER BY 1"),
     ("by name", "SELECT c.relname, c.relkind FROM pg_catalog.pg_class c WHERE c.relname = 'loose' AND pg_catalog.pg_table_is_visible(c.oid)"),
@@ -259,12 +263,66 @@ def pgdesc(ec):
         refused += 1
     print("engine_check: 6ef: %d statements answered as PostgreSQL 16 answers them (%s), %d refused on purpose with their tags"
           % (answered, "live" if live16 else "recorded answers", refused))
+    return fails + undeclared(ec)
+
+
+# A file made before the engine kept how an identity column was declared (docs/m3-engine.md 6ej 1): tests/fixtures/pre6ej.db, written by 6ei's
+# build/enginecheck (9760a42) from `create table tally (id integer generated always as identity primary key, n integer)`, `create table spool (id serial
+# primary key, tag text)` and `!commit`. Both columns are marked identity alone: their `attidentity`, `atthasdef` and default are refused, the rest answered.
+PRE6EJ = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "pre6ej.db")
+UNDECLARED = [
+    ("attidentity", "select a.attname, a.attidentity from pg_catalog.pg_attribute a where a.attrelid = '{t}' and a.attnum > 0", "refused catalog-column"),
+    ("atthasdef", "select a.attname, a.atthasdef from pg_catalog.pg_attribute a where a.attrelid = '{t}' and a.attnum > 0", "refused catalog-column"),
+    ("default", "SELECT a.attname, (SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid, true) FROM pg_catalog.pg_attrdef d WHERE d.adrelid = a.attrelid "
+     "AND d.adnum = a.attnum AND a.atthasdef) FROM pg_catalog.pg_attribute a WHERE a.attrelid = '{t}' AND a.attnum > 0", "refused catalog-column"),
+    ("names", "select a.attname, a.attnotnull from pg_catalog.pg_attribute a where a.attrelid = '{t}' and a.attnum > 0 order by a.attnum", "ok"),
+]
+
+
+def undeclared(ec):
+    """An identity column of a file made before 6ej, whose declaration the engine did not keep: refused where it would matter. How many disagreements."""
+    fails = 0
+    find = "SELECT c.oid, c.relname FROM pg_catalog.pg_class c WHERE c.relkind = 'r' AND c.relnamespace = 2200 ORDER BY 2"
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "pre6ej.db")
+        with open(PRE6EJ, "rb") as f, open(path, "wb") as g:
+            g.write(f.read())
+        found = answer(ec.run_engine(path, [find])[0])
+        oids = {r[1]: r[0] for r in found[3]} if found[0] == "ok" else {}
+        if sorted(oids) != ["spool", "tally"]:
+            print("FAIL 6ej: the file made before 6ej lists %r" % (found,))
+            return 1
+        stmts = [(t, lab, sql.replace("{t}", oids[t]), want) for t in ("tally", "spool") for lab, sql, want in UNDECLARED]
+        got = [answer(x) for x in ec.run_engine(path, [s for _, _, s, _ in stmts])]
+    for (t, lab, _, want), a in zip(stmts, got):
+        if a[0] != want:
+            fails += 1
+            print("FAIL 6ej %s of %s, made before 6ej: the engine says %s, expected %s" % (lab, t, a[0], want))
+    print("engine_check: 6ej: an identity column of a file made before 6ej: %d statements, its declaration's three refused catalog-column" % len(stmts))
     return fails
 
 
 # PostgreSQL 16.15's answers (database UTF8, collation C, from template0; `OID:T` the oid of table T as that side gave it), recorded by this file's
 # statements on 16 (`ENGINE_CHECK_ONLY=pgcat`, which on 16 fails where the live answer is another).
 RECORDED = {'by name': ('ok', ['relname', 'relkind'], [19, 18], [['loose', 'r']]),
+ 'class Spindle': ('ok',
+                   ['relchecks',
+                    'relkind',
+                    'relhasindex',
+                    'relhasrules',
+                    'relhastriggers',
+                    'relrowsecurity',
+                    'relforcerowsecurity',
+                    'relhasoids',
+                    'relispartition',
+                    '?column?',
+                    'reltablespace',
+                    'reloftype',
+                    'relpersistence',
+                    'relreplident',
+                    'amname'],
+                   [21, 18, 16, 16, 16, 16, 16, 16, 16, 25, 26, 25, 18, 18, 19],
+                   [['0', 'r', 't', 'f', 'f', 'f', 'f', 'f', 'f', '', '0', '', 'p', 'd', 'heap']]),
  'class bin': ('ok',
                ['relchecks',
                 'relkind',
@@ -394,7 +452,9 @@ RECORDED = {'by name': ('ok', ['relname', 'relkind'], [19, 18], [['loose', 'r']]
  'classes': ('ok',
              ['relname', 'relchecks', 'relhasindex', 'relhastriggers', 'relreplident', 'relkind'],
              [19, 21, 16, 16, 18, 18],
-             [['a_shelf_whose_name_is_long_enough_that_its_key_name_is_cut_shor', '0', 't', 'f', 'd', 'r'],
+             [['Spindle', '0', 't', 'f', 'd', 'r'],
+              ['Spindle_Id_seq', '0', 'f', 'f', 'n', 'S'],
+              ['a_shelf_whose_name_is_long_enough_that_its_key_name_is_cut_shor', '0', 't', 'f', 'd', 'r'],
               ['bin', '0', 't', 't', 'd', 'r'],
               ['counter_no', '0', 'f', 'f', 'n', 'S'],
               ['doubled', '0', 't', 'f', 'd', 'r'],
@@ -404,6 +464,10 @@ RECORDED = {'by name': ('ok', ['relname', 'relkind'], [19, 18], [['loose', 'r']]
               ['spool_id_seq', '0', 'f', 'f', 'n', 'S'],
               ['tally', '0', 't', 'f', 'd', 'r'],
               ['tally_id_seq', '0', 'f', 'f', 'n', 'S']]),
+ 'columns Spindle': ('ok',
+                     ['attname', 'format_type', 'pg_get_expr', 'attnotnull', 'attcollation', 'attidentity', 'attgenerated'],
+                     [19, 25, 25, 16, 19, 18, 18],
+                     [['Id', 'bigint', 'nextval(\'"Spindle_Id_seq"\'::regclass)', 't', None, '', '']]),
  'columns bin': ('ok',
                  ['attname', 'format_type', 'pg_get_expr', 'attnotnull', 'attcollation', 'attidentity', 'attgenerated'],
                  [19, 25, 25, 16, 19, 18, 18],
@@ -433,7 +497,16 @@ RECORDED = {'by name': ('ok', ['relname', 'relkind'], [19, 18], [['loose', 'r']]
                     ['made', 'timestamp with time zone', 'now()', 'f', None, '', ''],
                     ['weight', 'bigint', None, 'f', None, '', ''],
                     ['small', 'smallint', None, 'f', None, '', '']]),
+ 'columns spool': ('ok',
+                   ['attname', 'format_type', 'pg_get_expr', 'attnotnull', 'attcollation', 'attidentity', 'attgenerated'],
+                   [19, 25, 25, 16, 19, 18, 18],
+                   [['id', 'integer', "nextval('spool_id_seq'::regclass)", 't', None, '', ''], ['tag', 'text', None, 'f', None, '', '']]),
+ 'columns tally': ('ok',
+                   ['attname', 'format_type', 'pg_get_expr', 'attnotnull', 'attcollation', 'attidentity', 'attgenerated'],
+                   [19, 25, 25, 16, 19, 18, 18],
+                   [['id', 'integer', None, 't', None, 'a', ''], ['n', 'integer', None, 'f', None, '', '']]),
  'count': ('ok', ['count'], [20], [['16']]),
+ 'find Spindle': ('ok', ['oid', 'nspname', 'relname'], [26, 19, 19], [['OID:Spindle', 'public', 'Spindle']]),
  'find bin': ('ok', ['oid', 'nspname', 'relname'], [26, 19, 19], [['OID:bin', 'public', 'bin']]),
  'find counter_no': ('ok', ['oid', 'nspname', 'relname'], [26, 19, 19], [['OID:counter_no', 'public', 'counter_no']]),
  'find doubled': ('ok', ['oid', 'nspname', 'relname'], [26, 19, 19], [['OID:doubled', 'public', 'doubled']]),
@@ -441,9 +514,11 @@ RECORDED = {'by name': ('ok', ['relname', 'relkind'], [19, 18], [['loose', 'r']]
  'find shelf': ('ok', ['oid', 'nspname', 'relname'], [26, 19, 19], [['OID:shelf', 'public', 'shelf']]),
  'find spool': ('ok', ['oid', 'nspname', 'relname'], [26, 19, 19], [['OID:spool', 'public', 'spool']]),
  'find tally': ('ok', ['oid', 'nspname', 'relname'], [26, 19, 19], [['OID:tally', 'public', 'tally']]),
+ 'identity': ('ok', ['attname', 'attidentity', 'atthasdef'], [19, 18, 16], [['id', 'a', 'f'], ['n', '', 'f']]),
  'joined to its class': ('ok', ['relname', 'attname'], [19, 19], [['bin', 'id'], ['bin', 'shelf_id'], ['bin', 'note']]),
  'no such name': ('ok', ['relname'], [19], []),
  'no such oid': ('ok', ['relname'], [19], []),
+ 'serial': ('ok', ['attname', 'attidentity', 'atthasdef', 'attnotnull'], [19, 18, 16, 16], [['id', '', 't', 't'], ['tag', '', 'f', 'f']]),
  'system columns': ('ok',
                     ['attname', 'attnum', 'atttypid', 'format_type', 'attnotnull', 'attcollation'],
                     [19, 21, 26, 25, 16, 26],
