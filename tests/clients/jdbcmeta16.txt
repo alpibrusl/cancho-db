@@ -17,6 +17,7 @@ main | public | nib | TABLE | null |  |  |  |  |
 main | public | plank | TABLE | null |  |  |  |  | 
 main | public | reel | TABLE | null |  |  |  |  | 
 main | public | seqd | TABLE | null |  |  |  |  | 
+main | public | stub | TABLE | null |  |  |  |  | 
 == getTables(public, %, null)
 TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | TABLE_TYPE:text | REMARKS:text | TYPE_CAT:text | TYPE_SCHEM:text | TYPE_NAME:text | SELF_REFERENCING_COL_NAME:text | REF_GENERATION:text
 main | public | Mixed_pkey | INDEX | null |  |  |  |  | 
@@ -34,10 +35,12 @@ main | public | nib_pkey | INDEX | null |  |  |  |  |
 main | public | plank_pkey | INDEX | null |  |  |  |  | 
 main | public | reel_pkey | INDEX | null |  |  |  |  | 
 main | public | seqd_pkey | INDEX | null |  |  |  |  | 
+main | public | stub_pkey | INDEX | null |  |  |  |  | 
 main | public | Tally_Id_seq | SEQUENCE | null |  |  |  |  | 
 main | public | nib_s_seq | SEQUENCE | null |  |  |  |  | 
 main | public | reel_id_seq | SEQUENCE | null |  |  |  |  | 
 main | public | seqd_id_seq | SEQUENCE | null |  |  |  |  | 
+main | public | stub_id_seq | SEQUENCE | null |  |  |  |  | 
 main | public | Mixed | TABLE | null |  |  |  |  | 
 main | public | Slot | TABLE | null |  |  |  |  | 
 main | public | Tally | TABLE | null |  |  |  |  | 
@@ -50,6 +53,7 @@ main | public | nib | TABLE | null |  |  |  |  |
 main | public | plank | TABLE | null |  |  |  |  | 
 main | public | reel | TABLE | null |  |  |  |  | 
 main | public | seqd | TABLE | null |  |  |  |  | 
+main | public | stub | TABLE | null |  |  |  |  | 
 == getTables(public, cr%, null)
 TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | TABLE_TYPE:text | REMARKS:text | TYPE_CAT:text | TYPE_SCHEM:text | TYPE_NAME:text | SELF_REFERENCING_COL_NAME:text | REF_GENERATION:text
 main | public | crate_flag | INDEX | null |  |  |  |  | 
@@ -283,6 +287,10 @@ main | public | depot | id | main | public | bay | depot_id | 1 | 3 | 2 | bay_de
 main | public | depot | id | main | public | crate | depot_id | 1 | 3 | 0 | crate_depot_id_fkey | depot_pkey | 7
 == getCrossReference(, , , )
 PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getColumns(public, stub, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | stub | id | -5 | int8 | 19 | null | 0 | 10 | 0 | null | null | null | null | null | 1 | NO | null | null | null | null | YES | NO
+main | public | stub | w | 12 | text | 2147483647 | null | 0 | 10 | 1 | null | null | null | null | 2147483647 | 2 | YES | null | null | null | null | NO | NO
 == getColumns(public, %, l%)
 TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
 main | public | depot | label | 12 | text | 2147483647 | null | 0 | 10 | 0 | null | null | null | null | 2147483647 | 2 | NO | null | null | null | null | NO | NO
@@ -384,6 +392,13 @@ main | public | seqd | postgres | postgres | SELECT | YES
 main | public | seqd | postgres | postgres | TRIGGER | YES
 main | public | seqd | postgres | postgres | TRUNCATE | YES
 main | public | seqd | postgres | postgres | UPDATE | YES
+main | public | stub | postgres | postgres | DELETE | YES
+main | public | stub | postgres | postgres | INSERT | YES
+main | public | stub | postgres | postgres | REFERENCES | YES
+main | public | stub | postgres | postgres | SELECT | YES
+main | public | stub | postgres | postgres | TRIGGER | YES
+main | public | stub | postgres | postgres | TRUNCATE | YES
+main | public | stub | postgres | postgres | UPDATE | YES
 == getTablePrivileges(public, cr%)
 TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | GRANTOR:varchar | GRANTEE:varchar | PRIVILEGE:varchar | IS_GRANTABLE:varchar
 main | public | crate | postgres | postgres | DELETE | YES
@@ -532,6 +547,7 @@ main | public | nib | null | 2002 | null | null
 main | public | plank | null | 2002 | null | null
 main | public | reel | null | 2002 | null | null
 main | public | seqd | null | 2002 | null | null
+main | public | stub | null | 2002 | null | null
 == getUDTs(null, null)
 TYPE_CAT:name | TYPE_SCHEM:name | TYPE_NAME:name | CLASS_NAME:text | DATA_TYPE:int4 | REMARKS:text | BASE_TYPE:int4
 main | information_schema | cardinal_number | null | 2001 | null | 4
@@ -620,6 +636,7 @@ main | public | nib | null | 2002 | null | null
 main | public | plank | null | 2002 | null | null
 main | public | reel | null | 2002 | null | null
 main | public | seqd | null | 2002 | null | null
+main | public | stub | null | 2002 | null | null
 == getUDTs(null, %_number, DISTINCT)
 TYPE_CAT:name | TYPE_SCHEM:name | TYPE_NAME:name | CLASS_NAME:text | DATA_TYPE:int4 | REMARKS:text | BASE_TYPE:int4
 main | information_schema | cardinal_number | null | 2001 | null | 4
@@ -1065,6 +1082,7 @@ _seqd | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | 
 _bay | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
 _bay_a | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
 _Slot | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_stub | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
 xml | 2009 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
 refcursor | 2012 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
 == getUDTs(null, null) after getTypeInfo
@@ -1155,3 +1173,4 @@ main | public | nib | null | 2002 | null | null
 main | public | plank | null | 2002 | null | null
 main | public | reel | null | 2002 | null | null
 main | public | seqd | null | 2002 | null | null
+main | public | stub | null | 2002 | null | null
