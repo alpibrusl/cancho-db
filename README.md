@@ -71,7 +71,9 @@ transaction):
     listing the branches (6ee); and `\d TABLE` whole, as psql 16 prints it against PostgreSQL 16: its lookup, its row of `pg_class` and
     its columns in `pg_attribute`, with a relation's oid the engine's own (6ef), then its indexes, checks, references both ways and the
     relations a branch has nothing in (policies, statistics, publications, triggers, inheritance; 6eg); and `\di` (the branch's indexes),
-    `\du` (the one role, `postgres`) and `\df` (no function), each in psql 16's text (6ek): all 31 statements psql's recording holds;
+    `\du` (the one role, `postgres`) and `\df` (no function), each in psql 16's text (6ek); and their `+` forms and name patterns (`\d+ TABLE`,
+    `\dn+`, `\du+`, `\dg`, `\df+`, `\dt gad*`, `\d gad?et`, `\di public.*`, `\df foo`, `\l main`), PostgreSQL's own relations, functions and
+    roles listed where a pattern lets them through as far as an exact answer can be given (6en): 74 of the 80 statements psql's recording holds;
   - what pgJDBC asks when it connects, as PostgreSQL 16 answers it: `SET application_name`, `SHOW` of ten settings and the isolation level,
     `version()`, `current_schema()`, `current_database()`, `current_catalog`, `current_user` and `session_user`, so that
     `DriverManager.getConnection`, `getMetaData().getCatalogs()` and a plain `select` work (6eh);
@@ -133,9 +135,11 @@ the engine. Its later checks are to be counted again.
   `engine-unsupported` for the cast, `subquery` for a part that names the statement around it; 6dw);
 - the rest of the catalogue: in `\d TABLE`, a table with an identity column made by an engine before 6ej, which did not keep how it was
   declared (its default, `catalog-column`), a check written with a function other than `length` or an `in` of a `bigint` column
-  (`catalog-function`), a constraint's name PostgreSQL would have numbered (`catalog-system`), and psql 18's text of it (6eg); `\di+`,
-  `\du+`, `\df+` and these commands with a pattern (`catalog-relation`), and `\di` where a name is not the one PostgreSQL would have given
-  or a temporary table is named as an index (`catalog-system`, `catalog-temporary`; 6ek); pgJDBC's `getProcedureColumns` and `getFunctionColumns`
+  (`catalog-function`), a constraint's name PostgreSQL would have numbered (`catalog-system`), and psql 18's text of it (6eg); `\di` where
+  a name is not the one PostgreSQL would have given or a temporary table is named as an index (`catalog-system`, `catalog-temporary`; 6ek);
+  sizes, so `\dt+`, `\di+`, `\d+` and `\l+` (`catalog-size`: PostgreSQL's numbers are its files'), a pattern that lets through a relation or
+  function of PostgreSQL's own (`\dt *`, `\df lower`: `catalog-system`), and one psql passes on that is no name or `*` and `?`
+  (`\dt gad|wid`: `catalog-pattern`; 6en); pgJDBC's `getProcedureColumns` and `getFunctionColumns`
   (`catalog-relation`; 6em), a call that could reach PostgreSQL's own relations (`catalog-system`), one whose answer's order would be
   PostgreSQL's plan's (`engine-order-dependent`), a type looked up while a temporary table is held (`catalog-temporary`), `getColumns` of such an
   identity column (`catalog-column`), `getTypeInfo` while a table's name begins with `_` or is 63 bytes long (`catalog-system`), a pattern

@@ -13,6 +13,7 @@ import tempfile
 import engine_pgdesc
 import engine_pgfoot
 import engine_pglists
+import engine_pgplus
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CLIENTS = os.path.join(HERE, "clients")
@@ -282,9 +283,15 @@ def ec_hex(v):
     return v.hex()
 
 
+# psql's calls of the recording that are refused on purpose (6en): a size, which PostgreSQL measures on its files and the engine does not have; every
+# relation of every schema, PostgreSQL's own among them.
+PSQL_REFUSED = {"\\dt+": "catalog-size", "\\di+": "catalog-size", "\\d+": "catalog-size", "\\l+": "catalog-size", "\\dt+ gad*": "catalog-size",
+                "\\dt *": "catalog-system"}
+
+
 def tally(ec):
     """Every statement of the two recordings through the test program, with the tables they were recorded over: how many the engine answers, and each
-    refusal by its tag. Every statement of psql's must be answered (6ee to 6ek)."""
+    refusal by its tag. Every statement of psql's must be answered (6ee to 6en), but for the calls of PSQL_REFUSED, each refused with its tag."""
     counts = {}
     for client in ("psql", "pgjdbc"):
         st = recorded(client)
@@ -298,7 +305,10 @@ def tally(ec):
         for (call, s, _), h in zip(st, heads):
             k = h if h.startswith("refused") else h.split(" ")[0]
             c[k] = c.get(k, 0) + 1
-            if client == "psql" and not h.startswith("ok "):
+            want = PSQL_REFUSED.get(call) if client == "psql" else None
+            if want is not None and h != "refused " + want:
+                raise SystemExit("engine_check: 6en: psql's %s is not refused %s: %s" % (call, want, h))
+            if client == "psql" and want is None and not h.startswith("ok "):
                 raise SystemExit("engine_check: 6ee: psql's %s is not answered: %s" % (call, h))
         counts[client] = c
         print("engine_check: 6ee: %s's %d recorded statements: %s" % (client, len(st), ", ".join("%s=%d" % kv for kv in sorted(c.items()))))
@@ -306,7 +316,8 @@ def tally(ec):
 
 
 def pgcat(pg, ec):
-    """6ee's scenes, `\\l`, 6ef's and 6eg's `\\d TABLE`, 6ek's `\\di`, `\\du` and `\\df`, and the recordings counted (docs/m3-engine.md 6ee to 6ek)."""
+    """6ee's scenes, `\\l`, 6ef's and 6eg's `\\d TABLE`, 6ek's `\\di`, `\\du` and `\\df`, 6en's `+` forms and patterns, and the recordings
+    counted (docs/m3-engine.md 6ee to 6en)."""
     fails = 0
     for name, items in SCENES:
         fails += scene(ec, name, items)
@@ -314,5 +325,6 @@ def pgcat(pg, ec):
     fails += engine_pgdesc.pgdesc(ec)
     fails += engine_pgfoot.pgfoot(ec)
     fails += engine_pglists.pglists(ec)
+    fails += engine_pgplus.pgplus(ec)
     tally(ec)
     return fails, []
