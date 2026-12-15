@@ -324,7 +324,12 @@ fn main(world: World) -> [] int {
             let seed = alloc_slice[rr](32, byte_of(0));
             let pk = alloc_slice[rr](32, byte_of(0));
             borrow args as &g in {
-                if arg_count(g) == 5 {
+                if arg_count(g) == 5 && (!fs_covers(fsr, arg(g, 1)) || !fs_covers(fsr, arg(g, 2))) {
+                    // a path `Fs` would trap on (docs/m3-engine.md 6eo): refused before anything is read
+                    borrow mut io as &!e in {
+                        io.error_all(e, "storecheck: refused path-unusable: DIR or KEYFILE has two dots in a row, or is 4,096 bytes or more\n");
+                    }
+                } else if arg_count(g) == 5 {
                     good = true;
                     match open_read(fsr, arg(g, 2)) {
                         Opened::Ok(kf) => {

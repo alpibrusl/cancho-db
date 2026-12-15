@@ -1,3 +1,5 @@
+edition 9;
+
 // verify -- the L1 verifier of docs/spec/commit.md, in cancho.
 //
 //     verify LOG [--expect <64 hex digits>]
@@ -112,6 +114,11 @@ fn parse_hex32[&t, &o](text: &t [byte], out: &!o [byte]) -> [] bool {
 
 // One named file into a buffer, or a message on standard error and `false`. The buffer comes back either way.
 fn load[&h, &f, &i, &p](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, path: &p [byte], text: buffer.Buffer) -> [heap, fs_read(""), file_read, err_write] (buffer.Buffer, bool) {
+    // a path `Fs` would trap on (docs/m3-engine.md 6eo): two dots in a row, or 4,096 bytes or more; refused before it is opened
+    if !fs_covers(fs, path) {
+        io.error_all(io, "verify: refused path-unusable: a file named has two dots in a row, or is 4,096 bytes or more\n");
+        return (text, false);
+    }
     let (grown, got) = read_file(heap, fs, path, text);
     if got < 0 {
         io.error_all(io, "verify: cannot read: ");
@@ -123,8 +130,13 @@ fn load[&h, &f, &i, &p](heap: &!h Heap, fs: &f Fs(""), io: &!i Io, path: &p [byt
 }
 
 fn main(world: World) -> [] int {
-    let Split { io, ffi, fs, heap, args } = split(world);
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
     release(ffi);
+    release(net);
+    release(clock);
+    release(signals);
+    release(exec);
+    release(tty);
 
     var path: &static [byte] = "";
     var have_path = false;

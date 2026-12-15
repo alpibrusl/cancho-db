@@ -265,6 +265,8 @@ echo "== the engine's page file and B+tree (docs/m3-engine.md, M3a): against a m
 "$CANCHO" build --std proxy/btcheck.cho src/btree.cho src/pager.cho src/pstore.cho src/commit.cho src/build.cho -o build/btcheck
 quiet 2 python3 tests/btree_check.py build/btcheck
 quiet 2 python3 tests/pstore_check.py build/btcheck
+echo "== paths on the command lines (docs/m3-engine.md 6eo): every program given a path the language traps on (two dots in a row, 4,096 bytes) refuses it, path-unusable and status 2, never a signal"
+quiet 1 python3 tests/paths_check.py
 echo "== command lines";             python3 tests/cli_test.py vectors build/verify
 echo "== attenuation property";       python3 tests/properties.py 4000 1
 echo "== fuzz (three verifiers, no crash)"; python3 tests/fuzz.py vectors build/verify 3000 1
@@ -304,5 +306,6 @@ echo "== mutants, the shadow run's comparator, the fourth quarter";  MUTANT_SLIC
 echo "== mutants, capture SQL and cdb.fork";  mutants e sql "$CANCHO"
 echo "== mutants, L3a verifier";  mutants e l3a "$CANCHO"
 echo "== mutants, L3a verifier in cancho";  mutants e l3a-cho "$CANCHO"
+echo "== mutants, paths on the command lines";  mutants e paths "$CANCHO"
 echo "== mutants, proxy (end to end, four at once)";  mutants d proxy "$CANCHO"
 echo "all green"

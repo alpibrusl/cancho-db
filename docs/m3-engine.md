@@ -29,6 +29,10 @@ Read from the compiler's `docs/file-writes.md` and builtins:
 * **Durability claims are for Linux only**: on macOS `fsync` does not flush the drive's cache.
 * **No ordered container** in the standard library: the engine brings its own pages, tree and sort.
 * **Memory** is regions of 64 KiB and heap boxes; everything a connection holds is allocated once when the server starts.
+* **A path a capability would not take is a trap, not an error.** `open_read`, `open_new`, `open_rw`, `open_dir` and the other operations of an
+  `Fs` end the process with `SIGILL` on a path with two dots in a row anywhere in it (`a/../b`, and `x..y` too) or of 4,096 bytes or more; the
+  compiler's `docs/filesystem.md` 1.1 and `docs/processes.md` 4.13 state the rule, and `fs_covers` asks it first. So every program here asks
+  `fs_covers` of each path its command line names before it opens anything, and refuses one it would trap on (6eo).
 
 ## 3. Decisions
 
@@ -4933,6 +4937,53 @@ rows by name and its pattern; the roles; `\dn+`'s and `\d+`'s columns; the sizes
 killed; 234 `pgcat:` in all.
 
 **Open.** psql 18's text of these statements, recorded beside 16's.
+
+## 6eo. A path on a command line that the language would trap on
+
+*Each statement is a choice (marked), a read (with the file), measured (with its command), or open.*
+
+**Why (measured).** `build/enginecheck d/../x` ended with `Illegal instruction` (status 132) before it read a line. So did every other program
+of this repository given such a path where it takes one: `python3 tests/paths_check.py DIR` with DIR the builds of 6en ends 64 of its 99 runs
+with a path the language traps on by `SIGILL`, in each of the twelve programs (the other 35 were refused for another reason before the path was
+opened, an empty key file first, say), and `erasecheck DIR ''` the same way: its STOP was read at `[0]`.
+
+**Where it comes from (read: the compiler's `compiler/runtime.ll`, `cancho_path_covers` and `cancho_checked_path`; `docs/filesystem.md` 1.1,
+`docs/processes.md` 4.13).** It is the language's rule and not a fault of the compiler: every operation of an `Fs` checks its path against the
+prefix the capability was narrowed to, and a path that is 4,096 bytes or more, has two dots in a row anywhere, or leaves the prefix, traps
+(`SIGILL`). An `Fs("")` has the empty prefix, so for these programs the trap is exactly "two dots in a row, or 4,096 bytes or more": `a/../b`,
+`..`, and a name such as `x..y` alike. The handle operations (`dir_open_read`, `dir_remove` ...) are not the same: a name of `..` or one with a
+`/` there is a refusal (`Failed`), not a trap. Edition 9's `fs_covers(&Fs, path) -> bool` answers by the same emitted function the trap calls,
+so a program can ask first. A program of its own, with no code of this repository, shows it (measured): one that calls `open_read(fs, arg(g, 1))`
+traps on `a/../x`, `x..y` and `a/..` and opens `x` and `./x`; `open_dir` the same; `fs_covers` answers false for the three and true for the two.
+
+**What is done (choice).** A path is not resolved here (`a/../b` read as `b` is wrong where `a` is a link, and the rule is the language's bound,
+not this repository's to get round): each program asks `fs_covers` of every path its command line names, **before it opens or makes anything**,
+and refuses one it would trap on with the tag `path-unusable`, on standard error, and status 2 (the status of a command line it does not take).
+A path the language takes is opened as before. Where:
+
+| program | the paths asked | where |
+|---|---|---|
+| `engine` | PAGEFILE, KEYFILE, ROOTFILE (not `-`), REVOKEDFILE, `tls=DIRECTORY` | `paths_usable`, before any file is read |
+| `enginecheck`, `btcheck` | PAGEFILE | `main`, before `open_new` |
+| `erasecheck`, `storecheck` | DIR (and `storecheck`'s KEYFILE); `erasecheck`'s STOP must be one character | `main` |
+| `logexport` | PAGEFILE | `main`; tag `path-unusable` beside its `export-` tags, status 2 |
+| `keys` | `root`'s two files; the value of `--key`, `--from`, `--out`, `--list`, `--password-file` | `paths_usable`, before the command |
+| `sidecar` | PASSWORD_FILE | `main`, before it is read and before the listener |
+| `proxy` | the log directory and the signing key file | `with_log`, before the key file is read |
+| `shadow` | ENGINE (its directory and its name are parts of it), REPORT_DIR, `pages=DIR` | `main`, before a directory is opened |
+| `verify`, `l3averify` | every file they read (LOG, `--tokens`, `--stmts`, `--revoked`; `--deltas`, `--base`, `--live-dump`) | `load` |
+
+**Tests (measured).** `python3 tests/paths_check.py` runs each program of the table with each path it takes made `d/../x`, `x..y` and 4,096
+bytes, in a directory of its own (33 cases): every run must end with status 2 and `path-unusable` on standard error, never on a signal, and the
+directory must hold afterwards only what it held before; and once each with a path it takes (`ok`, not there), which must not be refused so;
+133 runs in 0.4 s, all passing, and a stage of `scripts/check.sh`. Each check of the table is undone by a mutant of the group `paths`
+(`tests/mutants.py`, shard `e`, 34 mutants): the group builds the program as `scripts/check.sh` builds it (its line is read from the script) and
+judges it by `tests/paths_check.py` on that program alone; all 34 are killed, most by a signal (`python3 tests/mutants.py paths CANCHO`, about
+5 minutes on four workers).
+
+**Not done.** A path the language refuses is refused, not repaired: a page file named `x..pages` cannot be used, and an operator names it
+otherwise. The `Exec` of `shadow` has the same rule (`exec_covers`); the engine's name is a part of ENGINE, which is asked, so it is not asked
+again.
 
 ## 7. Taking over, safely
 
