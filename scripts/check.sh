@@ -175,8 +175,6 @@ for seed in 1 2 3; do quiet 2 python3 tests/engine_wire.py build/engine build/en
 echo "== the shadow run's comparator (docs/m3-engine.md 6dy J5b, J5c, J5d, J5e, J5f): the engine given what the proxy's clients send, its answers and each commit's images compared, its clock set to PostgreSQL's now(); several clients' crossed units counted beside the measure, a phantom ending the run, a commit the proxy failed given to the engine and rolled back; adversarial engines caught; the clients' bytes unchanged; a dead or stopped engine or comparator, before and midway; a database that is not empty loaded (100,000 rows) and new runs after an end, a sequence drawn during the load, what cannot be loaded said; the proxy's own calls, a load that gives way to a lock, a snapshot's place that is this log's, the unnamed statement across a run's start; nothing of a payload said"
 "$CANCHO" build --std proxy/shadow.cho src/compare.cho src/held.cho src/lex.cho src/shadowmap.cho src/shadowimg.cho src/shadowrep.cho src/shadowio.cho src/shadowload.cho -o build/shadow
 quiet 6 python3 tests/shadow_e2e.py build/proxy build/shadow build/engine build/enginecheck
-echo "== paths on the command lines (docs/m3-engine.md 6eo): every program given a path the language traps on (two dots in a row, 4,096 bytes) refuses it, path-unusable and status 2, never a signal"
-quiet 1 python3 tests/paths_check.py
 echo "== gate 5's first run (docs/m3-engine.md 6dy J5f): the eight end-to-end suites again, a comparator on every proxy each starts (tools/pgtee.py's \$SHADOW_SUITE), each suite on a database of its own: each passes as without one, every comparator ends cleanly, no divergence but the engine's open one (a parameter's description, 6da); the measure of each said"
 quiet 33 python3 tests/shadow_e2e.py build/proxy build/shadow build/engine build/enginecheck suites
 echo "== correlated subqueries through the engine's server (docs/m3-engine.md 6do): joins against the room by the extended protocol, against PostgreSQL; the bound and a token refused; the log verified"
@@ -267,6 +265,8 @@ echo "== the engine's page file and B+tree (docs/m3-engine.md, M3a): against a m
 "$CANCHO" build --std proxy/btcheck.cho src/btree.cho src/pager.cho src/pstore.cho src/commit.cho src/build.cho -o build/btcheck
 quiet 2 python3 tests/btree_check.py build/btcheck
 quiet 2 python3 tests/pstore_check.py build/btcheck
+echo "== paths on the command lines (docs/m3-engine.md 6eo): every program given a path the language traps on (two dots in a row, 4,096 bytes) refuses it, path-unusable and status 2, never a signal"
+quiet 1 python3 tests/paths_check.py
 echo "== command lines";             python3 tests/cli_test.py vectors build/verify
 echo "== attenuation property";       python3 tests/properties.py 4000 1
 echo "== fuzz (three verifiers, no crash)"; python3 tests/fuzz.py vectors build/verify 3000 1
