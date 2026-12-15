@@ -1,0 +1,706 @@
+edition 9;
+module cdb.jdbcmore;
+
+import cdb.exec;
+import cdb.codes;
+import cdb.row;
+import cdb.btree;
+import cdb.tables;
+import cdb.pager;
+import cdb.vtab;
+import cdb.isch;
+import cdb.pgdesc;
+import cdb.pgexpr;
+import cdb.pgcat;
+import cdb.jdbcrows;
+import cdb.temp;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// The rest of pgJDBC's metadata a schema browser asks (docs/m3-engine.md 6em): `getTablePrivileges`, `getColumnPrivileges`, `getBestRowIdentifier`
+// (families 12 to 14 of src/jdbcmeta.cho, which recognises them), `getSQLKeywords`, `getDefaultTransactionIsolation` and the length of a `name` (15 to 17,
+// whole texts), a type looked up by its name or its oid (18, 19), and `getUDTs` (20, recognised here: its text holds a CASE of every type pgJDBC has met).
+// Each answered from a table of the room as PostgreSQL 16.15 answers it, or refused.
+
+// ---- the whole texts (15 to 17), as src/jdbcmeta.cho squashes them
+
+fn keywords() -> [] &static [byte] {
+    return "select string_agg(word, ',') from pg_catalog.pg_get_keywords() where word <> ALL ('{a,abs,absolute,action,ada,add,admin,after,all,allocate,alter,always,and,any,are,array,as,asc,asensitive,assertion,assignment,asymmetric,at,atomic,attribute,attributes,authorization,avg,before,begin,bernoulli,between,bigint,binary,blob,boolean,both,breadth,by,c,call,called,cardinality,cascade,cascaded,case,cast,catalog,catalog_name,ceil,ceiling,chain,char,char_length,character,character_length,character_set_catalog,character_set_name,character_set_schema,characteristics,characters,check,checked,class_origin,clob,close,coalesce,cobol,code_units,collate,collation,collation_catalog,collation_name,collation_schema,collect,column,column_name,command_function,command_function_code,commit,committed,condition,condition_number,connect,connection_name,constraint,constraint_catalog,constraint_name,constraint_schema,constraints,constructors,contains,continue,convert,corr,corresponding,count,covar_pop,covar_samp,create,cross,cube,cume_dist,current,current_collation,current_date,current_default_transform_group,current_path,current_role,current_time,current_timestamp,current_transform_group_for_type,current_user,cursor,cursor_name,cycle,data,date,datetime_interval_code,datetime_interval_precision,day,deallocate,dec,decimal,declare,default,defaults,deferrable,deferred,defined,definer,degree,delete,dense_rank,depth,deref,derived,desc,describe,descriptor,deterministic,diagnostics,disconnect,dispatch,distinct,domain,double,drop,dynamic,dynamic_function,dynamic_function_code,each,element,else,end,end-exec,equals,escape,every,except,exception,exclude,excluding,exec,execute,exists,exp,external,extract,false,fetch,filter,final,first,float,floor,following,for,foreign,fortran,found,free,from,full,function,fusion,g,general,get,global,go,goto,grant,granted,group,grouping,having,hierarchy,hold,hour,identity,immediate,implementation,in,including,increment,indicator,initially,inner,inout,input,insensitive,insert,instance,instantiable,int,integer,intersect,intersection,interval,into,invoker,is,isolation,join,k,key,key_member,key_type,language,large,last,lateral,leading,left,length,level,like,ln,local,localtime,localtimestamp,locator,lower,m,map,match,matched,max,maxvalue,member,merge,message_length,message_octet_length,message_text,method,min,minute,minvalue,mod,modifies,module,month,more,multiset,mumps,name,names,national,natural,nchar,nclob,nesting,new,next,no,none,normalize,normalized,not,\"null\",nullable,nullif,nulls,number,numeric,object,octet_length,octets,of,old,on,only,open,option,options,or,order,ordering,ordinality,others,out,outer,output,over,overlaps,overlay,overriding,pad,parameter,parameter_mode,parameter_name,parameter_ordinal_position,parameter_specific_catalog,parameter_specific_name,parameter_specific_schema,partial,partition,pascal,path,percent_rank,percentile_cont,percentile_disc,placing,pli,position,power,preceding,precision,prepare,preserve,primary,prior,privileges,procedure,public,range,rank,read,reads,real,recursive,ref,references,referencing,regr_avgx,regr_avgy,regr_count,regr_intercept,regr_r2,regr_slope,regr_sxx,regr_sxy,regr_syy,relative,release,repeatable,restart,result,return,returned_cardinality,returned_length,returned_octet_length,returned_sqlstate,returns,revoke,right,role,rollback,rollup,routine,routine_catalog,routine_name,routine_schema,row,row_count,row_number,rows,savepoint,scale,schema,schema_name,scope_catalog,scope_name,scope_schema,scroll,search,second,section,security,select,self,sensitive,sequence,serializable,server_name,session,session_user,set,sets,similar,simple,size,smallint,some,source,space,specific,specific_name,specifictype,sql,sqlexception,sqlstate,sqlwarning,sqrt,start,state,statement,static,stddev_pop,stddev_samp,structure,style,subclass_origin,submultiset,substring,sum,symmetric,system,system_user,table,table_name,tablesample,temporary,then,ties,time,timestamp,timezone_hour,timezone_minute,to,top_level_count,trailing,transaction,transaction_active,transactions_committed,transactions_rolled_back,transform,transforms,translate,translation,treat,trigger,trigger_catalog,trigger_name,trigger_schema,trim,true,type,uescape,unbounded,uncommitted,under,union,unique,unknown,unnamed,unnest,update,upper,usage,user,user_defined_type_catalog,user_defined_type_code,user_defined_type_name,user_defined_type_schema,using,value,values,var_pop,var_samp,varchar,varying,view,when,whenever,where,width_bucket,window,with,within,without,work,write,year,zone}'::text[])";
+}
+
+// PostgreSQL 16.15's answer to it (measured: 6em 2): its keywords that SQL:2003 does not have, in `pg_get_keywords`' order.
+fn keywords_answer() -> [] &static [byte] {
+    return "abort,absent,access,aggregate,also,analyse,analyze,attach,backward,bit,cache,checkpoint,class,cluster,columns,comment,comments,compression,concurrently,configuration,conflict,connection,content,conversion,copy,cost,csv,current_catalog,current_schema,database,delimiter,delimiters,depends,detach,dictionary,disable,discard,do,document,enable,encoding,encrypted,enum,event,exclusive,explain,expression,extension,family,finalize,force,format,forward,freeze,functions,generated,greatest,groups,handler,header,if,ilike,immutable,implicit,import,include,indent,index,indexes,inherit,inherits,inline,instead,isnull,json,json_array,json_arrayagg,json_object,json_objectagg,keys,label,leakproof,least,limit,listen,load,location,lock,locked,logged,mapping,materialized,mode,move,nfc,nfd,nfkc,nfkd,nothing,notify,notnull,nowait,off,offset,oids,operator,owned,owner,parallel,parser,passing,password,plans,policy,prepared,procedural,procedures,program,publication,quote,reassign,recheck,refresh,reindex,rename,replace,replica,reset,restrict,returning,routines,rule,scalar,schemas,sequences,server,setof,share,show,skip,snapshot,stable,standalone,statistics,stdin,stdout,storage,stored,strict,strip,subscription,support,sysid,tables,tablespace,temp,template,text,truncate,trusted,types,unencrypted,unlisten,unlogged,until,vacuum,valid,validate,validator,variadic,verbose,version,views,volatile,whitespace,wrapper,xml,xmlattributes,xmlconcat,xmlelement,xmlexists,xmlforest,xmlnamespaces,xmlparse,xmlpi,xmlroot,xmlserialize,xmltable,yes";
+}
+
+fn isolation() -> [] &static [byte] {
+    return "SELECT setting FROM pg_catalog.pg_settings WHERE name='default_transaction_isolation'";
+}
+
+fn name_length() -> [] &static [byte] {
+    return "SELECT t.typlen FROM pg_catalog.pg_type t, pg_catalog.pg_namespace n WHERE t.typnamespace=n.oid AND t.typname='name' AND n.nspname='pg_catalog'";
+}
+
+fn equals[&s](s: &s [byte], t: &static [byte]) -> [] bool {
+    return len(s) == len(t) && exec.same(s, 0, len(t), t, 0, len(t));
+}
+
+// The family of the squashed text `s` if it is one of the whole texts, else -1.
+pub fn whole[&s](s: &s [byte]) -> [] int {
+    if equals(s, keywords()) {
+        return 15;
+    }
+    if equals(s, isolation()) {
+        return 16;
+    }
+    if equals(s, name_length()) {
+        return 17;
+    }
+    return 0 - 1;
+}
+
+// ---- the answers
+
+// The columns of each family's answer (src/isch.cho `def_of`; `a` an `aclitem[]`), PostgreSQL 16.15's types (measured: 6em 2).
+fn spec(f: int) -> [] &static [byte] {
+    if f == 12 {
+        return "c0:n c1:n c2:n c3:n c4:a";
+    }
+    if f == 13 {
+        return "c0:n c1:n c2:n c3:n c4:a c5:a c6:n";
+    }
+    if f == 14 {
+        // (`c3`, not shown: `attnum`, which it is ordered by)
+        return "c0:n c1:o c2:i c3:i";
+    }
+    if f == 15 || f == 16 {
+        return "c0:t";
+    }
+    if f == 17 {
+        return "c0:s";
+    }
+    if f == 20 {
+        return "c0:n c1:n c2:n c3:t c4:i c5:t c6:i";
+    }
+    // (18 and 19: `getTypeInfo`'s statement 32, `c4` whether the type is visible)
+    return "c0:b c1:c c2:n c3:o c4:b";
+}
+
+fn items(f: int) -> [] &static [byte] {
+    if f == 12 {
+        return "SELECT A.c0 AS \"current_database\", A.c1 AS \"nspname\", A.c2 AS \"relname\", A.c3 AS \"rolname\", A.c4 AS \"relacl\" FROM ";
+    }
+    if f == 13 {
+        return "SELECT A.c0 AS \"current_database\", A.c1 AS \"nspname\", A.c2 AS \"relname\", A.c3 AS \"rolname\", A.c4 AS \"relacl\", A.c5 AS \"attacl\", A.c6 AS \"attname\" FROM ";
+    }
+    if f == 14 {
+        return "SELECT A.c0 AS \"attname\", A.c1 AS \"atttypid\", A.c2 AS \"atttypmod\" FROM ";
+    }
+    if f == 15 {
+        return "SELECT A.c0 AS \"string_agg\" FROM ";
+    }
+    if f == 16 {
+        return "SELECT A.c0 AS \"setting\" FROM ";
+    }
+    if f == 17 {
+        return "SELECT A.c0 AS \"typlen\" FROM ";
+    }
+    if f == 18 {
+        return "SELECT A.c3 AS \"oid\", A.c2 AS \"typname\" FROM ";
+    }
+    if f == 20 {
+        return "SELECT A.c0 AS \"TYPE_CAT\", A.c1 AS \"TYPE_SCHEM\", A.c2 AS \"TYPE_NAME\", A.c3 AS \"CLASS_NAME\", A.c4 AS \"DATA_TYPE\", A.c5 AS \"REMARKS\", A.c6 AS \"BASE_TYPE\" FROM ";
+    }
+    return "SELECT A.c0 AS \"is_array\", A.c1 AS \"typtype\", A.c2 AS \"typname\", A.c3 AS \"oid\" FROM ";
+}
+
+// Its ORDER BY, pgJDBC's.
+fn order(f: int) -> [] &static [byte] {
+    if f == 12 {
+        return " A ORDER BY A.c1, A.c2";
+    }
+    if f == 13 {
+        return " A ORDER BY A.c6";
+    }
+    if f == 14 {
+        return " A ORDER BY A.c3";
+    }
+    if f == 18 {
+        return " A ORDER BY A.c4 DESC, A.c3 DESC LIMIT 1";
+    }
+    if f == 19 {
+        return " A ORDER BY A.c4 DESC, A.c3 DESC";
+    }
+    if f == 20 {
+        return " A ORDER BY A.c4, A.c1, A.c2";
+    }
+    return " A";
+}
+
+// The room's table of family `f` begun: its number, or a refusal.
+fn begin[&q](w: &!q exec.Work, f: int) -> [] int {
+    var k = 0 - 1;
+    region d {
+        let def = alloc_slice[d](800, byte_of(0));
+        let dl = isch.def_of(spec(f), def);
+        if dl > 0 {
+            k = vtab.begin(contents(w.vti), contents(w.vt), def[0..dl]);
+        }
+    }
+    if k < 0 {
+        return exec.too_big();
+    }
+    return k;
+}
+
+// The statement over the room's table `k` into `out`: its length.
+fn statement[&q, &o](w: &!q exec.Work, f: int, k: int, out: &!o [byte]) -> [] int {
+    vtab.keep(contents(w.vti));
+    var o = pgexpr.put_s(out, 0, items(f));
+    o = pgexpr.put_s(out, o, "\"#d");
+    o = isch.digits(out, o, k + 1);
+    o = pgexpr.put_s(out, o, "\"");
+    o = pgexpr.put_s(out, o, order(f));
+    if o < 0 {
+        return exec.too_big();
+    }
+    return o;
+}
+
+// The answer of family `f` (12 to 19; the filters' values `ns`, `rel`, `col` of lengths `nl`, `rl`, `cl`, -2 for none; `none` if a parameter is null)
+// for the branch `cur`: the statement over its table of the room written into `out` (its length), or a refusal.
+pub fn answer[&z, &q, &c, &a, &r, &l, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], f: int, ns: &a [byte], nl: int, rel: &r [byte], rl: int, col: &l [byte], cl: int, none: bool, out: &!o [byte]) -> [file_read] int {
+    var rc = 0;
+    var k = 0 - 1;
+    region g {
+        // (the relations as PostgreSQL names them, read before the room's table is begun: their reading uses the room)
+        let names = alloc_slice[g](16384, byte_of(0));
+        var nn = 0;
+        if !none && f >= 12 && f <= 14 {
+            nn = pgcat.relations(pg, w, root, names);
+        }
+        if nn < 0 {
+            rc = nn;
+        } else {
+            k = begin(w, f);
+            if k < 0 {
+                rc = k;
+            } else if !none {
+                rc = rows(pg, w, root, cur, f, ns, nl, rel, rl, col, cl, names[0..nn]);
+            }
+        }
+    }
+    if rc < 0 {
+        return rc;
+    }
+    return statement(w, f, k, out);
+}
+
+fn rows[&z, &q, &c, &a, &r, &l, &n](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], f: int, ns: &a [byte], nl: int, rel: &r [byte], rl: int, col: &l [byte], cl: int, names: &n [byte]) -> [file_read] int {
+    var rc = 0;
+    if f >= 15 && f <= 17 {
+        region g {
+            let one = alloc_slice[g](2048, byte_of(0));
+            if f == 15 {
+                rc = jdbcrows.add(w, one, isch.text_s(one, 0, keywords_answer()));
+            } else if f == 16 {
+                // (PostgreSQL's default, as `SHOW TRANSACTION ISOLATION LEVEL` answers: 6eh 1)
+                rc = jdbcrows.add(w, one, isch.text_s(one, 0, "read committed"));
+            } else {
+                // (`NAMEDATALEN`: pgJDBC answers one less, 63)
+                rc = jdbcrows.add(w, one, isch.int_v(one, 0, 64));
+            }
+        }
+        return rc;
+    }
+    if f == 18 {
+        return jdbcrows.type_rows(pg, w, root, true, rel, rl, 0 - 1);
+    }
+    if f == 19 {
+        let oid = oid_of(rel, rl);
+        if oid < 0 {
+            return oid;
+        }
+        return jdbcrows.type_rows(pg, w, root, true, rel, 0 - 2, oid);
+    }
+    // (the branch's relations are all `public`'s)
+    if !jdbcrows.passes_s(ns, nl, "public", f != 12) {
+        return 0;
+    }
+    if f == 12 {
+        return privileges(w, cur, rel, rl, names);
+    }
+    return per_column(pg, w, root, cur, f, rel, rl, col, cl, names);
+}
+
+// The oid the text `v` (of length `l`) gives, read as PostgreSQL reads an `int8` (white space around it, a sign); a refusal for a text that is no
+// integer, and for one no oid can be (negative, or past 4294967295): PostgreSQL's errors for them, 22P02 and 22003, would be the answer.
+fn oid_of[&v](v: &v [byte], l: int) -> [] int {
+    if l < 1 || l > len(v) {
+        return codes.cat_oid();
+    }
+    var i = 0;
+    while i < l && space(int_of(v[i])) {
+        i = i + 1;
+    }
+    var neg = false;
+    if i < l && (int_of(v[i]) == '-' || int_of(v[i]) == '+') {
+        neg = int_of(v[i]) == '-';
+        i = i + 1;
+    }
+    var n = 0;
+    var digits = 0;
+    while i < l && int_of(v[i]) >= '0' && int_of(v[i]) <= '9' {
+        if n < 100000000000 {
+            n = n * 10 + int_of(v[i]) - '0';
+        }
+        digits = digits + 1;
+        i = i + 1;
+    }
+    while i < l && space(int_of(v[i])) {
+        i = i + 1;
+    }
+    if digits == 0 || i < l || neg && n > 0 || n > 4294967295 {
+        return codes.cat_oid();
+    }
+    return n;
+}
+
+// White space as PostgreSQL's `int8` input skips it.
+fn space(c: int) -> [] bool {
+    return c == ' ' || c >= 9 && c <= 13;
+}
+
+// `getTablePrivileges`: each table whose name passes `rel` (LIKE), owned by `postgres`, its `relacl` null (the engine grants nothing; pgJDBC makes the
+// owner's privileges of it).
+fn privileges[&q, &c, &r, &n](w: &!q exec.Work, cur: &c [byte], rel: &r [byte], rl: int, names: &n [byte]) -> [] int {
+    var rc = 0;
+    var at = 0;
+    region g {
+        let one = alloc_slice[g](512, byte_of(0));
+        while rc == 0 && at + 2 <= len(names) {
+            let kind = int_of(names[at]);
+            let l = int_of(names[at + 1]);
+            let name = names[at + 2..at + 2 + l];
+            if kind == 'r' && jdbcrows.passes(rel, rl, name, false) {
+                var o = jdbcrows.place(one, 0, cur);
+                o = isch.text_s(one, isch.text_v(one, o, name), "postgres");
+                rc = jdbcrows.add(w, one, isch.null_v(one, o));
+            }
+            at = at + 2 + l;
+        }
+    }
+    return rc;
+}
+
+// `getColumnPrivileges` (13) and `getBestRowIdentifier` (14): for each table whose name is `rel` (or any), its columns whose names pass `col` (LIKE),
+// or its key's columns. Each is ordered by one column alone (the column's name; its number): two tables with a column of one name (of one number) are
+// refused `engine-order-dependent`, PostgreSQL's order of the two being its plan's.
+fn per_column[&z, &q, &c, &r, &l, &n](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], f: int, rel: &r [byte], rl: int, col: &l [byte], cl: int, names: &n [byte]) -> [file_read] int {
+    var rc = 0;
+    var at = 0;
+    region g {
+        let ent = alloc_slice[g](1024, byte_of(0));
+        let one = alloc_slice[g](512, byte_of(0));
+        // (what each table before gave: its columns' names, each a length byte and the name; its key's numbers, a mark for each)
+        let seen = alloc_slice[g](16384, byte_of(0));
+        let nums = alloc_slice[g](1700, 0);
+        var sl = 0;
+        var t = 0;
+        while rc == 0 && at + 2 <= len(names) {
+            let kind = int_of(names[at]);
+            let l = int_of(names[at + 1]);
+            let name = names[at + 2..at + 2 + l];
+            if kind == 'r' && jdbcrows.passes(rel, rl, name, true) {
+                let el = tables.find(pg, contents(w.sc), root, name, contents(w.key), ent);
+                if el < 8 {
+                    rc = codes.cat_function();
+                    if el < 0 && el != btree.not_found() {
+                        rc = exec.tree_err(el);
+                    }
+                } else {
+                    t = t + 1;
+                    let def = ent[6..6 + tables.def_len(ent)];
+                    let before = sl;
+                    var c = 0;
+                    while rc == 0 && c < row.columns(def) {
+                        let cn = row.col_name(def, c);
+                        if f == 13 && jdbcrows.passes(col, cl, cn, false) {
+                            if named_in(seen[0..before], cn) {
+                                rc = exec.order_dependent();
+                            } else if sl + 1 + len(cn) > len(seen) {
+                                rc = exec.too_big();
+                            } else {
+                                seen[sl] = byte_of(len(cn));
+                                sl = exec.copy(cn, 0, len(cn), seen, sl + 1);
+                                var o = jdbcrows.place(one, 0, cur);
+                                o = isch.text_s(one, isch.text_v(one, o, name), "postgres");
+                                o = isch.null_v(one, isch.null_v(one, o));
+                                rc = jdbcrows.add(w, one, isch.text_v(one, o, cn));
+                            }
+                        } else if f == 14 && row.col_pk(def, c) > 0 {
+                            if c >= len(nums) {
+                                rc = exec.too_big();
+                            } else if nums[c] != 0 && nums[c] != t {
+                                rc = exec.order_dependent();
+                            } else {
+                                nums[c] = t;
+                                var o = isch.text_v(one, 0, cn);
+                                o = isch.int_v(one, o, pgdesc.type_oid(row.col_type(def, c)));
+                                o = isch.int_v(one, isch.int_v(one, o, 0 - 1), c + 1);
+                                rc = jdbcrows.add(w, one, o);
+                            }
+                        }
+                        c = c + 1;
+                    }
+                }
+            }
+            at = at + 2 + l;
+        }
+    }
+    return rc;
+}
+
+// Whether `seen` (each a length byte and a name) holds the name `n`.
+fn named_in[&s, &n](seen: &s [byte], n: &n [byte]) -> [] bool {
+    var at = 0;
+    while at < len(seen) {
+        let l = int_of(seen[at]);
+        if l == len(n) && at + 1 + l <= len(seen) && exec.same(seen, at + 1, l, n, 0, l) {
+            return true;
+        }
+        at = at + 1 + l;
+    }
+    return false;
+}
+
+// ---- `getUDTs` (20)
+
+fn white(c: int) -> [] bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 12;
+}
+
+// `t` at `i` of `s`, each space of `t` a run of white space of `s` (one or more), as src/pgfoot.cho `squash` reads them: where it ends, or -1.
+fn wlit[&s](s: &s [byte], i: int, t: &static [byte]) -> [] int {
+    if i < 0 {
+        return 0 - 1;
+    }
+    var j = i;
+    var k = 0;
+    while k < len(t) {
+        if j >= len(s) {
+            return 0 - 1;
+        }
+        if int_of(t[k]) == ' ' {
+            if !white(int_of(s[j])) {
+                return 0 - 1;
+            }
+            while j < len(s) && white(int_of(s[j])) {
+                j = j + 1;
+            }
+        } else {
+            if int_of(s[j]) != int_of(t[k]) {
+                return 0 - 1;
+            }
+            j = j + 1;
+        }
+        k = k + 1;
+    }
+    return j;
+}
+
+// The digits at `i` of `s` (at most ten), into `v[0]`: where they end, or -1.
+fn number[&s, &v](s: &s [byte], i: int, v: &!v [int]) -> [] int {
+    if i < 0 {
+        return 0 - 1;
+    }
+    var j = i;
+    var n = 0;
+    while j < len(s) && j - i < 10 && int_of(s[j]) >= '0' && int_of(s[j]) <= '9' {
+        n = n * 10 + int_of(s[j]) - '0';
+        j = j + 1;
+    }
+    if j == i || j < len(s) && int_of(s[j]) >= '0' && int_of(s[j]) <= '9' {
+        return 0 - 1;
+    }
+    v[0] = n;
+    return j;
+}
+
+// A string literal at `i` of `s` (`''` a quote), its value into `out`: where it ends, -1 if there is none, -2 if its value is longer than `out`.
+fn literal[&s, &o, &v](s: &s [byte], i: int, out: &!o [byte], v: &!v [int]) -> [] int {
+    if i < 0 || i >= len(s) || int_of(s[i]) != '\'' {
+        return 0 - 1;
+    }
+    var j = i + 1;
+    var n = 0;
+    while j < len(s) {
+        if int_of(s[j]) == '\'' {
+            if j + 1 < len(s) && int_of(s[j + 1]) == '\'' {
+                j = j + 1;
+            } else {
+                v[0] = n;
+                return j + 1;
+            }
+        }
+        if n >= len(out) {
+            return 0 - 2;
+        }
+        out[n] = s[j];
+        n = n + 1;
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+// The domains of `information_schema` (PostgreSQL 16.15's five, measured: 6em 3) and their base types' oids.
+fn domain(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "cardinal_number";
+    }
+    if k == 1 {
+        return "character_data";
+    }
+    if k == 2 {
+        return "sql_identifier";
+    }
+    if k == 3 {
+        return "time_stamp";
+    }
+    return "yes_or_no";
+}
+
+fn domain_base(k: int) -> [] int {
+    if k == 0 {
+        return 23;
+    }
+    if k == 2 {
+        return 19;
+    }
+    if k == 3 {
+        return 1184;
+    }
+    return 1043;
+}
+
+// If `sql` is pgJDBC's `getUDTs` (its text, read without a copy of it: the CASE in it names every type pgJDBC has met, and may be longer than any other
+// statement src/front.cho reads): the room's table and the statement over it written into `out` (its length); -1 if it is not; a refusal.
+// The text: a fixed start; ` when base_type.oid OPERATOR(pg_catalog.=) OID then TYPE` for each type pgJDBC knows (`TYPE` its `java.sql.Types`, which
+// `BASE_TYPE` gives a domain of that base); a fixed middle; the types asked (`t.typtype IN ('c','d')`, or `(false` and ` or t.typtype = 'c'` or `'d'` for
+// each); then the name's and the schema's LIKE as literals, each only if given; the order.
+pub fn udts[&z, &q, &c, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], sql: &s [byte], out: &!o [byte]) -> [file_read] int {
+    var rc = 0 - 1;
+    region g {
+        // (the `TYPE` of each domain's base, `java.sql.Types.OTHER` if pgJDBC names none; the filters' values and their lengths, -2 for none)
+        let base = alloc_slice[g](5, 0 - 1);
+        let v = alloc_slice[g](2, 0);
+        let nm = alloc_slice[g](256, byte_of(0));
+        let ns = alloc_slice[g](256, byte_of(0));
+        let kinds = shape(sql, base, nm, ns, v);
+        if kinds >= 0 {
+            rc = udt_answer(pg, w, root, cur, kinds, base, nm, v[0], ns, v[1], out);
+        } else {
+            rc = kinds;
+        }
+    }
+    return rc;
+}
+
+// Whether `sql` is pgJDBC's `getUDTs` (or one of its filters is too long: refused): a statement that only reads, of whatever length (src/drive.cho).
+pub fn is_udts[&s](sql: &s [byte]) -> [] bool {
+    var r = false;
+    region g {
+        let base = alloc_slice[g](5, 0 - 1);
+        let v = alloc_slice[g](2, 0);
+        let nm = alloc_slice[g](256, byte_of(0));
+        let ns = alloc_slice[g](256, byte_of(0));
+        let kinds = shape(sql, base, nm, ns, v);
+        r = kinds != 0 - 1;
+    }
+    return r;
+}
+
+// `getUDTs`' text read: the kinds asked (1 composite, `c`; 2 domains, `d`), each domain's base's `TYPE` into `base`, the filters' values into `nm` and
+// `ns` and their lengths into `v[0]` and `v[1]` (-2 for none); -1 if it is not the text, a refusal for a filter past 256 bytes.
+fn shape[&s, &b, &n, &m, &v](sql: &s [byte], base: &!b [int], nm: &!n [byte], ns: &!m [byte], v: &!v [int]) -> [] int {
+    var i = 0;
+    while i < len(sql) && white(int_of(sql[i])) {
+        i = i + 1;
+    }
+    i = wlit(sql, i, "select current_database() as \"TYPE_CAT\", n.nspname as \"TYPE_SCHEM\", t.typname as \"TYPE_NAME\", null as \"CLASS_NAME\", CASE WHEN t.typtype='c' then 2002 else 2001 end as \"DATA_TYPE\", pg_catalog.obj_description(t.oid, 'pg_type') as \"REMARKS\", CASE WHEN t.typtype = 'd' then (select CASE");
+    if i < 0 {
+        return 0 - 1;
+    }
+    var rc = 0 - 1;
+    region h {
+        var going = true;
+        while going {
+            var j = wlit(sql, i, " when base_type.oid OPERATOR(pg_catalog.=) ");
+            j = number(sql, j, v);
+            let oid = v[0];
+            j = wlit(sql, j, " then ");
+            var neg = false;
+            if j >= 0 && j < len(sql) && int_of(sql[j]) == '-' {
+                neg = true;
+                j = j + 1;
+            }
+            j = number(sql, j, v);
+            if j < 0 {
+                going = false;
+            } else {
+                var k = 0;
+                while k < 5 {
+                    if base[k] == 0 - 1 && domain_base(k) == oid {
+                        base[k] = v[0];
+                        if neg {
+                            base[k] = 0 - v[0];
+                        }
+                    }
+                    k = k + 1;
+                }
+                i = j;
+            }
+        }
+        i = wlit(sql, i, " else 1111 end from pg_type base_type where base_type.oid=t.typbasetype) else null end as \"BASE_TYPE\" from pg_catalog.pg_type t, pg_catalog.pg_namespace n where t.typnamespace = n.oid and n.nspname != 'pg_catalog' and n.nspname != 'pg_toast'");
+        // the types asked: 1 composite (`c`), 2 domains (`d`)
+        var kinds = 0;
+        let both = wlit(sql, i, " and t.typtype IN ('c','d')");
+        if both >= 0 {
+            kinds = 3;
+            i = both;
+        } else {
+            i = wlit(sql, i, " and (false");
+            going = i >= 0;
+            while going {
+                let c = wlit(sql, i, " or t.typtype = 'c'");
+                let d = wlit(sql, i, " or t.typtype = 'd'");
+                if c >= 0 {
+                    kinds = kinds / 2 * 2 + 1;
+                    i = c;
+                } else if d >= 0 {
+                    kinds = kinds % 2 + 2;
+                    i = d;
+                } else {
+                    going = false;
+                }
+            }
+            i = wlit(sql, i, " )");
+        }
+        var nml = 0 - 2;
+        var nsl = 0 - 2;
+        let tn = wlit(sql, i, " and t.typname OPERATOR(pg_catalog.~~) ");
+        if tn >= 0 {
+            i = literal(sql, tn, nm, v);
+            nml = v[0];
+        }
+        let sn = wlit(sql, i, " and n.nspname OPERATOR(pg_catalog.~~) ");
+        if sn >= 0 {
+            i = literal(sql, sn, ns, v);
+            nsl = v[0];
+        }
+        if i == 0 - 2 {
+            // (a filter past 256 bytes, as 6ei's)
+            rc = exec.too_big();
+        } else {
+            i = wlit(sql, i, " order by \"DATA_TYPE\", \"TYPE_SCHEM\", \"TYPE_NAME\"");
+            while i >= 0 && i < len(sql) && white(int_of(sql[i])) {
+                i = i + 1;
+            }
+            if i == len(sql) {
+                v[0] = nml;
+                v[1] = nsl;
+                rc = kinds;
+            }
+        }
+    }
+    return rc;
+}
+
+// `getUDTs`' rows: `information_schema`'s composite types (one for each of its relations) and its five domains, and each table's row type; of the kinds
+// asked, whose schema and name pass the filters (LIKE).
+fn udt_answer[&z, &q, &c, &b, &n, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], kinds: int, base: &b [int], nm: &n [byte], nml: int, ns: &s [byte], nsl: int, out: &!o [byte]) -> [file_read] int {
+    if nml >= 0 && jdbcrows.bad_pattern(nm[0..nml]) || nsl >= 0 && jdbcrows.bad_pattern(ns[0..nsl]) {
+        // (PostgreSQL's error for it, 22025, or rows, by its plan: 6ei 3)
+        return codes.cat_pattern();
+    }
+    // (a temporary table's row type is in the connection's temporary schema)
+    if kinds % 2 == 1 && temp.owned(w) > 0 && jdbcrows.may_s(ns, nsl, "pg_temp_", false) {
+        return codes.cat_temporary();
+    }
+    var rc = 0;
+    var k = 0 - 1;
+    region g {
+        let one = alloc_slice[g](512, byte_of(0));
+        // (the relations read before the room's table is begun: their reading uses the room)
+        let names = alloc_slice[g](16384, byte_of(0));
+        var nn = 0;
+        if kinds % 2 == 1 && jdbcrows.passes_s(ns, nsl, "public", false) {
+            nn = pgcat.relations(pg, w, root, names);
+        }
+        if nn < 0 {
+            rc = nn;
+        } else {
+            k = begin(w, 20);
+            if k < 0 {
+                rc = k;
+            }
+        }
+        if rc == 0 && jdbcrows.passes_s(ns, nsl, "information_schema", false) {
+            if kinds % 2 == 1 {
+                var e = 0;
+                while rc == 0 && e < 2 {
+                    let all = jdbcrows.info_names(e == 1);
+                    var a = 0;
+                    var z = 0;
+                    while rc == 0 && z < len(all) {
+                        if int_of(all[z]) == ' ' {
+                            rc = udt_row(w, one, cur, "information_schema", all[a..z], 2002, 0 - 1, nm, nml);
+                            a = z + 1;
+                        }
+                        z = z + 1;
+                    }
+                    e = e + 1;
+                }
+            }
+            var d = 0;
+            while rc == 0 && kinds / 2 == 1 && d < 5 {
+                var bt = base[d];
+                if bt == 0 - 1 {
+                    bt = 1111;
+                }
+                rc = udt_row(w, one, cur, "information_schema", domain(d), 2001, bt, nm, nml);
+                d = d + 1;
+            }
+        }
+        if rc == 0 {
+            var at = 0;
+            while rc == 0 && at + 2 <= nn {
+                let l = int_of(names[at + 1]);
+                if int_of(names[at]) == 'r' {
+                    rc = udt_row(w, one, cur, "public", names[at + 2..at + 2 + l], 2002, 0 - 1, nm, nml);
+                }
+                at = at + 2 + l;
+            }
+        }
+    }
+    if rc < 0 {
+        return rc;
+    }
+    return statement(w, 20, k, out);
+}
+
+// One type's row if its name passes `nm` (`bt` its domain's base, -1 for none).
+fn udt_row[&q, &o, &c, &t, &n](w: &!q exec.Work, one: &!o [byte], cur: &c [byte], schema: &static [byte], name: &t [byte], dt: int, bt: int, nm: &n [byte], nml: int) -> [] int {
+    if !jdbcrows.passes(nm, nml, name, false) {
+        return 0;
+    }
+    var o = isch.text_s(one, isch.text_v(one, 0, cur), schema);
+    o = isch.null_v(one, isch.text_v(one, o, name));
+    o = isch.null_v(one, isch.int_v(one, o, dt));
+    if bt == 0 - 1 {
+        o = isch.null_v(one, o);
+    } else {
+        o = isch.int_v(one, o, bt);
+    }
+    return jdbcrows.add(w, one, o);
+}

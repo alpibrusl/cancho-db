@@ -248,7 +248,7 @@ pub fn may_s[&v](vs: &v [byte], ln: int, pre: &static [byte], eq: bool) -> [] bo
 }
 
 // `information_schema`'s relations in PostgreSQL 16.15 (measured: docs/m3-engine.md 6ei 3), its four tables and then its 65 views, each name and a space.
-fn info_names(views: bool) -> [] &static [byte] {
+pub fn info_names(views: bool) -> [] &static [byte] {
     if views {
         return "_pg_foreign_data_wrappers _pg_foreign_servers _pg_foreign_table_columns _pg_foreign_tables _pg_user_mappings administrable_role_authorizations applicable_roles attributes character_sets check_constraint_routine_usage check_constraints collation_character_set_applicability collations column_column_usage column_domain_usage column_options column_privileges column_udt_usage columns constraint_column_usage constraint_table_usage data_type_privileges domain_constraints domain_udt_usage domains element_types enabled_roles foreign_data_wrapper_options foreign_data_wrappers foreign_server_options foreign_servers foreign_table_options foreign_tables information_schema_catalog_name key_column_usage parameters referential_constraints role_column_grants role_routine_grants role_table_grants role_udt_grants role_usage_grants routine_column_usage routine_privileges routine_routine_usage routine_sequence_usage routine_table_usage routines schemata sequences table_constraints table_privileges tables transforms triggered_update_columns triggers udt_privileges usage_privileges user_defined_types user_mapping_options user_mappings view_column_usage view_routine_usage view_table_usage views ";
     }
@@ -353,7 +353,7 @@ fn rows[&z, &q, &c, &p, &a, &r, &l, &n](pg: &!z pager.Pager, w: &!q exec.Work, r
         return schemas(w, cur, ns, nl);
     }
     if f == 10 || f == 11 {
-        return type_rows(pg, w, root, f == 11);
+        return type_rows(pg, w, root, f == 11, cur, 0 - 2, 0 - 1);
     }
     // (the branch's relations are all `public`'s; the procedures and functions none)
     if f >= 7 || !passes_s(ns, nl, "public", eq) {
@@ -439,8 +439,18 @@ fn catalog_has[&a](a: &a [byte]) -> [] bool {
     return false;
 }
 
-// PostgreSQL 16.15's types of a new database (src/pgtypes.cho): those statement 31 lists (`kinds` false), or every one with what statement 32 reads.
-fn built_in_rows[&q](w: &!q exec.Work, kinds: bool) -> [] int {
+// Whether a type named `name` of oid `oid` is one the lookup asks (6em: pgJDBC's of a type by its name, `nm` of length `nml`, or by its oid; -2 and -1 for
+// none).
+fn asked[&n, &m](name: &n [byte], oid: int, nm: &m [byte], nml: int, want: int) -> [] bool {
+    if want >= 0 && oid != want {
+        return false;
+    }
+    return nml == 0 - 2 || nml == len(name) && exec.same(name, 0, nml, nm, 0, nml);
+}
+
+// PostgreSQL 16.15's types of a new database (src/pgtypes.cho): those statement 31 lists (`kinds` false), or every one with what statement 32 reads; those
+// `asked` alone.
+fn built_in_rows[&q, &m](w: &!q exec.Work, kinds: bool, nm: &m [byte], nml: int, want: int) -> [] int {
     var rc = 0;
     region g {
         let one = alloc_slice[g](256, byte_of(0));
@@ -455,7 +465,9 @@ fn built_in_rows[&q](w: &!q exec.Work, kinds: bool) -> [] int {
                 let oe = word_end(p, fe + 1);
                 let flags = number_in(p, te + 1, fe);
                 let oid = number_in(p, fe + 1, oe);
-                if kinds {
+                if !asked(p[at..ne], oid, nm, nml, want) {
+                    // (not the type looked up)
+                } else if kinds {
                     var o = bool_v(one, 0, flags % 2 == 1);
                     o = isch.text_v(one, o, p[ne + 1..te]);
                     o = isch.text_v(one, o, p[at..ne]);
@@ -474,9 +486,9 @@ fn built_in_rows[&q](w: &!q exec.Work, kinds: bool) -> [] int {
 
 // `getTypeInfo`'s rows: the built-in types, then each table's row type (`c`, which statement 31 does not list: its `typrelid` is a table) and array (`_`
 // and its name), in the order the tables were made. A table whose array PostgreSQL would name otherwise (its name begins with `_`, or is 63 bytes and the
-// array's would be cut) is refused.
-fn type_rows[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, kinds: bool) -> [file_read] int {
-    var rc = built_in_rows(w, kinds);
+// array's would be cut) is refused. Those `asked` alone (6em: `nml` -2 and `want` -1 for all).
+pub fn type_rows[&z, &q, &m](pg: &!z pager.Pager, w: &!q exec.Work, root: int, kinds: bool, nm: &m [byte], nml: int, want: int) -> [file_read] int {
+    var rc = built_in_rows(w, kinds, nm, nml, want);
     region g {
         // (a region holds 64 KiB)
         let most = 512;
@@ -533,8 +545,10 @@ fn type_rows[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, kinds: bo
             if kinds {
                 var o = isch.text_s(one, bool_v(one, 0, true), "b");
                 o = isch.int_v(one, isch.text_v(one, o, arr[0..al]), oid);
-                rc = add(w, one, bool_v(one, o, !catalog_has(arr[0..al])));
-                if rc == 0 {
+                if asked(arr[0..al], oid, nm, nml, want) {
+                    rc = add(w, one, bool_v(one, o, !catalog_has(arr[0..al])));
+                }
+                if rc == 0 && asked(name, oid + 1, nm, nml, want) {
                     o = isch.text_s(one, bool_v(one, 0, false), "c");
                     o = isch.int_v(one, isch.text_v(one, o, name), oid + 1);
                     rc = add(w, one, bool_v(one, o, !catalog_has(name)));
@@ -548,14 +562,14 @@ fn type_rows[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, kinds: bo
     return rc;
 }
 
-fn add[&q, &r](w: &!q exec.Work, one: &r [byte], o: int) -> [] int {
+pub fn add[&q, &r](w: &!q exec.Work, one: &r [byte], o: int) -> [] int {
     if o > 0 && vtab.add(contents(w.vti), contents(w.vt), one[0..o]) {
         return 0;
     }
     return exec.too_big();
 }
 
-fn bool_v[&o](out: &!o [byte], at: int, v: bool) -> [] int {
+pub fn bool_v[&o](out: &!o [byte], at: int, v: bool) -> [] int {
     if at < 0 || at + 2 > len(out) {
         return 0 - 1;
     }
@@ -569,7 +583,7 @@ fn bool_v[&o](out: &!o [byte], at: int, v: bool) -> [] int {
 }
 
 // The catalog and the schema of a row: the branch's name and `public`.
-fn place[&o, &c](one: &!o [byte], at: int, cur: &c [byte]) -> [] int {
+pub fn place[&o, &c](one: &!o [byte], at: int, cur: &c [byte]) -> [] int {
     return isch.text_s(one, isch.text_v(one, at, cur), "public");
 }
 

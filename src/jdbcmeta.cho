@@ -8,6 +8,7 @@ import cdb.pager;
 import cdb.subq;
 import cdb.pgfoot;
 import cdb.jdbcrows;
+import cdb.jdbcmore;
 import cdb.temp;
 
 // SPDX-License-Identifier: EUPL-1.2
@@ -19,12 +20,14 @@ import cdb.temp;
 
 // The families: 0 `getSchemas`, 1 `getTables`, 2 `getColumns`, 3 `getPrimaryKeys`, 4 `getIndexInfo`, 5 and 6 the references (one text, ordered by the
 // referenced table (5: `getImportedKeys`) or by the referencing (6: `getExportedKeys`, `getCrossReference`), 6el), 7 `getProcedures`, 8 `getFunctions`,
-// 9 `max_index_keys`, 10 and 11 `getTypeInfo` (6ej). What `matched` finds is in `ps`: [0] the family, [1] the parameter of the schema's filter (0: none; the
-// referenced table's for 5 and 6), [2] the relation's (a procedure's; the referenced table's), [3] the column's, [4] 1 for `getIndexInfo`'s unique alone,
-// [5] 1 if `getTables` names table types, [6] which (a bit for each `clause`), [7] how many parameters, [8] and [9] the referencing table's schema and
-// name (5 and 6).
+// 9 `max_index_keys`, 10 and 11 `getTypeInfo` (6ej); and 6em's (src/jdbcmore.cho): 12 `getTablePrivileges`, 13 `getColumnPrivileges`, 14
+// `getBestRowIdentifier`, 15 `getSQLKeywords`, 16 `getDefaultTransactionIsolation`, 17 the length of a `name` (`getMaxTableNameLength` and the like), 18
+// and 19 a type looked up by its name and by its oid (`getVersionColumns`' `tid`, and any type pgJDBC has not met). What `matched` finds is in `ps`: [0]
+// the family, [1] the parameter of the schema's filter (0: none; the referenced table's for 5 and 6), [2] the relation's (a procedure's; the referenced
+// table's; the type's name or oid), [3] the column's, [4] 1 for `getIndexInfo`'s unique alone, [5] 1 if `getTables` names table types, [6] which (a bit
+// for each `clause`), [7] how many parameters, [8] and [9] the referencing table's schema and name (5 and 6).
 pub fn max_text() -> [] int {
-    return 4096;
+    return 8192;
 }
 
 // pgJDBC 42.7.15's text of each (`PgDatabaseMetaData`, as sent to PostgreSQL 16: docs/m3-engine.md 6ei 1), its runs of white space made one space, up to
@@ -47,6 +50,21 @@ fn prefix(f: int) -> [] &static [byte] {
     }
     if f == 5 || f == 6 {
         return "SELECT current_database() AS \"PKTABLE_CAT\", pkn.nspname AS \"PKTABLE_SCHEM\", pkc.relname AS \"PKTABLE_NAME\", pka.attname AS \"PKCOLUMN_NAME\", current_database() AS \"FKTABLE_CAT\", fkn.nspname AS \"FKTABLE_SCHEM\", fkc.relname AS \"FKTABLE_NAME\", fka.attname AS \"FKCOLUMN_NAME\", pos.n AS \"KEY_SEQ\", CASE con.confupdtype WHEN 'c' THEN 0 WHEN 'n' THEN 2 WHEN 'd' THEN 4 WHEN 'r' THEN 1 WHEN 'p' THEN 1 WHEN 'a' THEN 3 ELSE NULL END AS \"UPDATE_RULE\", CASE con.confdeltype WHEN 'c' THEN 0 WHEN 'n' THEN 2 WHEN 'd' THEN 4 WHEN 'r' THEN 1 WHEN 'p' THEN 1 WHEN 'a' THEN 3 ELSE NULL END AS \"DELETE_RULE\", con.conname AS \"FK_NAME\", pkic.relname AS \"PK_NAME\", CASE WHEN con.condeferrable AND con.condeferred THEN 5 WHEN con.condeferrable THEN 6 ELSE 7 END AS \"DEFERRABILITY\" FROM pg_catalog.pg_namespace pkn, pg_catalog.pg_class pkc, pg_catalog.pg_attribute pka, pg_catalog.pg_namespace fkn, pg_catalog.pg_class fkc, pg_catalog.pg_attribute fka, pg_catalog.pg_constraint con, pg_catalog.generate_series(1, 32) pos(n), pg_catalog.pg_class pkic WHERE pkn.oid = pkc.relnamespace AND pkc.oid = pka.attrelid AND pka.attnum = con.confkey[pos.n] AND con.confrelid = pkc.oid AND fkn.oid = fkc.relnamespace AND fkc.oid = fka.attrelid AND fka.attnum = con.conkey[pos.n] AND con.conrelid = fkc.oid AND con.contype = 'f' AND (pkic.relkind = 'i' OR pkic.relkind = 'I') AND pkic.oid = con.conindid";
+    }
+    if f == 12 {
+        return "SELECT current_database() AS current_database, n.nspname,c.relname,r.rolname,c.relacl FROM pg_catalog.pg_namespace n, pg_catalog.pg_class c, pg_catalog.pg_roles r WHERE c.relnamespace = n.oid AND c.relowner = r.oid AND c.relkind IN ('r','p','v','m','f')";
+    }
+    if f == 13 {
+        return "SELECT current_database() AS current_database, n.nspname,c.relname,r.rolname,c.relacl, a.attacl, a.attname FROM pg_catalog.pg_namespace n, pg_catalog.pg_class c, pg_catalog.pg_roles r, pg_catalog.pg_attribute a WHERE c.relnamespace = n.oid AND c.relowner = r.oid AND c.oid = a.attrelid AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped";
+    }
+    if f == 14 {
+        return "SELECT a.attname, a.atttypid, atttypmod FROM pg_catalog.pg_class ct JOIN pg_catalog.pg_attribute a ON (ct.oid = a.attrelid) JOIN pg_catalog.pg_namespace n ON (ct.relnamespace = n.oid) JOIN (SELECT i.indexrelid, i.indrelid, i.indisprimary, information_schema._pg_expandarray(i.indkey) AS keys FROM pg_catalog.pg_index i) i ON (a.attnum = (i.keys).x AND a.attrelid = i.indrelid) WHERE true";
+    }
+    if f == 18 {
+        return "SELECT pg_type.oid, typname FROM pg_catalog.pg_type WHERE";
+    }
+    if f == 19 {
+        return "SELECT typinput OPERATOR(pg_catalog.=) 'pg_catalog.array_in'::regproc as is_array, typtype, typname, pg_type.oid FROM pg_catalog.pg_type WHERE";
     }
     if f == 7 {
         return "SELECT current_database() AS \"PROCEDURE_CAT\", n.nspname AS \"PROCEDURE_SCHEM\", p.proname AS \"PROCEDURE_NAME\", NULL, NULL, NULL, d.description AS \"REMARKS\", 2 AS \"PROCEDURE_TYPE\", p.proname OPERATOR(pg_catalog.||) '_' OPERATOR(pg_catalog.||) p.oid AS \"SPECIFIC_NAME\" FROM pg_catalog.pg_namespace n, pg_catalog.pg_proc p LEFT JOIN pg_catalog.pg_description d ON (p.oid=d.objoid) LEFT JOIN pg_catalog.pg_class c ON (d.classoid=c.oid AND c.relname='pg_proc') LEFT JOIN pg_catalog.pg_namespace pn ON (c.relnamespace=pn.oid AND pn.nspname='pg_catalog') WHERE p.pronamespace=n.oid AND p.prokind='p'";
@@ -206,9 +224,14 @@ fn matched[&s, &p](s: &s [byte], ps: &!p [int]) -> [] int {
         ps[0] = 11;
         return 11;
     }
+    let wf = jdbcmore.whole(s);
+    if wf >= 0 {
+        ps[0] = wf;
+        return wf;
+    }
     var f = 0;
-    while f < 9 {
-        if f != 6 {
+    while f < 20 {
+        if f != 6 && f != 9 && f != 10 && f != 11 && (f < 15 || f > 17) {
             let i = lit(s, 0, prefix(f));
             if i >= 0 {
                 let r = rest(s, i, f, ps);
@@ -295,6 +318,9 @@ fn rest[&s, &p](s: &s [byte], i: int, f: int, ps: &!p [int]) -> [] int {
         }
         return 0 - 1;
     }
+    if f >= 12 {
+        return rest_more(s, i, f, ps);
+    }
     var j = take(s, i, " AND n.nspname OPERATOR(pg_catalog.~~) ", ps, 1);
     j = take(s, j, " AND p.proname OPERATOR(pg_catalog.~~) ", ps, 2);
     if f == 7 && ends(s, j, " ORDER BY \"PROCEDURE_SCHEM\", \"PROCEDURE_NAME\", p.oid::text") {
@@ -302,6 +328,52 @@ fn rest[&s, &p](s: &s [byte], i: int, f: int, ps: &!p [int]) -> [] int {
     }
     if f == 8 && ends(s, j, " ORDER BY \"FUNCTION_SCHEM\", \"FUNCTION_NAME\", p.oid::text") {
         return 8;
+    }
+    return 0 - 1;
+}
+
+// The filters and the end of 6em's families (12 to 14, 18, 19), after the prefix at `i`.
+fn rest_more[&s, &p](s: &s [byte], i: int, f: int, ps: &!p [int]) -> [] int {
+    if f == 12 {
+        var j = take(s, i, " AND n.nspname OPERATOR(pg_catalog.~~) ", ps, 1);
+        j = take(s, j, " AND c.relname OPERATOR(pg_catalog.~~) ", ps, 2);
+        if ends(s, j, " ORDER BY nspname, relname") {
+            return 12;
+        }
+        return 0 - 1;
+    }
+    if f == 13 {
+        var j = take(s, i, " AND n.nspname OPERATOR(pg_catalog.=) ", ps, 1);
+        j = take(s, j, " AND c.relname OPERATOR(pg_catalog.=) ", ps, 2);
+        j = take(s, j, " AND a.attname OPERATOR(pg_catalog.~~) ", ps, 3);
+        if ends(s, j, " ORDER BY attname") {
+            return 13;
+        }
+        return 0 - 1;
+    }
+    if f == 14 {
+        var j = take(s, i, " AND n.nspname OPERATOR(pg_catalog.=) ", ps, 1);
+        j = take(s, j, " AND ct.relname OPERATOR(pg_catalog.=) ", ps, 2);
+        if ends(s, j, " AND i.indisprimary ORDER BY a.attnum") {
+            return 14;
+        }
+        return 0 - 1;
+    }
+    if f == 18 {
+        let j = take(s, i, " typname OPERATOR(pg_catalog.=) ", ps, 2);
+        if ps[2] > 0 && ends(s, j, " AND NOT pg_catalog.pg_is_other_temp_schema(typnamespace) ORDER BY pg_catalog.pg_type_is_visible(pg_type.oid) DESC, pg_type.oid DESC LIMIT 1") {
+            return 18;
+        }
+        return 0 - 1;
+    }
+    // (19: the oid pgJDBC binds as a `bigint`, which the Parse wrote into the text as a cast, src/wire.cho `typed`)
+    var j = take(s, i, " pg_type.oid OPERATOR(pg_catalog.=) ", ps, 2);
+    let c = lit(s, j, "::bigint");
+    if c >= 0 {
+        j = c;
+    }
+    if ps[2] > 0 && ends(s, j, " ORDER BY pg_catalog.pg_type_is_visible(pg_type.oid) DESC, pg_type.oid DESC") {
+        return 19;
     }
     return 0 - 1;
 }
@@ -393,7 +465,7 @@ fn value_of[&q, &o](w: &q exec.Work, k: int, out: &!o [byte]) -> [] int {
 // (`eq`: `=`, else LIKE): 0 if nothing, else the refusal.
 // For the references (5 and 6), `fs` is the referencing table's schema's filter (`ns` the referenced table's).
 fn beyond[&p, &a, &b, &c](f: int, ps: &p [int], ns: &a [byte], nl: int, rel: &b [byte], rl: int, fs: &c [byte], fl: int, held: bool) -> [] int {
-    let eq = f >= 3 && f <= 6;
+    let eq = equal(f);
     // (every relation of `pg_catalog` and `pg_toast` is named `pg_...`; `information_schema`'s are its 69, and none of them has an index or a key: measured,
     // 6ei 3)
     let cat = jdbcrows.passes_s(ns, nl, "pg_catalog", eq) && jdbcrows.may_s(rel, rl, "pg_", eq);
@@ -430,8 +502,10 @@ fn beyond[&p, &a, &b, &c](f: int, ps: &p [int], ns: &a [byte], nl: int, rel: &b 
         }
         return 0;
     }
-    if f == 2 {
-        if cat || info {
+    if f == 2 || f == 12 || f == 13 {
+        // (6em: `getTablePrivileges` reads tables and views, as `getColumns` does; `getColumnPrivileges` tables alone, and none of `pg_toast`'s, which are
+        // of kind `t`)
+        if cat || info_t || info_v && f != 13 {
             return codes.cat_system();
         }
         if temp {
@@ -439,7 +513,8 @@ fn beyond[&p, &a, &b, &c](f: int, ps: &p [int], ns: &a [byte], nl: int, rel: &b 
         }
         return 0;
     }
-    if f == 3 || f == 4 {
+    if f == 3 || f == 4 || f == 14 {
+        // (14, `getBestRowIdentifier`: `pg_catalog`'s tables and `pg_toast`'s have keys, measured: 6em 4)
         if cat || toast {
             return codes.cat_system();
         }
@@ -455,7 +530,7 @@ fn beyond[&p, &a, &b, &c](f: int, ps: &p [int], ns: &a [byte], nl: int, rel: &b 
         }
         return 0;
     }
-    if f == 10 || f == 11 {
+    if f == 10 || f == 11 || f == 18 || f == 19 {
         // (a temporary table's row type and array are in its temporary schema)
         if held {
             return codes.cat_temporary();
@@ -469,6 +544,11 @@ fn beyond[&p, &a, &b, &c](f: int, ps: &p [int], ns: &a [byte], nl: int, rel: &b 
         }
     }
     return 0;
+}
+
+// Whether family `f`'s filters of the schema and the relation are `=` (else LIKE; a column's is LIKE).
+fn equal(f: int) -> [] bool {
+    return f >= 3 && f <= 6 || f == 13 || f == 14 || f == 18;
 }
 
 // If `sql` is one of pgJDBC's metadata statements: the room's table computed for its parameters and the statement over it written into `out` (its length);
@@ -497,10 +577,10 @@ pub fn rewrite[&z, &q, &b, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &b 
             let cl = value_of(w, ps[3], col);
             let fl = value_of(w, ps[8], fs);
             let frl = value_of(w, ps[9], frel);
-            let eq = f >= 3 && f <= 6;
+            let eq = equal(f);
             if nl < 0 - 2 || rl < 0 - 2 || cl < 0 - 2 || fl < 0 - 2 || frl < 0 - 2 {
                 rc = exec.too_big();
-            } else if !eq && (nl >= 0 && jdbcrows.bad_pattern(ns[0..nl]) || rl >= 0 && jdbcrows.bad_pattern(rel[0..rl]) || cl >= 0 && jdbcrows.bad_pattern(col[0..cl])) {
+            } else if !eq && (nl >= 0 && jdbcrows.bad_pattern(ns[0..nl]) || rl >= 0 && jdbcrows.bad_pattern(rel[0..rl])) || cl >= 0 && jdbcrows.bad_pattern(col[0..cl]) {
                 // (PostgreSQL's error for it, 22025, would be the answer)
                 rc = codes.cat_pattern();
             } else {
@@ -513,6 +593,8 @@ pub fn rewrite[&z, &q, &b, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &b 
                 }
                 if no < 0 {
                     rc = no;
+                } else if f >= 12 {
+                    rc = jdbcmore.answer(pg, w, root, subq.current(b), f, ns, nl, rel, rl, col, cl, none, out);
                 } else {
                     rc = jdbcrows.answer(pg, w, root, subq.current(b), f, ps, ns, nl, rel, rl, col, cl, fs, fl, frel, frl, none, out);
                 }
