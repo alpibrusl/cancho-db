@@ -4047,8 +4047,8 @@ letters); `src/codes.cho` (`catalog-function`, `catalog-oid`).
    held to it. Two statements: `select oid, nspname from pg_namespace order by oid` (18 gives `information_schema` the oid 13330) and `\l` (17 renamed
    `daticulocale`, so psql 16's statement is 42703 there).
 2. The recordings through the test program (the same command): psql's 94, **4 answered** by this slice (`\d`, `\dt`, `\dn`, `\l`), 6 more by
-   6ef, 18 by 6eg, 3 by 6ek, 43 by 6en and 12 by 6ep, 8 refused on purpose (6en 2, 6ep 1); pgJDBC's 47, **1 answered** by this slice (`getCatalogs`), 17 more by 6eh, 15 by 6ei, 3 by 6ej, 9 by
-   6em and 2 by 6eq: all 47.
+   6ef, 18 by 6eg, 3 by 6ek, 43 by 6en and 12 by 6ep, 8 refused on purpose (6en 2, 6ep 1); pgJDBC's 68, **1 answered** by this slice (`getCatalogs`), 19 more by 6eh, 16 by 6ei, 3 by 6ej, 9 by
+   6em, 2 by 6eq and 17 by 6er: 67, the other refused `escape-string` (6er 3).
 3. psql 16 against the server (`tests/engine_wire.py`, `with_psql`): `\d`, `\dt` and `\dn` print what they print against PostgreSQL, with a table and a
    `bigserial` table. `tests/engine_branches.py`: `pg_database` lists the five branches, from `main` and from a branch.
 4. `ENGINE_CHECK_ONLY=catalog`: 6dt's scenes as before, its `pg_class` refusal now `pg_index`'s.
@@ -4362,7 +4362,7 @@ refusal does, and in a failed transaction a `SHOW` or a `SET` is 25P02.
 
 **Out of scope here.** `application_name` and `TimeZone` given in the startup message are not read (psql sends the first; pgJDBC the second, which
 the engine answers as `Etc/UTC` whatever it was); a user other than `postgres`; where a ParameterStatus falls when Executes follow a `SET` in one
-Sync. pgJDBC's metadata (statements 16 to 18, 20 to 40 and 43 to 47): 6ei to 6em, 6eq.
+Sync. pgJDBC's metadata (statements 16 to 18, 20 to 40, 43 to 47, and 49, 50 and 52 to 66 in its simple-protocol mode): 6ei to 6em, 6eq, 6er.
 
 **Where.** `src/sessq.cho` (new: the settings, `which`, the value kept, `rewrite`), `src/serve.cho` (`session_step`, the Describe of a `SHOW`, the
 branch given to the statement), `src/front.cho` (the hook), `src/wire.cho` (`one_text_as`, `text_column`, `parameter_v`), `src/subq.cho` (`current`),
@@ -4384,8 +4384,8 @@ branch given to the statement), `src/front.cho` (the hook), `src/wire.cho` (`one
    - pgJDBC 42.7.15 itself (`tests/clients/JdbcConnect.java`, the jar held to its SHA-1): `DriverManager.getConnection`, `getMetaData().getCatalogs()`
      gives `main`, `select 1 + 1` gives 2, against the server.
 2. The recordings through the test program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5675 python3 tests/engine_check.py build/enginecheck`): pgJDBC's
-   47, **18 answered** by this slice (1 before it: `getCatalogs`; the second connection's `SET` and `current_catalog` among them; 33 with 6ei's, 36
-   with 6ej's, 45 with 6em's, 47 with 6eq's); psql's, answered as in 6ee 2.
+   68, **19 answered** by this slice (1 before it: `getCatalogs`; the second and third connections' `SET` and `current_catalog` among them; 36 with 6ei's, 39
+   with 6ej's, 48 with 6em's, 50 with 6eq's, 67 with 6er's); psql's, answered as in 6ee 2.
 
 **Mutants.** `PG_E2E_PORT=5675 MUTANT_ONLY='sesq: ' python3 tests/mutants.py wire $(which cancho)`, each a server held to
 `tests/engine_session.py`: 38, all killed.
@@ -4399,7 +4399,7 @@ psql 18's text of `\d TABLE`, `\di`, `\du`, `\df` (pgJDBC's metadata: 6ei).
 
 **Why (choice).** A GUI's schema browser (DBeaver, DataGrip) asks pgJDBC, in this order: `getSchemas`, `getTables`, then for the table opened
 `getColumns`, `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys` and `getExportedKeys`. Before this slice each was refused `catalog-relation`
-(pgJDBC 18 of its 47 recorded statements answered). pgJDBC 42.7.15 asks each by one fixed text over `pg_catalog` (read:
+(pgJDBC 20 of its 68 recorded statements answered). pgJDBC 42.7.15 asks each by one fixed text over `pg_catalog` (read:
 `tests/clients/pgjdbc.sql`, statements 16 to 34), with the filters as parameters it declares `varchar`.
 
 **1. Recognized by their text, answered from the engine's catalogue (choice; measured).** A statement whose text, with its blanks squashed
@@ -4460,7 +4460,7 @@ writes is refused so before it runs, whatever its columns.
 
 **Out of scope here.** `getTypeInfo` and a `serial`'s or identity's `getColumns` (6ej), `getCrossReference` (6el), the privileges, the
 best row identifier and `getUDTs` (6em); pgJDBC's simple-protocol mode (`preferQueryMode=simple`), which writes the values into the
-text and is not recognized; a schema other than `public` (a branch has none).
+text (6er); a schema other than `public` (a branch has none).
 
 **Where.** `src/jdbcmeta.cho` (new: the texts, `matched`, `recognized`, the values `param_of`, the refusals `beyond`, `rewrite`), `src/jdbcrows.cho` (new: LIKE, each
 call's rows, `answer`), `src/pgcat.cho` (`relations`: the branch's relations as PostgreSQL names them), `src/front.cho` (the hook),
@@ -4474,7 +4474,7 @@ the room only), `src/codes.cho` (`catalog-pattern`), `src/layout.cho` (the index
    `scripts/check.sh`, without `JDBC_JAR`), on tables invented for it (`depot`, `crate`, `"Mixed"`, `plank`, `shelf` with a partial index, `pair`
    with a key of two columns in the other order, `bins`, a sequence, a generated column, 6ej's `serial`, `bigserial`, `smallserial` and
    identity columns and tables named as types, and 6el's references `bay`, `bay_a` and `"Slot"`):
-   - **448 answers equal to PostgreSQL 16.15's recorded ones** (`tests/clients/jdbcmeta16.json`, written by `--record`; 6ej's, 6el's, 6em's and 6eq's among them): 205 statements built
+   - **461 answers equal to PostgreSQL 16.15's recorded ones** (`tests/clients/jdbcmeta16.json`, written by `--record`; 6ej's, 6el's, 6em's, 6eq's and 6er's among them): 209 statements built
      from the recording's texts, each in text and in binary, over every call of a browser on each table and the filters' edges (`_`, `%`, `\_`,
      a schema `p_bli%`, `PUBLIC` for `=`, no filter, no type, every type), a `select` of the integers, booleans, times and `json` of `bins` in
      binary, all and column by column, null values, and a Describe of each call's statement. On 16 the live answers must equal the recording;
@@ -4483,17 +4483,17 @@ the room only), `src/codes.cho` (`catalog-pattern`), `src/layout.cho` (the index
      table (6ej's two, 6el's three and 6em's four among them); 6ej's 4 with a table whose array PostgreSQL names otherwise; `varchar` for another statement still `parameter-types`; an `interval` and a write asked in binary `binary-format`, the write not done.
    - **pgJDBC 42.7.15 itself** (`tests/clients/JdbcMeta.java`, the jar held to its SHA-1): `getSchemas`, `getTables` three ways, then for each
      table `getColumns`, `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`, `getExportedKeys`, then (6el) `getCrossReference`, `getProcedures`,
-     `getFunctions`, (6eq) `getProcedureColumns` and `getFunctionColumns`, (6em) the privileges, best row identifiers, version columns, `getUDTs` and three values, and (6ej) `getTypeInfo`, its ResultSets printed, column names and types too: **1148 lines, identical** against the server and against PostgreSQL 16.15
-     (`tests/clients/jdbcmeta16.txt`), the database's name aside.
+     `getFunctions`, (6eq) `getProcedureColumns` and `getFunctionColumns`, (6em) the privileges, best row identifiers, version columns, `getUDTs` and three values, and (6ej) `getTypeInfo`, its ResultSets printed, column names and types too: **1157 lines, identical** against the server and against PostgreSQL 16.15
+     (`tests/clients/jdbcmeta16.txt`), the database's name aside; in the simple-protocol mode, 1170 (6er).
 2. The recordings through the test program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5679 python3 tests/engine_check.py build/enginecheck`): pgJDBC's
-   47, 33 answered with this slice (18 before it), three more (statement 20's identity column, `getTypeInfo`'s two) by 6ej's, nine by 6em's and two by 6eq's; psql's,
+   68, 36 answered with this slice (20 before it), three more (statement 20's identity column, `getTypeInfo`'s two) by 6ej's, nine by 6em's, two by 6eq's and 17 by 6er's; psql's,
    answered as in 6ee 2.
 
 **Mutants.** `PG_E2E_PORT=5679 JDBC_JAR=postgresql-42.7.15.jar MUTANT_ONLY='jdbc: ' python3 tests/mutants.py wire $(which cancho)`, each a server
 held to `tests/engine_jdbcmeta.py`: 72, all killed.
 
 **Open.** The rest of `DatabaseMetaData` (6em's open); PostgreSQL 18's answers to these statements, recorded beside
-16's where they differ (CI's run prints them); pgJDBC's simple-protocol mode; binary results of `numeric`, `interval` and a `real` other than 0.
+16's where they differ (CI's run prints them); binary results of `numeric`, `interval` and a `real` other than 0.
 
 ## 6ej. `serial`, `bigserial` and identity columns as declared, and `getTypeInfo`
 
@@ -4562,9 +4562,9 @@ sequence (`Owned by`).
    `views`): `getColumns` of each and `getTypeInfo`'s two statements, in text and in binary, **equal to PostgreSQL 16.15's** recorded answers, the oid
    of a type a table made aside (written `table's`, its order kept); both refused `catalog-temporary` with a temporary table, and `catalog-system`
    with a table `_under` and with one of 63 bytes, which PostgreSQL answers. pgJDBC 42.7.15's `getColumns` of the four tables and `getTypeInfo`
-   (`tests/clients/JdbcMeta.java`): its 1148 lines (6el's, 6em's and 6eq's calls among them) identical against the server and PostgreSQL 16.15.
+   (`tests/clients/JdbcMeta.java`): its 1157 lines (6el's, 6em's, 6eq's and 6er's calls among them) identical against the server and PostgreSQL 16.15.
 2. `ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5681 python3 tests/engine_check.py build/enginecheck`:
-   - pgJDBC's 47 recorded statements: **36 answered** with this slice (33 before it; 45 with 6em's, 47 with 6eq's); psql's, answered as in 6ee 2.
+   - pgJDBC's 68 recorded statements: **39 answered** with this slice (36 before it; 48 with 6em's, 50 with 6eq's, 67 with 6er's); psql's, answered as in 6ee 2.
    - `tests/engine_pgdesc.py`: S3 to S5 of the identity table `tally`, the `serial` table `spool` and `"Spindle"`, and their `attidentity`, `atthasdef` and
      `attnotnull`, answered as PostgreSQL 16.15 answers them (6ef 3's count); and a file made by 6ei's `build/enginecheck` (9760a42) with an
      identity and a `serial` table (`tests/fixtures/pre6ej.db`): each column's `attidentity`, `atthasdef` and default refused `catalog-column`, its
@@ -4655,7 +4655,7 @@ than PostgreSQL's own (the engine logs in no other, 6eh). Functions (`\df`'s ans
    - PostgreSQL 16's answers are recorded in the test (`RECORDED`). On 16 the live answers must equal them (for `\du`, the live row of `postgres`:
      the cluster the gate runs on may hold the roles of other tests); on another major (CI's 18.7) the engine is held to them.
 2. The recordings through the test program (the same command): the 31 statements of psql's first ten commands (6ee 0), **31 answered** (28 before
-   this slice), 6en 2 the others; pgJDBC's 47, 47 answered (6em's nine and 6eq's two among them).
+   this slice), 6en 2 the others; pgJDBC's 68, 67 answered (6em's nine, 6eq's two and 6er's 17 among them).
 3. psql 16.15 against the server and against PostgreSQL 16.15, the same tables: `\di` and `\df` print the same bytes (`tests/engine_wire.py`
    `with_psql`, run by `scripts/check.sh` where `psql` is 16). By hand, `psql -X -c '\di' -c '\du' -c '\df'` against `build/engine` and a throwaway
    16.15 (`scripts/pg_throwaway.sh`), with the tables of 1's first scene and with none: `diff` empty (23 and 11 lines).
@@ -4716,7 +4716,7 @@ and `deferrable` are refused at `create table` (6ca), so none is in the recordin
    without `JDBC_JAR`), 6ei's tables with three more: `bay` (two references, to `depot` with `set null` and to `crate` with `on update no action on
    delete no action`), `bay_a` (to `depot`, its constraint `bay_a_dep_fkey` sorting before `bay_depot_id_fkey`, so that the two orders differ) and
    `"Slot"` (a quoted `"Bay"` to `bay_a`, `cascade`):
-   - **292 answers equal to PostgreSQL 16.15's recorded ones** with this slice (`tests/clients/jdbcmeta16.json`, written by `--record`; 217 before, 425 with 6em's, 448 with 6eq's): 139 statements in
+   - **292 answers equal to PostgreSQL 16.15's recorded ones** with this slice (`tests/clients/jdbcmeta16.json`, written by `--record`; 217 before, 425 with 6em's, 448 with 6eq's, 461 with 6er's): 139 statements in
      text and in binary, among them 18 `getCrossReference`s (a pair each way, one table, one side's schema, none, four empty strings, `PUBLIC` on
      either side, a table of no reference, `Bay`), `getImportedKeys` and `getExportedKeys` of each new table, two null values of its filters, and a
      Describe of its statement with four parameters.
@@ -4725,7 +4725,7 @@ and `deferrable` are refused at `create table` (6ca), so none is in the recordin
      referencing `depot`: its `getImportedKeys`, `depot`'s `getExportedKeys` and their `getCrossReference` refused `catalog-system`, each answered by
      PostgreSQL. A filter of 300 bytes for the referencing schema, then the referencing table: `engine-too-big`.
    - **pgJDBC 42.7.15 itself**: `tests/clients/JdbcMeta.java` with the three tables, their five calls each, and `getCrossReference` of eight sets of
-     arguments: **1148 lines (6em's and 6eq's calls among them), identical** against the server and against PostgreSQL 16.15 (`tests/clients/jdbcmeta16.txt`).
+     arguments: **1157 lines (6em's, 6eq's and 6er's calls among them), identical** against the server and against PostgreSQL 16.15 (`tests/clients/jdbcmeta16.txt`).
 
 **Mutants.** `PG_E2E_PORT=5740 MUTANT_ONLY='jdbc: ' MUTANT_FILES=src/jdbcmeta.cho,src/jdbcrows.cho python3 tests/mutants.py wire $(which cancho)`:
 this slice's 15 new `jdbc:` (each filter not read, the two orders, the temporary schemas, a filter too long, the dispatch, both schemas, both tables'
@@ -4815,17 +4815,17 @@ reading when it is that statement (`drive.reads_only`, `jdbcmore.is_udts`), and 
 
 1. `PG_E2E_PORT=5760 JDBC_JAR=postgresql-42.7.15.jar python3 tests/engine_jdbcmeta.py build/engine build/enginecheck` (run by `scripts/check.sh`,
    without `JDBC_JAR`), on 6ei's tables:
-   - **425 answers equal to PostgreSQL 16.15's recorded ones** (292 before, 448 with 6eq's): 56 statements of this slice in text and in binary, among them
+   - **425 answers equal to PostgreSQL 16.15's recorded ones** (292 before, 448 with 6eq's, 461 with 6er's): 56 statements of this slice in text and in binary, among them
      `getTablePrivileges` with `%`, none, `cr%`, `PUBLIC`, `publi_`; `getColumnPrivileges` of five tables, of no schema, and with a backslash and a `_` in an `=` filter;
      `getBestRowIdentifier` of seven tables (`pair`'s key in the other order), of no schema, and with a backslash and a `_`; 16 types by name (`line`'s not visible) and 11 by oid (` 23 `, `+23`,
      `-0`, `00025`, null, in binary); `getUDTs` with each kind, no kind, a quoted name, a schema pattern, 649 `when`s, as pgJDBC sent it, over lines, and a
      domain's base named twice (the first counts) and none named (`OTHER`, 1111); a Describe of each.
    - **19 more refused**, each answered by PostgreSQL or by its own error (a `getUDTs` text with more after it is another statement, `catalog-relation`); 4 more with a temporary table, 5 answered as without one.
    - **pgJDBC 42.7.15 itself** (`tests/clients/JdbcMeta.java`): `getTablePrivileges`, then for four tables `getColumnPrivileges`,
-     `getBestRowIdentifier` and `getVersionColumns`, four `getUDTs` before `getTypeInfo` and one after, the three values: **1148 lines (6eq's calls among them),
+     `getBestRowIdentifier` and `getVersionColumns`, four `getUDTs` before `getTypeInfo` and one after, the three values: **1157 lines (6eq's and 6er's calls among them),
      identical** against the server and against PostgreSQL 16.15 (`tests/clients/jdbcmeta16.txt`).
 2. The recordings through the test program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5760 python3 tests/engine_check.py build/enginecheck`): pgJDBC's
-   47, **47 answered** (9 by this slice, 2 by 6eq's); psql's, answered as in 6ee 2.
+   68, **67 answered** (9 by this slice, 2 by 6eq's, 17 by 6er's); psql's, answered as in 6ee 2.
 
 **Mutants.** `PG_E2E_PORT=5760 MUTANT_ONLY='jdbc: ' python3 tests/mutants.py wire $(which cancho)`: this slice's 86 `jdbc:` (each text not
 recognized, each filter not read or not applied, each refusal, each column's type and order, each kind of `getUDTs`, the domains' bases, the
@@ -4925,7 +4925,7 @@ four columns), `src/codes.cho` (`catalog-size`), `tools/record_clients.sh`.
      `catalog-relation` 1 (`\di *_pkey` with `COLLATE pg_catalog."POSIX"`: not psql's text).
    - On 16 the live answers must equal the recorded ones (`RECORDED`, written by `PGPLUS_DUMP=FILE`); on another major the engine is held to them.
 2. The recordings (the same command): of psql's 49 statements of these commands, **43 answered**, 5 refused `catalog-size` (`\dt+`, `\di+`, `\d+`,
-   `\l+`, `\dt+ gad*`) and 1 `catalog-system` (`\dt *`), as `tests/engine_pgcat.py` `PSQL_REFUSED` requires; pgJDBC's 47, 47 answered.
+   `\l+`, `\dt+ gad*`) and 1 `catalog-system` (`\dt *`), as `tests/engine_pgcat.py` `PSQL_REFUSED` requires; pgJDBC's 68, 67 answered (6er 2).
 3. psql 16.15 against the server and against PostgreSQL 16.15, the same tables (`tests/engine_wire.py` `with_psql`): `\d+ depot`, `\d+ crate`,
    `\dn+`, `\dt dep*`, `\dt public.c*`, `\dt "Dep"*`, `\d dep?t`, `\di *_pkey`, `\di public.*`, `\df foo`, `\df public.*`, `\dn pub*` and
    `\dn+ pub*` print the same bytes (43 statements, 237 lines).
@@ -5075,7 +5075,7 @@ expression psql passes on, 6en 1) as above; any text but psql 16's goes on as an
      `\dx pl+`).
    - On 16 the live answers must equal the recorded ones (`RECORDED`, written by `PGMORE_DUMP=FILE`); on another major the engine is held to them.
 2. The recordings (the same command): psql's 94, **86 answered**, 8 refused as `tests/engine_pgcat.py` `PSQL_REFUSED` requires (6en's 6, and
-   `\dv+` and `\ds+` `catalog-size`); pgJDBC's 47, 47 answered.
+   `\dv+` and `\ds+` `catalog-size`); pgJDBC's 68, 67 answered (6er 2).
 3. psql 16.15 against the server and against PostgreSQL 16.15, the same tables (`tests/engine_wire.py` `with_psql`): `\dv`, `\ds`, `\ds bin*`,
    `\dT`, `\dT+`, `\dT dep*`, `\dx`, `\dx+` and `\dx plpgsql` print the same bytes, with a `serial` and a `create sequence` beside 6en's tables
    (55 statements, 291 lines in all).
@@ -5099,7 +5099,7 @@ and `\dx`'s conditions of no pattern, `""`, being those of a pattern with none w
 `pg_catalog` or `information_schema` through); this slice does not change them.
 
 **1. What pgJDBC sends (measured).** `JDBC_JAR=postgresql-42.7.15.jar sh tools/record_clients.sh 5862` records the two calls on its second connection, after `getUDTs`, so
-`tests/clients/pgjdbc.sql` holds **47** statements (45 before): 46 `getProcedureColumns(public, %, %)` and 47 `getFunctionColumns(public, %, %)`.
+`tests/clients/pgjdbc.sql` holds the two (45 statements before): 46 `getProcedureColumns(public, %, %)` and 47 `getFunctionColumns(public, %, %)`.
 Both send one text, the same for both (and PostgreSQL 16.15's log, `log_statement = all`, while pgJDBC 42.7.15 made each call with the schema and
 the name null, `''`, `public`, `pub%`, `f%`, `zz%`):
 - `current_database()`, `nspname`, `proname`, `prorettype`, `proargtypes`, the result type's `typtype` and `typrelid`, `proargnames`,
@@ -5128,7 +5128,7 @@ empty: their binary form is never written (no value), and a column of them may b
 and `getFunctions`). `catalog-pattern` for a LIKE ending in its escape, `engine-too-big` for a filter over 256 bytes (6ei 3). A null value is
 no row. No new tag; a temporary table held changes nothing (its schema holds no routine).
 
-**Out of scope here.** A routine of the branch (the engine makes none); pgJDBC's simple-protocol mode (6ei).
+**Out of scope here.** A routine of the branch (the engine makes none); pgJDBC's simple-protocol mode (6er).
 
 **Where.** `src/jdbcmeta.cho` (family 21: its text, its filters, `beyond`), `src/jdbcmore.cho` (its columns, no row), `src/row.cho`,
 `src/isch.cho`, `src/answer.cho` and `src/wire.cho` (the four types), `tools/RecordJdbc.java` (the two calls), `tests/engine_jdbcmeta.py` and
@@ -5138,7 +5138,7 @@ no row. No new tag; a temporary table held changes nothing (its schema holds no 
 
 1. `PG_E2E_PORT=5861 JDBC_JAR=postgresql-42.7.15.jar python3 tests/engine_jdbcmeta.py build/engine build/enginecheck` (run by
    `scripts/check.sh`, without `JDBC_JAR`), on 6ei's tables:
-   - **448 answers equal to PostgreSQL 16.15's recorded ones** (425 before; `tests/clients/jdbcmeta16.json`, written by `--record`): 23 of this
+   - **448 answers equal to PostgreSQL 16.15's recorded ones** (425 before, 461 with 6er's; `tests/clients/jdbcmeta16.json`, written by `--record`): 23 of this
      slice, 10 statements in text and in binary (`public` with `%`, with no name, with `_pg_%`; `''` and `''`; `PUBLIC`; `PG_CATALOG`, which LIKE
      does not let `pg_catalog` through; `pub%` with `x`; `p_blic` with `f%`; `pg_temp%`; and the text as pgJDBC sent it, its blanks kept), two
      null values (of the schema, of the name), and a Describe of the statement with two parameters: its eleven columns and types, no row.
@@ -5147,10 +5147,10 @@ no row. No new tag; a temporary table held changes nothing (its schema holds no 
      name, `p%\` of the schema), `engine-too-big` 2 (300 bytes of either). With a temporary table held, `public` and `pg_temp%` answered as
      without one.
    - **pgJDBC 42.7.15 itself** (`tests/clients/JdbcMeta.java`): `getProcedureColumns(public, %, %)`, `(public, x%, null)`,
-     `getFunctionColumns(public, %, %)`, `(PUBLIC, null, c)`, each printing its columns and no row: **1148 lines (1140 before), identical** against
+     `getFunctionColumns(public, %, %)`, `(PUBLIC, null, c)`, each printing its columns and no row: **1157 lines (1140 before; 6er's three calls among them), identical** against
      the server and against PostgreSQL 16.15 (`tests/clients/jdbcmeta16.txt`).
 2. The recordings through the test program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5861 python3 tests/engine_check.py build/enginecheck`):
-   pgJDBC's 47, **47 answered**; with 6ep's `build/enginecheck` (605af0f), 45 answered and 46 and 47 refused `catalog-relation`. psql's 94,
+   pgJDBC's 68, **67 answered** (6er 2); with 6ep's `build/enginecheck` (605af0f), 46 and 47 refused `catalog-relation`. psql's 94,
    answered as in 6ep 2.
 
 **Mutants.** `PG_E2E_PORT=5861 MUTANT_ONLY='jdbc: ' MUTANT_FILES=src/jdbcmeta.cho,src/jdbcmore.cho,src/isch.cho,src/answer.cho,src/row.cho,src/wire.cho
@@ -5160,6 +5160,87 @@ types and binary form), all killed, with the earlier `jdbc:` mutants of the six 
 (`aclitem[]`'s binary form, its place among a definition's types). 215 `jdbc:` in all.
 
 **Open.** PostgreSQL 18's answers to this statement (CI's run prints them).
+
+## 6er. pgJDBC's simple-protocol mode: its values written into the text
+
+*Each statement is a choice (marked), a read (with the file), measured (with its command), or open.*
+
+**Why (choice).** pgJDBC's `preferQueryMode=simple` sends every statement by a Query, each parameter written into the text; a pooler in
+transaction mode and some tools ask for it. `extendedForPrepared` sends by a Query only a statement the application does not prepare. Before this
+slice, in the simple mode every metadata call with a filter was refused `catalog-relation` (its text was none of 6ei's), and a prepared statement
+with an integer `unknown-type` (`::int4`).
+
+**1. What pgJDBC sends (measured).** `java -cp postgresql-42.7.15.jar tests/clients/JdbcMeta.java PORT main ddl MODE`, MODE `extended` and then
+`simple`, against a throwaway PostgreSQL 16.15 (`scripts/pg_throwaway.sh`) with `log_statement = all`, the two logs compared statement by
+statement with each value of the second made `$n`: 128 statements each, the same texts in the same order (the CASE of `getUDTs` aside, whose
+`when`s name the tables' oids, which differ between the two databases); `simple` then sends the program's six prepared statements, and the lookup
+of a result's columns that pgJDBC makes where a RowDescription names a table (PostgreSQL's does, the engine's never: 6ei 1). So the metadata of
+6ei to 6eq arrives as it did, but for its values:
+- a value pgJDBC declares `varchar` is written `('...')`, each `'` doubled; when it holds a backslash, `(E'...')` with each backslash doubled too
+  (with `standard_conforming_strings` on);
+- the oid `getVersionColumns` looks up (6em 1's statement 44) is written `('27'::int8)`;
+- `SET application_name` and the statements with no parameter are sent as before, by a Query.
+
+`extendedForPrepared` sends the metadata as `extended` does (it prepares it). A statement an application prepares (measured by hand the same way, a
+program calling each setter once): `setInt`, `setLong`, `setShort` written `('5'::int4)`, `('-7'::int8)`, `('3'::int2)`; `setBoolean` `('TRUE'::boolean)`;
+`setString` `('x')`; `setNull` `(NULL)`; `setTimestamp` `('1970-01-01 00:00:00+00')`, no cast; `setDouble`, `setFloat`, `setBigDecimal` `::double
+precision`, `::real`, `::numeric`; `setBytes` `'\x0102'::bytea`. The recording (`JDBC_JAR=postgresql-42.7.15.jar sh tools/record_clients.sh 5884`,
+`tools/RecordJdbc.java`) gains a third connection in the simple mode: `tests/clients/pgjdbc.sql` holds **68** statements (47 before), 48 to 68 its
+`SET`, 15 calls (a pattern with a backslash and one with a quote among them) and two prepared statements, one with a backslash.
+
+**2. Recognised (choice; measured).** Each filter of 6ei to 6eq is `$n` or a value written as above (`jdbcmeta.written`); a written one is read
+from the text (`written_value`) where a bound one is read from the Bind, and is then what 6ei 2 says of a parameter. The text is squashed with the
+bytes between quotes kept (`pgfoot.squash_kept`), so that a value's blanks are its own. Statement 44's oid is taken as `('...'::int8)`. A text that
+is not what pgJDBC writes for a value is none of these statements and goes on as any statement does: a null, `(NULL)` (pgJDBC writes none for its
+metadata), a value with no parentheses or an oid with no cast (`catalog-relation`), a lone backslash in `E'...'` (`escape-string`, by the lexer).
+
+**3. A statement an application prepares (choice; measured).** `int2`, `int4` and `int8`, PostgreSQL's names of `smallint`, `integer` and
+`bigint`, are taken as those types wherever a type is named (`lex.type_code`: a cast, a column of `create table`); a cast's column is named by
+them as PostgreSQL names it. So the integers, a boolean, a text and a null are answered. Refused as any Query's: a value with a backslash,
+`escape-string` (the engine reads no `E'...'` string); `::double precision` and `::bytea`, `unknown-type`; `::real`, `::numeric` and `::date`,
+`engine-unsupported` (`::bytea`, `::real` and `::date` measured by hand, `psql -c` against the server and the throwaway, each answered by
+PostgreSQL). By the extended protocol (the default mode, and `extendedForPrepared`) pgJDBC declares a text `varchar`, which the engine
+takes for 6ei's statements alone: such a prepared statement is refused `parameter-types` (6ei 2), where the simple mode answers it.
+
+**Out of scope here.** An `E'...'` string in an ordinary statement; the `float4`, `float8`, `numeric`, `date` and `bytea` values; a `varchar`
+parameter of an ordinary statement by the extended protocol.
+
+**Where.** `src/jdbcmeta.cho` (`written`, `written_value`, `take_as`, `value_of`, family 19's cast), `src/pgfoot.cho` (`squash_kept`), `src/lex.cho`
+(the three names), `tools/RecordJdbc.java` (the third connection), `tests/clients/JdbcMeta.java` (MODE, three calls, prepared statements in the
+simple mode), `tests/clients/jdbcsimple16.txt` (new), `tests/engine_jdbcmeta.py`.
+
+**Measured.**
+
+1. `PG_E2E_PORT=5882 JDBC_JAR=postgresql-42.7.15.jar python3 tests/engine_jdbcmeta.py build/engine build/enginecheck` (run by `scripts/check.sh`,
+   without `JDBC_JAR`), on 6ei's tables:
+   - **461 answers equal to PostgreSQL 16.15's recorded ones** (448 before): 13 of this slice, four statements in text and in binary (`it's%`;
+     `bay\_a`; `bay\\_a`; 200 quotes, 400 bytes once written) and five statements an application prepares, as the simple mode writes them, by a Query
+     (`int2`, `int4`, `int8`, a boolean, a text, a null, the columns named `int4`, `int8`, `int2`).
+   - **195 statements in the simple mode**, each case of 6ei to 6eq with a parameter, its values written into the text as pgJDBC writes them (and 7
+     oids as `('...'::int8)`, and `('s\_e%')`, a backslash with no `E`, itself): each answer is the extended protocol's in text, recorded; on
+     PostgreSQL 16 too.
+   - **46 refused in the simple mode**, each answered by PostgreSQL (a pattern ending in its escape by 22025 or its plan): the 38 refusals of 6ei to
+     6eq with their tags; `(NULL)`, a value with no parentheses, an oid with no cast `catalog-relation`; `(E'bay\_a')` and an ordinary statement with
+     `(E'a\\b')` `escape-string`; a value of `%` and 300 blanks `engine-too-big` (kept as it is); `('2.5'::double precision)` `unknown-type`;
+     `('1.5'::numeric)` `engine-unsupported`. A value whose quote is not closed: refused, PostgreSQL's 42601.
+   - **pgJDBC 42.7.15 itself** (`tests/clients/JdbcMeta.java`, three calls more: `getTables(public, bay\_a)`, `getColumns(public, bay\_%, %)`,
+     `getTables(public, it's)`), in each mode against the server and against PostgreSQL 16.15: `extended` and `extendedForPrepared` **1157 lines
+     identical** (`tests/clients/jdbcmeta16.txt`); `simple` **1170 lines identical** (`tests/clients/jdbcsimple16.txt`: the same calls, `getIndexInfo`'s
+     `CARDINALITY` printed `0` where pgJDBC reads it in text and not `0.0`, then two inserts, an update, a select and a delete prepared with `setLong`,
+     `setInt`, `setShort`, `setString`, `setBoolean` and `setNull`).
+2. The recordings through the test program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5882 python3 tests/engine_check.py build/enginecheck`): pgJDBC's
+   68, **67 answered**, the prepared statement with a backslash refused `escape-string`; with 6eq's `build/enginecheck` (34324c5), 50 answered,
+   15 refused `catalog-relation`, 1 `catalog-function`, 1 `unknown-type`, 1 `escape-string`. psql's 94, answered as in 6ep 2.
+
+**Mutants.** `PG_E2E_PORT=5881 MUTANT_ONLY='jdbc: ' MUTANT_FILES=src/jdbcmeta.cho,src/pgfoot.cho,src/lex.cho python3 tests/mutants.py wire
+$(which cancho)`: this slice's 21 (a quoted value's blanks squashed, the text squashed as any, a written value not read, read as a parameter or a
+parameter as one, read a byte late or as none, `E'...'` not read, a value looked for before its start, a doubled quote ending it, a lone backslash
+taken, a doubled one passed over as one or read so out of `E'...'`, quotes read doubled, read past its room, the oid's cast not required or required
+of every filter, and each of the three names), all killed, with the earlier `jdbc:` mutants of `src/jdbcmeta.cho` (72 of that file in all). 236 `jdbc:` in all. 1 of
+6ee's rewritten for the function beside the one it breaks (`pgcat: psql's white space is kept`, `MUTANT_ONLY='pgcat: psql' python3 tests/mutants.py
+engine $(which cancho)`), killed.
+
+**Open.** PostgreSQL 18's answers in the simple mode (CI's run prints them); the refusals of 3.
 
 ## 7. Taking over, safely
 

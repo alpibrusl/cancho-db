@@ -86,6 +86,9 @@ transaction):
     name lengths, recognized by their text, and results in binary where a driver asks them so, for the integers, booleans, times and texts
     (6ei, 6ej, 6el, 6em, 6eq); a `serial`, `bigserial`, `smallserial` or `generated always as identity` column is shown as it was declared, there
     and in psql's `\d TABLE` (6ej);
+  - the same in pgJDBC's `extendedForPrepared` mode and its simple-protocol mode (`preferQueryMode=simple`), which writes each value into the
+    text, and in the simple mode the statements an application prepares with integers (cast as `int2`, `int4`, `int8`, PostgreSQL's names,
+    taken wherever a type is named), booleans, texts and nulls (6er);
   - `check` constraints of any expression it computes, including `~`, `!~` and `length`;
   - references to another table's key, with `on delete cascade` and `set null`.
 - **History**: `AS OF` a commit, and an erase that removes a row and every past version of it from the file,
@@ -145,7 +148,9 @@ the engine. Its later checks are to be counted again.
   (`\dt gad|wid`: `catalog-pattern`; 6en); a pgJDBC call that could reach PostgreSQL's own relations or routines (`catalog-system`;
   6ei, 6eq), one whose answer's order would be PostgreSQL's plan's (`engine-order-dependent`), a type looked up while a temporary table is held (`catalog-temporary`), `getColumns` of such an
   identity column (`catalog-column`), `getTypeInfo` while a table's name begins with `_` or is 63 bytes long (`catalog-system`), a pattern
-  ending in its escape (`catalog-pattern`), binary results of other types (`binary-format`; 6ei); any other `SET` or `SHOW`
+  ending in its escape (`catalog-pattern`), binary results of other types (`binary-format`; 6ei); in pgJDBC's simple-protocol mode a value
+  with a backslash (`escape-string`: no `E'...'` string is read) and a `float4`, `float8`, `numeric`, `date` or `bytea` value, and by the extended
+  protocol a prepared statement's text, which pgJDBC declares `varchar` (`parameter-types`; 6er); any other `SET` or `SHOW`
   (`session-setting`), a `SET` in a transaction (`session-in-transaction`), a time zone other than UTC (one given at login is not read),
   and an `application_name` given at login (6eh); `pg_catalog`'s other relations
   (`pg_index`, `pg_tables`), a relation's oid as PostgreSQL numbers it, every other view of `information_schema`, the views' `..._catalog`

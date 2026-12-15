@@ -4,8 +4,11 @@
 // getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, getCrossReference, getProcedures, getFunctions, getProcedureColumns,
 // getFunctionColumns, getTablePrivileges, getColumnPrivileges, getBestRowIdentifier, getVersionColumns, getUDTs (before getTypeInfo and after it, when its text names every type), the values of
 // getSQLKeywords, getDefaultTransactionIsolation and getMaxTableNameLength, and getTypeInfo, each ResultSet
-// printed whole (its columns' labels and type names, then every value as getString gives it). The same program against PostgreSQL 16.15 and the engine's server prints the same text.
-// java -cp postgresql-42.7.15.jar JdbcMeta.java PORT DATABASE [ddl]
+// printed whole (its columns' labels and type names, then every value as getString gives it). The same program against PostgreSQL 16.15 and the engine's
+// server prints the same text in each of pgJDBC's modes (MODE, its `preferQueryMode`: `extended`, the default, `extendedForPrepared`, or `simple`, 6er, which
+// writes each value into the text); in `simple`, then statements an application prepares, with values of the integers, a text, a boolean and a null (by
+// the extended protocol pgJDBC declares a text `varchar`, which the engine refuses for such a statement, 6ei 2).
+// java -cp postgresql-42.7.15.jar JdbcMeta.java PORT DATABASE [ddl [MODE]]
 import java.sql.*;
 import java.util.Properties;
 
@@ -50,6 +53,8 @@ public class JdbcMeta {
     public static void main(String[] a) throws Exception {
         Properties p = new Properties();
         p.setProperty("user", "postgres");
+        String mode = a.length > 3 ? a[3] : "extended";
+        p.setProperty("preferQueryMode", mode);
         try (Connection c = DriverManager.getConnection("jdbc:postgresql://127.0.0.1:" + a[0] + "/" + a[1], p)) {
             if (a.length > 2 && a[2].equals("ddl")) {
                 try (Statement s = c.createStatement()) {
@@ -63,6 +68,10 @@ public class JdbcMeta {
             print("getTables(public, %, TABLE VIEW)", m.getTables(null, "public", "%", new String[] {"TABLE", "VIEW"}));
             print("getTables(public, %, null)", m.getTables(null, "public", "%", null));
             print("getTables(public, cr%, null)", m.getTables(null, "public", "cr%", null));
+            // (6er) a backslash and a quote in a value, which the simple-protocol mode writes as `E'...\\\\...'` and `''`
+            print("getTables(public, bay\\_a, null)", m.getTables(null, "public", "bay\\_a", null));
+            print("getColumns(public, bay\\_%, %)", m.getColumns(null, "public", "bay\\_%", "%"));
+            print("getTables(public, it's, null)", m.getTables(null, "public", "it's", null));
             for (String t : new String[] {"depot", "crate", "Mixed", "plank", "reel", "Tally", "nib", "seqd", "bay", "bay_a", "Slot", "nothing"}) {
                 print("getColumns(public, " + t + ", %)", m.getColumns(null, "public", t, "%"));
                 print("getPrimaryKeys(public, " + t + ")", m.getPrimaryKeys(null, "public", t));
@@ -101,6 +110,47 @@ public class JdbcMeta {
             System.out.println("== getMaxTableNameLength\n" + m.getMaxTableNameLength() + " " + m.getMaxColumnNameLength() + " " + m.getMaxSchemaNameLength());
             print("getTypeInfo", m.getTypeInfo());
             print("getUDTs(null, null) after getTypeInfo", m.getUDTs(null, null, null, null));
+            if (!mode.equals("simple")) {
+                return;
+            }
+            // (6er) statements an application prepares, each value written into the text with its cast
+            try (PreparedStatement q = c.prepareStatement("insert into depot (id, label, qty, note) values (?, ?, ?, ?)")) {
+                q.setLong(1, -9223372036854775807L);
+                q.setString(2, "it's");
+                q.setInt(3, -2147483648);
+                q.setNull(4, Types.VARCHAR);
+                System.out.println("== insert into depot\n" + q.executeUpdate());
+                q.setLong(1, 7);
+                q.setString(2, "seven");
+                q.setInt(3, 3);
+                q.setString(4, "x");
+                System.out.println(q.executeUpdate());
+            }
+            try (PreparedStatement q = c.prepareStatement("insert into crate (k, depot_id, flag, small) values (?, ?, ?, ?)")) {
+                q.setInt(1, 1);
+                q.setLong(2, 7);
+                q.setBoolean(3, true);
+                q.setShort(4, (short) -32768);
+                System.out.println("== insert into crate\n" + q.executeUpdate());
+            }
+            try (PreparedStatement q = c.prepareStatement("update depot set qty = qty + ? where id = ? and label = ?")) {
+                q.setInt(1, 1);
+                q.setLong(2, 7);
+                q.setString(3, "seven");
+                System.out.println("== update depot\n" + q.executeUpdate());
+            }
+            try (PreparedStatement q = c.prepareStatement("select d.id, d.label, d.qty, d.note, c.flag, c.small from depot d left join crate c on c.depot_id = d.id "
+                    + "where d.id >= ? and (c.flag = ? or c.flag is null) and d.label <> ? order by d.id")) {
+                q.setLong(1, -9223372036854775807L);
+                q.setBoolean(2, true);
+                q.setString(3, "");
+                print("select of depot and crate", q.executeQuery());
+            }
+            try (PreparedStatement q = c.prepareStatement("delete from crate where k = ? and small = ?")) {
+                q.setInt(1, 1);
+                q.setShort(2, (short) -32768);
+                System.out.println("== delete from crate\n" + q.executeUpdate());
+            }
         }
     }
 }

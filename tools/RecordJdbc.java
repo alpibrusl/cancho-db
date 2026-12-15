@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
 // What a GUI's JDBC metadata sends (docs/m3-engine.md 6ee 0): connect, the reads DBeaver and DataGrip make on connecting, then a schema browsed and each of
-// its tables, then (6em) the rest of what a browser asks, the last calls on a second connection, (6eq) a routine's columns among them. Run by tools/record_clients.sh, which reads the statements from PostgreSQL's log; each call is preceded by a statement of the recorder's own,
+// its tables, then (6em) the rest of what a browser asks, the last calls on a second connection, (6eq) a routine's columns among them, then (6er) a third
+// connection in pgJDBC's simple-protocol mode (`preferQueryMode=simple`), which writes each parameter into the text. Run by tools/record_clients.sh, which reads the statements from PostgreSQL's log; each call is preceded by a statement of the recorder's own,
 // `/* recorder: CALL */ select 1`, which names it there and is not part of the recording.
 import java.sql.*;
 import java.util.Properties;
@@ -102,6 +103,60 @@ public class RecordJdbc {
                 drain(md2.getProcedureColumns(null, "public", "%", "%"));
                 call("getFunctionColumns(public, %, %)");
                 drain(md2.getFunctionColumns(null, "public", "%", "%"));
+            }
+            // (6er) a third connection in the simple-protocol mode: the same calls, each parameter a literal in the text (`'` doubled, `E'...'` with a
+            // backslash, an `int8` cast), and a statement prepared by the application, its parameters written so too
+            mark = c.createStatement();
+            call("connect: a third connection, preferQueryMode=simple");
+            Properties ps = new Properties();
+            ps.putAll(p);
+            ps.setProperty("preferQueryMode", "simple");
+            try (Connection c3 = DriverManager.getConnection("jdbc:postgresql://127.0.0.1:" + a[0] + "/" + a[1], ps)) {
+                mark = c3.createStatement();
+                DatabaseMetaData md3 = c3.getMetaData();
+                call("simple: getSchemas(pub%)");
+                drain(md3.getSchemas(null, "pub%"));
+                call("simple: getTables(public, %, TABLE VIEW)");
+                drain(md3.getTables(null, "public", "%", new String[] {"TABLE", "VIEW"}));
+                call("simple: getColumns(public, gadget, %)");
+                drain(md3.getColumns(null, "public", "gadget", "%"));
+                call("simple: getPrimaryKeys(public, gadget)");
+                drain(md3.getPrimaryKeys(null, "public", "gadget"));
+                call("simple: getIndexInfo(public, widget_part)");
+                drain(md3.getIndexInfo(null, "public", "widget_part", false, true));
+                call("simple: getImportedKeys(public, widget_part)");
+                drain(md3.getImportedKeys(null, "public", "widget_part"));
+                call("simple: getExportedKeys(public, gadget)");
+                drain(md3.getExportedKeys(null, "public", "gadget"));
+                call("simple: getCrossReference(public, gadget, public, widget_part)");
+                drain(md3.getCrossReference(null, "public", "gadget", null, "public", "widget_part"));
+                call("simple: getTables(public, widget\\_part, null)");
+                drain(md3.getTables(null, "public", "widget\\_part", null));
+                call("simple: getTablePrivileges(public, it's%)");
+                drain(md3.getTablePrivileges(null, "public", "it's%"));
+                call("simple: getColumnPrivileges(public, gadget, %)");
+                drain(md3.getColumnPrivileges(null, "public", "gadget", "%"));
+                call("simple: getBestRowIdentifier(public, gadget)");
+                drain(md3.getBestRowIdentifier(null, "public", "gadget", DatabaseMetaData.bestRowSession, true));
+                call("simple: getVersionColumns(public, gadget)");
+                drain(md3.getVersionColumns(null, "public", "gadget"));
+                call("simple: getProcedures(public, %)");
+                drain(md3.getProcedures(null, "public", "%"));
+                call("simple: getFunctionColumns(public, %, %)");
+                drain(md3.getFunctionColumns(null, "public", "%", "%"));
+                call("simple: a prepared statement");
+                try (PreparedStatement q = c3.prepareStatement("select name, weight from gadget where id = ? and name = ? and weight = ?")) {
+                    q.setLong(1, 1);
+                    q.setString(2, "it's");
+                    q.setInt(3, 3);
+                    drain(q.executeQuery());
+                }
+                call("simple: a prepared statement, a backslash");
+                try (PreparedStatement q = c3.prepareStatement("select id from widget_part where label = ? and active = ?")) {
+                    q.setString(1, "a\\b");
+                    q.setBoolean(2, true);
+                    drain(q.executeQuery());
+                }
             }
         }
     }

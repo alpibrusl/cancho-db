@@ -504,13 +504,14 @@ pub fn is_reserved[&s](sql: &s [byte], start: int, length: int) -> [] bool {
 
 // The closed list of types: a name that could be a user-defined type (with whatever that type's functions do) is refused.
 pub fn type_code[&s](sql: &s [byte], start: int, length: int) -> [] int {
-    if word_is(sql, start, length, "smallint") {
+    // (`int2`, `int4` and `int8` are PostgreSQL's names of the three, which pgJDBC's simple-protocol mode writes in its casts: docs/m3-engine.md 6er)
+    if word_is(sql, start, length, "smallint") || word_is(sql, start, length, "int2") {
         return 1;
     }
-    if word_is(sql, start, length, "int") || word_is(sql, start, length, "integer") {
+    if word_is(sql, start, length, "int") || word_is(sql, start, length, "integer") || word_is(sql, start, length, "int4") {
         return 2;
     }
-    if word_is(sql, start, length, "bigint") {
+    if word_is(sql, start, length, "bigint") || word_is(sql, start, length, "int8") {
         return 3;
     }
     if word_is(sql, start, length, "text") {

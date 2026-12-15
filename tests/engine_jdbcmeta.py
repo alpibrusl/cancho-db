@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pgJDBC's metadata on the engine's server (docs/m3-engine.md 6ei, 6ej, 6el, 6em, 6eq).
+"""pgJDBC's metadata on the engine's server (docs/m3-engine.md 6ei, 6ej, 6el, 6em, 6eq, 6er).
 
     PG_E2E_PORT=5532 [JDBC_JAR=postgresql-42.7.15.jar] python3 tests/engine_jdbcmeta.py ENGINE_SERVER ENGINECHECK
     PG_E2E_PORT=5532 python3 tests/engine_jdbcmeta.py --record      (a PostgreSQL 16 on the port: writes tests/clients/jdbcmeta16.json)
@@ -15,12 +15,15 @@
     the engine none (6ei 1); the oid of a type a table made is written `table's` (6ej 3).
   * The same with every column asked in binary (6ei 4), and a SELECT of each type the engine writes in binary.
   * A Describe of a metadata statement, as pgJDBC sends one once it prepares it on the server.
+  * (6er) Each case with a parameter as pgJDBC's simple-protocol mode sends it, by a Query, its values written into the text: answered as by the
+    extended protocol. Statements an application prepares, as that mode writes them (integers cast as `int2`, `int4`, `int8`).
   * Refused, with their tags, where PostgreSQL answers: a system schema reachable, a pattern ending in its escape, the connection's temporary table, a
     column whose default the engine does not know, `getTypeInfo` with a table whose array PostgreSQL names otherwise, a reference whose name PostgreSQL
     would cut, a filter too long, a column ORDER BY leaves in PostgreSQL's plan's order, an oid no type can have; and `varchar` declared for any other
     statement.
   * pgJDBC itself (`JDBC_JAR`, java): tests/clients/JdbcMeta.java's printed ResultSets against the server are tests/clients/jdbcmeta16.txt, PostgreSQL
-    16.15's; against a PostgreSQL 16 on the port too.
+    16.15's, in pgJDBC's default mode and in `extendedForPrepared`, and tests/clients/jdbcsimple16.txt in its simple-protocol mode (6er); against a
+    PostgreSQL 16 on the port too.
 """
 import hashlib
 import json
@@ -37,6 +40,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLIENTS = os.path.join(ROOT, "tests", "clients")
 RECORDING = os.path.join(CLIENTS, "jdbcmeta16.json")
 JAVA_OUT = os.path.join(CLIENTS, "jdbcmeta16.txt")
+# (6er) what it prints in pgJDBC's simple-protocol mode: the same calls, a `real` read as text, then statements an application prepares
+JAVA_SIMPLE = os.path.join(CLIENTS, "jdbcsimple16.txt")
 PG = int(os.environ.get("PG_E2E_PORT", "5532"))
 JDBC_SHA1 = "b914f940d45e3a661e9faab38b0091f432b65c27"
 VARCHAR = 1043
@@ -256,6 +261,11 @@ def cases(S):
     add("getTables(public, %, no type)", "tables", ns="public", rel="%", types=[])
     add("getTables(public, s_e%, null)", "tables", ns="public", rel="s_e%")
     add("getTables(public, s\\_e%, null)", "tables", ns="public", rel="s\\_e%")
+    # (6er: a quote, a backslash and two, which the simple-protocol mode writes into the text as `''` and `E'...\\...'`)
+    add("getTables(public, it's%, null)", "tables", ns="public", rel="it's%")
+    add("getTables(public, 200 quotes, null)", "tables", ns="public", rel="'" * 200)
+    add("getColumns(public, bay\\_a, %)", "columns", ns="public", rel="bay\\_a", col="%")
+    add("getTables(public, bay\\\\_a, null)", "tables", ns="public", rel="bay\\\\_a")
     add("getTables(p_bli%, c%, TABLE)", "tables", ns="p_bli%", rel="c%", types=["TABLE"])
     add("getTables(null, cr%, TABLE)", "tables", rel="cr%", types=["TABLE"])
     add("getTables(public, null, TABLE)", "tables", ns="public", types=["TABLE"])
@@ -333,6 +343,72 @@ def cases(S):
     # (the first `when` of a base is the CASE's: `int4` named -5 before pgJDBC's 4)
     out.append(("getUDTs(information_schema, null) with int4 named twice", udts(S, "information_schema", first=" when base_type.oid OPERATOR(pg_catalog.=) 23 then -5"), []))
     return out
+
+
+def inline(sql, params, int8=False):
+    """The text pgJDBC 42.7.15 sends in its simple-protocol mode (`preferQueryMode=simple`, 6er): each `$n` its value written in, `('...')` with each quote
+    doubled, `(E'...')` with each backslash doubled too when the value holds one; an `int8` it binds as `('...'::int8)`; a null `(NULL)`."""
+    def one(m):
+        v = params[int(m.group(1)) - 1]
+        if v is None:
+            return "(NULL)"
+        q = v.replace("'", "''")
+        if "\\" in v:
+            return "(E'" + q.replace("\\", "\\\\") + "')"
+        return "('" + q + ("'::int8)" if int8 else "')")
+    return re.sub(r"\$(\d+)", one, sql)
+
+
+def simple_mode(en, pg, pg_db, major, S, want):
+    """6er: every case with a parameter, in the simple-protocol mode: the answer is the extended protocol's in text (recorded); on PostgreSQL 16 too.
+    Then the refusals in that mode, each answered by PostgreSQL; and an ordinary statement as pgJDBC writes it, refused where the engine cannot."""
+    fails, n = 0, 0
+    sent = [(label, inline(sql, params), label.startswith("a type by its name")) for label, sql, params in cases(S) if params]
+    for o in ("27", "1007", "00025", " 23 ", "+23", "-0", "4294967295"):
+        sent.append(("a type by its oid: %s (int8, text)" % o, inline(S["typeoid"], [o], True), False))
+    # (a backslash in `('...')`, which pgJDBC writes as `E'...'`: itself, `standard_conforming_strings` being on)
+    sent.append(("getTables(public, s\\_e%, null)", fill(S, "tables", ns="public", rel="%")[0].replace("$1", "('public')").replace("$2", "('s\\_e%')"), False))
+    for label, sql, own in sent:
+        n += 1
+        for who, conn in (("the engine", en), ("PostgreSQL 16", pg if major == 16 else None)):
+            if conn is None:
+                continue
+            r = answer(conn.simple(sql), None if conn is en else pg_db)
+            r = own_oids(r, False, 0) if own else r
+            if r != want[label]:
+                fails += 1
+                print("FAIL 6er %s in the simple-protocol mode: %s answers %s\n     PostgreSQL 16.15's (recorded): %s" % (label, who, json.dumps(r)[:800], json.dumps(want[label])[:800]))
+    # refused as by the extended protocol; and where the text is not what pgJDBC writes for a value, as any other statement is (a null and an oid with no
+    # cast over pg_catalog; a lone backslash in `E'...'` by the lexer), or too long (a value of 300 blanks, kept as it is)
+    refused = [(label, inline(*fill(S, fam, **kw)), tag) for label, fam, kw, tag in REFUSED + BAD_PATTERNS]
+    refused += [("getTables(public, (NULL))", inline(fill(S, "tables", ns="public", rel="%")[0], ["public", None]), "catalog-relation"),
+                ("getTables(public, (E'bay\\_a'))", fill(S, "tables", ns="public", rel="%")[0].replace("$1", "('public')").replace("$2", "(E'bay\\_a')"), "escape-string"),
+                ("a type by its oid: ('27')", inline(S["typeoid"], ["27"]), "catalog-relation"),
+                ("getTables(public, % and 300 blanks)", inline(*fill(S, "tables", ns="public", rel="%" + " " * 300)), "engine-too-big"),
+                ("getTables('public', '%'), with no parentheses", fill(S, "tables", ns="public", rel="%")[0].replace("$1", "'public'").replace("$2", "'%'"), "catalog-relation"),
+                # (an ordinary statement as pgJDBC writes it: a value with a backslash; a `float8` and a `numeric`, which the engine has not)
+                ("select (E'a\\\\b')", "select k from bins where d = (E'a\\\\b')", "escape-string"),
+                ("select ('2.5'::double precision)", "select ('2.5'::double precision)", "unknown-type"),
+                ("select ('1.5'::numeric)", "select ('1.5'::numeric)", "engine-unsupported")]
+    # (a value whose quote is not closed: PostgreSQL's syntax error, the engine's refusal by its lexer)
+    sql = fill(S, "tables", ns="public", rel="%")[0].replace("$1", "('public')").replace(" AND c.relname OPERATOR(pg_catalog.~~) $2", " AND c.relname OPERATOR(pg_catalog.~~) ('%")
+    r, p = answer(en.simple(sql)), answer(pg.simple(sql)) if pg else ["E", "42601"]
+    if not r[2].startswith("cancho-db: refused ") or p[:2] != ["E", "42601"]:
+        fails += 1
+        print("FAIL 6er a value whose quote is not closed: %r (PostgreSQL: %r)" % (r, p))
+    for label, sql, tag in refused:
+        r = answer(en.simple(sql))
+        if tag_of(r) != tag:
+            fails += 1
+            print("FAIL 6er %s in the simple-protocol mode: %r, not %s" % (label, r, tag))
+        if pg:
+            p = answer(pg.simple(sql))
+            if p[0] == "E" and (tag != "catalog-pattern" or p[1] != "22025"):
+                fails += 1
+                print("FAIL 6er %s: PostgreSQL does not answer it: %r" % (label, p))
+    print("engine_jdbcmeta: %d statements in the simple-protocol mode, their values written into the text, answered as by the extended protocol "
+          "(PostgreSQL 16.15's recorded answers); %d refused with their tags, PostgreSQL answering each; a value whose quote is not closed refused" % (n, len(refused)))
+    return fails
 
 
 # a null parameter: no row passes its filter
@@ -504,6 +580,13 @@ def answer(msgs, db=None):
 
 
 BINS = "select k, a, b, c, d, e, f, g from bins order by k"
+# (6er) statements an application prepares, as pgJDBC's simple-protocol mode writes them: an integer with its cast (`int2`, `int4`, `int8`, PostgreSQL's names),
+# a boolean's, a text and a null as they are
+ORDINARY = ["select k, a, b, d from bins where k = ('7'::int4) or a = ('32767'::int2) or b = ('-9223372036854775807'::int8) order by k",
+            "select k from bins where c = ('TRUE'::boolean) and d = ('x') and g is not null",
+            "select k from bins where d = (NULL) or k = ('-2147483648'::int4)",
+            "select ('-5'::int4), ('5'::int8), ('5'::int2), ('it''s')",
+            "select cast(a as int4), b::int8, k::int8 + ('1'::int2) from bins order by k"]
 
 
 def own_oids(r, binary, at=None):
@@ -538,6 +621,8 @@ def run_all(conn, S, db=None):
     got["select of bins [binary]"] = answer(conn.extended(BINS, [], True), db)
     got["select of bins"] = answer(conn.extended(BINS, []), db)
     got["select of bins [binary, text, ...]"] = answer(conn.extended(BINS, [], [1, 0] * 4), db)
+    for sql in ORDINARY:
+        got["simple: " + sql] = answer(conn.simple(sql), db)
     for fam in ("schemas", "tables", "columns", "pkeys", "index", "imported", "exported", "cross", "tprivs", "cprivs", "bestrow", "pcols"):
         sql, params = fill(S, fam, ns="public", rel="crate", col="%", pk=("public", "depot"), fk=("public", "crate"))
         msgs = conn.described(b"S_1", sql, len(params))
@@ -624,6 +709,7 @@ def compare(srv_port, pg_db, major, S):
                     print("FAIL 6ei %s: PostgreSQL 16 answers %s, not what is recorded" % (label, json.dumps(live.get(label))[:800]))
                 else:
                     print("     6ei %s: PostgreSQL %d answers %s (16.15's is recorded)" % (label, major, json.dumps(live.get(label))[:800]))
+    fails += simple_mode(en, pg, pg_db, major, S, want)
     # refused, each with its tag; PostgreSQL answers each
     refused = REFUSED + BAD_PATTERNS
     for label, fam, kw, tag in refused:
@@ -764,36 +850,40 @@ def jdbc(major):
         if hashlib.sha1(f.read()).hexdigest() != JDBC_SHA1:
             print("FAIL 6ei: the pgJDBC jar is not the one recorded (tools/record_clients.sh)")
             return 1
-    want = open(JAVA_OUT).read()
     fails = 0
 
-    def java(port, db):
-        r = subprocess.run(["java", "-cp", jar, os.path.join(CLIENTS, "JdbcMeta.java"), str(port), db, "ddl"], capture_output=True, text=True, timeout=300)
+    def java(port, db, mode):
+        r = subprocess.run(["java", "-cp", jar, os.path.join(CLIENTS, "JdbcMeta.java"), str(port), db, "ddl", mode], capture_output=True, text=True, timeout=300)
         return r.returncode, "".join(l + "\n" for l in r.stdout.split("\n") if l and not l.startswith("Picked up JAVA_TOOL_OPTIONS"))
-    with tempfile.TemporaryDirectory() as d:
-        srv = ew.Server(os.path.join(d, "j.db"))
-        try:
-            rc, out = java(srv.port, "main")
-        finally:
-            srv.stop()
-    if rc != 0 or out != want:
-        fails += 1
-        print("FAIL 6ei pgJDBC's metadata against the server (%d):\n%s" % (rc, "".join(l + "\n" for l in out.split("\n")[:12])))
-    else:
-        print("engine_jdbcmeta: pgJDBC 42.7.15's getSchemas, getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, getCrossReference, "
-              "getProcedures, getFunctions, getProcedureColumns, getFunctionColumns, getTablePrivileges, getColumnPrivileges, getBestRowIdentifier, getVersionColumns, getUDTs and getTypeInfo on the server print what they print on PostgreSQL 16.15 (%d lines)" % len(want.splitlines()))
-    if major:
-        db = os.environ.get("E2E_DB", "cdb_e2e") + "_jdbcmeta_j"
-        fresh_pg(db)
-        rc, out = java(PG, db)
-        drop_pg(db)
-        out = out.replace(db, "main")
+    # (pgJDBC's modes: `extendedForPrepared` sends a statement it does not prepare by the simple protocol, `simple` every statement, 6er)
+    for mode, path in (("extended", JAVA_OUT), ("extendedForPrepared", JAVA_OUT), ("simple", JAVA_SIMPLE)):
+        want = open(path).read()
+        with tempfile.TemporaryDirectory() as d:
+            srv = ew.Server(os.path.join(d, "j.db"))
+            try:
+                rc, out = java(srv.port, "main", mode)
+            finally:
+                srv.stop()
         if rc != 0 or out != want:
-            if major == 16:
-                fails += 1
-                print("FAIL 6ei pgJDBC's metadata against PostgreSQL 16 is not what is recorded (%d)" % rc)
-            else:
-                print("     6ei pgJDBC's metadata against PostgreSQL %d differs from 16.15's recorded" % major)
+            fails += 1
+            print("FAIL 6ei pgJDBC's metadata against the server, preferQueryMode=%s (%d):\n%s" % (mode, rc, "".join(l + "\n" for l in out.split("\n")[:12])))
+        else:
+            print("engine_jdbcmeta: pgJDBC 42.7.15's getSchemas, getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, getCrossReference, "
+                  "getProcedures, getFunctions, getProcedureColumns, getFunctionColumns, getTablePrivileges, getColumnPrivileges, getBestRowIdentifier, getVersionColumns, getUDTs and "
+                  "getTypeInfo%s on the server, preferQueryMode=%s, print what they print on PostgreSQL 16.15 (%d lines)"
+                  % (", then statements prepared with values written into the text," if mode == "simple" else "", mode, len(want.splitlines())))
+        if major:
+            db = os.environ.get("E2E_DB", "cdb_e2e") + "_jdbcmeta_j"
+            fresh_pg(db)
+            rc, out = java(PG, db, mode)
+            drop_pg(db)
+            out = out.replace(db, "main")
+            if rc != 0 or out != want:
+                if major == 16:
+                    fails += 1
+                    print("FAIL 6ei pgJDBC's metadata against PostgreSQL 16, preferQueryMode=%s, is not what is recorded (%d)" % (mode, rc))
+                else:
+                    print("     6ei pgJDBC's metadata against PostgreSQL %d, preferQueryMode=%s, differs from 16.15's recorded" % (major, mode))
     return fails
 
 
