@@ -431,7 +431,8 @@ pub fn notice[&o, &r](out: &!o [byte], at: int, lead: &static [byte], rest: &r [
 
 // ---- declared parameter types and binary values (docs/m3-engine.md 6cz)
 
-// The name of the engine's type that PostgreSQL's type `oid` is, as a cast says it (the engine has no `bytea` and no `varchar`): "" if the engine has none; "-" for no type (0, and 705, unknown).
+// The name of the engine's type that PostgreSQL's type `oid` is, as a cast says it (the engine has no `bytea`): "" if the engine has none; "-" for no type (0, and
+// 705, unknown). `varchar` is a parameter's alone: the evaluator reads `$n::varchar` as a text, which an item that is it alone answers as `varchar` (6et).
 pub fn declared(oid: int) -> [] &static [byte] {
     if oid == 0 || oid == 705 {
         return "-";
@@ -451,6 +452,9 @@ pub fn declared(oid: int) -> [] &static [byte] {
     if oid == 25 {
         return "text";
     }
+    if oid == 1043 {
+        return "varchar";
+    }
     if oid == 1114 {
         return "timestamp";
     }
@@ -460,20 +464,16 @@ pub fn declared(oid: int) -> [] &static [byte] {
     return "";
 }
 
-// Whether each of the `n` types declared from `at` of `body` is one `declared` names or `varchar` (1043), and one is `varchar`.
+// Whether one of the `n` types declared from `at` of `body` is `varchar` (1043).
 pub fn some_varchar[&b](body: &b [byte], at: int, n: int) -> [] bool {
-    var some = false;
     var i = 0;
     while i < n {
-        let oid = commit.be(body, at + 4 * i, 4);
-        if oid == 1043 {
-            some = true;
-        } else if len(declared(oid)) == 0 {
-            return false;
+        if commit.be(body, at + 4 * i, 4) == 1043 {
+            return true;
         }
         i = i + 1;
     }
-    return some;
+    return false;
 }
 
 // Whether every one of the `n` types from `at` of `body` (4 bytes each) is one `declared` names or none.
@@ -497,8 +497,10 @@ fn digit(c: int) -> [] bool {
 }
 
 // The text `src` into `out` from `at`, each `$k` outside a string, a quoted name or a comment that one of the `n` types from `oat` of `body` declares followed by
-// `::` and its name: where it ends, or -1 if it does not fit before `limit`.
-pub fn typed[&s, &b, &o](src: &s [byte], body: &b [byte], oat: int, n: int, out: &!o [byte], at: int, limit: int) -> [] int {
+// `::` and its name: where it ends, or -1 if it does not fit before `limit`. A `::` the text itself writes right after a `$k` is written apart from it, a blank
+// between, so that a cast written next to its parameter is the declared one (`lower.write_output_name`: PostgreSQL names an item `$1` declared `?column?`, and
+// `$1::text` `text`, 6et). For pgJDBC's metadata (`meta`, 6ei 2) `varchar` is not written.
+pub fn typed[&s, &b, &o](src: &s [byte], body: &b [byte], oat: int, n: int, meta: bool, out: &!o [byte], at: int, limit: int) -> [] int {
     var o = at;
     var i = 0;
     while i < len(src) {
@@ -512,11 +514,15 @@ pub fn typed[&s, &b, &o](src: &s [byte], body: &b [byte], oat: int, n: int, out:
             }
             o = put_span(src, i, j, out, o, limit);
             if k >= 1 && k <= n {
-                let name = declared(commit.be(body, oat + 4 * (k - 1), 4));
-                if len(name) > 1 {
+                let oid = commit.be(body, oat + 4 * (k - 1), 4);
+                let name = declared(oid);
+                if len(name) > 1 && !(meta && oid == 1043) {
                     o = put_span("::", 0, 2, out, o, limit);
                     o = put_span(name, 0, len(name), out, o, limit);
                 }
+            }
+            if j + 1 < len(src) && int_of(src[j]) == ':' && int_of(src[j + 1]) == ':' {
+                o = put_span(" ", 0, 1, out, o, limit);
             }
         } else {
             if j == i {
@@ -556,7 +562,12 @@ pub fn param_oid[&s](text: &s [byte], num: int) -> [] int {
                 e = e + 1;
             }
             if e > i + 1 && k == num {
-                return cast_oid(text, e);
+                // (past the blank `typed` writes before a cast the text wrote, 6et)
+                var c = e;
+                while c < len(text) && cut.blank(int_of(text[c])) {
+                    c = c + 1;
+                }
+                return cast_oid(text, c);
             }
             i = e;
         } else {
@@ -568,10 +579,6 @@ pub fn param_oid[&s](text: &s [byte], num: int) -> [] int {
 
 // The oid a declared type is described by: the first that `declared` gives its name, as `cast_oid` reads a cast; 0 for none (6dq 1).
 fn described(oid: int) -> [] int {
-    if oid == 1043 {
-        // (`varchar`, which pgJDBC declares its metadata's parameters: taken for those statements alone, docs/m3-engine.md 6ei 2)
-        return 1043;
-    }
     let name = declared(oid);
     if len(name) <= 1 {
         return 0;
@@ -674,7 +681,7 @@ fn binary_text[&b, &o](body: &b [byte], at: int, l: int, oid: int, out: &!o [byt
     if oat + 2 * l + 40 > len(out) {
         return 0 - 2;
     }
-    if oid == 25 {
+    if oid == 25 || oid == 1043 {
         return put_span(body, at, at + l, out, oat, len(out));
     }
     if oid == 16 {

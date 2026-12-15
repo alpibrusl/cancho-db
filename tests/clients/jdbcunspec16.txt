@@ -1,0 +1,1217 @@
+== getSchemas
+TABLE_SCHEM:name | TABLE_CATALOG:name
+information_schema | main
+pg_catalog | main
+public | main
+== getTables(public, %, TABLE VIEW)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | TABLE_TYPE:text | REMARKS:text | TYPE_CAT:text | TYPE_SCHEM:text | TYPE_NAME:text | SELF_REFERENCING_COL_NAME:text | REF_GENERATION:text
+main | public | Mixed | TABLE | null |  |  |  |  | 
+main | public | Slot | TABLE | null |  |  |  |  | 
+main | public | Tally | TABLE | null |  |  |  |  | 
+main | public | bay | TABLE | null |  |  |  |  | 
+main | public | bay_a | TABLE | null |  |  |  |  | 
+main | public | crate | TABLE | null |  |  |  |  | 
+main | public | depot | TABLE | null |  |  |  |  | 
+main | public | line | TABLE | null |  |  |  |  | 
+main | public | nib | TABLE | null |  |  |  |  | 
+main | public | plank | TABLE | null |  |  |  |  | 
+main | public | reel | TABLE | null |  |  |  |  | 
+main | public | seqd | TABLE | null |  |  |  |  | 
+main | public | stub | TABLE | null |  |  |  |  | 
+== getTables(public, %, null)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | TABLE_TYPE:text | REMARKS:text | TYPE_CAT:text | TYPE_SCHEM:text | TYPE_NAME:text | SELF_REFERENCING_COL_NAME:text | REF_GENERATION:text
+main | public | Mixed_pkey | INDEX | null |  |  |  |  | 
+main | public | Slot_pkey | INDEX | null |  |  |  |  | 
+main | public | Tally_pkey | INDEX | null |  |  |  |  | 
+main | public | bay_a_pkey | INDEX | null |  |  |  |  | 
+main | public | bay_pkey | INDEX | null |  |  |  |  | 
+main | public | crate_flag | INDEX | null |  |  |  |  | 
+main | public | crate_pkey | INDEX | null |  |  |  |  | 
+main | public | crate_two | INDEX | null |  |  |  |  | 
+main | public | depot_label_key | INDEX | null |  |  |  |  | 
+main | public | depot_pkey | INDEX | null |  |  |  |  | 
+main | public | line_pkey | INDEX | null |  |  |  |  | 
+main | public | nib_pkey | INDEX | null |  |  |  |  | 
+main | public | plank_pkey | INDEX | null |  |  |  |  | 
+main | public | reel_pkey | INDEX | null |  |  |  |  | 
+main | public | seqd_pkey | INDEX | null |  |  |  |  | 
+main | public | stub_pkey | INDEX | null |  |  |  |  | 
+main | public | Tally_Id_seq | SEQUENCE | null |  |  |  |  | 
+main | public | nib_s_seq | SEQUENCE | null |  |  |  |  | 
+main | public | reel_id_seq | SEQUENCE | null |  |  |  |  | 
+main | public | seqd_id_seq | SEQUENCE | null |  |  |  |  | 
+main | public | stub_id_seq | SEQUENCE | null |  |  |  |  | 
+main | public | Mixed | TABLE | null |  |  |  |  | 
+main | public | Slot | TABLE | null |  |  |  |  | 
+main | public | Tally | TABLE | null |  |  |  |  | 
+main | public | bay | TABLE | null |  |  |  |  | 
+main | public | bay_a | TABLE | null |  |  |  |  | 
+main | public | crate | TABLE | null |  |  |  |  | 
+main | public | depot | TABLE | null |  |  |  |  | 
+main | public | line | TABLE | null |  |  |  |  | 
+main | public | nib | TABLE | null |  |  |  |  | 
+main | public | plank | TABLE | null |  |  |  |  | 
+main | public | reel | TABLE | null |  |  |  |  | 
+main | public | seqd | TABLE | null |  |  |  |  | 
+main | public | stub | TABLE | null |  |  |  |  | 
+== getTables(public, cr%, null)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | TABLE_TYPE:text | REMARKS:text | TYPE_CAT:text | TYPE_SCHEM:text | TYPE_NAME:text | SELF_REFERENCING_COL_NAME:text | REF_GENERATION:text
+main | public | crate_flag | INDEX | null |  |  |  |  | 
+main | public | crate_pkey | INDEX | null |  |  |  |  | 
+main | public | crate_two | INDEX | null |  |  |  |  | 
+main | public | crate | TABLE | null |  |  |  |  | 
+== getTables(public, bay\_a, null)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | TABLE_TYPE:text | REMARKS:text | TYPE_CAT:text | TYPE_SCHEM:text | TYPE_NAME:text | SELF_REFERENCING_COL_NAME:text | REF_GENERATION:text
+main | public | bay_a | TABLE | null |  |  |  |  | 
+== getColumns(public, bay\_%, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | bay_a | id | 4 | int4 | 10 | null | 0 | 10 | 0 | null | null | null | null | null | 1 | NO | null | null | null | null | NO | NO
+main | public | bay_a | dep | -5 | int8 | 19 | null | 0 | 10 | 1 | null | null | null | null | null | 2 | YES | null | null | null | null | NO | NO
+== getTables(public, it's, null)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | TABLE_TYPE:text | REMARKS:text | TYPE_CAT:text | TYPE_SCHEM:text | TYPE_NAME:text | SELF_REFERENCING_COL_NAME:text | REF_GENERATION:text
+== getColumns(public, depot, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | depot | id | -5 | int8 | 19 | null | 0 | 10 | 0 | null | null | null | null | null | 1 | NO | null | null | null | null | NO | NO
+main | public | depot | label | 12 | text | 2147483647 | null | 0 | 10 | 0 | null | null | null | null | 2147483647 | 2 | NO | null | null | null | null | NO | NO
+main | public | depot | qty | 4 | int4 | 10 | null | 0 | 10 | 1 | null | 0 | null | null | null | 3 | YES | null | null | null | null | NO | NO
+main | public | depot | note | 12 | text | 2147483647 | null | 0 | 10 | 1 | null | null | null | null | 2147483647 | 4 | YES | null | null | null | null | NO | NO
+== getPrimaryKeys(public, depot)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | COLUMN_NAME:name | KEY_SEQ:int4 | PK_NAME:name
+main | public | depot | id | 1 | depot_pkey
+== getIndexInfo(public, depot, false)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | NON_UNIQUE:bool | INDEX_QUALIFIER:text | INDEX_NAME:name | TYPE:int4 | ORDINAL_POSITION:int4 | COLUMN_NAME:text | ASC_OR_DESC:text | CARDINALITY:float4 | PAGES:int4 | FILTER_CONDITION:text | REMARKS:text
+main | public | depot | f | null | depot_label_key | 3 | 1 | label | A | 0 | 1 | null | null
+main | public | depot | f | null | depot_pkey | 3 | 1 | id | A | 0 | 1 | null | null
+== getImportedKeys(public, depot)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getExportedKeys(public, depot)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+main | public | depot | id | main | public | bay | depot_id | 1 | 3 | 2 | bay_depot_id_fkey | depot_pkey | 7
+main | public | depot | id | main | public | bay_a | dep | 1 | 3 | 3 | bay_a_dep_fkey | depot_pkey | 7
+main | public | depot | id | main | public | crate | depot_id | 1 | 3 | 0 | crate_depot_id_fkey | depot_pkey | 7
+== getColumns(public, crate, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | crate | k | 4 | int4 | 10 | null | 0 | 10 | 0 | null | null | null | null | null | 1 | NO | null | null | null | null | NO | NO
+main | public | crate | depot_id | -5 | int8 | 19 | null | 0 | 10 | 1 | null | null | null | null | null | 2 | YES | null | null | null | null | NO | NO
+main | public | crate | made | 93 | timestamptz | 35 | null | 6 | 10 | 1 | null | now() | null | null | null | 3 | YES | null | null | null | null | NO | NO
+main | public | crate | flag | -7 | bool | 1 | null | 0 | 10 | 1 | null | null | null | null | null | 4 | YES | null | null | null | null | NO | NO
+main | public | crate | small | 5 | int2 | 5 | null | 0 | 10 | 0 | null | null | null | null | null | 5 | NO | null | null | null | null | NO | NO
+main | public | crate | body | 1111 | json | 2147483647 | null | 0 | 10 | 1 | null | null | null | null | null | 6 | YES | null | null | null | null | NO | NO
+== getPrimaryKeys(public, crate)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | COLUMN_NAME:name | KEY_SEQ:int4 | PK_NAME:name
+main | public | crate | k | 1 | crate_pkey
+== getIndexInfo(public, crate, false)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | NON_UNIQUE:bool | INDEX_QUALIFIER:text | INDEX_NAME:name | TYPE:int4 | ORDINAL_POSITION:int4 | COLUMN_NAME:text | ASC_OR_DESC:text | CARDINALITY:float4 | PAGES:int4 | FILTER_CONDITION:text | REMARKS:text
+main | public | crate | f | null | crate_pkey | 3 | 1 | k | A | 0 | 1 | null | null
+main | public | crate | f | null | crate_two | 3 | 1 | small | A | 0 | 1 | null | null
+main | public | crate | f | null | crate_two | 3 | 2 | k | A | 0 | 1 | null | null
+main | public | crate | t | null | crate_flag | 3 | 1 | flag | A | 0 | 1 | null | null
+== getImportedKeys(public, crate)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+main | public | depot | id | main | public | crate | depot_id | 1 | 3 | 0 | crate_depot_id_fkey | depot_pkey | 7
+== getExportedKeys(public, crate)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+main | public | crate | k | main | public | Mixed | ref | 1 | 3 | 2 | Mixed_ref_fkey | crate_pkey | 7
+main | public | crate | k | main | public | bay | crate_k | 1 | 3 | 3 | bay_crate_k_fkey | crate_pkey | 7
+== getColumns(public, Mixed, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | Mixed | Key | 12 | text | 2147483647 | null | 0 | 10 | 0 | null | null | null | null | 2147483647 | 1 | NO | null | null | null | null | NO | NO
+main | public | Mixed | ref | 4 | int4 | 10 | null | 0 | 10 | 1 | null | null | null | null | null | 2 | YES | null | null | null | null | NO | NO
+main | public | Mixed | t | 93 | timestamp | 29 | null | 6 | 10 | 1 | null | null | null | null | null | 3 | YES | null | null | null | null | NO | NO
+== getPrimaryKeys(public, Mixed)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | COLUMN_NAME:name | KEY_SEQ:int4 | PK_NAME:name
+main | public | Mixed | Key | 1 | Mixed_pkey
+== getIndexInfo(public, Mixed, false)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | NON_UNIQUE:bool | INDEX_QUALIFIER:text | INDEX_NAME:name | TYPE:int4 | ORDINAL_POSITION:int4 | COLUMN_NAME:text | ASC_OR_DESC:text | CARDINALITY:float4 | PAGES:int4 | FILTER_CONDITION:text | REMARKS:text
+main | public | Mixed | f | null | Mixed_pkey | 3 | 1 | Key | A | 0 | 1 | null | null
+== getImportedKeys(public, Mixed)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+main | public | crate | k | main | public | Mixed | ref | 1 | 3 | 2 | Mixed_ref_fkey | crate_pkey | 7
+== getExportedKeys(public, Mixed)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getColumns(public, plank, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | plank | a | 4 | int4 | 10 | null | 0 | 10 | 0 | null | null | null | null | null | 1 | NO | null | null | null | null | NO | NO
+main | public | plank | b | 12 | text | 2147483647 | null | 0 | 10 | 1 | null | 'it''s'::text | null | null | 2147483647 | 2 | YES | null | null | null | null | NO | NO
+== getPrimaryKeys(public, plank)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | COLUMN_NAME:name | KEY_SEQ:int4 | PK_NAME:name
+main | public | plank | a | 1 | plank_pkey
+== getIndexInfo(public, plank, false)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | NON_UNIQUE:bool | INDEX_QUALIFIER:text | INDEX_NAME:name | TYPE:int4 | ORDINAL_POSITION:int4 | COLUMN_NAME:text | ASC_OR_DESC:text | CARDINALITY:float4 | PAGES:int4 | FILTER_CONDITION:text | REMARKS:text
+main | public | plank | f | null | plank_pkey | 3 | 1 | a | A | 0 | 1 | null | null
+== getImportedKeys(public, plank)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getExportedKeys(public, plank)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getColumns(public, reel, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | reel | id | 4 | serial | 10 | null | 0 | 10 | 0 | null | nextval('reel_id_seq'::regclass) | null | null | null | 1 | NO | null | null | null | null | YES | NO
+main | public | reel | n | 4 | int4 | 10 | null | 0 | 10 | 1 | null | null | null | null | null | 2 | YES | null | null | null | null | NO | NO
+== getPrimaryKeys(public, reel)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | COLUMN_NAME:name | KEY_SEQ:int4 | PK_NAME:name
+main | public | reel | id | 1 | reel_pkey
+== getIndexInfo(public, reel, false)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | NON_UNIQUE:bool | INDEX_QUALIFIER:text | INDEX_NAME:name | TYPE:int4 | ORDINAL_POSITION:int4 | COLUMN_NAME:text | ASC_OR_DESC:text | CARDINALITY:float4 | PAGES:int4 | FILTER_CONDITION:text | REMARKS:text
+main | public | reel | f | null | reel_pkey | 3 | 1 | id | A | 0 | 1 | null | null
+== getImportedKeys(public, reel)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getExportedKeys(public, reel)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getColumns(public, Tally, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | Tally | Id | -5 | bigserial | 19 | null | 0 | 10 | 0 | null | nextval('"Tally_Id_seq"'::regclass) | null | null | null | 1 | NO | null | null | null | null | YES | NO
+main | public | Tally | w | 12 | text | 2147483647 | null | 0 | 10 | 1 | null | null | null | null | 2147483647 | 2 | YES | null | null | null | null | NO | NO
+== getPrimaryKeys(public, Tally)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | COLUMN_NAME:name | KEY_SEQ:int4 | PK_NAME:name
+main | public | Tally | Id | 1 | Tally_pkey
+== getIndexInfo(public, Tally, false)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | NON_UNIQUE:bool | INDEX_QUALIFIER:text | INDEX_NAME:name | TYPE:int4 | ORDINAL_POSITION:int4 | COLUMN_NAME:text | ASC_OR_DESC:text | CARDINALITY:float4 | PAGES:int4 | FILTER_CONDITION:text | REMARKS:text
+main | public | Tally | f | null | Tally_pkey | 3 | 1 | Id | A | 0.0 | 1 | null | null
+== getImportedKeys(public, Tally)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getExportedKeys(public, Tally)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getColumns(public, nib, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | nib | id | 4 | int4 | 10 | null | 0 | 10 | 0 | null | null | null | null | null | 1 | NO | null | null | null | null | NO | NO
+main | public | nib | s | 5 | smallserial | 5 | null | 0 | 10 | 0 | null | nextval('nib_s_seq'::regclass) | null | null | null | 2 | NO | null | null | null | null | YES | NO
+== getPrimaryKeys(public, nib)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | COLUMN_NAME:name | KEY_SEQ:int4 | PK_NAME:name
+main | public | nib | id | 1 | nib_pkey
+== getIndexInfo(public, nib, false)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | NON_UNIQUE:bool | INDEX_QUALIFIER:text | INDEX_NAME:name | TYPE:int4 | ORDINAL_POSITION:int4 | COLUMN_NAME:text | ASC_OR_DESC:text | CARDINALITY:float4 | PAGES:int4 | FILTER_CONDITION:text | REMARKS:text
+main | public | nib | f | null | nib_pkey | 3 | 1 | id | A | 0.0 | 1 | null | null
+== getImportedKeys(public, nib)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getExportedKeys(public, nib)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getColumns(public, seqd, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | seqd | id | 4 | int4 | 10 | null | 0 | 10 | 0 | null | null | null | null | null | 1 | NO | null | null | null | null | YES | NO
+main | public | seqd | n | 4 | int4 | 10 | null | 0 | 10 | 1 | null | null | null | null | null | 2 | YES | null | null | null | null | NO | NO
+== getPrimaryKeys(public, seqd)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | COLUMN_NAME:name | KEY_SEQ:int4 | PK_NAME:name
+main | public | seqd | id | 1 | seqd_pkey
+== getIndexInfo(public, seqd, false)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | NON_UNIQUE:bool | INDEX_QUALIFIER:text | INDEX_NAME:name | TYPE:int4 | ORDINAL_POSITION:int4 | COLUMN_NAME:text | ASC_OR_DESC:text | CARDINALITY:float4 | PAGES:int4 | FILTER_CONDITION:text | REMARKS:text
+main | public | seqd | f | null | seqd_pkey | 3 | 1 | id | A | 0.0 | 1 | null | null
+== getImportedKeys(public, seqd)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getExportedKeys(public, seqd)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getColumns(public, bay, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | bay | id | 4 | int4 | 10 | null | 0 | 10 | 0 | null | null | null | null | null | 1 | NO | null | null | null | null | NO | NO
+main | public | bay | depot_id | -5 | int8 | 19 | null | 0 | 10 | 1 | null | null | null | null | null | 2 | YES | null | null | null | null | NO | NO
+main | public | bay | crate_k | 4 | int4 | 10 | null | 0 | 10 | 1 | null | null | null | null | null | 3 | YES | null | null | null | null | NO | NO
+== getPrimaryKeys(public, bay)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | COLUMN_NAME:name | KEY_SEQ:int4 | PK_NAME:name
+main | public | bay | id | 1 | bay_pkey
+== getIndexInfo(public, bay, false)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | NON_UNIQUE:bool | INDEX_QUALIFIER:text | INDEX_NAME:name | TYPE:int4 | ORDINAL_POSITION:int4 | COLUMN_NAME:text | ASC_OR_DESC:text | CARDINALITY:float4 | PAGES:int4 | FILTER_CONDITION:text | REMARKS:text
+main | public | bay | f | null | bay_pkey | 3 | 1 | id | A | 0.0 | 1 | null | null
+== getImportedKeys(public, bay)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+main | public | crate | k | main | public | bay | crate_k | 1 | 3 | 3 | bay_crate_k_fkey | crate_pkey | 7
+main | public | depot | id | main | public | bay | depot_id | 1 | 3 | 2 | bay_depot_id_fkey | depot_pkey | 7
+== getExportedKeys(public, bay)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getColumns(public, bay_a, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | bay_a | id | 4 | int4 | 10 | null | 0 | 10 | 0 | null | null | null | null | null | 1 | NO | null | null | null | null | NO | NO
+main | public | bay_a | dep | -5 | int8 | 19 | null | 0 | 10 | 1 | null | null | null | null | null | 2 | YES | null | null | null | null | NO | NO
+== getPrimaryKeys(public, bay_a)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | COLUMN_NAME:name | KEY_SEQ:int4 | PK_NAME:name
+main | public | bay_a | id | 1 | bay_a_pkey
+== getIndexInfo(public, bay_a, false)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | NON_UNIQUE:bool | INDEX_QUALIFIER:text | INDEX_NAME:name | TYPE:int4 | ORDINAL_POSITION:int4 | COLUMN_NAME:text | ASC_OR_DESC:text | CARDINALITY:float4 | PAGES:int4 | FILTER_CONDITION:text | REMARKS:text
+main | public | bay_a | f | null | bay_a_pkey | 3 | 1 | id | A | 0.0 | 1 | null | null
+== getImportedKeys(public, bay_a)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+main | public | depot | id | main | public | bay_a | dep | 1 | 3 | 3 | bay_a_dep_fkey | depot_pkey | 7
+== getExportedKeys(public, bay_a)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+main | public | bay_a | id | main | public | Slot | Bay | 1 | 3 | 0 | Slot_Bay_fkey | bay_a_pkey | 7
+== getColumns(public, Slot, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | Slot | No | 4 | int4 | 10 | null | 0 | 10 | 0 | null | null | null | null | null | 1 | NO | null | null | null | null | NO | NO
+main | public | Slot | Bay | 4 | int4 | 10 | null | 0 | 10 | 1 | null | null | null | null | null | 2 | YES | null | null | null | null | NO | NO
+== getPrimaryKeys(public, Slot)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | COLUMN_NAME:name | KEY_SEQ:int4 | PK_NAME:name
+main | public | Slot | No | 1 | Slot_pkey
+== getIndexInfo(public, Slot, false)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | NON_UNIQUE:bool | INDEX_QUALIFIER:text | INDEX_NAME:name | TYPE:int4 | ORDINAL_POSITION:int4 | COLUMN_NAME:text | ASC_OR_DESC:text | CARDINALITY:float4 | PAGES:int4 | FILTER_CONDITION:text | REMARKS:text
+main | public | Slot | f | null | Slot_pkey | 3 | 1 | No | A | 0.0 | 1 | null | null
+== getImportedKeys(public, Slot)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+main | public | bay_a | id | main | public | Slot | Bay | 1 | 3 | 0 | Slot_Bay_fkey | bay_a_pkey | 7
+== getExportedKeys(public, Slot)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getColumns(public, nothing, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+== getPrimaryKeys(public, nothing)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | COLUMN_NAME:name | KEY_SEQ:int4 | PK_NAME:name
+== getIndexInfo(public, nothing, false)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | NON_UNIQUE:bool | INDEX_QUALIFIER:text | INDEX_NAME:name | TYPE:int4 | ORDINAL_POSITION:int4 | COLUMN_NAME:text | ASC_OR_DESC:text | CARDINALITY:float4 | PAGES:int4 | FILTER_CONDITION:text | REMARKS:text
+== getImportedKeys(public, nothing)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getExportedKeys(public, nothing)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getCrossReference(public, depot, public, crate)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+main | public | depot | id | main | public | crate | depot_id | 1 | 3 | 0 | crate_depot_id_fkey | depot_pkey | 7
+== getCrossReference(public, depot, public, bay)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+main | public | depot | id | main | public | bay | depot_id | 1 | 3 | 2 | bay_depot_id_fkey | depot_pkey | 7
+== getCrossReference(public, crate, public, depot)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getCrossReference(public, bay_a, public, Slot)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+main | public | bay_a | id | main | public | Slot | Bay | 1 | 3 | 0 | Slot_Bay_fkey | bay_a_pkey | 7
+== getCrossReference(null, depot, null, null)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+main | public | depot | id | main | public | bay | depot_id | 1 | 3 | 2 | bay_depot_id_fkey | depot_pkey | 7
+main | public | depot | id | main | public | bay_a | dep | 1 | 3 | 3 | bay_a_dep_fkey | depot_pkey | 7
+main | public | depot | id | main | public | crate | depot_id | 1 | 3 | 0 | crate_depot_id_fkey | depot_pkey | 7
+== getCrossReference(null, null, null, bay)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+main | public | crate | k | main | public | bay | crate_k | 1 | 3 | 3 | bay_crate_k_fkey | crate_pkey | 7
+main | public | depot | id | main | public | bay | depot_id | 1 | 3 | 2 | bay_depot_id_fkey | depot_pkey | 7
+== getCrossReference(public, null, public, null)
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+main | public | bay_a | id | main | public | Slot | Bay | 1 | 3 | 0 | Slot_Bay_fkey | bay_a_pkey | 7
+main | public | crate | k | main | public | Mixed | ref | 1 | 3 | 2 | Mixed_ref_fkey | crate_pkey | 7
+main | public | crate | k | main | public | bay | crate_k | 1 | 3 | 3 | bay_crate_k_fkey | crate_pkey | 7
+main | public | depot | id | main | public | bay_a | dep | 1 | 3 | 3 | bay_a_dep_fkey | depot_pkey | 7
+main | public | depot | id | main | public | bay | depot_id | 1 | 3 | 2 | bay_depot_id_fkey | depot_pkey | 7
+main | public | depot | id | main | public | crate | depot_id | 1 | 3 | 0 | crate_depot_id_fkey | depot_pkey | 7
+== getCrossReference(, , , )
+PKTABLE_CAT:name | PKTABLE_SCHEM:name | PKTABLE_NAME:name | PKCOLUMN_NAME:name | FKTABLE_CAT:name | FKTABLE_SCHEM:name | FKTABLE_NAME:name | FKCOLUMN_NAME:name | KEY_SEQ:int4 | UPDATE_RULE:int4 | DELETE_RULE:int4 | FK_NAME:name | PK_NAME:name | DEFERRABILITY:int4
+== getColumns(public, stub, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | stub | id | -5 | int8 | 19 | null | 0 | 10 | 0 | null | null | null | null | null | 1 | NO | null | null | null | null | YES | NO
+main | public | stub | w | 12 | text | 2147483647 | null | 0 | 10 | 1 | null | null | null | null | 2147483647 | 2 | YES | null | null | null | null | NO | NO
+== getColumns(public, %, l%)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | depot | label | 12 | text | 2147483647 | null | 0 | 10 | 0 | null | null | null | null | 2147483647 | 2 | NO | null | null | null | null | NO | NO
+== getProcedures(public, %)
+PROCEDURE_CAT:name | PROCEDURE_SCHEM:name | PROCEDURE_NAME:name | ?column?:text | ?column?:text | ?column?:text | REMARKS:text | PROCEDURE_TYPE:int4 | SPECIFIC_NAME:text
+== getFunctions(public, %)
+FUNCTION_CAT:name | FUNCTION_SCHEM:name | FUNCTION_NAME:name | REMARKS:text | FUNCTION_TYPE:int4 | SPECIFIC_NAME:text
+== getProcedureColumns(public, %, %)
+PROCEDURE_CAT:varchar | PROCEDURE_SCHEM:varchar | PROCEDURE_NAME:varchar | COLUMN_NAME:varchar | COLUMN_TYPE:int2 | DATA_TYPE:int2 | TYPE_NAME:varchar | PRECISION:int4 | LENGTH:int4 | SCALE:int2 | RADIX:int2 | NULLABLE:int2 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SPECIFIC_NAME:varchar
+== getProcedureColumns(public, x%, null)
+PROCEDURE_CAT:varchar | PROCEDURE_SCHEM:varchar | PROCEDURE_NAME:varchar | COLUMN_NAME:varchar | COLUMN_TYPE:int2 | DATA_TYPE:int2 | TYPE_NAME:varchar | PRECISION:int4 | LENGTH:int4 | SCALE:int2 | RADIX:int2 | NULLABLE:int2 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SPECIFIC_NAME:varchar
+== getFunctionColumns(public, %, %)
+FUNCTION_CAT:varchar | FUNCTION_SCHEM:varchar | FUNCTION_NAME:varchar | COLUMN_NAME:varchar | COLUMN_TYPE:int2 | DATA_TYPE:int2 | TYPE_NAME:varchar | PRECISION:int2 | LENGTH:int4 | SCALE:int2 | RADIX:int2 | NULLABLE:int2 | REMARKS:varchar | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SPECIFIC_NAME:varchar
+== getFunctionColumns(PUBLIC, null, c)
+FUNCTION_CAT:varchar | FUNCTION_SCHEM:varchar | FUNCTION_NAME:varchar | COLUMN_NAME:varchar | COLUMN_TYPE:int2 | DATA_TYPE:int2 | TYPE_NAME:varchar | PRECISION:int2 | LENGTH:int4 | SCALE:int2 | RADIX:int2 | NULLABLE:int2 | REMARKS:varchar | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SPECIFIC_NAME:varchar
+== getTablePrivileges(public, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | GRANTOR:varchar | GRANTEE:varchar | PRIVILEGE:varchar | IS_GRANTABLE:varchar
+main | public | Mixed | postgres | postgres | DELETE | YES
+main | public | Mixed | postgres | postgres | INSERT | YES
+main | public | Mixed | postgres | postgres | REFERENCES | YES
+main | public | Mixed | postgres | postgres | SELECT | YES
+main | public | Mixed | postgres | postgres | TRIGGER | YES
+main | public | Mixed | postgres | postgres | TRUNCATE | YES
+main | public | Mixed | postgres | postgres | UPDATE | YES
+main | public | Slot | postgres | postgres | DELETE | YES
+main | public | Slot | postgres | postgres | INSERT | YES
+main | public | Slot | postgres | postgres | REFERENCES | YES
+main | public | Slot | postgres | postgres | SELECT | YES
+main | public | Slot | postgres | postgres | TRIGGER | YES
+main | public | Slot | postgres | postgres | TRUNCATE | YES
+main | public | Slot | postgres | postgres | UPDATE | YES
+main | public | Tally | postgres | postgres | DELETE | YES
+main | public | Tally | postgres | postgres | INSERT | YES
+main | public | Tally | postgres | postgres | REFERENCES | YES
+main | public | Tally | postgres | postgres | SELECT | YES
+main | public | Tally | postgres | postgres | TRIGGER | YES
+main | public | Tally | postgres | postgres | TRUNCATE | YES
+main | public | Tally | postgres | postgres | UPDATE | YES
+main | public | bay | postgres | postgres | DELETE | YES
+main | public | bay | postgres | postgres | INSERT | YES
+main | public | bay | postgres | postgres | REFERENCES | YES
+main | public | bay | postgres | postgres | SELECT | YES
+main | public | bay | postgres | postgres | TRIGGER | YES
+main | public | bay | postgres | postgres | TRUNCATE | YES
+main | public | bay | postgres | postgres | UPDATE | YES
+main | public | bay_a | postgres | postgres | DELETE | YES
+main | public | bay_a | postgres | postgres | INSERT | YES
+main | public | bay_a | postgres | postgres | REFERENCES | YES
+main | public | bay_a | postgres | postgres | SELECT | YES
+main | public | bay_a | postgres | postgres | TRIGGER | YES
+main | public | bay_a | postgres | postgres | TRUNCATE | YES
+main | public | bay_a | postgres | postgres | UPDATE | YES
+main | public | crate | postgres | postgres | DELETE | YES
+main | public | crate | postgres | postgres | INSERT | YES
+main | public | crate | postgres | postgres | REFERENCES | YES
+main | public | crate | postgres | postgres | SELECT | YES
+main | public | crate | postgres | postgres | TRIGGER | YES
+main | public | crate | postgres | postgres | TRUNCATE | YES
+main | public | crate | postgres | postgres | UPDATE | YES
+main | public | depot | postgres | postgres | DELETE | YES
+main | public | depot | postgres | postgres | INSERT | YES
+main | public | depot | postgres | postgres | REFERENCES | YES
+main | public | depot | postgres | postgres | SELECT | YES
+main | public | depot | postgres | postgres | TRIGGER | YES
+main | public | depot | postgres | postgres | TRUNCATE | YES
+main | public | depot | postgres | postgres | UPDATE | YES
+main | public | line | postgres | postgres | DELETE | YES
+main | public | line | postgres | postgres | INSERT | YES
+main | public | line | postgres | postgres | REFERENCES | YES
+main | public | line | postgres | postgres | SELECT | YES
+main | public | line | postgres | postgres | TRIGGER | YES
+main | public | line | postgres | postgres | TRUNCATE | YES
+main | public | line | postgres | postgres | UPDATE | YES
+main | public | nib | postgres | postgres | DELETE | YES
+main | public | nib | postgres | postgres | INSERT | YES
+main | public | nib | postgres | postgres | REFERENCES | YES
+main | public | nib | postgres | postgres | SELECT | YES
+main | public | nib | postgres | postgres | TRIGGER | YES
+main | public | nib | postgres | postgres | TRUNCATE | YES
+main | public | nib | postgres | postgres | UPDATE | YES
+main | public | plank | postgres | postgres | DELETE | YES
+main | public | plank | postgres | postgres | INSERT | YES
+main | public | plank | postgres | postgres | REFERENCES | YES
+main | public | plank | postgres | postgres | SELECT | YES
+main | public | plank | postgres | postgres | TRIGGER | YES
+main | public | plank | postgres | postgres | TRUNCATE | YES
+main | public | plank | postgres | postgres | UPDATE | YES
+main | public | reel | postgres | postgres | DELETE | YES
+main | public | reel | postgres | postgres | INSERT | YES
+main | public | reel | postgres | postgres | REFERENCES | YES
+main | public | reel | postgres | postgres | SELECT | YES
+main | public | reel | postgres | postgres | TRIGGER | YES
+main | public | reel | postgres | postgres | TRUNCATE | YES
+main | public | reel | postgres | postgres | UPDATE | YES
+main | public | seqd | postgres | postgres | DELETE | YES
+main | public | seqd | postgres | postgres | INSERT | YES
+main | public | seqd | postgres | postgres | REFERENCES | YES
+main | public | seqd | postgres | postgres | SELECT | YES
+main | public | seqd | postgres | postgres | TRIGGER | YES
+main | public | seqd | postgres | postgres | TRUNCATE | YES
+main | public | seqd | postgres | postgres | UPDATE | YES
+main | public | stub | postgres | postgres | DELETE | YES
+main | public | stub | postgres | postgres | INSERT | YES
+main | public | stub | postgres | postgres | REFERENCES | YES
+main | public | stub | postgres | postgres | SELECT | YES
+main | public | stub | postgres | postgres | TRIGGER | YES
+main | public | stub | postgres | postgres | TRUNCATE | YES
+main | public | stub | postgres | postgres | UPDATE | YES
+== getTablePrivileges(public, cr%)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | GRANTOR:varchar | GRANTEE:varchar | PRIVILEGE:varchar | IS_GRANTABLE:varchar
+main | public | crate | postgres | postgres | DELETE | YES
+main | public | crate | postgres | postgres | INSERT | YES
+main | public | crate | postgres | postgres | REFERENCES | YES
+main | public | crate | postgres | postgres | SELECT | YES
+main | public | crate | postgres | postgres | TRIGGER | YES
+main | public | crate | postgres | postgres | TRUNCATE | YES
+main | public | crate | postgres | postgres | UPDATE | YES
+== getColumnPrivileges(public, depot, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | GRANTOR:varchar | GRANTEE:varchar | PRIVILEGE:varchar | IS_GRANTABLE:varchar
+main | public | depot | id | postgres | postgres | DELETE | YES
+main | public | depot | id | postgres | postgres | INSERT | YES
+main | public | depot | id | postgres | postgres | REFERENCES | YES
+main | public | depot | id | postgres | postgres | SELECT | YES
+main | public | depot | id | postgres | postgres | TRIGGER | YES
+main | public | depot | id | postgres | postgres | TRUNCATE | YES
+main | public | depot | id | postgres | postgres | UPDATE | YES
+main | public | depot | label | postgres | postgres | DELETE | YES
+main | public | depot | label | postgres | postgres | INSERT | YES
+main | public | depot | label | postgres | postgres | REFERENCES | YES
+main | public | depot | label | postgres | postgres | SELECT | YES
+main | public | depot | label | postgres | postgres | TRIGGER | YES
+main | public | depot | label | postgres | postgres | TRUNCATE | YES
+main | public | depot | label | postgres | postgres | UPDATE | YES
+main | public | depot | note | postgres | postgres | DELETE | YES
+main | public | depot | note | postgres | postgres | INSERT | YES
+main | public | depot | note | postgres | postgres | REFERENCES | YES
+main | public | depot | note | postgres | postgres | SELECT | YES
+main | public | depot | note | postgres | postgres | TRIGGER | YES
+main | public | depot | note | postgres | postgres | TRUNCATE | YES
+main | public | depot | note | postgres | postgres | UPDATE | YES
+main | public | depot | qty | postgres | postgres | DELETE | YES
+main | public | depot | qty | postgres | postgres | INSERT | YES
+main | public | depot | qty | postgres | postgres | REFERENCES | YES
+main | public | depot | qty | postgres | postgres | SELECT | YES
+main | public | depot | qty | postgres | postgres | TRIGGER | YES
+main | public | depot | qty | postgres | postgres | TRUNCATE | YES
+main | public | depot | qty | postgres | postgres | UPDATE | YES
+== getBestRowIdentifier(public, depot, session)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+2 | id | -5 | int8 | 19 | null | 0 | 1
+== getVersionColumns(public, depot)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+null | ctid | 1111 | tid | null | null | null | 2
+== getColumnPrivileges(public, crate, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | GRANTOR:varchar | GRANTEE:varchar | PRIVILEGE:varchar | IS_GRANTABLE:varchar
+main | public | crate | body | postgres | postgres | DELETE | YES
+main | public | crate | body | postgres | postgres | INSERT | YES
+main | public | crate | body | postgres | postgres | REFERENCES | YES
+main | public | crate | body | postgres | postgres | SELECT | YES
+main | public | crate | body | postgres | postgres | TRIGGER | YES
+main | public | crate | body | postgres | postgres | TRUNCATE | YES
+main | public | crate | body | postgres | postgres | UPDATE | YES
+main | public | crate | depot_id | postgres | postgres | DELETE | YES
+main | public | crate | depot_id | postgres | postgres | INSERT | YES
+main | public | crate | depot_id | postgres | postgres | REFERENCES | YES
+main | public | crate | depot_id | postgres | postgres | SELECT | YES
+main | public | crate | depot_id | postgres | postgres | TRIGGER | YES
+main | public | crate | depot_id | postgres | postgres | TRUNCATE | YES
+main | public | crate | depot_id | postgres | postgres | UPDATE | YES
+main | public | crate | flag | postgres | postgres | DELETE | YES
+main | public | crate | flag | postgres | postgres | INSERT | YES
+main | public | crate | flag | postgres | postgres | REFERENCES | YES
+main | public | crate | flag | postgres | postgres | SELECT | YES
+main | public | crate | flag | postgres | postgres | TRIGGER | YES
+main | public | crate | flag | postgres | postgres | TRUNCATE | YES
+main | public | crate | flag | postgres | postgres | UPDATE | YES
+main | public | crate | k | postgres | postgres | DELETE | YES
+main | public | crate | k | postgres | postgres | INSERT | YES
+main | public | crate | k | postgres | postgres | REFERENCES | YES
+main | public | crate | k | postgres | postgres | SELECT | YES
+main | public | crate | k | postgres | postgres | TRIGGER | YES
+main | public | crate | k | postgres | postgres | TRUNCATE | YES
+main | public | crate | k | postgres | postgres | UPDATE | YES
+main | public | crate | made | postgres | postgres | DELETE | YES
+main | public | crate | made | postgres | postgres | INSERT | YES
+main | public | crate | made | postgres | postgres | REFERENCES | YES
+main | public | crate | made | postgres | postgres | SELECT | YES
+main | public | crate | made | postgres | postgres | TRIGGER | YES
+main | public | crate | made | postgres | postgres | TRUNCATE | YES
+main | public | crate | made | postgres | postgres | UPDATE | YES
+main | public | crate | small | postgres | postgres | DELETE | YES
+main | public | crate | small | postgres | postgres | INSERT | YES
+main | public | crate | small | postgres | postgres | REFERENCES | YES
+main | public | crate | small | postgres | postgres | SELECT | YES
+main | public | crate | small | postgres | postgres | TRIGGER | YES
+main | public | crate | small | postgres | postgres | TRUNCATE | YES
+main | public | crate | small | postgres | postgres | UPDATE | YES
+== getBestRowIdentifier(public, crate, session)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+2 | k | 4 | int4 | 10 | null | 0 | 1
+== getVersionColumns(public, crate)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+null | ctid | 1111 | tid | null | null | null | 2
+== getColumnPrivileges(public, Mixed, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | GRANTOR:varchar | GRANTEE:varchar | PRIVILEGE:varchar | IS_GRANTABLE:varchar
+main | public | Mixed | Key | postgres | postgres | DELETE | YES
+main | public | Mixed | Key | postgres | postgres | INSERT | YES
+main | public | Mixed | Key | postgres | postgres | REFERENCES | YES
+main | public | Mixed | Key | postgres | postgres | SELECT | YES
+main | public | Mixed | Key | postgres | postgres | TRIGGER | YES
+main | public | Mixed | Key | postgres | postgres | TRUNCATE | YES
+main | public | Mixed | Key | postgres | postgres | UPDATE | YES
+main | public | Mixed | ref | postgres | postgres | DELETE | YES
+main | public | Mixed | ref | postgres | postgres | INSERT | YES
+main | public | Mixed | ref | postgres | postgres | REFERENCES | YES
+main | public | Mixed | ref | postgres | postgres | SELECT | YES
+main | public | Mixed | ref | postgres | postgres | TRIGGER | YES
+main | public | Mixed | ref | postgres | postgres | TRUNCATE | YES
+main | public | Mixed | ref | postgres | postgres | UPDATE | YES
+main | public | Mixed | t | postgres | postgres | DELETE | YES
+main | public | Mixed | t | postgres | postgres | INSERT | YES
+main | public | Mixed | t | postgres | postgres | REFERENCES | YES
+main | public | Mixed | t | postgres | postgres | SELECT | YES
+main | public | Mixed | t | postgres | postgres | TRIGGER | YES
+main | public | Mixed | t | postgres | postgres | TRUNCATE | YES
+main | public | Mixed | t | postgres | postgres | UPDATE | YES
+== getBestRowIdentifier(public, Mixed, session)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+2 | Key | 12 | text | 2147483647 | null | 0 | 1
+== getVersionColumns(public, Mixed)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+null | ctid | 1111 | tid | null | null | null | 2
+== getColumnPrivileges(public, nothing, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | GRANTOR:varchar | GRANTEE:varchar | PRIVILEGE:varchar | IS_GRANTABLE:varchar
+== getBestRowIdentifier(public, nothing, session)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+== getVersionColumns(public, nothing)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+null | ctid | 1111 | tid | null | null | null | 2
+== getBestRowIdentifier(null, crate, temporary)
+SCOPE:int2 | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:int4 | DECIMAL_DIGITS:int2 | PSEUDO_COLUMN:int2
+0 | k | 4 | int4 | 10 | null | 0 | 1
+== getUDTs(public, null)
+TYPE_CAT:name | TYPE_SCHEM:name | TYPE_NAME:name | CLASS_NAME:text | DATA_TYPE:int4 | REMARKS:text | BASE_TYPE:int4
+main | public | Mixed | null | 2002 | null | null
+main | public | Slot | null | 2002 | null | null
+main | public | Tally | null | 2002 | null | null
+main | public | bay | null | 2002 | null | null
+main | public | bay_a | null | 2002 | null | null
+main | public | crate | null | 2002 | null | null
+main | public | depot | null | 2002 | null | null
+main | public | line | null | 2002 | null | null
+main | public | nib | null | 2002 | null | null
+main | public | plank | null | 2002 | null | null
+main | public | reel | null | 2002 | null | null
+main | public | seqd | null | 2002 | null | null
+main | public | stub | null | 2002 | null | null
+== getUDTs(null, null)
+TYPE_CAT:name | TYPE_SCHEM:name | TYPE_NAME:name | CLASS_NAME:text | DATA_TYPE:int4 | REMARKS:text | BASE_TYPE:int4
+main | information_schema | cardinal_number | null | 2001 | null | 4
+main | information_schema | character_data | null | 2001 | null | 12
+main | information_schema | sql_identifier | null | 2001 | null | 12
+main | information_schema | time_stamp | null | 2001 | null | 93
+main | information_schema | yes_or_no | null | 2001 | null | 12
+main | information_schema | _pg_foreign_data_wrappers | null | 2002 | null | null
+main | information_schema | _pg_foreign_servers | null | 2002 | null | null
+main | information_schema | _pg_foreign_table_columns | null | 2002 | null | null
+main | information_schema | _pg_foreign_tables | null | 2002 | null | null
+main | information_schema | _pg_user_mappings | null | 2002 | null | null
+main | information_schema | administrable_role_authorizations | null | 2002 | null | null
+main | information_schema | applicable_roles | null | 2002 | null | null
+main | information_schema | attributes | null | 2002 | null | null
+main | information_schema | character_sets | null | 2002 | null | null
+main | information_schema | check_constraint_routine_usage | null | 2002 | null | null
+main | information_schema | check_constraints | null | 2002 | null | null
+main | information_schema | collation_character_set_applicability | null | 2002 | null | null
+main | information_schema | collations | null | 2002 | null | null
+main | information_schema | column_column_usage | null | 2002 | null | null
+main | information_schema | column_domain_usage | null | 2002 | null | null
+main | information_schema | column_options | null | 2002 | null | null
+main | information_schema | column_privileges | null | 2002 | null | null
+main | information_schema | column_udt_usage | null | 2002 | null | null
+main | information_schema | columns | null | 2002 | null | null
+main | information_schema | constraint_column_usage | null | 2002 | null | null
+main | information_schema | constraint_table_usage | null | 2002 | null | null
+main | information_schema | data_type_privileges | null | 2002 | null | null
+main | information_schema | domain_constraints | null | 2002 | null | null
+main | information_schema | domain_udt_usage | null | 2002 | null | null
+main | information_schema | domains | null | 2002 | null | null
+main | information_schema | element_types | null | 2002 | null | null
+main | information_schema | enabled_roles | null | 2002 | null | null
+main | information_schema | foreign_data_wrapper_options | null | 2002 | null | null
+main | information_schema | foreign_data_wrappers | null | 2002 | null | null
+main | information_schema | foreign_server_options | null | 2002 | null | null
+main | information_schema | foreign_servers | null | 2002 | null | null
+main | information_schema | foreign_table_options | null | 2002 | null | null
+main | information_schema | foreign_tables | null | 2002 | null | null
+main | information_schema | information_schema_catalog_name | null | 2002 | null | null
+main | information_schema | key_column_usage | null | 2002 | null | null
+main | information_schema | parameters | null | 2002 | null | null
+main | information_schema | referential_constraints | null | 2002 | null | null
+main | information_schema | role_column_grants | null | 2002 | null | null
+main | information_schema | role_routine_grants | null | 2002 | null | null
+main | information_schema | role_table_grants | null | 2002 | null | null
+main | information_schema | role_udt_grants | null | 2002 | null | null
+main | information_schema | role_usage_grants | null | 2002 | null | null
+main | information_schema | routine_column_usage | null | 2002 | null | null
+main | information_schema | routine_privileges | null | 2002 | null | null
+main | information_schema | routine_routine_usage | null | 2002 | null | null
+main | information_schema | routine_sequence_usage | null | 2002 | null | null
+main | information_schema | routine_table_usage | null | 2002 | null | null
+main | information_schema | routines | null | 2002 | null | null
+main | information_schema | schemata | null | 2002 | null | null
+main | information_schema | sequences | null | 2002 | null | null
+main | information_schema | sql_features | null | 2002 | null | null
+main | information_schema | sql_implementation_info | null | 2002 | null | null
+main | information_schema | sql_parts | null | 2002 | null | null
+main | information_schema | sql_sizing | null | 2002 | null | null
+main | information_schema | table_constraints | null | 2002 | null | null
+main | information_schema | table_privileges | null | 2002 | null | null
+main | information_schema | tables | null | 2002 | null | null
+main | information_schema | transforms | null | 2002 | null | null
+main | information_schema | triggered_update_columns | null | 2002 | null | null
+main | information_schema | triggers | null | 2002 | null | null
+main | information_schema | udt_privileges | null | 2002 | null | null
+main | information_schema | usage_privileges | null | 2002 | null | null
+main | information_schema | user_defined_types | null | 2002 | null | null
+main | information_schema | user_mapping_options | null | 2002 | null | null
+main | information_schema | user_mappings | null | 2002 | null | null
+main | information_schema | view_column_usage | null | 2002 | null | null
+main | information_schema | view_routine_usage | null | 2002 | null | null
+main | information_schema | view_table_usage | null | 2002 | null | null
+main | information_schema | views | null | 2002 | null | null
+main | public | Mixed | null | 2002 | null | null
+main | public | Slot | null | 2002 | null | null
+main | public | Tally | null | 2002 | null | null
+main | public | bay | null | 2002 | null | null
+main | public | bay_a | null | 2002 | null | null
+main | public | crate | null | 2002 | null | null
+main | public | depot | null | 2002 | null | null
+main | public | line | null | 2002 | null | null
+main | public | nib | null | 2002 | null | null
+main | public | plank | null | 2002 | null | null
+main | public | reel | null | 2002 | null | null
+main | public | seqd | null | 2002 | null | null
+main | public | stub | null | 2002 | null | null
+== getUDTs(null, %_number, DISTINCT)
+TYPE_CAT:name | TYPE_SCHEM:name | TYPE_NAME:name | CLASS_NAME:text | DATA_TYPE:int4 | REMARKS:text | BASE_TYPE:int4
+main | information_schema | cardinal_number | null | 2001 | null | 4
+== getUDTs(null, information_schema.c%, STRUCT DISTINCT)
+TYPE_CAT:name | TYPE_SCHEM:name | TYPE_NAME:name | CLASS_NAME:text | DATA_TYPE:int4 | REMARKS:text | BASE_TYPE:int4
+main | information_schema | cardinal_number | null | 2001 | null | 4
+main | information_schema | character_data | null | 2001 | null | 12
+main | information_schema | character_sets | null | 2002 | null | null
+main | information_schema | check_constraint_routine_usage | null | 2002 | null | null
+main | information_schema | check_constraints | null | 2002 | null | null
+main | information_schema | collation_character_set_applicability | null | 2002 | null | null
+main | information_schema | collations | null | 2002 | null | null
+main | information_schema | column_column_usage | null | 2002 | null | null
+main | information_schema | column_domain_usage | null | 2002 | null | null
+main | information_schema | column_options | null | 2002 | null | null
+main | information_schema | column_privileges | null | 2002 | null | null
+main | information_schema | column_udt_usage | null | 2002 | null | null
+main | information_schema | columns | null | 2002 | null | null
+main | information_schema | constraint_column_usage | null | 2002 | null | null
+main | information_schema | constraint_table_usage | null | 2002 | null | null
+== getSQLKeywords
+abort,absent,access,aggregate,also,analyse,analyze,attach,backward,bit,cache,checkpoint,class,cluster,columns,comment,comments,compression,concurrently,configuration,conflict,connection,content,conversion,copy,cost,csv,current_catalog,current_schema,database,delimiter,delimiters,depends,detach,dictionary,disable,discard,do,document,enable,encoding,encrypted,enum,event,exclusive,explain,expression,extension,family,finalize,force,format,forward,freeze,functions,generated,greatest,groups,handler,header,if,ilike,immutable,implicit,import,include,indent,index,indexes,inherit,inherits,inline,instead,isnull,json,json_array,json_arrayagg,json_object,json_objectagg,keys,label,leakproof,least,limit,listen,load,location,lock,locked,logged,mapping,materialized,mode,move,nfc,nfd,nfkc,nfkd,nothing,notify,notnull,nowait,off,offset,oids,operator,owned,owner,parallel,parser,passing,password,plans,policy,prepared,procedural,procedures,program,publication,quote,reassign,recheck,refresh,reindex,rename,replace,replica,reset,restrict,returning,routines,rule,scalar,schemas,sequences,server,setof,share,show,skip,snapshot,stable,standalone,statistics,stdin,stdout,storage,stored,strict,strip,subscription,support,sysid,tables,tablespace,temp,template,text,truncate,trusted,types,unencrypted,unlisten,unlogged,until,vacuum,valid,validate,validator,variadic,verbose,version,views,volatile,whitespace,wrapper,xml,xmlattributes,xmlconcat,xmlelement,xmlexists,xmlforest,xmlnamespaces,xmlparse,xmlpi,xmlroot,xmlserialize,xmltable,yes
+== getDefaultTransactionIsolation
+2
+== getMaxTableNameLength
+63 63 63
+== getTypeInfo
+TYPE_NAME:varchar | DATA_TYPE:int2 | PRECISION:int4 | LITERAL_PREFIX:varchar | LITERAL_SUFFIX:varchar | CREATE_PARAMS:varchar | NULLABLE:int2 | CASE_SENSITIVE:bool | SEARCHABLE:int2 | UNSIGNED_ATTRIBUTE:bool | FIXED_PREC_SCALE:bool | AUTO_INCREMENT:bool | LOCAL_TYPE_NAME:varchar | MINIMUM_SCALE:int2 | MAXIMUM_SCALE:int2 | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | NUM_PREC_RADIX:int4
+bool | -7 | 0 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+bit | -7 | 83886080 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+int8 | -5 | 0 | null | null | null | 1 | f | 3 | f | f | f | null | 0 | 0 | null | null | 10
+bigserial | -5 | 0 | null | null | null | 1 | f | 3 | f | f | t | null | 0 | 0 | null | null | 10
+oid | -5 | 0 | null | null | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+bytea | -2 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+char | 1 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+bpchar | 1 | 10485760 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+numeric | 2 | 1000 | null | null | null | 1 | f | 3 | f | f | f | null | 0 | 1000 | null | null | 10
+int4 | 4 | 0 | null | null | null | 1 | f | 3 | f | f | f | null | 0 | 0 | null | null | 10
+serial | 4 | 0 | null | null | null | 1 | f | 3 | f | f | t | null | 0 | 0 | null | null | 10
+int2 | 5 | 0 | null | null | null | 1 | f | 3 | f | f | f | null | 0 | 0 | null | null | 10
+smallserial | 5 | 0 | null | null | null | 1 | f | 3 | f | f | t | null | 0 | 0 | null | null | 10
+float4 | 7 | 0 | null | null | null | 1 | f | 3 | f | f | f | null | 0 | 0 | null | null | 10
+float8 | 8 | 0 | null | null | null | 1 | f | 3 | f | f | f | null | 0 | 0 | null | null | 10
+money | 8 | 0 | null | null | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+name | 12 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+text | 12 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+varchar | 12 | 10485760 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+date | 91 | 0 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+time | 92 | 6 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+timetz | 92 | 6 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+timestamp | 93 | 6 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+timestamptz | 93 | 6 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+int2vector | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+regproc | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+tid | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+xid | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+cid | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+oidvector | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+json | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+pg_node_tree | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+pg_ndistinct | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+pg_dependencies | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+pg_mcv_list | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+pg_ddl_command | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+xid8 | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+point | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+lseg | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+path | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+box | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+polygon | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+line | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+unknown | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+circle | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+macaddr | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+inet | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+cidr | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+macaddr8 | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+aclitem | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+interval | 1111 | 6 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+varbit | 1111 | 83886080 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+regprocedure | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+regoper | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+regoperator | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+regclass | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+regcollation | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+regtype | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+regrole | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+regnamespace | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+uuid | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+pg_lsn | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+tsvector | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+gtsvector | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+tsquery | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+regconfig | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+regdictionary | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+jsonb | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+jsonpath | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+txid_snapshot | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+pg_snapshot | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+int4range | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+numrange | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+tsrange | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+tstzrange | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+daterange | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+int8range | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+int4multirange | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+nummultirange | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+tsmultirange | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+tstzmultirange | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+datemultirange | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+int8multirange | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+record | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+cstring | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+any | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+anyarray | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+void | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+trigger | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+event_trigger | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+language_handler | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+internal | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+anyelement | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+anynonarray | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+anyenum | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+fdw_handler | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+index_am_handler | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+tsm_handler | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+table_am_handler | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+anyrange | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+anycompatible | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+anycompatiblearray | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+anycompatiblenonarray | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+anycompatiblerange | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+anymultirange | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+anycompatiblemultirange | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+pg_brin_bloom_summary | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+pg_brin_minmax_multi_summary | 1111 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+cardinal_number | 2001 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+character_data | 2001 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+sql_identifier | 2001 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+time_stamp | 2001 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+yes_or_no | 2001 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_record | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_bool | 2003 | 0 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_bytea | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_char | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_name | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_int8 | 2003 | 0 | ' | ' | null | 1 | f | 3 | f | f | f | null | 0 | 0 | null | null | 10
+_int2 | 2003 | 0 | ' | ' | null | 1 | f | 3 | f | f | f | null | 0 | 0 | null | null | 10
+_int2vector | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_int4 | 2003 | 0 | ' | ' | null | 1 | f | 3 | f | f | f | null | 0 | 0 | null | null | 10
+_regproc | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_text | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_oid | 2003 | 0 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_tid | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_xid | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_cid | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_oidvector | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_type | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_attribute | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_proc | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_class | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_json | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_xml | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_xid8 | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_point | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_lseg | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_path | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_box | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_polygon | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_line | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_float4 | 2003 | 0 | ' | ' | null | 1 | f | 3 | f | f | f | null | 0 | 0 | null | null | 10
+_float8 | 2003 | 0 | ' | ' | null | 1 | f | 3 | f | f | f | null | 0 | 0 | null | null | 10
+_circle | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_money | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_macaddr | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_inet | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_cidr | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_macaddr8 | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_aclitem | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_bpchar | 2003 | 10485760 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_varchar | 2003 | 10485760 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_date | 2003 | 0 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_time | 2003 | 6 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_timestamp | 2003 | 6 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_timestamptz | 2003 | 6 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_interval | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_timetz | 2003 | 6 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_bit | 2003 | 83886080 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_varbit | 2003 | 83886080 | ' | ' | null | 1 | f | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_numeric | 2003 | 1000 | ' | ' | null | 1 | f | 3 | f | f | f | null | 0 | 0 | null | null | 10
+_refcursor | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_regprocedure | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_regoper | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_regoperator | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_regclass | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_regcollation | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_regtype | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_regrole | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_regnamespace | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_uuid | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_lsn | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_tsvector | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_gtsvector | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_tsquery | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_regconfig | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_regdictionary | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_jsonb | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_jsonpath | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_txid_snapshot | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_snapshot | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_int4range | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_numrange | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_tsrange | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_tstzrange | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_daterange | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_int8range | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_int4multirange | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_nummultirange | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_tsmultirange | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_tstzmultirange | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_datemultirange | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_int8multirange | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_cstring | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_attrdef | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_constraint | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_inherits | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_index | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_operator | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_opfamily | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_opclass | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_am | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_amop | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_amproc | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_language | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_largeobject_metadata | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_largeobject | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_aggregate | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_statistic | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_statistic_ext | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_statistic_ext_data | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_rewrite | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_trigger | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_event_trigger | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_description | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_cast | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_enum | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_namespace | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_conversion | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_depend | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_database | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_db_role_setting | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_tablespace | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_authid | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_auth_members | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_shdepend | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_shdescription | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_ts_config | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_ts_config_map | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_ts_dict | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_ts_parser | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_ts_template | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_extension | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_foreign_data_wrapper | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_foreign_server | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_user_mapping | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_foreign_table | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_policy | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_replication_origin | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_default_acl | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_init_privs | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_seclabel | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_shseclabel | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_collation | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_parameter_acl | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_partitioned_table | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_range | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_transform | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_sequence | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_publication | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_publication_namespace | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_publication_rel | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_subscription | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_subscription_rel | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_roles | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_shadow | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_group | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_user | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_policies | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_rules | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_views | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_tables | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_matviews | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_indexes | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_sequences | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stats | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stats_ext | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stats_ext_exprs | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_publication_tables | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_locks | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_cursors | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_available_extensions | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_available_extension_versions | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_prepared_xacts | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_prepared_statements | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_seclabels | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_settings | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_file_settings | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_hba_file_rules | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_ident_file_mappings | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_timezone_abbrevs | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_timezone_names | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_config | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_shmem_allocations | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_backend_memory_contexts | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_all_tables | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_xact_all_tables | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_sys_tables | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_xact_sys_tables | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_user_tables | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_xact_user_tables | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_statio_all_tables | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_statio_sys_tables | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_statio_user_tables | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_all_indexes | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_sys_indexes | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_user_indexes | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_statio_all_indexes | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_statio_sys_indexes | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_statio_user_indexes | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_statio_all_sequences | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_statio_sys_sequences | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_statio_user_sequences | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_activity | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_replication | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_slru | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_wal_receiver | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_recovery_prefetch | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_subscription | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_ssl | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_gssapi | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_replication_slots | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_replication_slots | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_database | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_database_conflicts | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_user_functions | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_xact_user_functions | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_archiver | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_bgwriter | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_io | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_wal | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_progress_analyze | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_progress_vacuum | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_progress_cluster | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_progress_create_index | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_progress_basebackup | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_progress_copy | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_user_mappings | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_replication_origin_status | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_pg_stat_subscription_stats | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_cardinal_number | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_character_data | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_sql_identifier | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_information_schema_catalog_name | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_time_stamp | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_yes_or_no | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_applicable_roles | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_administrable_role_authorizations | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_attributes | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_character_sets | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_check_constraint_routine_usage | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_check_constraints | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_collations | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_collation_character_set_applicability | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_column_column_usage | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_column_domain_usage | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_column_privileges | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_column_udt_usage | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_columns | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_constraint_column_usage | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_constraint_table_usage | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_domain_constraints | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_domain_udt_usage | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_domains | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_enabled_roles | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_key_column_usage | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_parameters | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_referential_constraints | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_role_column_grants | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_routine_column_usage | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_routine_privileges | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_role_routine_grants | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_routine_routine_usage | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_routine_sequence_usage | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_routine_table_usage | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_routines | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_schemata | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_sequences | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_sql_features | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_sql_implementation_info | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_sql_parts | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_sql_sizing | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_table_constraints | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_table_privileges | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_role_table_grants | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_tables | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_transforms | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_triggered_update_columns | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_triggers | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_udt_privileges | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_role_udt_grants | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_usage_privileges | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_role_usage_grants | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_user_defined_types | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_view_column_usage | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_view_routine_usage | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_view_table_usage | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_views | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_data_type_privileges | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_element_types | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+__pg_foreign_table_columns | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_column_options | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+__pg_foreign_data_wrappers | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_foreign_data_wrapper_options | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_foreign_data_wrappers | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+__pg_foreign_servers | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_foreign_server_options | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_foreign_servers | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+__pg_foreign_tables | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_foreign_table_options | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_foreign_tables | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+__pg_user_mappings | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_user_mapping_options | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_user_mappings | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_depot | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_crate | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_Mixed | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_plank | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_reel | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_Tally | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_nib | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_line | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_seqd | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_bay | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_bay_a | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_Slot | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+_stub | 2003 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+xml | 2009 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+refcursor | 2012 | 0 | ' | ' | null | 1 | t | 3 | t | f | f | null | 0 | 0 | null | null | 10
+== getUDTs(null, null) after getTypeInfo
+TYPE_CAT:name | TYPE_SCHEM:name | TYPE_NAME:name | CLASS_NAME:text | DATA_TYPE:int4 | REMARKS:text | BASE_TYPE:int4
+main | information_schema | cardinal_number | null | 2001 | null | 4
+main | information_schema | character_data | null | 2001 | null | 12
+main | information_schema | sql_identifier | null | 2001 | null | 12
+main | information_schema | time_stamp | null | 2001 | null | 93
+main | information_schema | yes_or_no | null | 2001 | null | 12
+main | information_schema | _pg_foreign_data_wrappers | null | 2002 | null | null
+main | information_schema | _pg_foreign_servers | null | 2002 | null | null
+main | information_schema | _pg_foreign_table_columns | null | 2002 | null | null
+main | information_schema | _pg_foreign_tables | null | 2002 | null | null
+main | information_schema | _pg_user_mappings | null | 2002 | null | null
+main | information_schema | administrable_role_authorizations | null | 2002 | null | null
+main | information_schema | applicable_roles | null | 2002 | null | null
+main | information_schema | attributes | null | 2002 | null | null
+main | information_schema | character_sets | null | 2002 | null | null
+main | information_schema | check_constraint_routine_usage | null | 2002 | null | null
+main | information_schema | check_constraints | null | 2002 | null | null
+main | information_schema | collation_character_set_applicability | null | 2002 | null | null
+main | information_schema | collations | null | 2002 | null | null
+main | information_schema | column_column_usage | null | 2002 | null | null
+main | information_schema | column_domain_usage | null | 2002 | null | null
+main | information_schema | column_options | null | 2002 | null | null
+main | information_schema | column_privileges | null | 2002 | null | null
+main | information_schema | column_udt_usage | null | 2002 | null | null
+main | information_schema | columns | null | 2002 | null | null
+main | information_schema | constraint_column_usage | null | 2002 | null | null
+main | information_schema | constraint_table_usage | null | 2002 | null | null
+main | information_schema | data_type_privileges | null | 2002 | null | null
+main | information_schema | domain_constraints | null | 2002 | null | null
+main | information_schema | domain_udt_usage | null | 2002 | null | null
+main | information_schema | domains | null | 2002 | null | null
+main | information_schema | element_types | null | 2002 | null | null
+main | information_schema | enabled_roles | null | 2002 | null | null
+main | information_schema | foreign_data_wrapper_options | null | 2002 | null | null
+main | information_schema | foreign_data_wrappers | null | 2002 | null | null
+main | information_schema | foreign_server_options | null | 2002 | null | null
+main | information_schema | foreign_servers | null | 2002 | null | null
+main | information_schema | foreign_table_options | null | 2002 | null | null
+main | information_schema | foreign_tables | null | 2002 | null | null
+main | information_schema | information_schema_catalog_name | null | 2002 | null | null
+main | information_schema | key_column_usage | null | 2002 | null | null
+main | information_schema | parameters | null | 2002 | null | null
+main | information_schema | referential_constraints | null | 2002 | null | null
+main | information_schema | role_column_grants | null | 2002 | null | null
+main | information_schema | role_routine_grants | null | 2002 | null | null
+main | information_schema | role_table_grants | null | 2002 | null | null
+main | information_schema | role_udt_grants | null | 2002 | null | null
+main | information_schema | role_usage_grants | null | 2002 | null | null
+main | information_schema | routine_column_usage | null | 2002 | null | null
+main | information_schema | routine_privileges | null | 2002 | null | null
+main | information_schema | routine_routine_usage | null | 2002 | null | null
+main | information_schema | routine_sequence_usage | null | 2002 | null | null
+main | information_schema | routine_table_usage | null | 2002 | null | null
+main | information_schema | routines | null | 2002 | null | null
+main | information_schema | schemata | null | 2002 | null | null
+main | information_schema | sequences | null | 2002 | null | null
+main | information_schema | sql_features | null | 2002 | null | null
+main | information_schema | sql_implementation_info | null | 2002 | null | null
+main | information_schema | sql_parts | null | 2002 | null | null
+main | information_schema | sql_sizing | null | 2002 | null | null
+main | information_schema | table_constraints | null | 2002 | null | null
+main | information_schema | table_privileges | null | 2002 | null | null
+main | information_schema | tables | null | 2002 | null | null
+main | information_schema | transforms | null | 2002 | null | null
+main | information_schema | triggered_update_columns | null | 2002 | null | null
+main | information_schema | triggers | null | 2002 | null | null
+main | information_schema | udt_privileges | null | 2002 | null | null
+main | information_schema | usage_privileges | null | 2002 | null | null
+main | information_schema | user_defined_types | null | 2002 | null | null
+main | information_schema | user_mapping_options | null | 2002 | null | null
+main | information_schema | user_mappings | null | 2002 | null | null
+main | information_schema | view_column_usage | null | 2002 | null | null
+main | information_schema | view_routine_usage | null | 2002 | null | null
+main | information_schema | view_table_usage | null | 2002 | null | null
+main | information_schema | views | null | 2002 | null | null
+main | public | Mixed | null | 2002 | null | null
+main | public | Slot | null | 2002 | null | null
+main | public | Tally | null | 2002 | null | null
+main | public | bay | null | 2002 | null | null
+main | public | bay_a | null | 2002 | null | null
+main | public | crate | null | 2002 | null | null
+main | public | depot | null | 2002 | null | null
+main | public | line | null | 2002 | null | null
+main | public | nib | null | 2002 | null | null
+main | public | plank | null | 2002 | null | null
+main | public | reel | null | 2002 | null | null
+main | public | seqd | null | 2002 | null | null
+main | public | stub | null | 2002 | null | null
+== insert into depot
+1
+1
+== insert into crate
+1
+== update depot
+1
+== select of depot and crate
+id:int8 | label:text | qty:int4 | note:text | flag:bool | small:int2
+-9223372036854775807 | it's | -2147483648 | null | null | null
+7 | seven | 4 | x | t | -32768
+== delete from crate
+1
+== select of depot by texts 0
+v:text | ?column?:text | length:int4 | id:int8
+it's 0 | Xseven | 3 | 7
+== select of depot by texts 1
+v:text | ?column?:text | length:int4 | id:int8
+it's 1 | Xseven | 3 | 7
+== select of depot by texts 2
+v:text | ?column?:text | length:int4 | id:int8
+it's 2 | Xseven | 3 | 7
+== select of depot by texts 3
+v:text | ?column?:text | length:int4 | id:int8
+it's 3 | Xseven | 3 | 7
+== select of depot by texts 4
+v:text | ?column?:text | length:int4 | id:int8
+it's 4 | Xseven | 3 | 7
+== select of depot by texts 5
+v:text | ?column?:text | length:int4 | id:int8
+it's 5 | Xseven | 3 | 7
+== select of depot by texts 6
+v:text | ?column?:text | length:int4 | id:int8
+it's 6 | Xseven | 3 | 7
+== select of depot by texts cast
+id:int8 | label:text
+-9223372036854775807 | it's
+7 | seven
+== select of depot by a text for its key
+id:int8
+7

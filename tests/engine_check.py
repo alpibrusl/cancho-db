@@ -887,7 +887,47 @@ def jselect(g, tables):
 VIA = [0]
 
 
+def as_parsed(sql):
+    """`sql` as the server's Parse keeps a statement that declares no type (`wire.typed`, docs/m3-engine.md 6et): a `::` written right after a `$k` outside a
+    string, a quoted name or a comment set apart by a blank, so that a cast next to its parameter is only ever a declared one. The test program has no Parse."""
+    out, i, n = [], 0, len(sql)
+    while i < n:
+        c, j = sql[i], i
+        if sql.startswith("--", i):
+            j = sql.find("\n", i)
+            j = n if j < 0 else j
+        elif sql.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth > 0:
+                if sql.startswith("*/", j):
+                    depth, j = depth - 1, j + 1
+                elif sql.startswith("/*", j):
+                    depth, j = depth + 1, j + 1
+                j += 1
+        elif c in "'\"":
+            k = sql.find(c, i + 1)
+            j = n if k < 0 else k + 1
+        elif c == "$" and i + 1 < n and "0" <= sql[i + 1] <= "9":
+            j = i + 1
+            while j < n and "0" <= sql[j] <= "9":
+                j += 1
+            out.append(sql[i:j] + (" " if sql.startswith("::", j) else ""))
+            i = j
+            continue
+        if j == i:
+            j = i + 1
+        out.append(sql[i:j])
+        i = j
+    return "".join(out)
+
+
+def fed(lines):
+    """The lines as the test program is fed them: a statement after a `!params` line as the server's Parse keeps it."""
+    return [as_parsed(l) if k > 0 and lines[k - 1].startswith("!params") else l for k, l in enumerate(lines)]
+
+
 def run_engine(path, lines):
+    lines = fed(list(lines))
     # Every run of the test program ends by holding each built index to its table's rows (docs/m3-engine.md 6bo): an index that has an entry too many or too few after
     # whatever the run did (statements that failed, transactions rolled back, a table dropped, a crash before it) ends the test.
     if os.environ.get("INDEX_EVERY"):

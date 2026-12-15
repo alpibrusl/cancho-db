@@ -1518,7 +1518,7 @@ pub fn write_output_name[&s, &t, &n, &k, &o](sql: &s [byte], toks: &t [int], nod
             return put_text(out, at, "timezone");
         }
         if kind == parse.n_cast() {
-            if weak == 0 {
+            if weak == 0 && !parse.declared_cast(sql, toks, nodes, kids, x) {
                 weak = 1;
                 code = nodes[6 * x + 1];
             }

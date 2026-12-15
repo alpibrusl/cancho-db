@@ -87,6 +87,27 @@ pub fn t_varchar() -> [] int {
     return 19;
 }
 
+// Whether the cast (tag 10) at `p` of the expression `e` is `::varchar`, with no length, of a parameter (tag 2) or of such a cast: a parameter a Parse declared
+// `varchar`, or cast so, which the evaluator reads as a text and src/otype.cho answers as `varchar` (docs/m3-engine.md 6et).
+pub fn varchar_param[&x](e: &x [byte], p: int) -> [] bool {
+    let w = "varchar";
+    var q = p;
+    while q + 3 + len(w) < len(e) && int_of(e[q]) == 10 && commit.be(e, q + 1, 2) == len(w) {
+        var i = 0;
+        while i < len(w) && e[q + 3 + i] == w[i] {
+            i = i + 1;
+        }
+        if i < len(w) {
+            return false;
+        }
+        q = q + 3 + len(w);
+        if int_of(e[q]) == 2 {
+            return true;
+        }
+    }
+    return false;
+}
+
 // PostgreSQL's `"char"` and `oid` (docs/m3-engine.md 6ee 3): types of `pg_catalog`'s columns in the room, sent as 18 and 26. A `"char"` is a text to the
 // evaluator, an `oid` an integer; `oidk` is an `oid` the engine numbers itself (a relation's, a branch's), which no answer may hold (`otype.item`).
 pub fn t_char() -> [] int {
