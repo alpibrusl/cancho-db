@@ -193,6 +193,16 @@ pub fn e_no_opclass() -> [] int {
     return 30;
 }
 
+// An escape string PostgreSQL's lexer raises an error for (docs/m3-engine.md 6eu): 42601 (a string not closed, a code point that is none, a surrogate
+// unpaired), 22021 (a value that is not UTF-8); 22025 is code 4's.
+pub fn e_lex_syntax() -> [] int {
+    return 31;
+}
+
+pub fn e_bad_encoding() -> [] int {
+    return 32;
+}
+
 pub fn sqlstate(code: int) -> [] &static [byte] {
     if code == 1 {
         return "22012";
@@ -285,6 +295,12 @@ pub fn sqlstate(code: int) -> [] &static [byte] {
     }
     if code == e_no_opclass() {
         return "42704";
+    }
+    if code == e_lex_syntax() {
+        return "42601";
+    }
+    if code == e_bad_encoding() {
+        return "22021";
     }
     return "XX000";
 }

@@ -387,15 +387,13 @@ def simple_mode(en, pg, pg_db, major, S, want):
                 fails += 1
                 print("FAIL 6er %s in the simple-protocol mode: %s answers %s\n     PostgreSQL 16.15's (recorded): %s" % (label, who, json.dumps(r)[:800], json.dumps(want[label])[:800]))
     # refused as by the extended protocol; and where the text is not what pgJDBC writes for a value, as any other statement is (a null and an oid with no
-    # cast over pg_catalog; a lone backslash in `E'...'` by the lexer), or too long (a value of 300 blanks, kept as it is)
+    # cast over pg_catalog), or too long (a value of 300 blanks, kept as it is)
     refused = [(label, inline(*fill(S, fam, **kw)), tag) for label, fam, kw, tag in REFUSED + BAD_PATTERNS]
     refused += [("getTables(public, (NULL))", inline(fill(S, "tables", ns="public", rel="%")[0], ["public", None]), "catalog-relation"),
-                ("getTables(public, (E'bay\\_a'))", fill(S, "tables", ns="public", rel="%")[0].replace("$1", "('public')").replace("$2", "(E'bay\\_a')"), "escape-string"),
                 ("a type by its oid: ('27')", inline(S["typeoid"], ["27"]), "catalog-relation"),
                 ("getTables(public, % and 300 blanks)", inline(*fill(S, "tables", ns="public", rel="%" + " " * 300)), "engine-too-big"),
                 ("getTables('public', '%'), with no parentheses", fill(S, "tables", ns="public", rel="%")[0].replace("$1", "'public'").replace("$2", "'%'"), "catalog-relation"),
-                # (an ordinary statement as pgJDBC writes it: a value with a backslash; a `float8` and a `numeric`, which the engine has not)
-                ("select (E'a\\\\b')", "select k from bins where d = (E'a\\\\b')", "escape-string"),
+                # (an ordinary statement as pgJDBC writes it: a `float8` and a `numeric`, which the engine has not)
                 ("select ('2.5'::double precision)", "select ('2.5'::double precision)", "unknown-type"),
                 ("select ('1.5'::numeric)", "select ('1.5'::numeric)", "engine-unsupported")]
     # (a value whose quote is not closed: PostgreSQL's syntax error, the engine's refusal by its lexer)
@@ -414,8 +412,20 @@ def simple_mode(en, pg, pg_db, major, S, want):
             if p[0] == "E" and (tag != "catalog-pattern" or p[1] != "22025"):
                 fails += 1
                 print("FAIL 6er %s: PostgreSQL does not answer it: %r" % (label, p))
+    # (6eu: an escape string pgJDBC does not write, a lone backslash before `_`, which is `_`; an ordinary statement as pgJDBC writes it, a value with a
+    # backslash, and with a quote too: each written as a plain string before it is read, and answered as PostgreSQL answers it)
+    live = [("getTables(public, (E'bay\\_a'))", fill(S, "tables", ns="public", rel="%")[0].replace("$1", "('public')").replace("$2", "(E'bay\\_a')")),
+            ("select (E'a\\\\b')", "select k from bins where d = (E'a\\\\b')"),
+            ("select (E'a''\\\\b')", "select d from bins where d <> (E'a''\\\\b') order by d")]
+    for label, sql in live:
+        r = answer(en.simple(sql))
+        p = answer(pg.simple(sql), pg_db) if pg else r
+        if r != p or r[0] == "E":
+            fails += 1
+            print("FAIL 6eu %s in the simple-protocol mode: %r\n     PostgreSQL: %r" % (label, r, p))
     print("engine_jdbcmeta: %d statements in the simple-protocol mode, their values written into the text, answered as by the extended protocol "
-          "(PostgreSQL 16.15's recorded answers); %d refused with their tags, PostgreSQL answering each; a value whose quote is not closed refused" % (n, len(refused)))
+          "(PostgreSQL 16.15's recorded answers); %d refused with their tags, PostgreSQL answering each; a value whose quote is not closed refused; %d "
+          "with an escape string answered as PostgreSQL answers them" % (n, len(refused), len(live)))
     return fails
 
 

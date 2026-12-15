@@ -173,14 +173,11 @@ fn param[&s](s: &s [byte], i: int, t: &static [byte], n: int) -> [] int {
     return j;
 }
 
-// A value pgJDBC writes into the text where `$n` would be in its simple-protocol mode (docs/m3-engine.md 6er), at `i`: `('...')`, or `(E'...')` when the
-// value holds a backslash, each quote doubled and in the second each backslash too; then `)`, or `::int8)` where `cast`. Where it ends, or -1.
+// A value pgJDBC writes into the text where `$n` would be in its simple-protocol mode (docs/m3-engine.md 6er), at `i`: `('...')`, each quote doubled
+// (its `(E'...')`, for a value holding a backslash, reaches here already rewritten to this form, docs/m3-engine.md 6eu); then `)`, or `::int8)` where
+// `cast`. Where it ends, or -1.
 fn written[&s](s: &s [byte], i: int, cast: bool) -> [] int {
     var j = lit(s, i, "('");
-    let e = j < 0;
-    if e {
-        j = lit(s, i, "(E'");
-    }
     while j >= 0 && j < len(s) {
         let c = int_of(s[j]);
         if c == '\'' && lit(s, j, "''") < 0 {
@@ -189,10 +186,7 @@ fn written[&s](s: &s [byte], i: int, cast: bool) -> [] int {
             }
             return lit(s, j + 1, ")");
         }
-        if e && c == '\\' && lit(s, j, "\\\\") < 0 {
-            return 0 - 1;
-        }
-        if c == '\'' || e && c == '\\' {
+        if c == '\'' {
             j = j + 1;
         }
         j = j + 1;
@@ -203,10 +197,6 @@ fn written[&s](s: &s [byte], i: int, cast: bool) -> [] int {
 // The value `written` at `i` into `out`: its length, or -2 if it does not fit.
 fn written_value[&s, &o](s: &s [byte], i: int, out: &!o [byte]) -> [] int {
     var j = lit(s, i, "('");
-    let e = j < 0;
-    if e {
-        j = lit(s, i, "(E'");
-    }
     var o = 0;
     while j < len(s) && (int_of(s[j]) != '\'' || lit(s, j, "''") >= 0) {
         if o >= len(out) {
@@ -214,7 +204,7 @@ fn written_value[&s, &o](s: &s [byte], i: int, out: &!o [byte]) -> [] int {
         }
         out[o] = s[j];
         o = o + 1;
-        if int_of(s[j]) == '\'' || e && int_of(s[j]) == '\\' {
+        if int_of(s[j]) == '\'' {
             j = j + 1;
         }
         j = j + 1;

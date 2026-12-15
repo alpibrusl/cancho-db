@@ -28,6 +28,7 @@ import cdb.tables;
 import cdb.revoke;
 import cdb.tlsio;
 import cdb.tlsid;
+import cdb.estr;
 import cdb.merge;
 import cdb.temp;
 import cdb.cmsg;
@@ -427,4 +428,69 @@ pub fn forget[&x](xi: &!x [int]) -> [] int {
     xi[6] = 0;
     xi[7] = 0;
     return 0;
+}
+
+// ---- escape strings (docs/m3-engine.md 6eu)
+
+// The text of the Query or Parse `buf[0..n]` (of type `t`): where it begins and ends (its zero byte), or (-1, -1) if it is not whole.
+fn query_span[&i](buf: &i [byte], n: int, t: int) -> [] (int, int) {
+    if t == 'Q' {
+        if n > 5 && int_of(buf[n - 1]) == 0 {
+            return (5, n - 1);
+        }
+        return (0 - 1, 0 - 1);
+    }
+    let ne = wire.string_end(buf[0..n], 5);
+    if ne < 0 {
+        return (0 - 1, 0 - 1);
+    }
+    let se = wire.string_end(buf[0..n], ne + 1);
+    if se < 0 {
+        return (0 - 1, 0 - 1);
+    }
+    return (ne + 1, se);
+}
+
+// Whether the text of the Query or Parse `buf[0..n]` is UTF-8 and has no escape string PostgreSQL's lexer raises an error for: each `E'...'` of it is then
+// written in place as the plain string of its value (`estr.plain`), before anything reads it. (A message that is not whole is the server's to refuse.)
+pub fn unescaped[&i](buf: &!i [byte], n: int, t: int) -> [] bool {
+    let (a, z) = query_span(buf, n, t);
+    if a < 0 {
+        return true;
+    }
+    var ok = true;
+    region g {
+        let er = alloc_slice[g](16, 0);
+        ok = estr.plain(buf, a, z, er) >= 0;
+    }
+    return ok;
+}
+
+// The answer to a Query or Parse that `unescaped` found a byte that is not UTF-8 or such a string in, written at `at`: PostgreSQL's error, with its
+// message, hint and position, when it is the one PostgreSQL raises first (`drive.escape_verdict`), else refused `engine-ambiguous-error`. Nothing of the
+// message is run; an open transaction fails, and after a Parse what follows is skipped up to the Sync.
+pub fn escape_error[&b, &i, &o, &t](sub: &!b subq.Sub, buf: &!i [byte], n: int, t: int, out: &!o [byte], at: int, st: &!t [int]) -> [] int {
+    let (a, z) = query_span(buf, n, t);
+    var p = at;
+    region g {
+        let er = alloc_slice[g](16, 0);
+        let mb = alloc_slice[g](z - a + 128, byte_of(0));
+        estr.plain(buf, a, z, er);
+        let ml = estr.message(buf, a, z, er, mb);
+        let k = er[0];
+        let pos = er[2];
+        let v = drive.escape_verdict(sub, buf, a, z, er);
+        if v > 0 {
+            p = wire.error_at(out, at, estr.state(k), mb[0..ml], estr.hint(k), pos);
+        } else {
+            p = wire.error(out, at, false, wire.refused_state(), "cancho-db: refused ", codes.refusal_name(v));
+        }
+    }
+    if st[8] == session.open_txn() {
+        st[8] = session.failed();
+    }
+    if t == 'P' {
+        st[2] = 1;
+    }
+    return p;
 }

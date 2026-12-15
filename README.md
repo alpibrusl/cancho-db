@@ -63,6 +63,9 @@ transaction):
     for UTC; `to_char` of a time with PostgreSQL's common patterns;
   - texts of up to 65,535 bytes: a text longer than 512 bytes is stored out of line, as parts of the tree that the
     versions of its row share, and every expression reads it whole;
+  - escape strings, `E'...'`: `\n`, `\'`, octal, hexadecimal, `\u` and `\U` escapes read as PostgreSQL 16 reads them, and each error its lexer
+    raises for one (an escape cut short, a code point that is none, a lone surrogate, a value that is not UTF-8, a string not closed) answered
+    with its SQLSTATE, message, hint and position; a text that is not UTF-8 answered with PostgreSQL's `22021` (6eu);
   - advisory locks by key, `pg_advisory_xact_lock` for a transaction and `pg_advisory_lock` and `pg_advisory_unlock` for a
     connection, with their waits and deadlocks;
   - `~`, `!~`, `~*` and `!~*` (a subset of PostgreSQL's regular expressions: no group, an alternation only at the top), `like` and `ilike`,
@@ -129,6 +132,8 @@ the engine. Its later checks are to be counted again.
   JSON operators (`->`, `->>`, `@>`) and the other JSON functions, `lower` and `upper` beyond ASCII, `nulls first` and `nulls last` in a
   statement's `order by` (6dm); a `json` column read by `insert ... select` or a temporary table, `in` or `union` of one (6ec);
 - `drop table if exists`;
+- a `U&'...'` string (`unicode-escape`), a string continued on the next line (`syntax`, an escape string's too), an escape string's error
+  where a statement before it is one the engine does not parse (`engine-ambiguous-error`: PostgreSQL may raise its syntax error first; 6eu);
 - an update of an identity column, `overriding user value`, `default` in some rows of a `values` and not others, `default values`, a
   value given to a `serial`, and identity options (`start with`) (6es);
 - `on conflict do update` by a unique index other than the key, or in an `insert ... select`;
@@ -153,8 +158,8 @@ the engine. Its later checks are to be counted again.
   (`\dt gad|wid`: `catalog-pattern`; 6en); a pgJDBC call that could reach PostgreSQL's own relations or routines (`catalog-system`;
   6ei, 6eq), one whose answer's order would be PostgreSQL's plan's (`engine-order-dependent`), a type looked up while a temporary table is held (`catalog-temporary`), `getColumns` of such an
   identity column (`catalog-column`), `getTypeInfo` while a table's name begins with `_` or is 63 bytes long (`catalog-system`), a pattern
-  ending in its escape (`catalog-pattern`), binary results of other types (`binary-format`; 6ei); in pgJDBC's simple-protocol mode a value
-  with a backslash (`escape-string`: no `E'...'` string is read) and a `float4`, `float8`, `numeric`, `date` or `bytea` value, and by the extended
+  ending in its escape (`catalog-pattern`), binary results of other types (`binary-format`; 6ei); in pgJDBC's simple-protocol mode a
+  `float4`, `float8`, `numeric`, `date` or `bytea` value, and by the extended
   protocol a `varchar` parameter given to `coalesce`, `nullif`, `greatest`, `least` or `CASE`, whose type PostgreSQL chooses by rules the engine
   does not follow (`parameter-types`; 6et); any other `SET` or `SHOW`
   (`session-setting`), a `SET` in a transaction (`session-in-transaction`), a time zone other than UTC (one given at login is not read),
