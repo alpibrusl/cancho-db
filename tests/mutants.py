@@ -4237,7 +4237,6 @@ ENGINE = [
     ('cat: no write is looked at', 'src/front.cho', '    if isch.writes(sql, contents(b.fk), n) {', '    if false {'),
     ("cat: another view of information_schema is read as one of the two", 'src/isch.cho', '            if k == 0 || !place(sql, toks, i, n) ||', '            if !place(sql, toks, i, n) ||'),
     ("cat: pg_catalog's relations are read", 'src/isch.cho', '        } else if name_is(sql, toks, i, n, "pg_catalog") && is(sql, toks, i + 1, n, \'.\')', '        } else if name_is(sql, toks, i, n, "pg_catalogue") && is(sql, toks, i + 1, n, \'.\')'),
-    ("cat: a bare name of pg_catalog's is read as a table", 'src/isch.cho', ' && place(sql, toks, i, n) && in_pg_catalog(sql, toks, i, n) {\n            return codes.cat_relation();', ' && place(sql, toks, i, n) && false {\n            return codes.cat_relation();'),
     ("cat: the names of pg_catalog's are not found", 'src/isch.cho', '            if same2(t[s..e], nm) {', '            if same2(t[a..e], nm) {'),
     ('cat: the views are not computed', 'src/isch.cho', '        } else if nv > 0 {\n            var flags = 0;', '        } else if false {\n            var flags = 0;'),
     ("cat: the catalogue's refusal is lost", 'src/front.cho', '    } else if ci != 0 - 1 {\n        return told(b, ci);', '    } else if false {\n        return told(b, ci);'),

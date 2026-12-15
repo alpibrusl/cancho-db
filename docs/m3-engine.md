@@ -5564,11 +5564,13 @@ strings: `src/pgcat.cho` (`calls`: `array_to_string`'s newline), `src/pgpat.cho`
 slice's 60 (`src/estr.cho`'s readings, errors, UTF-8 rules, positions, messages and passing over; the server's Parse, transaction and skip;
 `wire.error_at`'s hint and position; `drive.escape_verdict`), with the 20 earlier `multi:`; `MUTANT_ONLY='pgcat: array_to_string' ... engine`:
 2 (`array_to_string`'s string of one byte, a newline); `MUTANT_ONLY` `jdbc: a doubled quote` and `jdbc: a value` (`MUTANT_FILES=src/jdbcmeta.cho`,
-`wire`): 2 rewritten for the code they guard; all killed. 10 removed with the code they guarded (6ee 3's marks, `pgpat.plain_strings`, `jdbcmeta`'s
-`(E'`).
+`wire`): 2 rewritten for the code they guard; `MUTANT_ONLY` `cat: ` and `text: ` (`engine`): judged by two cases that took the place of what 6ee 3's marks
+let through (`delete ... using pg_catalog.pg_index`, `tests/engine_catalog.py`; a parameter that is not UTF-8, `tests/engine_check.py`); all killed. 11
+removed with the code they guarded (6ee 3's marks, `pgpat.plain_strings`, `jdbcmeta`'s `(E'`, and `src/isch.cho`'s reading of a bare name of
+`pg_catalog`'s, which only a statement with a `'#nl'` reached past 6ee's).
 
 **Open.** `U&'...'`; a string's pieces joined; an error PostgreSQL's grammar reaches though the engine does not parse the statement around it
-(refused); PostgreSQL 18's answers (CI's run prints them).
+(refused); PostgreSQL 18's answers are judged by CI's run but for a `\v`, which is printed.
 
 ## 7. Taking over, safely
 
