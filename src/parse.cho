@@ -798,6 +798,17 @@ fn small_int[&s](sql: &s [byte], start: int, length: int) -> [] int {
     return v;
 }
 
+// Whether the cast `x` is the one a Parse declared for its parameter, written right after it (`wire.typed`, which writes a blank before a cast the text wrote there,
+// docs/m3-engine.md 6et): PostgreSQL names `$1` `?column?` whatever its type.
+pub fn declared_cast[&s, &t, &n, &k](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], x: int) -> [] bool {
+    let y = kids[nodes[6 * x + 2]];
+    if nodes[6 * y] != n_param() {
+        return false;
+    }
+    let e = tstart(toks, nodes[6 * y + 1]) + tlen(toks, nodes[6 * y + 1]);
+    return e + 1 < len(sql) && int_of(sql[e]) == ':' && int_of(sql[e + 1]) == ':';
+}
+
 // Reads a type at token `pos`: a name of `type_code`, and for numeric `(p)` or `(p, s)`, for varchar `(n)`. Into st[6..8] the
 // code and modifiers; answers the token after it, or a refusal.
 pub fn parse_type[&s, &t, &x](sql: &s [byte], toks: &t [int], pos: int, end: int, st: &!x [int]) -> [] int {

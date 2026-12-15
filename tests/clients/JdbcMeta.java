@@ -6,8 +6,8 @@
 // getSQLKeywords, getDefaultTransactionIsolation and getMaxTableNameLength, and getTypeInfo, each ResultSet
 // printed whole (its columns' labels and type names, then every value as getString gives it). The same program against PostgreSQL 16.15 and the engine's
 // server prints the same text in each of pgJDBC's modes (MODE, its `preferQueryMode`: `extended`, the default, `extendedForPrepared`, or `simple`, 6er, which
-// writes each value into the text); in `simple`, then statements an application prepares, with values of the integers, a text, a boolean and a null (by
-// the extended protocol pgJDBC declares a text `varchar`, which the engine refuses for such a statement, 6ei 2).
+// writes each value into the text; or `unspecified`, the default mode with `stringtype=unspecified`, 6et, where a text is declared no type); then statements an
+// application prepares, with values of the integers, a text, a boolean and a null (a text declared `varchar` by the extended protocol, 6et).
 // java -cp postgresql-42.7.15.jar JdbcMeta.java PORT DATABASE [ddl [MODE]]
 import java.sql.*;
 import java.util.Properties;
@@ -55,7 +55,11 @@ public class JdbcMeta {
         Properties p = new Properties();
         p.setProperty("user", "postgres");
         String mode = a.length > 3 ? a[3] : "extended";
-        p.setProperty("preferQueryMode", mode);
+        if (mode.equals("unspecified")) {
+            p.setProperty("stringtype", "unspecified");
+        } else {
+            p.setProperty("preferQueryMode", mode);
+        }
         try (Connection c = DriverManager.getConnection("jdbc:postgresql://127.0.0.1:" + a[0] + "/" + a[1], p)) {
             if (a.length > 2 && a[2].equals("ddl")) {
                 try (Statement s = c.createStatement()) {
@@ -112,10 +116,8 @@ public class JdbcMeta {
             System.out.println("== getMaxTableNameLength\n" + m.getMaxTableNameLength() + " " + m.getMaxColumnNameLength() + " " + m.getMaxSchemaNameLength());
             print("getTypeInfo", m.getTypeInfo());
             print("getUDTs(null, null) after getTypeInfo", m.getUDTs(null, null, null, null));
-            if (!mode.equals("simple")) {
-                return;
-            }
-            // (6er) statements an application prepares, each value written into the text with its cast
+            // (6er) statements an application prepares: in the simple mode each value written into the text with its cast; by the extended protocol a text
+            // declared `varchar`, or no type with `stringtype=unspecified` (6et)
             try (PreparedStatement q = c.prepareStatement("insert into depot (id, label, qty, note) values (?, ?, ?, ?)")) {
                 q.setLong(1, -9223372036854775807L);
                 q.setString(2, "it's");
@@ -152,6 +154,29 @@ public class JdbcMeta {
                 q.setInt(1, 1);
                 q.setShort(2, (short) -32768);
                 System.out.println("== delete from crate\n" + q.executeUpdate());
+            }
+            // (6et) texts compared, matched, joined, given back and cast, each statement run seven times (pgJDBC prepares it on the server after five)
+            try (PreparedStatement q = c.prepareStatement("select ? as v, upper(?) || label, length(?), id from depot where label like ? and note = ? order by id")) {
+                for (int i = 0; i < 7; i++) {
+                    q.setString(1, "it's " + i);
+                    q.setString(2, "x");
+                    q.setString(3, "abc");
+                    q.setString(4, "s%");
+                    q.setString(5, "x");
+                    print("select of depot by texts " + i, q.executeQuery());
+                }
+            }
+            try (PreparedStatement q = c.prepareStatement("select id, label from depot where id = cast(? as bigint) or qty = ?::integer order by id")) {
+                q.setString(1, "7");
+                q.setString(2, "-2147483648");
+                print("select of depot by texts cast", q.executeQuery());
+            }
+            // a text compared with an integer: PostgreSQL's 42883 where it is declared `varchar`, its row where it is declared nothing or written into the text
+            try (PreparedStatement q = c.prepareStatement("select id from depot where id = ?")) {
+                q.setString(1, "7");
+                print("select of depot by a text for its key", q.executeQuery());
+            } catch (SQLException e) {
+                System.out.println("== select of depot by a text for its key\n" + e.getSQLState());
             }
         }
     }

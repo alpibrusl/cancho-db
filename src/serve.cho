@@ -968,18 +968,19 @@ fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap:
     if pe != 0 || xi[3] == 0 - 2 {
         return messages.fails(out, at, st, "34000", "cancho-db: no portal of that name", "");
     }
-    if commit.be(body, pe + 1, 4) != 0 {
-        return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "row-limit");
-    }
-    if xi[5] > 0 && session.state(st[8..16]) == session.idle() {
-        // PostgreSQL would run this and the statement before it as one transaction; here each is its own, so it is not run
-        return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "pipeline");
-    }
     var sa = 0;
     var sl = xi[0];
     if xi[3] >= 0 {
         sa = xi[8 + 4 * xi[3] + 2];
         sl = xi[8 + 4 * xi[3] + 3];
+    }
+    // (a row limit means nothing to a statement that answers no rows, which pgJDBC's executeUpdate asks with a limit of 1: docs/m3-engine.md 6et)
+    if commit.be(body, pe + 1, 4) != 0 && wire.rows_kind(ar[sa..sa + sl]) != 0 {
+        return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "row-limit");
+    }
+    if xi[5] > 0 && session.state(st[8..16]) == session.idle() {
+        // PostgreSQL would run this and the statement before it as one transaction; here each is its own, so it is not run
+        return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "pipeline");
     }
     let tl = xi[layout.token_len()];
     var ext = 2;

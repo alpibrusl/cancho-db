@@ -3,7 +3,7 @@
 
     PG_E2E_PORT=5532 python3 tests/engine_drivers.py ENGINE_SERVER ENGINECHECK
 
-  * Beside PostgreSQL, message by message: Parse declaring each of the seven types the engine has, Bind by text and by binary values (the least and greatest
+  * Beside PostgreSQL, message by message: Parse declaring each of the seven types the engine has (and `varchar`, 6et), Bind by text and by binary values (the least and greatest
     of each integer, a negative, a null, a quote and an empty text, times before and after 2000 and at the ends of the engine's range); a `$1` inside a string, a comment and a
     quoted name; the answers the same. Refused, with their tags: a type the engine has not, a binary value of an undeclared parameter, an `int4` of three bytes.
   * The drivers of build/venv (scripts/drivers_setup.sh) against the server: psycopg2 and psycopg 3 through a parametrised insert, executemany, a select by
@@ -113,6 +113,14 @@ def wire_beside(d):
         out.append(run(c, [parse(b"", "select '$1' as a, /* $1 */ k as \"$1\" from tp where k = $1", [23]), bind(b"", [binary(23, 4)], [1]), DESC, EXEC])[2:5])
         # the declared type is the parameter's type: a smallint plus a parameter declared bigint is a bigint
         out.append(run(c, [parse(b"", "select i2 + $1 as s from tp where k = 4", [20]), bind(b"", [binary(20, 70000)], [1]), DESC, EXEC])[2:5])
+        # (6et) parameters declared `varchar`, by text and by binary values, compared with a text column and answered as `varchar`; an item that is a declared
+        # parameter is `?column?`, one the text casts is named by the cast, as is a number the text casts (`1::text`, `text`); a cast to `integer`
+        # (seven letters) of one is an `integer`
+        out.append(run(c, [parse(b"", "select $1, $2, $3::text, $4 ::bigint, $7::integer, 1::text, t from tp where t = $5 or t = $6 order by k",
+                                 [1043, 25, 25, 0, 1043, 1043, 1043]),
+                           bind(b"", [b"v", b"w", b"x", b"7", b"a'b", "\u00f1".encode(), b"8"], [0, 0, 0, 0, 0, 1, 0]), DESC, EXEC])[2:5])
+        # (6et) a statement that answers no rows run with a row limit, as pgJDBC's executeUpdate runs one (a limit of 1): run whole
+        out.append(run(c, [parse(b"", "insert into tp (k, t) values ($1, $2)", [23, 1043]), bind(b"", [b"13", b"r"], [0]), message(b"E", b"\0" + struct.pack(">I", 1))])[5])
         # DEALLOCATE ALL, as psycopg 3 sends it after a rollback: the named statements are gone, the rest is as it was
         out.append(c.query("deallocate all")[5:6] + (c.status,))
         out.append(run(c, [bind(b"ins", [b"12", b"1", b"x"], [0]), EXEC])[:1])
@@ -127,7 +135,7 @@ def wire_beside(d):
         check("declared types and binary values, step %d, as PostgreSQL's" % i, a == b, (a, b))
     # refused, with their tags
     numeric = run(eng, [parse(b"", "select $1", [1700]), bind(b"", [b"1"], [0]), EXEC])
-    varchar = run(eng, [parse(b"", "select $1", [1043]), bind(b"", [b"1"], [0]), EXEC])
+    bytea = run(eng, [parse(b"", "select $1", [17]), bind(b"", [b"1"], [0]), EXEC])
     undeclared = run(eng, [parse(b"", "select k from tp where k = $1", []), bind(b"", [binary(23, 1)], [1]), EXEC])
     short = run(eng, [parse(b"", "select k from tp where k = $1", [23]), bind(b"", [b"\x00\x00\x01"], [1]), EXEC])
     two = run(eng, [parse(b"", "select k from tp where b = $1", [16]), bind(b"", [b"\x02"], [1]), EXEC])
@@ -135,7 +143,11 @@ def wire_beside(d):
     code2 = run(eng, [parse(b"", "select k from tp where k = $1", [23]), bind(b"", [binary(23, 1)], [2]), EXEC])
     three = run(eng, [parse(b"", "select k from tp where k = $1", [23]), bind(b"", [binary(23, 1)], [1, 1, 1]), EXEC])
     five = run(eng, [parse(b"", "select k from tp where k = $1", [23]), bind(b"", [b"\x00\x00\x00\x00\x01"], [1]), EXEC])
-    check("a type the engine has not is refused parameter-types (numeric, varchar)", numeric[:2] == varchar[:2] == ("0A000", "cancho-db: refused parameter-types"), (numeric[:2], varchar[:2]))
+    # (6et) a row limit where rows are answered: PostgreSQL would stop at it and suspend the portal
+    limited = [run(eng, [parse(b"", sql, [23]), bind(b"", [b"14"], [0]), message(b"E", b"\0" + struct.pack(">I", 1))])[:2]
+               for sql in ("select k from tp where k > $1", "insert into tp (k) values ($1) returning k")]
+    check("a type the engine has not is refused parameter-types (numeric, bytea)", numeric[:2] == bytea[:2] == ("0A000", "cancho-db: refused parameter-types"), (numeric[:2], bytea[:2]))
+    check("a row limit where rows are answered is refused row-limit (a select, a returning)", limited == [("0A000", "cancho-db: refused row-limit")] * 2, limited)
     check("a binary value of a parameter with no declared type is refused binary-format", undeclared[:2] == ("0A000", "cancho-db: refused binary-format"), undeclared[:2])
     check("an int4 of three bytes is refused binary-format", short[:2] == ("0A000", "cancho-db: refused binary-format"), short[:2])
     check("a boolean byte of 2 is refused binary-format", two[:2] == ("0A000", "cancho-db: refused binary-format"), two[:2])

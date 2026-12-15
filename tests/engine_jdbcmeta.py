@@ -17,13 +17,16 @@
   * A Describe of a metadata statement, as pgJDBC sends one once it prepares it on the server.
   * (6er) Each case with a parameter as pgJDBC's simple-protocol mode sends it, by a Query, its values written into the text: answered as by the
     extended protocol. Statements an application prepares, as that mode writes them (integers cast as `int2`, `int4`, `int8`).
+  * (6et) Statements an application prepares with parameters declared `varchar`, as pgJDBC's `setString` declares them: their answers in text and in binary,
+    and a Describe of each, recorded; an error by its code alone (PostgreSQL's 42883 for a text compared with an integer, a time or a boolean, its 42804 for a
+    text stored in an integer column).
   * Refused, with their tags, where PostgreSQL answers: a system schema reachable, a pattern ending in its escape, the connection's temporary table, a
     column whose default the engine does not know, `getTypeInfo` with a table whose array PostgreSQL names otherwise, a reference whose name PostgreSQL
-    would cut, a filter too long, a column ORDER BY leaves in PostgreSQL's plan's order, an oid no type can have; and `varchar` declared for any other
-    statement.
+    would cut, a filter too long, a column ORDER BY leaves in PostgreSQL's plan's order, an oid no type can have; and (6et) an item whose type follows a
+    parameter declared `varchar` among others.
   * pgJDBC itself (`JDBC_JAR`, java): tests/clients/JdbcMeta.java's printed ResultSets against the server are tests/clients/jdbcmeta16.txt, PostgreSQL
-    16.15's, in pgJDBC's default mode and in `extendedForPrepared`, and tests/clients/jdbcsimple16.txt in its simple-protocol mode (6er); against a
-    PostgreSQL 16 on the port too.
+    16.15's, in pgJDBC's default mode and in `extendedForPrepared`, tests/clients/jdbcsimple16.txt in its simple-protocol mode (6er), and
+    tests/clients/jdbcunspec16.txt with `stringtype=unspecified` (6et); against a PostgreSQL 16 on the port too.
 """
 import hashlib
 import json
@@ -42,6 +45,8 @@ RECORDING = os.path.join(CLIENTS, "jdbcmeta16.json")
 JAVA_OUT = os.path.join(CLIENTS, "jdbcmeta16.txt")
 # (6er) what it prints in pgJDBC's simple-protocol mode: the same calls, a `real` read as text, then statements an application prepares
 JAVA_SIMPLE = os.path.join(CLIENTS, "jdbcsimple16.txt")
+# (6et) with `stringtype=unspecified`, where pgJDBC declares a text no type: the same calls, and statements prepared with texts
+JAVA_UNSPEC = os.path.join(CLIENTS, "jdbcunspec16.txt")
 PG = int(os.environ.get("PG_E2E_PORT", "5532"))
 JDBC_SHA1 = "b914f940d45e3a661e9faab38b0091f432b65c27"
 VARCHAR = 1043
@@ -534,9 +539,10 @@ class Conn:
         self.s.sendall(message(b"P", p) + message(b"B", b) + message(b"D", b"P\0") + message(b"E", b"\0\0\0\0\0") + message(b"S", b""))
         return self.read()
 
-    def described(self, name, sql, n):
+    def described(self, name, sql, n, types=None):
         """Parse of a named statement and a Describe of it, as pgJDBC prepares a statement on the server; then Close."""
-        p = name + b"\0" + sql.encode() + b"\0" + struct.pack(">H", n) + struct.pack(">I", VARCHAR) * n
+        types = [VARCHAR] * n if types is None else types
+        p = name + b"\0" + sql.encode() + b"\0" + struct.pack(">H", n) + b"".join(struct.pack(">I", t) for t in types)
         self.s.sendall(message(b"P", p) + message(b"D", b"S" + name + b"\0") + message(b"S", b""))
         got = self.read()
         self.s.sendall(message(b"C", b"S" + name + b"\0") + message(b"S", b""))
@@ -592,6 +598,39 @@ ORDINARY = ["select k, a, b, d from bins where k = ('7'::int4) or a = ('32767'::
             "select cast(a as int4), b::int8, k::int8 + ('1'::int2) from bins order by k"]
 
 
+# (6et) statements an application prepares, each parameter declared `varchar` (as pgJDBC's `setString` declares it) unless its types are given: compared,
+# matched, joined, given back (an item that is the parameter alone is `varchar`, named `?column?`), cast, through a derived table, written; the writes on
+# `plank`, undone by the last
+SET_STRING = [("select k, d from bins where d = $1 order by k", ["x"], None),
+           ("select k from bins where d like $1 or d in ($2, $3) or d >= $4 and d < $5 order by k", ["%", "x", "", "a", "y"], None),
+           ("select k from bins where d = $1", [None], None),
+           ("select $1, $2 as v, $3 ::text, '0'::text, k from bins where d = $4 order by k", ["it's", "", "b", "x"], None),
+           ("select $1, $2 as v", ["a", "b"], None),
+           ("select case when d = $1 then 1 else 2 end from bins order by k", ["x"], None),
+           ("select upper($1) || d, length($1), $1 = d, d || $1 from bins where d is not null order by k", ["x"], None),
+           ("select k from bins where k = $1::integer or e > $2::timestamptz or c = cast($3 as boolean) or b = $4 order by k",
+            ["7", "2001-01-01 00:00:00+00", "t", "-1"], [1043, 1043, 1043, 20]),
+           ("select $1::varchar, cast($2 as varchar), $3::varchar from bins where k = 0", ["a", "b", "c"], [1043, 1043, 0]),
+           ("select x, k from (select $1 as x, k from bins) s order by k", ["q"], None),
+           ("select d, $1 as v from bins group by d order by d", ["v"], None),
+           ("select b1.k from bins b1 join bins b2 on b1.k = b2.k and b2.d = $1 where exists (select 1 from bins b3 where b3.d = $2) order by 1", ["x", ""], None),
+           ("insert into plank (a, b) values (100, $1) returning a, b, $1", ["x"], None),
+           ("update plank set b = $1 where a = 100 and b = $2", ["z", "x"], None),
+           ("delete from plank where a = $1::integer and b = $2", ["100", "z"], None)]
+# (6et) PostgreSQL's errors, held by their code: a text compared with an integer, a time or a boolean (42883), stored in an integer column (42804)
+SET_STRING_ERRORS = [("select k from bins where k = $1", ["7"]), ("select k from bins where b = $1", ["7"]), ("select k from bins where e = $1", ["2001-01-01"]),
+                  ("select k from bins where c = $1", ["t"]), ("select $1 + 1", ["1"]), ("insert into plank (a, b) values ($1, 'x')", ["101"]),
+                  ("update bins set a = $1 where k = 0", ["1"])]
+# (6et) refused `parameter-types`: an item whose type is the first of its arguments' or results' (`varchar` or `text`); and `engine-unsupported`, a cast to
+# `varchar` of what is not a parameter; PostgreSQL answers each
+SET_STRING_REFUSED = [("select coalesce($1, d) from bins order by k", "parameter-types"), ("select coalesce(d, $1) from bins order by k", "parameter-types"),
+                      ("select nullif($1, 'x')", "parameter-types"), ("select greatest($1, d) from bins order by k", "parameter-types"),
+                      ("select least(d, $1) from bins order by k", "parameter-types"),
+                      ("select case when k = 7 then $1 else d end from bins order by k", "parameter-types"),
+                      ("select case when k = 7 then 'q' else $1 end from bins order by k", "parameter-types"),
+                      ("select d::varchar, $1 from bins order by k", "engine-unsupported")]
+
+
 def own_oids(r, binary, at=None):
     """`getTypeInfo`'s answer with the oid of each type a table made written `table's`: PostgreSQL's are its next free ones, the engine's its own (6ej 3).
     Their order is in the answer."""
@@ -626,6 +665,16 @@ def run_all(conn, S, db=None):
     got["select of bins [binary, text, ...]"] = answer(conn.extended(BINS, [], [1, 0] * 4), db)
     for sql in ORDINARY:
         got["simple: " + sql] = answer(conn.simple(sql), db)
+    for sql, params, types in SET_STRING:
+        # (the engine describes no `returning`: 6da)
+        if " returning " not in sql:
+            msgs = conn.described(b"S_2", sql, len(params), types)
+            got["varchar: Describe of " + sql] = [[t, b.hex()] for t, b in msgs if t in "tn"] + [answer(msgs)[:2]]
+        got["varchar: " + sql] = answer(conn.extended(sql, params, types=types), db)
+        if not sql.startswith(("insert", "update", "delete")):
+            got["varchar: " + sql + " [binary]"] = answer(conn.extended(sql, params, True, types), db)
+    for sql, params in SET_STRING_ERRORS:
+        got["varchar: " + sql] = answer(conn.extended(sql, params), db)[:2]
     for fam in ("schemas", "tables", "columns", "pkeys", "index", "imported", "exported", "cross", "tprivs", "cprivs", "bestrow", "pcols"):
         sql, params = fill(S, fam, ns="public", rel="crate", col="%", pk=("public", "depot"), fk=("public", "crate"))
         msgs = conn.described(b"S_1", sql, len(params))
@@ -728,11 +777,15 @@ def compare(srv_port, pg_db, major, S):
             if p[0] == "E" and (tag != "catalog-pattern" or p[1] != "22025"):
                 fails += 1
                 print("FAIL 6ei %s: PostgreSQL does not answer it: %r" % (label, p))
-    # `varchar` for a statement that is not one of pgJDBC's metadata: as before (6cz)
-    r = answer(en.extended("select label from depot where label = $1", ["x"]))
-    if tag_of(r) != "parameter-types":
-        fails += 1
-        print("FAIL 6ei a varchar parameter of another statement: %r" % r)
+    # (6et) an item whose type follows a parameter declared `varchar` among others
+    for sql, tag in SET_STRING_REFUSED:
+        r = answer(en.extended(sql, ["x"]))
+        if tag_of(r) != tag:
+            fails += 1
+            print("FAIL 6et %s: %r, not %s" % (sql, r, tag))
+        if pg and answer(pg.extended(sql, ["x"]))[0] == "E":
+            fails += 1
+            print("FAIL 6et %s: PostgreSQL does not answer it" % sql)
     # a column asked in binary whose binary form the engine does not write; and a write asked so
     r = answer(en.extended("select k, interval '1 day' from bins order by k", [], True))
     w = answer(en.extended("insert into plank values (90, 'x') returning a", [], True))
@@ -791,8 +844,9 @@ def compare(srv_port, pg_db, major, S):
             if p[0] == "E" and p[1] != err:
                 fails += 1
                 print("FAIL 6em %s: PostgreSQL does not answer it: %r" % (label, p))
-    print("engine_jdbcmeta: %d refused with their tags (PostgreSQL answers each, a pattern ending in its escape by its plan, an oid that is none with its error), %d with the connection's temporary table; varchar for another statement "
-          "refused parameter-types; an interval and a write asked in binary refused binary-format" % (len(refused) + 10, len(TEMPORARY) + 3))
+    print("engine_jdbcmeta: %d refused with their tags (PostgreSQL answers each, a pattern ending in its escape by its plan, an oid that is none with its error), %d with the connection's temporary table; %d items "
+          "whose type follows a parameter declared varchar refused parameter-types, or cast to varchar engine-unsupported; an interval and a write asked in binary refused binary-format"
+          % (len(refused) + 10, len(TEMPORARY) + 3, len(SET_STRING_REFUSED)))
     # a table whose array PostgreSQL names otherwise than `_` and its name (6ej 3): refused while it is there; PostgreSQL answers
     for name in ("_under", "l" * 63):
         for fam in ("typenames", "typekinds"):
@@ -859,7 +913,7 @@ def jdbc(major):
         r = subprocess.run(["java", "-cp", jar, os.path.join(CLIENTS, "JdbcMeta.java"), str(port), db, "ddl", mode], capture_output=True, text=True, timeout=300)
         return r.returncode, "".join(l + "\n" for l in r.stdout.split("\n") if l and not l.startswith("Picked up JAVA_TOOL_OPTIONS"))
     # (pgJDBC's modes: `extendedForPrepared` sends a statement it does not prepare by the simple protocol, `simple` every statement, 6er)
-    for mode, path in (("extended", JAVA_OUT), ("extendedForPrepared", JAVA_OUT), ("simple", JAVA_SIMPLE)):
+    for mode, path in (("extended", JAVA_OUT), ("extendedForPrepared", JAVA_OUT), ("simple", JAVA_SIMPLE), ("unspecified", JAVA_UNSPEC)):
         want = open(path).read()
         with tempfile.TemporaryDirectory() as d:
             srv = ew.Server(os.path.join(d, "j.db"))
@@ -873,8 +927,9 @@ def jdbc(major):
         else:
             print("engine_jdbcmeta: pgJDBC 42.7.15's getSchemas, getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, getCrossReference, "
                   "getProcedures, getFunctions, getProcedureColumns, getFunctionColumns, getTablePrivileges, getColumnPrivileges, getBestRowIdentifier, getVersionColumns, getUDTs and "
-                  "getTypeInfo%s on the server, preferQueryMode=%s, print what they print on PostgreSQL 16.15 (%d lines)"
-                  % (", then statements prepared with values written into the text," if mode == "simple" else "", mode, len(want.splitlines())))
+                  "getTypeInfo, then statements prepared%s, on the server, %s, print what they print on PostgreSQL 16.15 (%d lines)"
+                  % (" with values written into the text" if mode == "simple" else "", "stringtype=unspecified" if mode == "unspecified" else "preferQueryMode=" + mode,
+                     len(want.splitlines())))
         if major:
             db = os.environ.get("E2E_DB", "cdb_e2e") + "_jdbcmeta_j"
             fresh_pg(db)

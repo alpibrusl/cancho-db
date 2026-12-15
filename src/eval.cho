@@ -1590,7 +1590,11 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
         }
     } else if tag == 10 {
         let nl = commit.be(e, p + 1, 2);
-        let to = type_of_name(e, p + 3, nl);
+        var to = type_of_name(e, p + 3, nl);
+        if to < 0 && row.varchar_param(e, p) {
+            // a parameter declared `varchar` (or cast to it): a text to every operator, as PostgreSQL's `varchar` is (docs/m3-engine.md 6et)
+            to = 3;
+        }
         if to < 0 {
             return unsupported();
         }

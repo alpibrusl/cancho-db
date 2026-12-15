@@ -12,7 +12,8 @@ import cdb.codes;
 // The type of an answer's item where a column of the catalogue's is in it (docs/m3-engine.md 6dt 3). The evaluator reads such a column as a text; an item
 // that is the column itself is answered with the column's type (`name`, `character varying`); an item whose PostgreSQL type follows such a column's
 // (`coalesce`, `nullif`, `greatest`, `least`, a CASE) is refused `catalog-type`; any other item keeps the type the evaluator gave it.
-// And the keys of a SELECT that `json` cannot be (docs/m3-engine.md 6ec 4).
+// And the keys of a SELECT that `json` cannot be (docs/m3-engine.md 6ec 4). And a parameter declared `varchar` (docs/m3-engine.md 6et), which the evaluator reads as
+// a text: an item that is it alone is a `varchar`, one whose type follows it is refused, as for a column of the catalogue.
 
 // Before any row: an item of a DISTINCT, an ORDER BY that is an item, or a GROUP BY (`ng` of them, their types known) of type `json` is noted 42883, as
 // PostgreSQL raises it when it reads the statement (it has no equality and no order for `json`). `jsonb` has both; the engine refuses it as a key later.
@@ -47,6 +48,10 @@ pub fn item[&q, &x](w: &!q exec.Work, e: &x [byte], at: int, ty: int) -> [] int 
     if at < 0 || at >= len(e) {
         return ty;
     }
+    let vc = varchar_item(e, at);
+    if vc != 0 {
+        return vc;
+    }
     let tag = int_of(e[at]);
     if tag == 0 {
         let c = col_type(w, e, at);
@@ -63,6 +68,63 @@ pub fn item[&q, &x](w: &!q exec.Work, e: &x [byte], at: int, ty: int) -> [] int 
         return codes.cat_type();
     }
     return ty;
+}
+
+// The type of the item at `at` of `e` by a parameter declared `varchar` in it (docs/m3-engine.md 6et): `varchar` if it is one (`$n::varchar`), refused if its
+// type follows one (`coalesce`, `nullif`, `greatest`, `least` with one among their arguments, a CASE with one among its results: PostgreSQL's is the first of
+// their types, `varchar` or `text`); else 0, the evaluator's type stands.
+pub fn varchar_item[&x](e: &x [byte], at: int) -> [] int {
+    if at < 0 || at >= len(e) {
+        return 0;
+    }
+    let tag = int_of(e[at]);
+    if tag == 10 && row.varchar_param(e, at) {
+        return row.t_varchar();
+    }
+    if tag == 9 && results_have(e, at) || tag == 4 && follows(e, at) && any_varchar(e, at) {
+        return codes.param_type();
+    }
+    return 0;
+}
+
+// Whether a parameter declared `varchar` is among the nodes of the expression at `at`.
+fn any_varchar[&x](e: &x [byte], at: int) -> [] bool {
+    let end = past(e, at);
+    var p = at;
+    while p >= 0 && p < end {
+        let (size, ops) = eval.node_of(e, p);
+        if size < 0 {
+            return true;
+        }
+        if int_of(e[p]) == 10 && row.varchar_param(e, p) {
+            return true;
+        }
+        p = p + size;
+    }
+    return end < 0;
+}
+
+// Whether a parameter declared `varchar` is among the results of the CASE at `at` (a THEN or the ELSE).
+fn results_have[&x](e: &x [byte], at: int) -> [] bool {
+    if at + 6 > len(e) {
+        return false;
+    }
+    let pairs = commit.be(e, at + 1, 4);
+    let k = 2 * pairs + int_of(e[at + 5]);
+    var p = at + 6;
+    var i = 0;
+    while i < k {
+        if (i % 2 == 1 || i == 2 * pairs) && any_varchar(e, p) {
+            return true;
+        }
+        let end = past(e, p);
+        if end < 0 {
+            return true;
+        }
+        p = end;
+        i = i + 1;
+    }
+    return false;
 }
 
 // Whether a column of type `oid` is among the nodes of the expression at `at`.

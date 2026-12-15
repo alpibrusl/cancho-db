@@ -1174,3 +1174,43 @@ main | public | plank | null | 2002 | null | null
 main | public | reel | null | 2002 | null | null
 main | public | seqd | null | 2002 | null | null
 main | public | stub | null | 2002 | null | null
+== insert into depot
+1
+1
+== insert into crate
+1
+== update depot
+1
+== select of depot and crate
+id:int8 | label:text | qty:int4 | note:text | flag:bool | small:int2
+-9223372036854775807 | it's | -2147483648 | null | null | null
+7 | seven | 4 | x | t | -32768
+== delete from crate
+1
+== select of depot by texts 0
+v:varchar | ?column?:text | length:int4 | id:int8
+it's 0 | Xseven | 3 | 7
+== select of depot by texts 1
+v:varchar | ?column?:text | length:int4 | id:int8
+it's 1 | Xseven | 3 | 7
+== select of depot by texts 2
+v:varchar | ?column?:text | length:int4 | id:int8
+it's 2 | Xseven | 3 | 7
+== select of depot by texts 3
+v:varchar | ?column?:text | length:int4 | id:int8
+it's 3 | Xseven | 3 | 7
+== select of depot by texts 4
+v:varchar | ?column?:text | length:int4 | id:int8
+it's 4 | Xseven | 3 | 7
+== select of depot by texts 5
+v:varchar | ?column?:text | length:int4 | id:int8
+it's 5 | Xseven | 3 | 7
+== select of depot by texts 6
+v:varchar | ?column?:text | length:int4 | id:int8
+it's 6 | Xseven | 3 | 7
+== select of depot by texts cast
+id:int8 | label:text
+-9223372036854775807 | it's
+7 | seven
+== select of depot by a text for its key
+42883
