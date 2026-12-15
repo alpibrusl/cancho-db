@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pgJDBC's metadata on the engine's server (docs/m3-engine.md 6ei, 6ej, 6el, 6em).
+"""pgJDBC's metadata on the engine's server (docs/m3-engine.md 6ei, 6ej, 6el, 6em, 6eq).
 
     PG_E2E_PORT=5532 [JDBC_JAR=postgresql-42.7.15.jar] python3 tests/engine_jdbcmeta.py ENGINE_SERVER ENGINECHECK
     PG_E2E_PORT=5532 python3 tests/engine_jdbcmeta.py --record      (a PostgreSQL 16 on the port: writes tests/clients/jdbcmeta16.json)
@@ -7,7 +7,7 @@
   * Message by message, what pgJDBC 42.7.15 sends for `getSchemas`, `getTables`, `getColumns`, `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`,
     `getExportedKeys`, `getCrossReference`, `getProcedures`, `getFunctions`, `max_index_keys`, `getTypeInfo`, `getTablePrivileges`, `getColumnPrivileges`,
     `getBestRowIdentifier`, `getSQLKeywords`, `getDefaultTransactionIsolation`, `getMaxTableNameLength`, the two type lookups of `getVersionColumns` (by
-    name, and by an oid declared `int8` in binary) and `getUDTs` (its filters literals in its text, its CASE as long as pgJDBC writes it after getTypeInfo) (its texts are tests/clients/pgjdbc.sql's,
+    name, and by an oid declared `int8` in binary), `getProcedureColumns` and `getFunctionColumns` (one text, 6eq) and `getUDTs` (its filters literals in its text, its CASE as long as pgJDBC writes it after getTypeInfo) (its texts are tests/clients/pgjdbc.sql's,
     with the filters and table types it may add; `getCrossReference`'s is `getImportedKeys`' with the four filters pgJDBC may write), on invented tables (`serial`, `bigserial`, `smallserial` and identity columns among them): Parse declaring each parameter
     `varchar`, as pgJDBC does, Bind, Describe of the portal, Execute, Sync. The engine's answer (its columns' names, types, sizes and formats; its rows; its
     tag) is held to PostgreSQL 16.15's, recorded in tests/clients/jdbcmeta16.json, and with a PostgreSQL 16 on the port to its live answer too; another
@@ -161,6 +161,10 @@ def statements():
     S["namelen"] = one("getMaxTableNameLength")
     S["typename"] = one("getVersionColumns(public, gadget)", 1)
     S["typeoid"] = one("getVersionColumns(public, gadget)", 2)
+    # (6eq) a routine's columns: `getProcedureColumns` and `getFunctionColumns` send one text
+    S["pcols"] = one("getProcedureColumns(public, %, %)").replace(" AND n.nspname OPERATOR(pg_catalog.~~) $1 AND p.proname OPERATOR(pg_catalog.~~) $2", "{ns}{rel}")
+    if one("getFunctionColumns(public, %, %)") != one("getProcedureColumns(public, %, %)"):
+        raise SystemExit("engine_jdbcmeta: pgJDBC's getFunctionColumns in tests/clients/pgjdbc.sql is not getProcedureColumns' text")
     S["udts"] = one("getUDTs(public, null)").replace(" and t.typtype IN ('c','d') and n.nspname OPERATOR(pg_catalog.~~) 'public' order by", "{kinds}{tn}{sn} order by")
     for k, v in S.items():
         if k not in ("maxkeys", "typenames", "typekinds", "keywords", "isolation", "namelen", "typename", "typeoid") and "{" not in v:
@@ -183,6 +187,7 @@ FILTERS = {
     "tprivs": (" AND n.nspname OPERATOR(pg_catalog.~~) ", " AND c.relname OPERATOR(pg_catalog.~~) ", None),
     "cprivs": (" AND n.nspname OPERATOR(pg_catalog.=) ", " AND c.relname OPERATOR(pg_catalog.=) ", " AND a.attname OPERATOR(pg_catalog.~~) "),
     "bestrow": (" AND n.nspname OPERATOR(pg_catalog.=) ", " AND ct.relname OPERATOR(pg_catalog.=) ", None),
+    "pcols": (" AND n.nspname OPERATOR(pg_catalog.~~) ", " AND p.proname OPERATOR(pg_catalog.~~) ", None),
 }
 
 
@@ -307,6 +312,10 @@ def cases(S):
     # (a table's types too: `line`'s is not visible, `pg_catalog` having a type `line`, which is the one answered)
     for n in ("tid", "int4", "_int8", "int_", "cardinal_number", "sql_identifier", "tables", "_tables", "nothing", "", "depot", "_depot", "line", "_line", "views", "int4\\"):
         out.append(("a type by its name: %s" % (n or "''"), S["typename"], [n]))
+    # (6eq) a routine's columns: no row where no system schema is reached
+    for ns, rel in (("public", "%"), ("public", None), ("", ""), ("PUBLIC", "%"), ("PG_CATALOG", "%"), ("pub%", "x"), ("p_blic", "f%"), ("pg_temp%", "%"), ("public", "_pg_%")):
+        add("getProcedureColumns(%s, %s)" % ("''" if ns == "" else ns, "null" if rel is None else (rel or "''")), "pcols", ns=ns, rel=rel)
+    out.append(("getFunctionColumns(public, %) as pgJDBC sent it", raw("getFunctionColumns(public, %, %)"), ["public", "%"]))
     out.append(("getUDTs(public, null)", udts(S, "public"), []))
     out.append(("getUDTs(null, null)", udts(S), []))
     out.append(("getUDTs(information_schema, %_number)", udts(S, "information_schema", "%_number"), []))
@@ -332,7 +341,9 @@ NULLS = [("getTables(public, null-valued)", "tables", dict(ns="public", rel="%")
          ("getCrossReference(null-valued, depot, null, crate)", "cross", dict(pk=("public", "depot"), fk=(None, "crate")), [None, "depot", "crate"]),
          ("getTablePrivileges(public, null-valued)", "tprivs", dict(ns="public", rel="%"), ["public", None]),
          ("getColumnPrivileges(public, depot, null-valued)", "cprivs", dict(ns="public", rel="depot", col="%"), ["public", "depot", None]),
-         ("getBestRowIdentifier(null-valued, depot)", "bestrow", dict(ns="public", rel="depot"), [None, "depot"])]
+         ("getBestRowIdentifier(null-valued, depot)", "bestrow", dict(ns="public", rel="depot"), [None, "depot"]),
+         ("getProcedureColumns(public, null-valued)", "pcols", dict(ns="public", rel="%"), ["public", None]),
+         ("getProcedureColumns(null-valued, %)", "pcols", dict(ns="public", rel="%"), [None, "%"])]
 
 # (label, family, filters, tag): refused, PostgreSQL answering
 REFUSED = [
@@ -359,6 +370,14 @@ REFUSED = [
     ("getColumnPrivileges(pg_catalog, pg_class, %)", "cprivs", dict(ns="pg_catalog", rel="pg_class", col="%"), "catalog-system"),
     ("getBestRowIdentifier(pg_catalog, pg_class)", "bestrow", dict(ns="pg_catalog", rel="pg_class"), "catalog-system"),
     ("getBestRowIdentifier(null, pg_toast_2619)", "bestrow", dict(rel="pg_toast_2619"), "catalog-system"),
+    # (6eq: `pg_catalog`'s 3,286 routines and `information_schema`'s 11, named anything)
+    ("getProcedureColumns(null, null)", "pcols", {}, "catalog-system"),
+    ("getProcedureColumns(null, abs)", "pcols", dict(rel="abs"), "catalog-system"),
+    ("getProcedureColumns(%, %)", "pcols", dict(ns="%", rel="%"), "catalog-system"),
+    ("getProcedureColumns(pg_catalog, abs)", "pcols", dict(ns="pg_catalog", rel="abs"), "catalog-system"),
+    ("getProcedureColumns(pg\\_%, %)", "pcols", dict(ns="pg\\_%", rel="%"), "catalog-system"),
+    ("getProcedureColumns(information_schema, %)", "pcols", dict(ns="information_schema", rel="%"), "catalog-system"),
+    ("getProcedureColumns(%_schema, _pg_%)", "pcols", dict(ns="%_schema", rel="_pg_%"), "catalog-system"),
     # (one ORDER BY column that rows of two tables share: PostgreSQL's order among them is its plan's)
     ("getColumnPrivileges(public, null, %)", "cprivs", dict(ns="public", col="%"), "engine-order-dependent"),
     ("getBestRowIdentifier(public, null)", "bestrow", dict(ns="public"), "engine-order-dependent"),
@@ -368,7 +387,9 @@ REFUSED = [
 BAD_PATTERNS = [("getTables(public, c%\\)", "tables", dict(ns="public", rel="c%\\"), "catalog-pattern"),
                 ("getTables(public, crate\\)", "tables", dict(ns="public", rel="crate\\"), "catalog-pattern"),
                 ("getTablePrivileges(public, c%\\)", "tprivs", dict(ns="public", rel="c%\\"), "catalog-pattern"),
-                ("getColumnPrivileges(public, depot, l%\\)", "cprivs", dict(ns="public", rel="depot", col="l%\\"), "catalog-pattern")]
+                ("getColumnPrivileges(public, depot, l%\\)", "cprivs", dict(ns="public", rel="depot", col="l%\\"), "catalog-pattern"),
+                ("getProcedureColumns(public, f%\\)", "pcols", dict(ns="public", rel="f%\\"), "catalog-pattern"),
+                ("getProcedureColumns(p%\\, %)", "pcols", dict(ns="p%\\", rel="%"), "catalog-pattern")]
 # while the connection holds a temporary table
 TEMPORARY = [("getSchemas", "schemas", {}, "catalog-temporary"),
              ("getColumns(null, depot, %)", "columns", dict(rel="depot", col="%"), "catalog-temporary"),
@@ -385,7 +406,9 @@ TEMPORARY_ANSWERED = [("getImportedKeys(public, crate)", "imported", dict(ns="pu
                       ("getCrossReference(public, null, null, bay)", "cross", dict(pk=("public", None), fk=(None, "bay"))),
                       ("getTablePrivileges(public, %)", "tprivs", dict(ns="public", rel="%")),
                       ("getColumnPrivileges(public, depot, %)", "cprivs", dict(ns="public", rel="depot", col="%")),
-                      ("getBestRowIdentifier(public, depot)", "bestrow", dict(ns="public", rel="depot"))]
+                      ("getBestRowIdentifier(public, depot)", "bestrow", dict(ns="public", rel="depot")),
+                      ("getProcedureColumns(public, %)", "pcols", dict(ns="public", rel="%")),
+                      ("getProcedureColumns(pg_temp%, %)", "pcols", dict(ns="pg_temp%", rel="%"))]
 
 
 class Conn:
@@ -515,7 +538,7 @@ def run_all(conn, S, db=None):
     got["select of bins [binary]"] = answer(conn.extended(BINS, [], True), db)
     got["select of bins"] = answer(conn.extended(BINS, []), db)
     got["select of bins [binary, text, ...]"] = answer(conn.extended(BINS, [], [1, 0] * 4), db)
-    for fam in ("schemas", "tables", "columns", "pkeys", "index", "imported", "exported", "cross", "tprivs", "cprivs", "bestrow"):
+    for fam in ("schemas", "tables", "columns", "pkeys", "index", "imported", "exported", "cross", "tprivs", "cprivs", "bestrow", "pcols"):
         sql, params = fill(S, fam, ns="public", rel="crate", col="%", pk=("public", "depot"), fk=("public", "crate"))
         msgs = conn.described(b"S_1", sql, len(params))
         got["Describe of %s" % fam] = [[t, b.hex()] for t, b in msgs if t in "t"] + [answer(msgs)]
@@ -665,6 +688,9 @@ def compare(srv_port, pg_db, major, S):
                                                 ("a type by its oid: 2 3", S["typeoid"], ["2 3"], [20], "catalog-oid", "22P02"),
                                                 ("a type by its oid: -1 (int8, binary)", S["typeoid"], [struct.pack(">q", -1)], [20], "catalog-oid", "22003"),
                                                 ("a type by its oid: 4294967296", S["typeoid"], ["4294967296"], [20], "catalog-oid", "22003"),
+                                                # (6eq: a filter of 300 bytes, of either)
+                                                ("getProcedureColumns(public, 300 bytes)", fill(S, "pcols", ns="public", rel="f" * 300)[0], ["public", "f" * 300], None, "engine-too-big", None),
+                                                ("getProcedureColumns(300 bytes, %)", fill(S, "pcols", ns="p" * 300, rel="%")[0], ["p" * 300, "%"], None, "engine-too-big", None),
                                                 # (another statement: as any over `pg_type`)
                                                 ("getUDTs(null, null) limit 1", udts(S) + " limit 1", [], None, "catalog-relation", None)):
         r = answer(en.extended(sql, params, types=types))
@@ -677,7 +703,7 @@ def compare(srv_port, pg_db, major, S):
                 fails += 1
                 print("FAIL 6em %s: PostgreSQL does not answer it: %r" % (label, p))
     print("engine_jdbcmeta: %d refused with their tags (PostgreSQL answers each, a pattern ending in its escape by its plan, an oid that is none with its error), %d with the connection's temporary table; varchar for another statement "
-          "refused parameter-types; an interval and a write asked in binary refused binary-format" % (len(refused) + 8, len(TEMPORARY) + 3))
+          "refused parameter-types; an interval and a write asked in binary refused binary-format" % (len(refused) + 10, len(TEMPORARY) + 3))
     # a table whose array PostgreSQL names otherwise than `_` and its name (6ej 3): refused while it is there; PostgreSQL answers
     for name in ("_under", "l" * 63):
         for fam in ("typenames", "typekinds"):
@@ -755,7 +781,7 @@ def jdbc(major):
         print("FAIL 6ei pgJDBC's metadata against the server (%d):\n%s" % (rc, "".join(l + "\n" for l in out.split("\n")[:12])))
     else:
         print("engine_jdbcmeta: pgJDBC 42.7.15's getSchemas, getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, getCrossReference, "
-              "getProcedures, getFunctions, getTablePrivileges, getColumnPrivileges, getBestRowIdentifier, getVersionColumns, getUDTs and getTypeInfo on the server print what they print on PostgreSQL 16.15 (%d lines)" % len(want.splitlines()))
+              "getProcedures, getFunctions, getProcedureColumns, getFunctionColumns, getTablePrivileges, getColumnPrivileges, getBestRowIdentifier, getVersionColumns, getUDTs and getTypeInfo on the server print what they print on PostgreSQL 16.15 (%d lines)" % len(want.splitlines()))
     if major:
         db = os.environ.get("E2E_DB", "cdb_e2e") + "_jdbcmeta_j"
         fresh_pg(db)

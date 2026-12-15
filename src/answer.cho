@@ -76,6 +76,19 @@ pub fn oid(ty: int) -> [] int {
         // (`relacl` and `attacl`, never but null: docs/m3-engine.md 6em)
         return 1034;
     }
+    if ty == row.t_oidvector() {
+        // (`pg_proc`'s, of no row: docs/m3-engine.md 6eq)
+        return 30;
+    }
+    if ty == row.t_texts() {
+        return 1009;
+    }
+    if ty == row.t_chars() {
+        return 1002;
+    }
+    if ty == row.t_oids() {
+        return 1028;
+    }
     // a literal that never met a type: PostgreSQL's `unknown`, which it does not send for a column (the executor makes it text first)
     return 705;
 }

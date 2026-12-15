@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
 // What a GUI's JDBC metadata sends (docs/m3-engine.md 6ee 0): connect, the reads DBeaver and DataGrip make on connecting, then a schema browsed and each of
-// its tables, then (6em) the rest of what a browser asks, the last two calls on a second connection. Run by tools/record_clients.sh, which reads the statements from PostgreSQL's log; each call is preceded by a statement of the recorder's own,
+// its tables, then (6em) the rest of what a browser asks, the last calls on a second connection, (6eq) a routine's columns among them. Run by tools/record_clients.sh, which reads the statements from PostgreSQL's log; each call is preceded by a statement of the recorder's own,
 // `/* recorder: CALL */ select 1`, which names it there and is not part of the recording.
 import java.sql.*;
 import java.util.Properties;
@@ -97,6 +97,11 @@ public class RecordJdbc {
                 drain(md2.getVersionColumns(null, "public", "gadget"));
                 call("getUDTs(public, null)");
                 drain(md2.getUDTs(null, "public", null, null));
+                // (6eq) a routine's parameters and result: one statement for both, whatever the column's pattern (pgJDBC applies it to the rows itself)
+                call("getProcedureColumns(public, %, %)");
+                drain(md2.getProcedureColumns(null, "public", "%", "%"));
+                call("getFunctionColumns(public, %, %)");
+                drain(md2.getFunctionColumns(null, "public", "%", "%"));
             }
         }
     }

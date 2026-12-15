@@ -22,7 +22,8 @@ import cdb.temp;
 // referenced table (5: `getImportedKeys`) or by the referencing (6: `getExportedKeys`, `getCrossReference`), 6el), 7 `getProcedures`, 8 `getFunctions`,
 // 9 `max_index_keys`, 10 and 11 `getTypeInfo` (6ej); and 6em's (src/jdbcmore.cho): 12 `getTablePrivileges`, 13 `getColumnPrivileges`, 14
 // `getBestRowIdentifier`, 15 `getSQLKeywords`, 16 `getDefaultTransactionIsolation`, 17 the length of a `name` (`getMaxTableNameLength` and the like), 18
-// and 19 a type looked up by its name and by its oid (`getVersionColumns`' `tid`, and any type pgJDBC has not met). What `matched` finds is in `ps`: [0]
+// and 19 a type looked up by its name and by its oid (`getVersionColumns`' `tid`, and any type pgJDBC has not met); 20 `getUDTs` (src/jdbcmore.cho); 21
+// a routine's columns, `getProcedureColumns` and `getFunctionColumns` (one text, 6eq). What `matched` finds is in `ps`: [0]
 // the family, [1] the parameter of the schema's filter (0: none; the referenced table's for 5 and 6), [2] the relation's (a procedure's; the referenced
 // table's; the type's name or oid), [3] the column's, [4] 1 for `getIndexInfo`'s unique alone, [5] 1 if `getTables` names table types, [6] which (a bit
 // for each `clause`), [7] how many parameters, [8] and [9] the referencing table's schema and name (5 and 6).
@@ -65,6 +66,9 @@ fn prefix(f: int) -> [] &static [byte] {
     }
     if f == 19 {
         return "SELECT typinput OPERATOR(pg_catalog.=) 'pg_catalog.array_in'::regproc as is_array, typtype, typname, pg_type.oid FROM pg_catalog.pg_type WHERE";
+    }
+    if f == 21 {
+        return "SELECT current_database() AS current_database, n.nspname,p.proname,p.prorettype,p.proargtypes, t.typtype,t.typrelid, p.proargnames, p.proargmodes, p.proallargtypes, p.oid FROM pg_catalog.pg_proc p, pg_catalog.pg_namespace n, pg_catalog.pg_type t WHERE p.pronamespace=n.oid AND p.prorettype=t.oid";
     }
     if f == 7 {
         return "SELECT current_database() AS \"PROCEDURE_CAT\", n.nspname AS \"PROCEDURE_SCHEM\", p.proname AS \"PROCEDURE_NAME\", NULL, NULL, NULL, d.description AS \"REMARKS\", 2 AS \"PROCEDURE_TYPE\", p.proname OPERATOR(pg_catalog.||) '_' OPERATOR(pg_catalog.||) p.oid AS \"SPECIFIC_NAME\" FROM pg_catalog.pg_namespace n, pg_catalog.pg_proc p LEFT JOIN pg_catalog.pg_description d ON (p.oid=d.objoid) LEFT JOIN pg_catalog.pg_class c ON (d.classoid=c.oid AND c.relname='pg_proc') LEFT JOIN pg_catalog.pg_namespace pn ON (c.relnamespace=pn.oid AND pn.nspname='pg_catalog') WHERE p.pronamespace=n.oid AND p.prokind='p'";
@@ -230,7 +234,7 @@ fn matched[&s, &p](s: &s [byte], ps: &!p [int]) -> [] int {
         return wf;
     }
     var f = 0;
-    while f < 20 {
+    while f < 22 {
         if f != 6 && f != 9 && f != 10 && f != 11 && (f < 15 || f > 17) {
             let i = lit(s, 0, prefix(f));
             if i >= 0 {
@@ -332,8 +336,16 @@ fn rest[&s, &p](s: &s [byte], i: int, f: int, ps: &!p [int]) -> [] int {
     return 0 - 1;
 }
 
-// The filters and the end of 6em's families (12 to 14, 18, 19), after the prefix at `i`.
+// The filters and the end of 6em's families (12 to 14, 18, 19) and 6eq's (21), after the prefix at `i`.
 fn rest_more[&s, &p](s: &s [byte], i: int, f: int, ps: &!p [int]) -> [] int {
+    if f == 21 {
+        var j = take(s, i, " AND n.nspname OPERATOR(pg_catalog.~~) ", ps, 1);
+        j = take(s, j, " AND p.proname OPERATOR(pg_catalog.~~) ", ps, 2);
+        if ends(s, j, " ORDER BY n.nspname, p.proname, p.oid::text") {
+            return 21;
+        }
+        return 0 - 1;
+    }
     if f == 12 {
         var j = take(s, i, " AND n.nspname OPERATOR(pg_catalog.~~) ", ps, 1);
         j = take(s, j, " AND c.relname OPERATOR(pg_catalog.~~) ", ps, 2);
@@ -537,8 +549,8 @@ fn beyond[&p, &a, &b, &c](f: int, ps: &p [int], ns: &a [byte], nl: int, rel: &b 
         }
         return 0;
     }
-    if f == 7 || f == 8 {
-        // (`pg_catalog`'s functions, and `information_schema`'s, are named anything)
+    if f == 7 || f == 8 || f == 21 {
+        // (`pg_catalog`'s functions, and `information_schema`'s, are named anything; no other schema holds a routine: 6eq 2)
         if jdbcrows.passes_s(ns, nl, "pg_catalog", false) || jdbcrows.passes_s(ns, nl, "information_schema", false) {
             return codes.cat_system();
         }
