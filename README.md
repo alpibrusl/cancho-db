@@ -73,7 +73,9 @@ transaction):
     relations a branch has nothing in (policies, statistics, publications, triggers, inheritance; 6eg); and `\di` (the branch's indexes),
     `\du` (the one role, `postgres`) and `\df` (no function), each in psql 16's text (6ek); and their `+` forms and name patterns (`\d+ TABLE`,
     `\dn+`, `\du+`, `\dg`, `\df+`, `\dt gad*`, `\d gad?et`, `\di public.*`, `\df foo`, `\l main`), PostgreSQL's own relations, functions and
-    roles listed where a pattern lets them through as far as an exact answer can be given (6en): 74 of the 80 statements psql's recording holds;
+    roles listed where a pattern lets them through as far as an exact answer can be given (6en); and `\dv` (no view), `\ds` (the
+    sequences), `\dT` (no type of the branch's) and `\dx` (`plpgsql`), with `\dT+`, `\dx+` and their patterns (6ep): 86 of the 94 statements
+    psql's recording holds, the other 8 refused because they ask for sizes or for every relation of PostgreSQL's own;
   - what pgJDBC asks when it connects, as PostgreSQL 16 answers it: `SET application_name`, `SHOW` of ten settings and the isolation level,
     `version()`, `current_schema()`, `current_database()`, `current_catalog`, `current_user` and `session_user`, so that
     `DriverManager.getConnection`, `getMetaData().getCatalogs()` and a plain `select` work (6eh);

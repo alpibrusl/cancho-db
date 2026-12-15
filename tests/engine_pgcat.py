@@ -13,6 +13,7 @@ import tempfile
 import engine_pgdesc
 import engine_pgfoot
 import engine_pglists
+import engine_pgmore
 import engine_pgplus
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -283,15 +284,15 @@ def ec_hex(v):
     return v.hex()
 
 
-# psql's calls of the recording that are refused on purpose (6en): a size, which PostgreSQL measures on its files and the engine does not have; every
-# relation of every schema, PostgreSQL's own among them.
+# psql's calls of the recording that are refused on purpose (6en, 6ep): a size, which PostgreSQL measures on its files and the engine does not have;
+# every relation of every schema, PostgreSQL's own among them.
 PSQL_REFUSED = {"\\dt+": "catalog-size", "\\di+": "catalog-size", "\\d+": "catalog-size", "\\l+": "catalog-size", "\\dt+ gad*": "catalog-size",
-                "\\dt *": "catalog-system"}
+                "\\dt *": "catalog-system", "\\dv+": "catalog-size", "\\ds+": "catalog-size"}
 
 
 def tally(ec):
     """Every statement of the two recordings through the test program, with the tables they were recorded over: how many the engine answers, and each
-    refusal by its tag. Every statement of psql's must be answered (6ee to 6en), but for the calls of PSQL_REFUSED, each refused with its tag."""
+    refusal by its tag. Every statement of psql's must be answered (6ee to 6ep), but for the calls of PSQL_REFUSED, each refused with its tag."""
     counts = {}
     for client in ("psql", "pgjdbc"):
         st = recorded(client)
@@ -316,8 +317,8 @@ def tally(ec):
 
 
 def pgcat(pg, ec):
-    """6ee's scenes, `\\l`, 6ef's and 6eg's `\\d TABLE`, 6ek's `\\di`, `\\du` and `\\df`, 6en's `+` forms and patterns, and the recordings
-    counted (docs/m3-engine.md 6ee to 6en)."""
+    """6ee's scenes, `\\l`, 6ef's and 6eg's `\\d TABLE`, 6ek's `\\di`, `\\du` and `\\df`, 6en's `+` forms and patterns, 6ep's `\\dv`, `\\ds`,
+    `\\dT` and `\\dx`, and the recordings counted (docs/m3-engine.md 6ee to 6ep)."""
     fails = 0
     for name, items in SCENES:
         fails += scene(ec, name, items)
@@ -326,5 +327,6 @@ def pgcat(pg, ec):
     fails += engine_pgfoot.pgfoot(ec)
     fails += engine_pglists.pglists(ec)
     fails += engine_pgplus.pgplus(ec)
+    fails += engine_pgmore.pgmore(ec)
     tally(ec)
     return fails, []

@@ -25,11 +25,13 @@ SQL
 q -d main -c "select name, setting from pg_settings where source = 'client' order by 1" -A -t -F= > "$log.psql"
 start=$(wc -l < "$log")
 # (the recorder's own reads: the settings the startup message set; each later command marked by one, `/* recorder: CMD */ ...`, not part of the recording)
-# psql: each command in a session of its own, as a person types it after connecting; then their `+` forms and name patterns (6en)
+# psql: each command in a session of its own, as a person types it after connecting; then their `+` forms and name patterns (6en); then `\dv`, `\ds`,
+# `\dT` and `\dx`, theirs, and patterns of them (6ep)
 for cmd in '\d' '\dt' '\d gadget' '\d widget_part' '\di' '\dn' '\l' '\du' '\df' \
            '\d+ gadget' '\dt+' '\di+' '\d+' '\dn+' '\l+' '\du+' '\dg' '\dg+' '\df+' \
            '\dt gad*' '\dt public.wid*' '\dt "Gad"*' '\dt *' '\d gad?et' '\di *_pkey' '\di public.*' '\df foo' '\df public.*' \
-           '\du post*' '\du *' '\dn pub*' '\dn+ pub*' '\l main' '\dt+ gad*'; do
+           '\du post*' '\du *' '\dn pub*' '\dn+ pub*' '\l main' '\dt+ gad*' \
+           '\dv' '\ds' '\dT' '\dx' '\dv+' '\ds+' '\dT+' '\dx+' '\dv gad*' '\ds gad*' '\dT gad*' '\dT+ gad*' '\dx plpgsql'; do
     q -d main -c "/* recorder: psql $cmd */ select name, setting from pg_settings where source = 'client' order by 1" -c "$cmd" >/dev/null
 done
 mid=$(wc -l < "$log")
