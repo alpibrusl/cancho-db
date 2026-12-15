@@ -625,6 +625,15 @@ pub fn insert[&s, &t, &n, &k, &v, &o, &g, &c, &x](sql: &s [byte], toks: &t [int]
         clauses[n] = id;
         n = n + 1;
     }
+    if parse.kw(sql, toks, pos, end, "overriding") && parse.kw(sql, toks, pos + 2, end, "value") {
+        // OVERRIDING SYSTEM VALUE (docs/m3-engine.md 6es): the engine's insert as it is without it, a value given to a `generated always` column still refused;
+        // OVERRIDING USER VALUE is refused. One of the engine's forms
+        if !parse.kw(sql, toks, pos + 1, end, "system") {
+            return parse.fail(st, pos + 1, parse.e_unsupported_statement());
+        }
+        engine_form(st, parse.e_unsupported_statement());
+        pos = pos + 3;
+    }
     var guard = 0 - 1;
     var rows = true;
     if parse.kw(sql, toks, pos, end, "select") {
@@ -700,7 +709,21 @@ pub fn insert[&s, &t, &n, &k, &v, &o, &g, &c, &x](sql: &s [byte], toks: &t [int]
         let mark = st[10];
         var items = true;
         while items {
-            let q = expr_item(sql, toks, pos, end, nodes, kids, vs, os, tmp, st);
+            var q = pos + 1;
+            if parse.kw(sql, toks, pos, end, "default") && (parse.punct(sql, toks, q, end, ',') || parse.punct(sql, toks, q, end, ')')) {
+                // DEFAULT (6es): a null marked 1, which the lowering leaves out with its column. One of the engine's forms
+                engine_form(st, parse.e_unsupported_statement());
+                let id = parse.mk(nodes, kids, st, parse.n_null(), 1, tmp, 0, 0 - 1, 0 - 1);
+                if id < 0 {
+                    return parse.fail(st, pos, 0 - id);
+                }
+                let r = stage(tmp, st, id);
+                if r < 0 {
+                    return parse.fail(st, pos, 0 - r);
+                }
+            } else {
+                q = expr_item(sql, toks, pos, end, nodes, kids, vs, os, tmp, st);
+            }
             if q < 0 {
                 return q;
             }
@@ -732,6 +755,10 @@ pub fn insert[&s, &t, &n, &k, &v, &o, &g, &c, &x](sql: &s [byte], toks: &t [int]
     let values = close_list(nodes, kids, tmp, st, parse.n_values(), 0, 0);
     if values < 0 {
         return parse.fail(st, pos, 0 - values);
+    }
+    if !defaults_agree(nodes, kids, values) {
+        // (DEFAULT for a column in some rows and a value in others: PostgreSQL's, not the engine's)
+        return parse.fail(st, from, parse.e_unsupported_statement());
     }
     clauses[n] = values;
     n = n + 1;
@@ -768,6 +795,49 @@ pub fn insert[&s, &t, &n, &k, &v, &o, &g, &c, &x](sql: &s [byte], toks: &t [int]
     }
     st[2] = root;
     return end;
+}
+
+// Whether the item `e` of an INSERT's rows (`values`, an `n_values` node) is DEFAULT (docs/m3-engine.md 6es): its column is left out of what is lowered, as
+// if it were not listed. Read from the first row: `defaults_agree` holds.
+pub fn defaulted[&n, &k](nodes: &n [int], kids: &k [int], values: int, e: int) -> [] bool {
+    let first = kids[nodes[6 * values + 2]];
+    if e >= nodes[6 * first + 3] {
+        return false;
+    }
+    let x = kids[nodes[6 * first + 2] + e];
+    return nodes[6 * x] == parse.n_null() && nodes[6 * x + 1] == 1;
+}
+
+// How many of the first `width` items of an INSERT's rows are not DEFAULT.
+pub fn kept[&n, &k](nodes: &n [int], kids: &k [int], values: int, width: int) -> [] int {
+    var n = 0;
+    var e = 0;
+    while e < width {
+        if !defaulted(nodes, kids, values, e) {
+            n = n + 1;
+        }
+        e = e + 1;
+    }
+    return n;
+}
+
+// Whether each row of `values` that is as wide as the first has DEFAULT where the first has it, and only there.
+fn defaults_agree[&n, &k](nodes: &n [int], kids: &k [int], values: int) -> [] bool {
+    let first = kids[nodes[6 * values + 2]];
+    var row = 1;
+    while row < nodes[6 * values + 3] {
+        let rn = kids[nodes[6 * values + 2] + row];
+        var e = 0;
+        while e < nodes[6 * rn + 3] && nodes[6 * rn + 3] == nodes[6 * first + 3] {
+            let x = kids[nodes[6 * rn + 2] + e];
+            if defaulted(nodes, kids, values, e) != (nodes[6 * x] == parse.n_null() && nodes[6 * x + 1] == 1) {
+                return false;
+            }
+            e = e + 1;
+        }
+        row = row + 1;
+    }
+    return true;
 }
 
 // The clause after ON CONFLICT (docs/m3-engine.md 6ce): `(column, ...) DO NOTHING`, or `(column, ...) DO UPDATE SET column = EXCLUDED.column | now(), ...`. A node
@@ -1121,7 +1191,7 @@ fn check_at[&s, &t, &x](sql: &s [byte], toks: &t [int], pos: int, end: int, st: 
     return 0;
 }
 
-// A column definition `name type [NOT NULL] [PRIMARY KEY] [UNIQUE] [DEFAULT literal] [[CONSTRAINT name] CHECK (expression)] [GENERATED ALWAYS AS IDENTITY]` (the constraints in any
+// A column definition `name type [NOT NULL] [PRIMARY KEY] [UNIQUE] [DEFAULT literal] [[CONSTRAINT name] CHECK (expression)] [GENERATED {ALWAYS | BY DEFAULT} AS IDENTITY]` (the constraints in any
 // order, each once but a check, of which there may be several: 6bz), staged as a COLDEF. Answers the position after it.
 fn coldef[&s, &t, &n, &k, &v, &o, &g, &x](sql: &s [byte], toks: &t [int], pos: int, end: int, nodes: &!n [int], kids: &!k [int], vs: &!v [int], os: &!o [int], tmp: &!g [int], st: &!x [int]) -> [] int {
     var p = plain_name(sql, toks, pos, end, st);
@@ -1167,6 +1237,7 @@ fn coldef[&s, &t, &n, &k, &v, &o, &g, &x](sql: &s [byte], toks: &t [int], pos: i
     }
     var refd = false;
     var gend = false;
+    var bydef = 0;
     var more = true;
     while more {
         var bit = 0;
@@ -1251,6 +1322,11 @@ fn coldef[&s, &t, &n, &k, &v, &o, &g, &x](sql: &s [byte], toks: &t [int], pos: i
         } else if parse.kw(sql, toks, p, end, "generated") && parse.kw(sql, toks, p + 1, end, "always") && parse.kw(sql, toks, p + 2, end, "as") && parse.kw(sql, toks, p + 3, end, "identity") {
             bit = 32;
             p = p + 4;
+        } else if parse.kw(sql, toks, p, end, "generated") && parse.kw(sql, toks, p + 1, end, "by") && parse.kw(sql, toks, p + 2, end, "default") && parse.kw(sql, toks, p + 3, end, "as") && parse.kw(sql, toks, p + 4, end, "identity") {
+            // (512: declared `generated by default`, docs/m3-engine.md 6es)
+            bit = 32;
+            bydef = 512;
+            p = p + 5;
         }
         if bit == 0 {
             more = false;
@@ -1306,6 +1382,7 @@ fn coldef[&s, &t, &n, &k, &v, &o, &g, &x](sql: &s [byte], toks: &t [int], pos: i
         } else {
             if bit == 32 {
                 engine_form(st, parse.e_unsupported_statement());
+                flags = flags + bydef;
             }
             flags = flags + bit;
         }
@@ -1315,7 +1392,7 @@ fn coldef[&s, &t, &n, &k, &v, &o, &g, &x](sql: &s [byte], toks: &t [int], pos: i
         flags = flags - 64;
     }
     // the flags a statement of the proxy's grammar has are below 8; the engine's forms (docs/m3-engine.md 6x) are above: 16 a check, 32 an identity, 64 the check is staged before the default, 256 the identity is a
-    // `serial` (6ej)
+    // `serial` (6ej), 512 it is `generated by default` (6es)
     let id = parse.mk(nodes, kids, st, parse.n_coldef(), col, tmp[mark..st[10]], st[10] - mark, flags % 8 + flags / 16 * 16, 0 - 1);
     st[10] = mark;
     if id < 0 {

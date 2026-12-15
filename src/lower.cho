@@ -2,6 +2,7 @@ module cdb.lower;
 
 import cdb.lex;
 import cdb.parse;
+import cdb.stmt;
 
 // Lowering (docs/m1-lowering.md section 4 and 4.1: slice P1c), sans-io: the tree of src/parse.cho and src/stmt.cho in, the bytes
 // of an IR v2 statement (docs/spec/ir.md section 6) out, given a SCHEMA SNAPSHOT.
@@ -1808,25 +1809,26 @@ fn lower_insert[&s, &t, &n, &k, &m, &r, &o, &c](sql: &s [byte], toks: &t [int], 
             }
             width = first;
         }
-        r0 = w32(out, sc, width);
-        var c = 0;
-        while c < width && r0 >= 0 {
-            let at = nth_column(schema, line, c, sc);
-            r0 = wname_sch(schema, at, sc[6], out, sc);
-            c = c + 1;
-        }
     } else {
         width = nodes[6 * cols + 3];
-        r0 = w32(out, sc, width);
-        var c = 0;
-        while c < width && r0 >= 0 {
+    }
+    // (a column whose value is DEFAULT is left out, as if not listed: 6es)
+    let kept = stmt.kept(nodes, kids, values, width);
+    r0 = w32(out, sc, kept);
+    var c = 0;
+    while c < width && r0 >= 0 {
+        if cols == 0 && !stmt.defaulted(nodes, kids, values, c) {
+            r0 = wname_sch(schema, nth_column(schema, line, c, sc), sc[6], out, sc);
+        } else if cols != 0 {
             let tok = nodes[6 * kids[nodes[6 * cols + 2] + c] + 1];
             if !has_column(sql, toks, tok, schema, line, sc) {
                 return fail(sc, tok, e_unknown_column());
             }
-            r0 = wname_tok(sql, toks, tok, out, sc);
-            c = c + 1;
+            if !stmt.defaulted(nodes, kids, values, c) {
+                r0 = wname_tok(sql, toks, tok, out, sc);
+            }
         }
+        c = c + 1;
     }
     if r0 < 0 {
         return r0;
@@ -1838,10 +1840,12 @@ fn lower_insert[&s, &t, &n, &k, &m, &r, &o, &c](sql: &s [byte], toks: &t [int], 
         if nodes[6 * rn + 3] != width {
             return fail(sc, 0, parse.e_syntax());
         }
-        r0 = w32(out, sc, width);
+        r0 = w32(out, sc, kept);
         var e = 0;
         while e < width && r0 >= 0 {
-            r0 = emit_expr(sql, toks, nodes, kids, kids[nodes[6 * rn + 2] + e], schema, rs, out, sc);
+            if !stmt.defaulted(nodes, kids, values, e) {
+                r0 = emit_expr(sql, toks, nodes, kids, kids[nodes[6 * rn + 2] + e], schema, rs, out, sc);
+            }
             e = e + 1;
         }
         row = row + 1;
