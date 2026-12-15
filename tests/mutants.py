@@ -5760,8 +5760,8 @@ EXPORT = [
      'put_hex(io, contents(w.cur), 16, 32);',
      'put_hex(io, contents(w.cur), 0, 16);'),
     ('export: a refusal ends with status 0', 'proxy/logexport.cho',
-     '            if status != usage() {\n                status = 1;',
-     '            if status != usage() {\n                status = 0;'),
+     '            } else if status != usage() {\n                status = 1;',
+     '            } else if status != usage() {\n                status = 0;'),
     ('export: a damaged record ends the log quietly', 'proxy/logexport.cho',
      '                        status = damaged();\n                    } else {\n                        var k = 0;',
      '                        total = done;\n                        lo[s] = hi[s];\n                    } else {\n                        var k = 0;'),
@@ -6254,7 +6254,7 @@ SHADOW = [
     ("shadow-mode: the facts are searched the wrong way", "src/shadowmode.cho", "                } else if d < 0 {\n                    lo = mid + 1;", "                } else if d > 0 {\n                    lo = mid + 1;"),
     ("shadow-mode: the clock given is kept for every transaction after", "src/shadowmode.cho", "    contents(sub.si)[i_clock() + 2 * slot] = 0;\n    return contents(sub.si)[i_clock() + 2 * slot + 1];", "    return contents(sub.si)[i_clock() + 2 * slot + 1];"),
     ("shadow-mode: an implicit commit's notice is dropped", "src/serve.cho", "    if p > at && st[2] == 0 && shadowmode.noticed(sub, out, at) {", "    if p > at && st[2] == 0 && shadowmode.noticed(sub, out, at) && false {"),
-    ("shadow-mode: shadow with a key file is served", "proxy/engine.cho", "                if !(shadow && words(g) >= 4) && (words(g) == 3", "                if (words(g) == 3"),
+    ("shadow-mode: shadow with a key file is served", "proxy/engine.cho", "                if usable && !(shadow && words(g) >= 4) && (words(g) == 3", "                if usable && (words(g) == 3"),
     # (6dy J5d) several clients: crossed units counted beside the measure, a phantom ending the run, a commit the proxy failed, part of an exchange refused
     ("shadow-crowd: every unit is alone", "proxy/shadow.cho", "        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_open()] == 1 {",
      "        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_open()] == 1 && false {"),
@@ -6422,6 +6422,111 @@ def run_shadow(cancho):
                 survivors.append(label)
     if not have:
         shutil.rmtree(adv, ignore_errors=True)
+    print("%d mutants, %d not killed" % (len(table), len(survivors)))
+    return 1 if survivors else 0
+
+
+# Paths on the command lines (docs/m3-engine.md 6eo): each check that a path is one `Fs` takes, undone. Each mutant is its program built as
+# scripts/check.sh builds it, judged by tests/paths_check.py on that program alone.
+PATHS = [
+    ('paths: enginecheck opens a PAGEFILE the language traps on', 'proxy/enginecheck.cho', '            if (arg_count(g) == 2 || arg_count(g) == 4) && !fs_covers(fsr, arg(g, 1)) {', '            if false {'),
+    ('paths: btcheck opens a PAGEFILE the language traps on', 'proxy/btcheck.cho', '            if (arg_count(g) == 2 || arg_count(g) == 4) && !fs_covers(fsr, arg(g, 1)) {', '            if false {'),
+    ('paths: erasecheck opens a DIR the language traps on', 'proxy/erasecheck.cho', '            if arg_count(g) == 3 && !fs_covers(fsr, arg(g, 1)) {', '            if false {'),
+    ('paths: erasecheck reads an empty STOP at [0]', 'proxy/erasecheck.cho', '            } else if arg_count(g) == 3 && len(arg(g, 2)) == 1 {', '            } else if arg_count(g) == 3 {'),
+    ('paths: storecheck opens a DIR the language traps on', 'proxy/storecheck.cho', '(!fs_covers(fsr, arg(g, 1)) || !fs_covers(fsr, arg(g, 2)))', '(!fs_covers(fsr, arg(g, 2)))'),
+    ('paths: storecheck reads a KEYFILE the language traps on', 'proxy/storecheck.cho', '(!fs_covers(fsr, arg(g, 1)) || !fs_covers(fsr, arg(g, 2)))', '(!fs_covers(fsr, arg(g, 1)))'),
+    ('paths: logexport opens a PAGEFILE the language traps on', 'proxy/logexport.cho', '            if good && !fs_covers(fsr, arg(g, 1)) {', '            if false {'),
+    ("paths: logexport's refusal of a path is status 1", 'proxy/logexport.cho', '            if status == unusable() {\n                status = usage();', '            if status == unusable() {\n                status = 1;'),
+    ("paths: logexport's refusal of a path has another tag", 'proxy/logexport.cho', '        return "path-unusable";', '        return "export-damaged";'),
+    ('paths: keys reads or makes a path the language traps on', 'proxy/keys.cho', '                    } else if !paths_usable(fr, g) {', '                    } else if false {'),
+    ('paths: keys has another tag for a path', 'proxy/keys.cho', 'refuse(o, "path-unusable", ', 'refuse(o, "keys-usage", '),
+    ("paths: keys does not ask root's files", 'proxy/keys.cho', '(rooting || s == 0 || s == 1 || s == 8 || s == 9 || s == 11)', '(s == 0 || s == 1 || s == 8 || s == 9 || s == 11)'),
+    ('paths: keys does not ask --key', 'proxy/keys.cho', '(rooting || s == 0 || s == 1 || s == 8 || s == 9 || s == 11)', '(rooting || s == 1 || s == 8 || s == 9 || s == 11)'),
+    ('paths: keys does not ask --from', 'proxy/keys.cho', '(rooting || s == 0 || s == 1 || s == 8 || s == 9 || s == 11)', '(rooting || s == 0 || s == 8 || s == 9 || s == 11)'),
+    ('paths: keys does not ask --out', 'proxy/keys.cho', '(rooting || s == 0 || s == 1 || s == 8 || s == 9 || s == 11)', '(rooting || s == 0 || s == 1 || s == 9 || s == 11)'),
+    ('paths: keys does not ask --list', 'proxy/keys.cho', '(rooting || s == 0 || s == 1 || s == 8 || s == 9 || s == 11)', '(rooting || s == 0 || s == 1 || s == 8 || s == 11)'),
+    ('paths: keys does not ask --password-file', 'proxy/keys.cho', '(rooting || s == 0 || s == 1 || s == 8 || s == 9 || s == 11)', '(rooting || s == 0 || s == 1 || s == 8 || s == 9)'),
+    ('paths: sidecar reads a PASSWORD_FILE the language traps on', 'proxy/sidecar.cho', '                        usable = fs_covers(fr, arg(g, 4));', '                        usable = true;'),
+    ('paths: sidecar says nothing of a path it did not read', 'proxy/sidecar.cho', '                    if !usable {\n', '                    if false {\n'),
+    ("paths: sidecar's refusal of a path is status 3", 'proxy/sidecar.cho', '                        status = 2;\n                    } else if rn < 36', '                    } else if rn < 36'),
+    ('paths: engine opens the words the language traps on', 'proxy/engine.cho', '        if i != 2 && i != 5 && i != 6 && !fs_covers(fs, arg(args, i)) {', '        if false {'),
+    ('paths: engine opens a tls= directory the language traps on', 'proxy/engine.cho', '    return tw < 0 || fs_covers(fs, arg(args, tw)[4..len(arg(args, tw))]);', '    return true;'),
+    ('paths: engine says nothing of a path it refused', 'proxy/engine.cho', '            if !usable {\n                borrow mut io as &!o1 in {', '            if false {\n                borrow mut io as &!o1 in {'),
+    ('paths: engine reads a KEYFILE the language traps on', 'proxy/engine.cho', '                if usable && words(g) >= 4 {', '                if words(g) >= 4 {'),
+    ('paths: engine reads a ROOTFILE the language traps on', 'proxy/engine.cho', '                if usable && words(g) >= 5 && !', '                if words(g) >= 5 && !'),
+    ('paths: engine opens a PAGEFILE the language traps on', 'proxy/engine.cho', '                if usable && !(shadow && words(g) >= 4) && (words(g) == 3', '                if !(shadow && words(g) >= 4) && (words(g) == 3'),
+    ('paths: proxy reads a key file the language traps on', 'proxy/proxy.cho', '    if !fs_covers(fs, keyfile) || !fs_covers(fs, logdir) {', '    if !fs_covers(fs, logdir) {'),
+    ('paths: proxy opens a log directory the language traps on', 'proxy/proxy.cho', '    if !fs_covers(fs, keyfile) || !fs_covers(fs, logdir) {', '    if !fs_covers(fs, keyfile) {'),
+    ("paths: shadow opens ENGINE's directory or starts a name the language traps on", 'proxy/shadow.cho', 'usable = fs_covers(f0, arg(g, 2)) && fs_covers(f0, arg(g, 4)) && (pa < 0 || fs_covers(f0, arg(g, pa)[6..len(arg(g, pa))]));', 'usable = fs_covers(f0, arg(g, 4)) && (pa < 0 || fs_covers(f0, arg(g, pa)[6..len(arg(g, pa))]));'),
+    ('paths: shadow opens a REPORT_DIR the language traps on', 'proxy/shadow.cho', 'usable = fs_covers(f0, arg(g, 2)) && fs_covers(f0, arg(g, 4)) && (pa < 0 || fs_covers(f0, arg(g, pa)[6..len(arg(g, pa))]));', 'usable = fs_covers(f0, arg(g, 2)) && (pa < 0 || fs_covers(f0, arg(g, pa)[6..len(arg(g, pa))]));'),
+    ('paths: shadow opens a pages= directory the language traps on', 'proxy/shadow.cho', 'usable = fs_covers(f0, arg(g, 2)) && fs_covers(f0, arg(g, 4)) && (pa < 0 || fs_covers(f0, arg(g, pa)[6..len(arg(g, pa))]));', 'usable = fs_covers(f0, arg(g, 2)) && fs_covers(f0, arg(g, 4));'),
+    ('paths: shadow goes on after a path it refused', 'proxy/shadow.cho', '            } else if !usable {', '            } else if false {'),
+    ('paths: verify opens a file the language traps on', 'src/verify.cho', '    if !fs_covers(fs, path) {', '    if false {'),
+    ('paths: l3averify opens a file the language traps on', 'proxy/l3averify.cho', '    if !fs_covers(fs, path) {', '    if false {'),
+]
+
+# the program each file of PATHS is the main file of, and what the gate leaves out of the verifier's build (all of src/ but these)
+PATH_PROGRAMS = {"proxy/enginecheck.cho": "enginecheck", "proxy/btcheck.cho": "btcheck", "proxy/erasecheck.cho": "erasecheck", "proxy/storecheck.cho": "storecheck",
+                 "proxy/logexport.cho": "logexport", "proxy/keys.cho": "keys", "proxy/sidecar.cho": "sidecar", "proxy/engine.cho": "engine", "proxy/proxy.cho": "proxy",
+                 "proxy/shadow.cho": "shadow", "proxy/l3averify.cho": "l3averify", "src/verify.cho": "verify"}
+NOT_IN_VERIFY = ("serve.cho", "servein.cho", "shadowio.cho", "shadowload.cho", "tlsio.cho", "tlsid.cho")
+
+
+def gate_sources(name, work, cancho):
+    """The files scripts/check.sh builds `build/NAME` from, those of the repository taken from `work`."""
+    if name == "verify":
+        return sorted(str(p) for p in (work / "src").glob("*.cho") if p.name not in NOT_IN_VERIFY) + token_package()
+    import re
+    m = re.search(r'"\$CANCHO" build --std ((?:(?! -o ).)*) -o build/%s\b' % re.escape(name), (ROOT / "scripts/check.sh").read_text())
+    if not m:
+        return None
+    out = []
+    for w in m.group(1).split():
+        out += token_package() if w == "$TOKEN_PKG" else tls_package(cancho) if w == "$TLS_PKG" else [str(work / w)]
+    return out
+
+
+def run_paths(cancho):
+    """Each mutant is its program built as the gate builds it, held to tests/paths_check.py on that program alone; four at once."""
+    import concurrent.futures
+    only = os.environ.get("MUTANT_ONLY")
+    table = [m for m in PATHS if not only or only in m[0]]
+
+    def one(mutant):
+        label, rel, old, new = mutant
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for d in ("src", "proxy"):
+                shutil.copytree(ROOT / d, work / d)
+            f = work / rel
+            text = f.read_text()
+            if text.count(old) != 1:
+                return label, "STALE  %-48s original text occurs %d times" % (label, text.count(old)), True
+            f.write_text(text.replace(old, new))
+            name = PATH_PROGRAMS[rel]
+            sources = gate_sources(name, work, cancho)
+            if not sources:
+                return label, "BROKEN %-48s scripts/check.sh builds no build/%s" % (label, name), True
+            exe = work / ("mutant_" + name)
+            b = subprocess.run([cancho, "build", "--std"] + sources + ["-o", str(exe)], capture_output=True, text=True)
+            if b.returncode != 0:
+                return label, "BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), True
+            try:
+                r = subprocess.run([sys.executable, str(ROOT / "tests/paths_check.py"), "%s=%s" % (name, exe)], capture_output=True, text=True, timeout=600)
+                rc, out = r.returncode, r.stdout + r.stderr
+            except subprocess.TimeoutExpired:
+                rc, out = 1, "FAIL timed out"
+            if rc != 0:
+                first = [l for l in out.splitlines() if l.startswith("FAIL")] or [l for l in out.splitlines() if l.strip()][-1:]
+                return label, "killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), False
+            return label, "SURVIVED %-46s every path is refused or taken as before" % label, True
+
+    survivors = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(4, os.cpu_count() or 1))) as pool:
+        for label, line, alive in pool.map(one, table):
+            print(line, flush=True)
+            if alive:
+                survivors.append(label)
     print("%d mutants, %d not killed" % (len(table), len(survivors)))
     return 1 if survivors else 0
 
@@ -6707,6 +6812,8 @@ def run(kind, cancho):
         return run_shadow(cancho)
     if kind == "keys":
         return run_keys(cancho)
+    if kind == "paths":
+        return run_paths(cancho)
     if kind == "guard":
         return run_guard(cancho)
     if kind == "build":

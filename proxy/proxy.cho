@@ -1537,6 +1537,13 @@ fn refuse_start[&o, &a](io: &!o Io, what: &a [byte], code: int) -> [err_write] i
 // Open the log directory (P2c): the key, the three files, the lock, the scan; say what was found; serve; close. The listener is
 // opened only after all of that (docs/m1-commit-path.md P2-D11). Nothing appends to the log until P2d.
 fn with_log[&h, &n, &k, &o, &f, &d, &b](heap: &!h Heap, io: &!o Io, fs: &f Fs(""), net: &n Net(""), clock: &k Clock, host: &n [byte], listen_port: int, server_port: int, cfg: Box[[byte]], cfgi: Box[[int]], logdir: &d [byte], keyfile: &b [byte], branch: &b [byte], shadow_port: int) -> [heap, io_write, err_write, fs_read(""), dir_read, dir_write, file_read, file_write, conn_accept, conn_read, conn_write, net_out(""), net_in(""), poll, clock] int {
+    // a path `Fs` would trap on (docs/m3-engine.md 6eo): refused before the key file is read
+    if !fs_covers(fs, keyfile) || !fs_covers(fs, logdir) {
+        io.error_all(io, "proxy: refused path-unusable: the log directory or the key file has two dots in a row, or is 4,096 bytes or more\n");
+        unbox_slice(heap, cfg);
+        unbox_slice(heap, cfgi);
+        return 2;
+    }
     var status = 3;
     var seed = box_slice(heap, 32, byte_of(0));
     var pk = box_slice(heap, 32, byte_of(0));

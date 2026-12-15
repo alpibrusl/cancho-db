@@ -448,7 +448,12 @@ fn main(world: World) -> [] int {
     var status = 2;
     borrow fs as &fsr in {
         borrow args as &g in {
-            if arg_count(g) == 2 || arg_count(g) == 4 {
+            if (arg_count(g) == 2 || arg_count(g) == 4) && !fs_covers(fsr, arg(g, 1)) {
+                // a path `Fs` would trap on (docs/m3-engine.md 6eo): refused before anything is made
+                borrow mut io as &!e in {
+                    io.error_all(e, "btcheck: refused path-unusable: PAGEFILE has two dots in a row, or is 4,096 bytes or more\n");
+                }
+            } else if arg_count(g) == 2 || arg_count(g) == 4 {
                 status = 3;
                 match open_new(fsr, arg(g, 1)) {
                     Opened::Ok(nf) => {

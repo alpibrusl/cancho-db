@@ -141,7 +141,15 @@ fn archived() -> [] int {
     return 9;
 }
 
+// A PAGEFILE `Fs` would trap on (docs/m3-engine.md 6eo): two dots in a row, or 4,096 bytes or more. Status 2, as a command line it does not take.
+fn unusable() -> [] int {
+    return 10;
+}
+
 fn rule(code: int) -> [] &static [byte] {
+    if code == unusable() {
+        return "path-unusable";
+    }
     if code == usage() {
         return "export-usage";
     }
@@ -912,7 +920,9 @@ fn main(world: World) -> [] int {
             if good {
                 good = (same(arg(g, 2), "anchor") || same(arg(g, 2), "sweeps") || same(arg(g, 2), "usage") || same(arg(g, 2), "floor")) && arg_count(g) == 3 || same(arg(g, 2), "log") || same(arg(g, 2), "facts") || same(arg(g, 2), "live") || same(arg(g, 2), "stmts") || (same(arg(g, 2), "tokens") || same(arg(g, 2), "attest")) && arg_count(g) == 3 || same(arg(g, 2), "pages") && arg_count(g) == 3;
             }
-            if good {
+            if good && !fs_covers(fsr, arg(g, 1)) {
+                status = unusable();
+            } else if good {
                 status = no_file();
                 match open_read(fsr, arg(g, 1)) {
                     Opened::Failed(e) => {
@@ -998,7 +1008,9 @@ fn main(world: World) -> [] int {
             io.error_all(oo, "refused ");
             io.error_all(oo, rule(status));
             io.error_all(oo, "\n");
-            if status != usage() {
+            if status == unusable() {
+                status = usage();
+            } else if status != usage() {
                 status = 1;
             }
         }

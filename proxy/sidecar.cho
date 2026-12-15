@@ -579,24 +579,29 @@ fn main(world: World) -> [] int {
                     let text = alloc_slice[r](16384, byte_of(0));
                     let raw = alloc_slice[r](12288, byte_of(0));
                     var tn = 0;
+                    var usable = false;
                     borrow fs as &fr in {
-                        match open_read(fr, arg(g, 4)) {
-                            Opened::Ok(pf) => {
-                                var pfile = pf;
-                                borrow mut pfile as &!pw in {
-                                    match file_read(pw, text) {
-                                        Read::Got(n) => {
-                                            tn = n;
-                                        }
-                                        Read::End => {
-                                        }
-                                        Read::Failed(e) => {
+                        // a path `Fs` would trap on (docs/m3-engine.md 6eo): refused before it is read and before the listener
+                        usable = fs_covers(fr, arg(g, 4));
+                        if usable {
+                            match open_read(fr, arg(g, 4)) {
+                                Opened::Ok(pf) => {
+                                    var pfile = pf;
+                                    borrow mut pfile as &!pw in {
+                                        match file_read(pw, text) {
+                                            Read::Got(n) => {
+                                                tn = n;
+                                            }
+                                            Read::End => {
+                                            }
+                                            Read::Failed(e) => {
+                                            }
                                         }
                                     }
+                                    file_close(pfile);
                                 }
-                                file_close(pfile);
-                            }
-                            Opened::Failed(e) => {
+                                Opened::Failed(e) => {
+                                }
                             }
                         }
                     }
@@ -604,7 +609,10 @@ fn main(world: World) -> [] int {
                         tn = tn - 1;
                     }
                     let rn = login.decode_b64url(text[0..tn], raw);
-                    if rn < 36 || !token.decode(raw[0..rn - 32], 0, 4) {
+                    if !usable {
+                        io.error_all(o, "sidecar: refused path-unusable: PASSWORD_FILE has two dots in a row, or is 4,096 bytes or more\n");
+                        status = 2;
+                    } else if rn < 36 || !token.decode(raw[0..rn - 32], 0, 4) {
                         io.error_all(o, "sidecar: the password file holds no token and seed\n");
                     } else {
                         // the seed and its public key, derived once (deriving it at each signature doubled what one cost, 6db)

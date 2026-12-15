@@ -497,6 +497,22 @@ fn options[&g, &a, &o](args: &g Args, allowed: &a [byte], at: &!o [int]) -> [arg
     return true;
 }
 
+// Whether every path the command line names is one `Fs` takes (docs/m3-engine.md 6eo): `root`'s two words, and the value of each option that is a file
+// (`--key`, `--from`, `--out`, `--list`, `--password-file`). One it would trap on (two dots in a row, or 4,096 bytes or more) is refused before anything is
+// read or made.
+fn paths_usable[&f, &g](fs: &f Fs(""), args: &g Args) -> [args] bool {
+    let rooting = same(arg(args, 1), "root");
+    var i = 2;
+    while i < arg_count(args) {
+        let s = opt_slot(arg(args, i - 1));
+        if (rooting || s == 0 || s == 1 || s == 8 || s == 9 || s == 11) && !fs_covers(fs, arg(args, i)) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------- root
 
 fn cmd_root[&i, &f, &g](io: &!i Io, fs: &f Fs(""), args: &g Args) -> [err_write, fs_read(""), dir_read, dir_write, file_read, file_write, args] int {
@@ -925,6 +941,8 @@ fn main(world: World) -> [] int {
                 borrow mut io as &!o in {
                     if arg_count(g) < 2 {
                         status = usage(o, "no command");
+                    } else if !paths_usable(fr, g) {
+                        refuse(o, "path-unusable", "a path has two dots in a row, or is 4,096 bytes or more");
                     } else if same(arg(g, 1), "root") {
                         status = cmd_root(o, fr, g);
                     } else if same(arg(g, 1), "mint") {

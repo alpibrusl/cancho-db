@@ -378,6 +378,20 @@ fn identity[&h, &o, &f, &d, &e, &s](heap: &!h Heap, io: &!o Io, fs: &f Fs(""), d
     return ok;
 }
 
+// Whether every path the command line names is one `Fs` takes (docs/m3-engine.md 6eo): PAGEFILE, KEYFILE, ROOTFILE, REVOKEDFILE and `tls=`'s directory
+// (PORT, IDLE_MS and WRITE_MS are not paths). One it would trap on is refused before any file is read or made.
+fn paths_usable[&f, &a](fs: &f Fs(""), args: &a Args) -> [args] bool {
+    var i = 1;
+    while i < words(args) {
+        if i != 2 && i != 5 && i != 6 && !fs_covers(fs, arg(args, i)) {
+            return false;
+        }
+        i = i + 1;
+    }
+    let tw = tls_word(args);
+    return tw < 0 || fs_covers(fs, arg(args, tw)[4..len(arg(args, tw))]);
+}
+
 // The file of revoked tokens the command line names (its eighth word), or one that is always empty.
 fn revoked_file[&f, &a](fs: &f Fs(""), args: &a Args) -> [fs_read(""), args] Opened {
     if words(args) == 8 {
@@ -402,6 +416,12 @@ fn main(world: World) -> [] int {
                 checks = 1;
             }
             let shadow = option_at(g, "shadow") >= 0;
+            let usable = paths_usable(fsr, g);
+            if !usable {
+                borrow mut io as &!o1 in {
+                    io.error_all(o1, "engine: refused path-unusable: a path of the command line has two dots in a row, or is 4,096 bytes or more\n");
+                }
+            }
             if shadow && words(g) >= 4 {
                 borrow mut io as &!o0 in {
                     io.error_all(o0, "engine: refused shadow-keyed\n");
@@ -417,20 +437,20 @@ fn main(world: World) -> [] int {
             region kr {
                 let keyseed = alloc_slice[kr](32, byte_of(0));
                 let rootkey = alloc_slice[kr](32, byte_of(0));
-                if words(g) >= 4 {
+                if usable && words(g) >= 4 {
                     keyed = 0 - 1;
                     if hex_file(fsr, arg(g, 3), keyseed) {
                         keyed = 1;
                     }
                 }
                 // the root's public key (6at): with it a client must log in with a token the root signed; `-` in its place means no login
-                if words(g) >= 5 && !(len(arg(g, 4)) == 1 && int_of(arg(g, 4)[0]) == '-') {
+                if usable && words(g) >= 5 && !(len(arg(g, 4)) == 1 && int_of(arg(g, 4)[0]) == '-') {
                     rooted = 0 - 1;
                     if hex_file(fsr, arg(g, 4), rootkey) {
                         rooted = 1;
                     }
                 }
-                if !(shadow && words(g) >= 4) && (words(g) == 3 || words(g) == 4 || words(g) == 5 || words(g) == 7 || words(g) == 8 && rooted == 1) && number_of(arg(g, 2)) > 0 && number_of(arg(g, 2)) < 65536 && idle_ms > 0 && write_ms > 0 && keyed >= 0 && rooted >= 0 && places(g) > 0 {
+                if usable && !(shadow && words(g) >= 4) && (words(g) == 3 || words(g) == 4 || words(g) == 5 || words(g) == 7 || words(g) == 8 && rooted == 1) && number_of(arg(g, 2)) > 0 && number_of(arg(g, 2)) < 65536 && idle_ms > 0 && write_ms > 0 && keyed >= 0 && rooted >= 0 && places(g) > 0 {
                     status = 3;
                     match open_new(fsr, arg(g, 1)) {
                         Opened::Ok(nf) => {

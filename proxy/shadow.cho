@@ -1771,8 +1771,18 @@ fn main(world: World) -> [] int {
             if ok {
                 ok = is_port(number_of(arg(g, 1))) && is_port(number_of(arg(g, 3))) && len(arg(g, 2)) > 0 && last_slash(arg(g, 2)) < len(arg(g, 2)) - 1;
             }
+            // a path `Fs` would trap on (docs/m3-engine.md 6eo), refused before a directory is opened: ENGINE (its directory and its name are parts of it),
+            // REPORT_DIR, and `pages=`'s directory
+            var usable = true;
+            if ok {
+                borrow fs as &f0 in {
+                    usable = fs_covers(f0, arg(g, 2)) && fs_covers(f0, arg(g, 4)) && (pa < 0 || fs_covers(f0, arg(g, pa)[6..len(arg(g, pa))]));
+                }
+            }
             if !ok {
                 status = usage(o);
+            } else if !usable {
+                say(o, "refused path-unusable: ENGINE, REPORT_DIR or pages= has two dots in a row, or is 4,096 bytes or more");
             } else {
                 status = 3;
                 region r {
