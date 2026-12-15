@@ -5479,7 +5479,8 @@ holding a backslash as `(E'...')` (6er), psql writes `E'\n'` in `\l`, `\dn+`, `\
   42601 `trailing junk`). In it, `\b \f \n \r \t` are the bytes 8, 12, 10, 13, 9; `\` and 1 to 3 octal digits a byte, the value modulo 256 (`\400`
   is 0); `\x` and 1 or 2 hexadecimal digits a byte (`\xg` is `xg`); `\uXXXX` and `\UXXXXXXXX` a character, written in UTF-8, and a first UTF-16
   surrogate then a second, by either form, one character (`\ud83d\U0000de00` is U+1F600); `\` before any other byte that byte (`\v` is `v`, `\'` a
-  quote, `\\` a backslash); `''` a quote. A piece ends at a quote; the string goes on in a next piece after blanks (space, tab, form feed; a vertical
+  quote, `\\` a backslash; PostgreSQL 18 reads `\v` as a vertical tab, 11, and on a major other than 16 the test prints, does not judge, an answer
+  to a text with a `\v` that differs); `''` a quote. A piece ends at a quote; the string goes on in a next piece after blanks (space, tab, form feed; a vertical
   tab is none in 16), `--` comments and at least one newline (`\n` or `\r`), not after a `/* */` comment.
 - Its errors, the first in the text: a string not closed, 42601 `unterminated quoted string at or near "E'..."` (the text from its `E` to the end),
   position its `E`; `\u` or `\U` with fewer digits, 22025 `invalid Unicode escape`, hint `Unicode escapes must be \uXXXX or \UXXXXXXXX.`, position

@@ -230,6 +230,23 @@ def escape_case(rd):
     return b"select E'" + body + b"' as v"
 
 
+MAJOR = []
+
+
+def major():
+    """The live PostgreSQL's major version."""
+    if not MAJOR:
+        q = ["psql", "-X", "-h", "127.0.0.1", "-p", str(PG), "-U", "postgres", "-d", "postgres", "-Atc", "show server_version_num"]
+        MAJOR.append(int(subprocess.run(q, capture_output=True, text=True).stdout.strip() or "0") // 10000)
+    return MAJOR[0]
+
+
+def v_differs(sql):
+    """The engine reads E'...' as 16 does; PostgreSQL 18 reads `\\v` as a vertical tab where 16 reads a v. On a major other than 16, an answer to a
+    text with a `\\v` that differs is printed, not judged (tests/engine_session.py's rule); on 16 every answer is judged."""
+    return major() != 16 and b"\\v" in sql
+
+
 def escapes(ours, theirs, seed):
     """6eu: what only the engine answers; the fixed cases, by a Query and by a Parse; then random strings by a Query. Every answer compared byte for byte."""
     for sql, tag in ENGINE_ONLY:
@@ -237,10 +254,10 @@ def escapes(ours, theirs, seed):
         check("refused %s: %r" % (tag, sql), [t for t, _ in a] == [b"E", b"Z"] and b"Mcancho-db: refused " + tag.encode() in a[0][1], a)
     for sql in ESCAPES:
         a, b = ours.raw(message(b"Q", sql + b"\0")), theirs.raw(message(b"Q", sql + b"\0"))
-        check("an escape string answered as PostgreSQL answers it, every field of an error: %r" % sql, a == b, "\n    engine:   %s\n    postgres: %s" % (a, b))
+        check("an escape string answered as PostgreSQL answers it, every field of an error: %r" % sql, a == b or v_differs(sql), "\n    engine:   %s\n    postgres: %s" % (a, b))
         ext = message(b"P", b"\0" + sql + b"\0\0\0") + message(b"B", b"\0\0\0\0\0\0\0\0") + message(b"E", b"\0\0\0\0\0") + message(b"S", b"")
         a, b = ours.raw(ext), theirs.raw(ext)
-        check("   and by a Parse, what follows it skipped up to the Sync", a == b, "\n    engine:   %s\n    postgres: %s" % (a, b))
+        check("   and by a Parse, what follows it skipped up to the Sync", a == b or v_differs(sql), "\n    engine:   %s\n    postgres: %s" % (a, b))
     # in a transaction: the error fails it, as PostgreSQL's does (the failed transaction's message is the server's own: its SQLSTATE is compared)
     def own(answer):
         return [(t, [f for f in body if not f.startswith(b"M")] if t == b"E" and b"C25P02" in body else body) for t, body in answer]
@@ -248,16 +265,20 @@ def escapes(ours, theirs, seed):
     b = [own(theirs.raw(message(b"Q", q + b"\0"))) for q in (b"begin", b"select E'\\u0000'", b"select 1", b"rollback")]
     check("an escape string's error in a transaction fails it", a == b, "\n    engine:   %s\n    postgres: %s" % (a, b))
     rd = random.Random(seed)
-    n = same = errors = 0
+    n = same = errors = other = 0
     for _ in range(600):
         sql = escape_case(rd)
         a, b = ours.raw(message(b"Q", sql + b"\0")), theirs.raw(message(b"Q", sql + b"\0"))
         n += 1
         same += a == b
         errors += b[0][0] == b"E"
-        if a != b:
+        if a != b and v_differs(sql):
+            other += 1
+        elif a != b:
             check("a random escape string answered as PostgreSQL answers it: %r" % sql, False, "\n    engine:   %s\n    postgres: %s" % (a, b))
-    check("%d random escape strings (seed %d) answered as PostgreSQL answers them, %d of them its error" % (n, seed, errors), same == n)
+    if other:
+        print("     PostgreSQL %d answers %d of them otherwise, each with a \\v (a vertical tab since 18, a v in 16, as the engine reads it): printed, not judged" % (major(), other))
+    check("%d random escape strings (seed %d) answered as PostgreSQL answers them, %d of them its error" % (n, seed, errors), same + other == n)
 
 
 
