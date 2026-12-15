@@ -16,6 +16,9 @@ import cdb.pager;
 import cdb.isch;
 import cdb.pgnames;
 import cdb.pgdesc;
+import cdb.pgpat;
+import cdb.pgsys;
+import cdb.jdbcrows;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -77,13 +80,14 @@ fn rel_name(kind: int) -> [] &static [byte] {
 
 // The columns built (src/isch.cho `def_of`: `n` name, `c` "char", `o` oid, `k` an oid the engine numbers, `b` boolean, `i` integer, `s` smallint, `t` text),
 // and after them the columns of the functions psql calls (`#u` its owner's name, `#v` whether it is visible, `#e` its encoding's name, `#a` its privileges
-// as a text, `#t` `reloftype` as `regtype` writes it: src/pgdesc.cho `prepass`). Kind 9: the probe's rows of `pg_class` not held (`#a`: of any name).
+// as a text, `#o` its comment, `#t` `reloftype` as `regtype` writes it: src/pgdesc.cho `prepass`). Kind 9: the probe's rows of `pg_class` not held (`#r`:
+// of any name, for a pattern).
 fn spec(kind: int) -> [] &static [byte] {
     if kind == 5 {
         return "oid:k relname:n relnamespace:o relowner:o relam:o relkind:c relpersistence:c relispartition:b #u:n #v:b relchecks:s relhasindex:b relhasrules:b relhastriggers:b relrowsecurity:b relforcerowsecurity:b reltablespace:o reloftype:o relreplident:c #t:t";
     }
     if kind == 6 {
-        return "oid:o nspname:n nspowner:o #u:n";
+        return "oid:o nspname:n nspowner:o #u:n #a:t #o:t";
     }
     if kind == 7 {
         return "oid:o amname:n amtype:c";
@@ -94,7 +98,7 @@ fn spec(kind: int) -> [] &static [byte] {
     if kind >= 10 {
         return pgdesc.spec(kind);
     }
-    return "relkind:c relnamespace:o #v:b nspname:n relname:n #a:b";
+    return "relkind:c relnamespace:o #v:b nspname:n relname:n #r:b";
 }
 
 // The letter of the column token `j` names in `spec(kind)`, or 0 if it is not built.
@@ -240,6 +244,10 @@ fn fn_kind[&s, &t](sql: &s [byte], toks: &t [int], f: int, n: int) -> [] int {
     if isch.name_is(sql, toks, f, n, "format_type") {
         return 5;
     }
+    // (6en: `\dn+`)
+    if isch.name_is(sql, toks, f, n, "obj_description") {
+        return 6;
+    }
     return 0;
 }
 
@@ -257,6 +265,13 @@ fn fn_column[&s, &t](sql: &s [byte], toks: &t [int], f: int, n: int, fk: int, ki
     }
     if fk == 4 && kind == 8 && isch.name_is(sql, toks, c, n, "datacl") {
         return "#a";
+    }
+    // `\dn+`'s `array_to_string(n.nspacl, E'\n')` and `obj_description(n.oid, 'pg_namespace')` (docs/m3-engine.md 6en 4)
+    if fk == 4 && kind == 6 && isch.name_is(sql, toks, c, n, "nspacl") {
+        return "#a";
+    }
+    if fk == 6 && kind == 6 && isch.name_is(sql, toks, c, n, "oid") {
+        return "#o";
     }
     // `format_type(A.atttypid, A.atttypmod)` (docs/m3-engine.md 6ef 3)
     if fk == 5 && kind == 10 && isch.name_is(sql, toks, c, n, "atttypid") && isch.names_same(sql, toks, f + 2, f + 6, n) && is(sql, toks, f + 7, n, '.') && isch.name_is(sql, toks, f + 8, n, "atttypmod") {
@@ -310,7 +325,7 @@ fn calls[&s, &t, &o, &m, &x](sql: &s [byte], toks: &t [int], n: int, occ: &o [in
             // `F ( A . col )`, or `array_to_string ( A . datacl , '#nl' )`
             let r = whose(sql, toks, n, occ, no, i + 2);
             var e = i + 5;
-            if fk == 4 {
+            if fk == 4 || fk == 6 {
                 e = i + 7;
             } else if fk == 5 {
                 e = i + 9;
@@ -322,6 +337,9 @@ fn calls[&s, &t, &o, &m, &x](sql: &s [byte], toks: &t [int], n: int, occ: &o [in
                 return codes.cat_function();
             }
             if fk == 4 && !(is(sql, toks, i + 5, n, ',') && toks[4 * (i + 6)] == lex.t_string() && marked(toks, i + 6, marks, nm)) {
+                return codes.cat_function();
+            }
+            if fk == 6 && !(is(sql, toks, i + 5, n, ',') && toks[4 * (i + 6)] == lex.t_string() && toks[4 * (i + 6) + 2] == 12 && isch.same(sql[toks[4 * (i + 6) + 1]..toks[4 * (i + 6) + 1] + 12], "pg_namespace")) {
                 return codes.cat_function();
             }
             if fk == 4 {
@@ -396,6 +414,8 @@ fn escapes[&s, &o](sql: &s [byte], out: &!o [byte]) -> [] int {
             i = i + 1;
         }
     }
+    // (and each `E'...'` whose only escapes are `\\`, as psql sends a pattern that holds a `\`: docs/m3-engine.md 6en 1)
+    pgpat.plain_strings(out, len(sql));
     return nm;
 }
 
@@ -406,7 +426,7 @@ pub fn escaped[&s, &o, &t](sql: &s [byte], out: &!o [byte], toks: &!t [int]) -> 
         return 0 - 1;
     }
     let nm = escapes(sql, out);
-    if nm < 1 {
+    if nm < 0 || nm == 0 && exec.same(out, 0, len(sql), sql, 0, len(sql)) {
         return 0 - 1;
     }
     let n = lex.tokenize(out[0..len(sql)], toks);
@@ -418,6 +438,20 @@ pub fn escaped[&s, &o, &t](sql: &s [byte], out: &!o [byte], toks: &!t [int]) -> 
 
 fn ident_byte(c: int) -> [] bool {
     return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$' || c >= 128;
+}
+
+// Whether the statement calls one of PostgreSQL's functions of a size on disk: `pg_table_size`, `pg_relation_size`, `pg_total_relation_size`,
+// `pg_indexes_size`, `pg_database_size` (psql's `\dt+`, `\di+`, `\d+` and `\l+`). The size is that of PostgreSQL's files, which grow with a relation's
+// history and are not the engine's (docs/m3-engine.md 6en 4).
+fn sized[&s, &t](sql: &s [byte], toks: &t [int], n: int) -> [] bool {
+    var j = 0;
+    while j < n {
+        if is(sql, toks, j + 1, n, '(') && (isch.name_is(sql, toks, j, n, "pg_table_size") || isch.name_is(sql, toks, j, n, "pg_relation_size") || isch.name_is(sql, toks, j, n, "pg_total_relation_size") || isch.name_is(sql, toks, j, n, "pg_indexes_size") || isch.name_is(sql, toks, j, n, "pg_database_size")) {
+            return true;
+        }
+        j = j + 1;
+    }
+    return false;
 }
 
 // ---- the columns read
@@ -975,7 +1009,25 @@ fn ns_row[&o](one: &!o [byte], oid: int, name: &static [byte], owner: int, oname
     var o = isch.int_v(one, 0, oid);
     o = isch.text_s(one, o, name);
     o = isch.int_v(one, o, owner);
-    return isch.text_s(one, o, oname);
+    o = isch.text_s(one, o, oname);
+    // its privileges as `array_to_string(nspacl, E'\n')` writes them, and its comment (measured: docs/m3-engine.md 6en 4)
+    if oid == 99 {
+        o = isch.null_v(one, o);
+    } else if oid == 2200 {
+        o = isch.text_s(one, o, "pg_database_owner=UC/pg_database_owner\n=U/pg_database_owner");
+    } else {
+        o = isch.text_s(one, o, "postgres=UC/postgres\n=U/postgres");
+    }
+    if oid == 11 {
+        return isch.text_s(one, o, "system catalog schema");
+    }
+    if oid == 99 {
+        return isch.text_s(one, o, "reserved schema for TOAST tables");
+    }
+    if oid == 2200 {
+        return isch.text_s(one, o, "standard public schema");
+    }
+    return isch.null_v(one, o);
 }
 
 // `pg_am`: PostgreSQL 16.15's seven access methods.
@@ -1056,17 +1108,21 @@ fn build_database[&q, &b](w: &!q exec.Work, b: &!b subq.Sub) -> [] int {
 
 // ---- the probe of `pg_class`
 
-// The rows of `pg_class` the room does not hold, one for each kind they are of (`relkind`, `relnamespace`, whether `pg_table_is_visible` holds, the
-// schema's name, no name, and `#a` true for any name): PostgreSQL's own (measured in a new database of 16.15: tables, views and indexes of `pg_catalog`,
-// TOAST tables and their indexes, whose names all begin `pg_`; tables and views of `information_schema`, of any name), and the branch's TOAST tables (in
-// `pg_toast`, named `pg_toast_N`); and a row for each of the branch's indexes, by its name (`inames`, `build_class`).
+// The rows of `pg_class` the room does not hold (`relkind`, `relnamespace`, whether `pg_table_is_visible` holds, the schema's name, the name, and `#r`
+// true for a row of no name that a pattern may reach): PostgreSQL's own (measured in a new database of 16.15: tables, views and indexes of `pg_catalog`,
+// whose names all begin `pg_`, one of no name for each kind and one by each name, src/pgsys.cho; TOAST tables and their indexes, named `pg_toast_N` by the
+// oids of their tables, the branch's among them, of no name; tables and views of `information_schema`, by each name, src/jdbcrows.cho `info_names`); and a
+// row for each of the branch's indexes, by its name (`inames`, `build_class`).
 fn class_probe_rows[&q, &x](w: &!q exec.Work, inames: &x [byte], il: int) -> [] bool {
     var ok = true;
     region g {
         let one = alloc_slice[g](256, byte_of(0));
         ok = pr(w, one, "r", 11, true, "pg_catalog", false) && pr(w, one, "v", 11, true, "pg_catalog", false) && pr(w, one, "i", 11, true, "pg_catalog", false);
-        ok = ok && pr(w, one, "t", 99, false, "pg_toast", false) && pr(w, one, "i", 99, false, "pg_toast", false);
-        ok = ok && pr(w, one, "r", 13256, false, "information_schema", true) && pr(w, one, "v", 13256, false, "information_schema", true);
+        ok = ok && pr(w, one, "t", 99, false, "pg_toast", true) && pr(w, one, "i", 99, false, "pg_toast", true);
+        // (each of `pg_catalog`'s and `information_schema`'s by its name: a pattern of psql's, or a name, is compared with each, docs/m3-engine.md 6en 3)
+        ok = ok && named_rows(w, one, "r", 11, true, "pg_catalog", pgsys.rel_names('r')) && named_rows(w, one, "v", 11, true, "pg_catalog", pgsys.rel_names('v'));
+        ok = ok && named_rows(w, one, "i", 11, true, "pg_catalog", pgsys.rel_names('i'));
+        ok = ok && named_rows(w, one, "r", 13256, false, "information_schema", jdbcrows.info_names(false)) && named_rows(w, one, "v", 13256, false, "information_schema", jdbcrows.info_names(true));
         var at = 0;
         while ok && at < il {
             let l = int_of(inames[at]);
@@ -1083,6 +1139,7 @@ fn class_probe_rows[&q, &x](w: &!q exec.Work, inames: &x [byte], il: int) -> [] 
     return ok;
 }
 
+// A row of no name (`any`: of any name a pattern's `~` may reach).
 fn pr[&q, &o](w: &!q exec.Work, one: &!o [byte], kind: &static [byte], ns: int, visible: bool, nsp: &static [byte], any: bool) -> [] bool {
     var o = isch.text_s(one, 0, kind);
     o = isch.int_v(one, o, ns);
@@ -1091,6 +1148,27 @@ fn pr[&q, &o](w: &!q exec.Work, one: &!o [byte], kind: &static [byte], ns: int, 
     o = isch.null_v(one, o);
     o = bool_v(one, o, any);
     return add(w, one, o);
+}
+
+// A row for each name of `names` (each and a space).
+fn named_rows[&q, &o](w: &!q exec.Work, one: &!o [byte], kind: &static [byte], ns: int, visible: bool, nsp: &static [byte], names: &static [byte]) -> [] bool {
+    var ok = true;
+    var a = 0;
+    var z = 0;
+    while ok && z < len(names) {
+        if int_of(names[z]) == ' ' {
+            var o = isch.text_s(one, 0, kind);
+            o = isch.int_v(one, o, ns);
+            o = bool_v(one, o, visible);
+            o = isch.text_s(one, o, nsp);
+            o = isch.text_s(one, o, names[a..z]);
+            o = bool_v(one, o, false);
+            ok = add(w, one, o);
+            a = z + 1;
+        }
+        z = z + 1;
+    }
+    return ok;
 }
 
 // The relation `occ[4 * c]` of `pg_class`: its frame read, and the probe of the frame's conditions written into `text` (after `select count(*) from "#dP"`): its
@@ -1246,21 +1324,33 @@ fn conjuncts[&s, &t, &x](sql: &s [byte], toks: &t [int], n: int, ca: int, na: in
         }
         let (pf, fa, fz) = pgdesc.probe_form(sql, toks, n, ca, c0, j);
         if cut && pf > 0 {
-            // `c.oid = 'N'` (no row not held has an oid the engine gives) and `c.relname = 'NAME'` (none of PostgreSQL's own but `information_schema`'s has
-            // a name not beginning `pg_`): docs/m3-engine.md 6ef 2
+            // `c.oid = 'N'` (no row not held has an oid the engine gives) and `c.relname = 'NAME'` (NAME not beginning `pg_`: no row of no name has it,
+            // and the others are compared by their names): docs/m3-engine.md 6ef 2, 6en 3
             if used > 0 {
                 p = isch.put_s(text, p, " and ");
             }
             if pf == 1 {
                 p = isch.put_s(text, p, "(false)");
+            } else if pf == 3 {
+                // `c.relname ~ '^X$'` (a pattern of psql's, `pgdesc.prepass`): a row of no name may be one of `pg_toast`'s, `pg_toast_N`, if X may
+                // begin so (docs/m3-engine.md 6en 3)
+                p = isch.put_s(text, p, "(");
+                p = isch.put(text, p, sql[isch.tb(toks, ca)..isch.te(toks, ca)]);
+                p = isch.put_s(text, p, ".relname ~ '");
+                p = isch.put(text, p, sql[fa..fz]);
+                p = isch.put_s(text, p, "'");
+                if pgpat.may_begin(2, sql[fa..fz], "pg_toast_") {
+                    p = isch.put_s(text, p, " or ");
+                    p = isch.put(text, p, sql[isch.tb(toks, ca)..isch.te(toks, ca)]);
+                    p = isch.put_s(text, p, ".\"#r\"");
+                }
+                p = isch.put_s(text, p, ")");
             } else {
                 p = isch.put_s(text, p, "(");
                 p = isch.put(text, p, sql[isch.tb(toks, ca)..isch.te(toks, ca)]);
                 p = isch.put_s(text, p, ".relname = '");
                 p = isch.put(text, p, sql[fa..fz]);
-                p = isch.put_s(text, p, "' or ");
-                p = isch.put(text, p, sql[isch.tb(toks, ca)..isch.te(toks, ca)]);
-                p = isch.put_s(text, p, ".\"#a\")");
+                p = isch.put_s(text, p, "')");
             }
             used = used + 1;
             c0 = j + 1;
@@ -1397,6 +1487,8 @@ pub fn rewrite[&z, &q, &b](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Su
         if n > 0 {
             no = scan(contents(b.fb)[0..l], contents(b.fk), n, occ);
         }
+        // a relation's or a database's size (docs/m3-engine.md 6en 4)
+        let sz = no != 0 && sized(contents(b.fb)[0..l], contents(b.fk), n);
         // (a name of the room's: `"#u"` is no column of PostgreSQL's)
         let sp = n > 0 && spelled(contents(b.fb)[0..l], contents(b.fk), n);
         var l2 = l;
@@ -1410,7 +1502,10 @@ pub fn rewrite[&z, &q, &b](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Su
             // psql's forms written as the engine reads them (src/pgdesc.cho `prepass`), into `b.fb`, and its strings `'#nl'` found again; the relations read
             // again (a subquery `prepass` writes as a column reads relations that are not built)
             l2 = pgdesc.prepass(contents(b.fb)[0..l], contents(b.fk), n, cw);
-            if l2 < 0 || l2 + 256 > len(contents(b.fb)) {
+            if l2 < 0 - 1 {
+                // (a pattern psql does not write: 6en 1)
+                no = l2;
+            } else if l2 < 0 || l2 + 256 > len(contents(b.fb)) {
                 no = exec.too_big();
             } else {
                 exec.copy(cw, 0, l2, contents(b.fb), 0);
@@ -1423,7 +1518,9 @@ pub fn rewrite[&z, &q, &b](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Su
                 }
             }
         }
-        if no < 0 {
+        if sz {
+            rc = codes.cat_size();
+        } else if no < 0 {
             rc = no;
         } else if no == 0 && first != 0 {
             // (a join of `pg_class` was all it read, `prepass` left it out: on the side that may be null, as `plan` refuses it)

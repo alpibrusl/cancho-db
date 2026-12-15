@@ -12,38 +12,118 @@ import cdb.pgdesc;
 import cdb.pgexpr;
 import cdb.pgfoot;
 import cdb.pgcat;
+import cdb.pgpat;
+import cdb.pgsys;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
-// psql's `\di`, `\du` and `\df` (docs/m3-engine.md 6ek): each recognised whole in psql 16's text (`template`), which holds no value of its own, and
-// answered from a table of the room: the branch's indexes, the one role `postgres`, and no function.
+// psql's `\di`, `\du` and `\df` (docs/m3-engine.md 6ek), their `+` forms and their name patterns (6en): each recognised whole in psql 16's text
+// (`head`, then the conditions psql writes with no pattern or a pattern's, then `tail`), and answered from a table of the room: the branch's indexes,
+// PostgreSQL 16.15's roles, and no function; a pattern that lets in a relation or a function of PostgreSQL's own is refused. And the second statement of
+// `\dn PATTERN`, the publications of the schema: none.
 
-// psql 16's text of each (src/bin/psql/describe.c `listTables`, `describeRoles`, `describeFunctions`, as recorded: tests/clients/psql.sql), its runs of
-// white space made one space (`pgfoot.squash`).
-fn template(k: int) -> [] &static [byte] {
+// psql 16's text of each (src/bin/psql/describe.c `listTables`, `describeRoles`, `describeFunctions`, `listSchemas`, as recorded: tests/clients/psql.sql),
+// its runs of blanks outside its strings made one space (`pgpat.squash`), up to its conditions. Kinds: 0 `\di`, 1 `\du` (`\dg` is the same text), 2
+// `\df`, 3 `\du+` (`\dg+`), 4 `\df+`, 5 `\dn PATTERN`'s publications.
+fn head(k: int) -> [] &static [byte] {
     if k == 0 {
-        return "SELECT n.nspname as \"Schema\", c.relname as \"Name\", CASE c.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' WHEN 'i' THEN 'index' WHEN 'S' THEN 'sequence' WHEN 't' THEN 'TOAST table' WHEN 'f' THEN 'foreign table' WHEN 'p' THEN 'partitioned table' WHEN 'I' THEN 'partitioned index' END as \"Type\", pg_catalog.pg_get_userbyid(c.relowner) as \"Owner\", c2.relname as \"Table\" FROM pg_catalog.pg_class c LEFT JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_catalog.pg_am am ON am.oid = c.relam LEFT JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid LEFT JOIN pg_catalog.pg_class c2 ON i.indrelid = c2.oid WHERE c.relkind IN ('i','I','') AND n.nspname <> 'pg_catalog' AND n.nspname !~ '^pg_toast' AND n.nspname <> 'information_schema' AND pg_catalog.pg_table_is_visible(c.oid) ORDER BY 1,2";
+        return "SELECT n.nspname as \"Schema\", c.relname as \"Name\", CASE c.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' WHEN 'i' THEN 'index' WHEN 'S' THEN 'sequence' WHEN 't' THEN 'TOAST table' WHEN 'f' THEN 'foreign table' WHEN 'p' THEN 'partitioned table' WHEN 'I' THEN 'partitioned index' END as \"Type\", pg_catalog.pg_get_userbyid(c.relowner) as \"Owner\", c2.relname as \"Table\" FROM pg_catalog.pg_class c LEFT JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_catalog.pg_am am ON am.oid = c.relam LEFT JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid LEFT JOIN pg_catalog.pg_class c2 ON i.indrelid = c2.oid WHERE c.relkind IN (";
     }
     if k == 1 {
-        return "SELECT r.rolname, r.rolsuper, r.rolinherit, r.rolcreaterole, r.rolcreatedb, r.rolcanlogin, r.rolconnlimit, r.rolvaliduntil , r.rolreplication , r.rolbypassrls FROM pg_catalog.pg_roles r WHERE r.rolname !~ '^pg_' ORDER BY 1";
+        return "SELECT r.rolname, r.rolsuper, r.rolinherit, r.rolcreaterole, r.rolcreatedb, r.rolcanlogin, r.rolconnlimit, r.rolvaliduntil , r.rolreplication , r.rolbypassrls FROM pg_catalog.pg_roles r";
     }
     if k == 2 {
-        return "SELECT n.nspname as \"Schema\", p.proname as \"Name\", pg_catalog.pg_get_function_result(p.oid) as \"Result data type\", pg_catalog.pg_get_function_arguments(p.oid) as \"Argument data types\", CASE p.prokind WHEN 'a' THEN 'agg' WHEN 'w' THEN 'window' WHEN 'p' THEN 'proc' ELSE 'func' END as \"Type\" FROM pg_catalog.pg_proc p LEFT JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace WHERE pg_catalog.pg_function_is_visible(p.oid) AND n.nspname <> 'pg_catalog' AND n.nspname <> 'information_schema' ORDER BY 1, 2, 4";
+        return "SELECT n.nspname as \"Schema\", p.proname as \"Name\", pg_catalog.pg_get_function_result(p.oid) as \"Result data type\", pg_catalog.pg_get_function_arguments(p.oid) as \"Argument data types\", CASE p.prokind WHEN 'a' THEN 'agg' WHEN 'w' THEN 'window' WHEN 'p' THEN 'proc' ELSE 'func' END as \"Type\" FROM pg_catalog.pg_proc p LEFT JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace";
+    }
+    if k == 3 {
+        return "SELECT r.rolname, r.rolsuper, r.rolinherit, r.rolcreaterole, r.rolcreatedb, r.rolcanlogin, r.rolconnlimit, r.rolvaliduntil , pg_catalog.shobj_description(r.oid, 'pg_authid') AS description , r.rolreplication , r.rolbypassrls FROM pg_catalog.pg_roles r";
+    }
+    if k == 4 {
+        return "SELECT n.nspname as \"Schema\", p.proname as \"Name\", pg_catalog.pg_get_function_result(p.oid) as \"Result data type\", pg_catalog.pg_get_function_arguments(p.oid) as \"Argument data types\", CASE p.prokind WHEN 'a' THEN 'agg' WHEN 'w' THEN 'window' WHEN 'p' THEN 'proc' ELSE 'func' END as \"Type\", CASE WHEN p.provolatile = 'i' THEN 'immutable' WHEN p.provolatile = 's' THEN 'stable' WHEN p.provolatile = 'v' THEN 'volatile' END as \"Volatility\", CASE WHEN p.proparallel = 'r' THEN 'restricted' WHEN p.proparallel = 's' THEN 'safe' WHEN p.proparallel = 'u' THEN 'unsafe' END as \"Parallel\", pg_catalog.pg_get_userbyid(p.proowner) as \"Owner\", CASE WHEN prosecdef THEN 'definer' ELSE 'invoker' END AS \"Security\", pg_catalog.array_to_string(p.proacl, E'\\n') AS \"Access privileges\", l.lanname as \"Language\", CASE WHEN l.lanname IN ('internal', 'c') THEN p.prosrc END as \"Internal name\", pg_catalog.obj_description(p.oid, 'pg_proc') as \"Description\" FROM pg_catalog.pg_proc p LEFT JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace LEFT JOIN pg_catalog.pg_language l ON l.oid = p.prolang";
+    }
+    if k == 5 {
+        return "SELECT pubname FROM pg_catalog.pg_publication p JOIN pg_catalog.pg_publication_namespace pn ON p.oid = pn.pnpubid JOIN pg_catalog.pg_namespace n ON n.oid = pn.pnnspid WHERE n.nspname = ";
     }
     return "";
 }
 
 fn kinds() -> [] int {
-    return 3;
+    return 6;
 }
 
-// The columns of the answer to each, as a table of the room's (src/isch.cho `def_of`; `z` a `timestamptz`): PostgreSQL 16.15's types (6ek 2).
+// The conditions psql writes with no pattern.
+fn none(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "'i','I','') AND n.nspname <> 'pg_catalog' AND n.nspname !~ '^pg_toast' AND n.nspname <> 'information_schema' AND pg_catalog.pg_table_is_visible(c.oid)";
+    }
+    if k == 1 || k == 3 {
+        return " WHERE r.rolname !~ '^pg_'";
+    }
+    return " WHERE pg_catalog.pg_function_is_visible(p.oid) AND n.nspname <> 'pg_catalog' AND n.nspname <> 'information_schema'";
+}
+
+// What psql writes before a pattern's conditions; whether they begin with AND (`listTables` has a WHERE of its own).
+fn before(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "'i','I','s','')";
+    }
+    return "";
+}
+
+// The columns a pattern's parts are compared with, and the rule of visibility psql writes where the pattern names no schema ("" for none).
+fn name_var(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "c.relname";
+    }
+    if k == 1 || k == 3 {
+        return "r.rolname";
+    }
+    return "p.proname";
+}
+
+fn schema_var(k: int) -> [] &static [byte] {
+    if k == 1 || k == 3 {
+        return "";
+    }
+    return "n.nspname";
+}
+
+fn visible_rule(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "pg_catalog.pg_table_is_visible(c.oid)";
+    }
+    if k == 1 || k == 3 {
+        return "";
+    }
+    return "pg_catalog.pg_function_is_visible(p.oid)";
+}
+
+fn tail(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return " ORDER BY 1,2";
+    }
+    if k == 2 || k == 4 {
+        return " ORDER BY 1, 2, 4";
+    }
+    return " ORDER BY 1";
+}
+
+// The columns of the answer to each, as a table of the room's (src/isch.cho `def_of`; `z` a `timestamptz`): PostgreSQL 16.15's types (6ek 2, 6en 4).
 fn spec(k: int) -> [] &static [byte] {
     if k == 0 {
         return "e0:n e1:n e2:t e3:n e4:n";
     }
     if k == 1 {
         return "rolname:n rolsuper:b rolinherit:b rolcreaterole:b rolcreatedb:b rolcanlogin:b rolconnlimit:i rolvaliduntil:z rolreplication:b rolbypassrls:b";
+    }
+    if k == 3 {
+        return "rolname:n rolsuper:b rolinherit:b rolcreaterole:b rolcreatedb:b rolcanlogin:b rolconnlimit:i rolvaliduntil:z description:t rolreplication:b rolbypassrls:b";
+    }
+    if k == 4 {
+        return "e0:n e1:n e2:t e3:t e4:t e5:t e6:t e7:n e8:t e9:t e10:n e11:t e12:t";
+    }
+    if k == 5 {
+        return "pubname:n";
     }
     return "e0:n e1:n e2:t e3:t e4:t";
 }
@@ -56,6 +136,15 @@ fn items(k: int) -> [] &static [byte] {
     if k == 1 {
         return "SELECT A.rolname, A.rolsuper, A.rolinherit, A.rolcreaterole, A.rolcreatedb, A.rolcanlogin, A.rolconnlimit, A.rolvaliduntil, A.rolreplication, A.rolbypassrls FROM ";
     }
+    if k == 3 {
+        return "SELECT A.rolname, A.rolsuper, A.rolinherit, A.rolcreaterole, A.rolcreatedb, A.rolcanlogin, A.rolconnlimit, A.rolvaliduntil, A.description, A.rolreplication, A.rolbypassrls FROM ";
+    }
+    if k == 4 {
+        return "SELECT A.e0 AS \"Schema\", A.e1 AS \"Name\", A.e2 AS \"Result data type\", A.e3 AS \"Argument data types\", A.e4 AS \"Type\", A.e5 AS \"Volatility\", A.e6 AS \"Parallel\", A.e7 AS \"Owner\", A.e8 AS \"Security\", A.e9 AS \"Access privileges\", A.e10 AS \"Language\", A.e11 AS \"Internal name\", A.e12 AS \"Description\" FROM ";
+    }
+    if k == 5 {
+        return "SELECT A.pubname FROM ";
+    }
     return "SELECT A.e0 AS \"Schema\", A.e1 AS \"Name\", A.e2 AS \"Result data type\", A.e3 AS \"Argument data types\", A.e4 AS \"Type\" FROM ";
 }
 
@@ -63,32 +152,234 @@ fn order(k: int) -> [] &static [byte] {
     if k == 0 {
         return " A ORDER BY A.e0, A.e1";
     }
+    if k == 1 || k == 3 {
+        return " A ORDER BY A.rolname";
+    }
     return " A";
 }
 
-// If `sql` is one of the three statements: the room's table computed for it and the statement over it written into `out` (its length); -1 if it is none
-// of them; a refusal.
+// ---- the statement read
+
+// A condition of a pattern's at `p` of `sq[0..l]`: ` WHERE ` (`first`) or ` AND `, `var`, `OPERATOR(pg_catalog.~)`, psql's string, `COLLATE
+// pg_catalog.default`. Its pattern read (`pgpat.pattern`) into `pb` at `slot`, and its kind and where it is into `f[3 * slot / 128 ..]`: (where the
+// condition ends, 1), (`p`, 0) if there is none, or (a refusal, 0).
+fn cond[&s, &b, &f](sq: &s [byte], l: int, p: int, first: bool, var_: &static [byte], pb: &!b [byte], f: &!f [int], slot: int) -> [] (int, int) {
+    var q = p;
+    if first && pgpat.starts(sq[0..l], q, " WHERE ") {
+        q = q + 7;
+    } else if !first && pgpat.starts(sq[0..l], q, " AND ") {
+        q = q + 5;
+    } else {
+        return (p, 0);
+    }
+    if len(var_) == 0 || !pgpat.starts(sq[0..l], q, var_) || !pgpat.starts(sq[0..l], q + len(var_), " OPERATOR(pg_catalog.~) ") {
+        return (p, 0);
+    }
+    q = q + len(var_) + 24;
+    let z = pgpat.string_end(sq[0..l], q);
+    if z < 0 || !pgpat.starts(sq[0..l], z, " COLLATE pg_catalog.default") {
+        return (p, 0);
+    }
+    var r = 0;
+    region g {
+        let v = alloc_slice[g](256, byte_of(0));
+        let vl = pgpat.value_of(sq, q, z, v);
+        if vl < 0 {
+            r = vl;
+            if vl == 0 - 1 {
+                r = codes.cat_pattern();
+            }
+        } else {
+            let (kind, pl) = pgpat.pattern(v[0..vl], pb[slot..slot + 256]);
+            if kind <= 0 {
+                r = kind;
+                if kind == 0 {
+                    r = codes.cat_pattern();
+                }
+            } else {
+                let at = 3 * (slot / 256);
+                f[at] = kind;
+                f[at + 1] = slot;
+                f[at + 2] = slot + pl;
+                r = 1;
+            }
+        }
+    }
+    if r < 0 {
+        return (r, 0);
+    }
+    return (z + 27, 1);
+}
+
+// Whether `sq[0..l]` is statement `k`, and its pattern: 1 (`f`: 0..2 the name's pattern, its kind and where in `pb`; 3..5 the schema's; 6 1 if only what
+// is visible; 7 1 if psql wrote a pattern's conditions), 0 if it is not, or a refusal.
+fn matched[&s, &b, &f](sq: &s [byte], l: int, k: int, pb: &!b [byte], f: &!f [int]) -> [] int {
+    let h = head(k);
+    if !pgpat.starts(sq[0..l], 0, h) {
+        return 0;
+    }
+    var p = len(h);
+    if k == 5 {
+        let z = pgpat.string_end(sq[0..l], p);
+        if z > 0 && z + len(tail(k)) == l && pgpat.starts(sq[0..l], z, tail(k)) {
+            return 1;
+        }
+        return 0;
+    }
+    let t = tail(k);
+    let no = none(k);
+    if p + len(no) + len(t) == l && pgpat.starts(sq[0..l], p, no) && pgpat.starts(sq[0..l], p + len(no), t) {
+        return 1;
+    }
+    if !pgpat.starts(sq[0..l], p, before(k)) {
+        return 0;
+    }
+    p = p + len(before(k));
+    f[7] = 1;
+    var first = k != 0;
+    let (p1, r1) = cond(sq, l, p, first, name_var(k), pb, f, 0);
+    if p1 < 0 {
+        return p1;
+    }
+    if r1 > 0 {
+        first = false;
+    }
+    let (p2, r2) = cond(sq, l, p1, first, schema_var(k), pb, f, 256);
+    if p2 < 0 {
+        return p2;
+    }
+    p = p2;
+    let vis = visible_rule(k);
+    if r2 == 0 && len(vis) > 0 {
+        if first && pgpat.starts(sq[0..l], p, " WHERE ") && pgpat.starts(sq[0..l], p + 7, vis) {
+            f[6] = 1;
+            p = p + 7 + len(vis);
+        } else if !first && pgpat.starts(sq[0..l], p, " AND ") && pgpat.starts(sq[0..l], p + 5, vis) {
+            f[6] = 1;
+            p = p + 5 + len(vis);
+        }
+    }
+    if p + len(t) == l && pgpat.starts(sq[0..l], p, t) {
+        return 1;
+    }
+    return 0;
+}
+
+// Whether a row of the schema `schema`, the name `name`, visible or not, passes the pattern `f` (`matched`): 1 or 0, or a refusal. With no pattern, 1.
+fn keeps[&b, &f, &s, &n](pb: &b [byte], f: &f [int], schema: &s [byte], name: &n [byte], visible: bool) -> [] int {
+    if f[7] == 0 {
+        return 1;
+    }
+    if f[0] > 0 {
+        let r = pgpat.passes(f[0], pb[f[1]..f[2]], name);
+        if r != 1 {
+            return r;
+        }
+    }
+    if f[3] > 0 {
+        let r = pgpat.passes(f[3], pb[f[4]..f[5]], schema);
+        if r != 1 {
+            return r;
+        }
+    }
+    if f[6] == 1 && !visible {
+        return 0;
+    }
+    return 1;
+}
+
+// Whether some name of `names` (each and a space) in the schema `schema`, visible or not, passes the pattern: 1 or 0, or a refusal.
+fn keeps_any[&b, &f](pb: &b [byte], f: &f [int], schema: &static [byte], names: &static [byte], visible: bool) -> [] int {
+    var a = 0;
+    var z = 0;
+    while z < len(names) {
+        if int_of(names[z]) == ' ' {
+            let r = keeps(pb, f, schema, names[a..z], visible);
+            if r != 0 {
+                return r;
+            }
+            a = z + 1;
+        }
+        z = z + 1;
+    }
+    return 0;
+}
+
+// Whether the pattern lets in a relation or a function of PostgreSQL's own (6en 3), statement `k`: 0, or a refusal (`codes.cat_system()`). psql writes
+// no pattern's conditions without leaving out `pg_catalog`, `pg_toast` and `information_schema`; a pattern's do not.
+fn own_rows[&b, &f](pb: &b [byte], f: &f [int], k: int) -> [] int {
+    if f[7] == 0 {
+        return 0;
+    }
+    var r = 0;
+    if k == 0 {
+        r = keeps_any(pb, f, "pg_catalog", pgsys.rel_names('i'), true);
+        if r == 0 && f[6] == 0 {
+            // (`pg_toast`'s indexes, `pg_toast_N_index` by their tables' oids, are not held: refused where the schema may be `pg_toast` and the name
+            // may begin `pg_toast_`; none is visible)
+            var sch = 1;
+            if f[3] > 0 {
+                sch = pgpat.passes(f[3], pb[f[4]..f[5]], "pg_toast");
+            }
+            if sch < 0 {
+                r = sch;
+            } else if sch == 1 && (f[0] == 0 || pgpat.may_begin(f[0], pb[f[1]..f[2]], "pg_toast_")) {
+                r = 1;
+            }
+        }
+    } else if k == 2 || k == 4 {
+        var part = 0;
+        while r == 0 && part < pgsys.proc_parts() {
+            r = keeps_any(pb, f, "pg_catalog", pgsys.proc_names(part), true);
+            part = part + 1;
+        }
+        if r == 0 {
+            r = keeps_any(pb, f, "information_schema", pgsys.info_procs(), false);
+        }
+    }
+    if r > 0 {
+        return codes.cat_system();
+    }
+    return r;
+}
+
+// If `sql` is one of the statements: the room's table computed for it and the statement over it written into `out` (its length); -1 if it is none of them;
+// a refusal.
 pub fn rewrite[&z, &q, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, sql: &s [byte], root: int, out: &!o [byte]) -> [file_read] int {
-    if len(sql) > 2048 {
+    if len(sql) > 4096 {
         return 0 - 1;
     }
     var kind = 0 - 1;
+    var t = 0 - 1;
     region r {
-        let sq = alloc_slice[r](2048, byte_of(0));
-        let l = pgfoot.squash(sql, sq);
+        let sq = alloc_slice[r](4096, byte_of(0));
+        let pb = alloc_slice[r](512, byte_of(0));
+        let f = alloc_slice[r](8, 0);
+        let l = pgpat.squash(sql, sq);
         var k = 0;
         while l > 0 && k < kinds() && kind < 0 {
-            let t = template(k);
-            if exec.same(sq, 0, l, t, 0, len(t)) {
+            var i = 0;
+            while i < 8 {
+                f[i] = 0;
+                i = i + 1;
+            }
+            let m = matched(sq, l, k, pb, f);
+            if m != 0 {
                 kind = k;
+                t = m;
             }
             k = k + 1;
+        }
+        if kind >= 0 && t > 0 {
+            t = own_rows(pb, f, kind);
+            if t == 0 {
+                t = build_room(pg, w, root, kind, pb, f);
+            }
         }
     }
     if kind < 0 {
         return 0 - 1;
     }
-    let t = build_room(pg, w, root, kind);
     if t < 0 {
         return t;
     }
@@ -126,7 +417,7 @@ fn add[&q, &r](w: &!q exec.Work, one: &r [byte], o: int) -> [] int {
 }
 
 // The table of the room for statement `kind`: its number in the room, or a refusal.
-fn build_room[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, kind: int) -> [file_read] int {
+fn build_room[&z, &q, &b, &f](pg: &!z pager.Pager, w: &!q exec.Work, root: int, kind: int, pb: &b [byte], f: &f [int]) -> [file_read] int {
     if kind == 0 {
         // (every name of a relation and of a constraint as PostgreSQL would have given it: docs/m3-engine.md 6eg 4)
         var nr = pgcat.named_so(pg, w, root);
@@ -150,9 +441,9 @@ fn build_room[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, kind: in
     }
     var rc = 0;
     if kind == 0 {
-        rc = index_rows(pg, w, root);
-    } else if kind == 1 {
-        rc = role_row(w);
+        rc = index_rows(pg, w, root, pb, f);
+    } else if kind == 1 || kind == 3 {
+        rc = role_rows(w, pb, f, kind == 3);
     }
     if rc < 0 {
         return rc;
@@ -161,33 +452,68 @@ fn build_room[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, kind: in
     return k;
 }
 
-// `pg_roles`' row of the one role, `postgres`: as the bootstrap superuser of a new cluster (docs/m3-engine.md 6ek 3).
-fn role_row[&q](w: &!q exec.Work) -> [] int {
+// PostgreSQL 16.15's roles in a cluster made by `initdb -U postgres` (measured: docs/m3-engine.md 6en 3), each name and a space: the bootstrap superuser
+// `postgres`, and its predefined roles, which log in to nothing.
+fn roles() -> [] &static [byte] {
+    return "pg_checkpoint pg_create_subscription pg_database_owner pg_execute_server_program pg_monitor pg_read_all_data pg_read_all_settings pg_read_all_stats pg_read_server_files pg_signal_backend pg_stat_scan_tables pg_use_reserved_connections pg_write_all_data pg_write_server_files postgres ";
+}
+
+// `pg_roles`' rows that the pattern `f` keeps (with none, those not named `pg_...`, as psql's condition): `postgres` as the bootstrap superuser of a new
+// cluster (docs/m3-engine.md 6ek 3), each other inheriting and nothing more; no connection limit, no expiry; a null description for `\du+`.
+fn role_rows[&q, &b, &f](w: &!q exec.Work, pb: &b [byte], f: &f [int], described: bool) -> [] int {
+    let all = roles();
     var rc = 0;
-    region g {
-        let one = alloc_slice[g](256, byte_of(0));
-        var o = isch.text_s(one, 0, "postgres");
-        var i = 0;
-        while i < 5 {
-            o = bool_v(one, o, true);
-            i = i + 1;
+    var a = 0;
+    var z = 0;
+    while rc == 0 && z < len(all) {
+        if int_of(all[z]) == ' ' {
+            let nm = all[a..z];
+            let sup = z - a == 8;
+            var keep = keeps(pb, f, "", nm, true);
+            if f[7] == 0 && !sup {
+                keep = 0;
+            }
+            if keep < 0 {
+                rc = keep;
+            } else if keep == 1 {
+                region g {
+                    let one = alloc_slice[g](256, byte_of(0));
+                    var o = isch.text_v(one, 0, nm);
+                    o = bool_v(one, o, sup);
+                    o = bool_v(one, o, true);
+                    var i = 0;
+                    while i < 3 {
+                        o = bool_v(one, o, sup);
+                        i = i + 1;
+                    }
+                    o = isch.int_v(one, o, 0 - 1);
+                    o = isch.null_v(one, o);
+                    if described {
+                        o = isch.null_v(one, o);
+                    }
+                    o = bool_v(one, o, sup);
+                    o = bool_v(one, o, sup);
+                    rc = add(w, one, o);
+                }
+            }
+            a = z + 1;
         }
-        o = isch.int_v(one, o, 0 - 1);
-        o = isch.null_v(one, o);
-        o = bool_v(one, o, true);
-        o = bool_v(one, o, true);
-        rc = add(w, one, o);
+        z = z + 1;
     }
     return rc;
 }
 
 // A row of `\di`: the index `name` of the table `table`.
-fn index_row[&q, &n, &t](w: &!q exec.Work, name: &n [byte], table: &t [byte]) -> [] int {
+fn index_row[&q, &n, &t, &b, &f](w: &!q exec.Work, name: &n [byte], table: &t [byte], pb: &b [byte], f: &f [int]) -> [] int {
+    let keep = keeps(pb, f, "public", name, true);
+    if keep != 1 {
+        return keep;
+    }
     if len(name) >= 3 && int_of(name[0]) == 'p' && int_of(name[1]) == 'g' && int_of(name[2]) == '_' {
         // (PostgreSQL's `pg_table_is_visible` hides an index named as one of `pg_catalog`'s)
         return codes.cat_system();
     }
-    if temp.find(w, name) > 0 {
+    if (f[7] == 0 || f[6] == 1) && temp.find(w, name) > 0 {
         // (a temporary table of its name, first in PostgreSQL's search path, hides it from `pg_table_is_visible`; a temporary table itself has no
         // index: the engine makes one only by `create temp table ... as`, and takes no key or index on it)
         return codes.cat_temporary();
@@ -206,7 +532,7 @@ fn index_row[&q, &n, &t](w: &!q exec.Work, name: &n [byte], table: &t [byte]) ->
 }
 
 // The branch's indexes: those of the tree (`0x00000000 0x01`, with their tables' names: `pgdesc.facts`), then each table's key, `TABLE_pkey`.
-fn index_rows[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_read] int {
+fn index_rows[&z, &q, &b, &f](pg: &!z pager.Pager, w: &!q exec.Work, root: int, pb: &b [byte], f: &f [int]) -> [file_read] int {
     var rc = 0;
     region g {
         let fs = alloc_slice[g](3 * 512, 0);
@@ -219,7 +545,7 @@ fn index_rows[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file
         while rc == 0 && at < il {
             let l = int_of(idx[at]);
             let tl = int_of(idx[at + 1 + l]);
-            rc = index_row(w, idx[at + 1..at + 1 + l], idx[at + 2 + l..at + 2 + l + tl]);
+            rc = index_row(w, idx[at + 1..at + 1 + l], idx[at + 2 + l..at + 2 + l + tl], pb, f);
             at = at + 2 + l + tl;
         }
         let tn = alloc_slice[g](256, byte_of(0));
@@ -241,7 +567,7 @@ fn index_rows[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file
                 if kk < 0 {
                     rc = exec.too_big();
                 } else {
-                    rc = index_row(w, kn[1..kk], tn[0..tl]);
+                    rc = index_row(w, kn[1..kk], tn[0..tl], pb, f);
                 }
                 going = rc == 0;
             }

@@ -49,10 +49,11 @@ REFUSED = [
     ("unique", "SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relname = 'shelf_code_key' AND pg_catalog.pg_table_is_visible(c.oid)", "catalog-system"),
     ("key cut", "SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relname = '%s' AND pg_catalog.pg_table_is_visible(c.oid)" % (
         "a_shelf_whose_name_is_long_enough_that_its_key_name_is_cut_shor"[:58] + "_pkey"), "catalog-system"),
-    # a name that one of PostgreSQL's own may have (`pg_`, or any of `information_schema`'s where visibility is not asked)
+    # a name that one of PostgreSQL's own has (`pg_`, or one of `information_schema`'s where visibility is not asked)
     ("pg name", "SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relname = 'pg_class' AND pg_catalog.pg_table_is_visible(c.oid)", "catalog-system"),
+    # (a TOAST table's, named by its table's oid: no row of the probe has its name, 6en 3)
+    ("toast name", "SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relname = 'pg_toast_2619'", "catalog-system"),
     ("information_schema's table", "SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relname = 'sql_parts' AND c.relkind = 'r'", "catalog-system"),
-    ("any schema", "SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relname = 'shelf'", "catalog-system"),
     ("a pattern", "SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relname ~ '^(sh.*)$' AND pg_catalog.pg_table_is_visible(c.oid)", "catalog-system"),
     # an oid of PostgreSQL's own relations, or none at all
     ("own oid", "SELECT c.relkind FROM pg_catalog.pg_class c WHERE c.oid = '1259'", "catalog-system"),
@@ -108,6 +109,8 @@ MORE = [
     ("classes", "SELECT c.relname, c.relchecks, c.relhasindex, c.relhastriggers, c.relreplident, c.relkind FROM pg_catalog.pg_class c "
      "WHERE c.relkind IN ('r', 'S') AND c.relnamespace = 2200 ORDER BY 1"),
     ("by name", "SELECT c.relname, c.relkind FROM pg_catalog.pg_class c WHERE c.relname = 'loose' AND pg_catalog.pg_table_is_visible(c.oid)"),
+    # (in any schema: no relation of PostgreSQL's own has the name, 6en)
+    ("any schema", "SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relname = 'shelf'"),
     ("no such name", "SELECT c.relname FROM pg_catalog.pg_class c WHERE c.relname OPERATOR(pg_catalog.~) '^(nothing_here)$' COLLATE pg_catalog.default "
      "AND pg_catalog.pg_table_is_visible(c.oid)"),
     ("no such oid", "SELECT c.relname FROM pg_catalog.pg_class c WHERE c.oid = '999999'"),
@@ -305,6 +308,7 @@ def undeclared(ec):
 # PostgreSQL 16.15's answers (database UTF8, collation C, from template0; `OID:T` the oid of table T as that side gave it), recorded by this file's
 # statements on 16 (`ENGINE_CHECK_ONLY=pgcat`, which on 16 fails where the live answer is another).
 RECORDED = {'by name': ('ok', ['relname', 'relkind'], [19, 18], [['loose', 'r']]),
+ 'any schema': ('ok', ['relname'], [19], [['shelf']]),
  'class Spindle': ('ok',
                    ['relchecks',
                     'relkind',

@@ -1176,13 +1176,16 @@ def with_psql(d):
               "drop table ps"]
     version = subprocess.run(["psql", "--version"], capture_output=True, text=True).stdout.split()
     if len(version) > 2 and version[2].startswith("16."):
-        # `\d TABLE` whole, as psql 16 writes its statements (docs/m3-engine.md 6eg: another major's text is not read), and `\di` and `\df` (6ek;
-        # `\du` lists the cluster's roles, which other tests may have made: tests/engine_pglists.py holds it to PostgreSQL 16's answer)
+        # `\d TABLE` whole, as psql 16 writes its statements (docs/m3-engine.md 6eg: another major's text is not read), `\di` and `\df` (6ek;
+        # `\du` lists the cluster's roles, which other tests may have made: tests/engine_pglists.py holds it to PostgreSQL 16's answer), and the `+`
+        # forms and name patterns that have no size (6en; `\l` names the database, which is the branch's `main` on one side alone)
         script[-2:-2] = ["create table depot (id integer primary key, code text not null unique, label text default 'x', qty integer default 5 "
                          "check (qty >= 0))",
                          "create index depot_label_idx on depot (label)",
                          "create table crate (id integer primary key, depot_id integer references depot(id) on delete cascade, note text)",
-                         "create index crate_note_idx on crate (note)", "\\d depot", "\\d crate", "\\di", "\\df", "drop table crate",
+                         "create index crate_note_idx on crate (note)", "\\d depot", "\\d crate", "\\di", "\\df", "\\d+ depot", "\\d+ crate",
+                         "\\dn+", "\\dt dep*", "\\dt public.c*", "\\dt \"Dep\"*", "\\d dep?t", "\\di *_pkey", "\\di public.*", "\\df foo",
+                         "\\df public.*", "\\dn pub*", "\\dn+ pub*", "drop table crate",
                          "drop table depot"]
     args = []
     for s in script:

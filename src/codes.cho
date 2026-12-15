@@ -81,6 +81,9 @@ pub fn refusal_name(code: int) -> [] &static [byte] {
     if code == cat_pattern() {
         return "catalog-pattern";
     }
+    if code == cat_size() {
+        return "catalog-size";
+    }
     return "engine-unsupported";
 }
 
@@ -141,9 +144,15 @@ pub fn session_in_txn() -> [] int {
     return 0 - 52;
 }
 
-// A pattern of pgJDBC's metadata that PostgreSQL would answer with an error (one ending in its escape character), docs/m3-engine.md 6ei.
+// A pattern of pgJDBC's metadata that PostgreSQL would answer with an error (one ending in its escape character), docs/m3-engine.md 6ei; a name pattern of
+// psql's that is a regular expression psql does not write from `*`, `?`, quoted names and `schema.name` (6en 1).
 pub fn cat_pattern() -> [] int {
     return 0 - 53;
+}
+
+// A relation's or a database's size on disk, which is PostgreSQL's files' (psql's `\dt+`, `\di+`, `\d+`, `\l+`: docs/m3-engine.md 6en 4).
+pub fn cat_size() -> [] int {
+    return 0 - 54;
 }
 
 // A statement of a server whose DELETEs and UPDATEs erase (docs/m3-engine.md 6du), on a tree whose history is not all findable by key (a file from before 6bi): the

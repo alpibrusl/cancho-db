@@ -12,6 +12,7 @@ import cdb.btree;
 import cdb.tables;
 import cdb.pager;
 import cdb.isch;
+import cdb.pgpat;
 import cdb.pgexpr;
 
 // SPDX-License-Identifier: EUPL-1.2
@@ -175,7 +176,7 @@ pub fn rel_name(kind: int) -> [] &static [byte] {
 // The columns built (letters as src/pgcat.cho `spec`'s, `s` an `int2`); after them `#f` the column's type as `format_type(atttypid, atttypmod)` writes
 // it, `#x` its default as psql's subquery of `pg_attrdef` gives it, `#l` its collation's name as psql's subquery of `pg_collation` gives it (`prepass`).
 pub fn spec(kind: int) -> [] &static [byte] {
-    return "attrelid:k attname:n atttypid:o atttypmod:i attnum:s attnotnull:b atthasdef:b attisdropped:b attidentity:c attgenerated:c attcollation:o #f:t #x:t #l:n";
+    return "attrelid:k attname:n atttypid:o atttypmod:i attnum:s attnotnull:b atthasdef:b attisdropped:b attidentity:c attgenerated:c attcollation:o #f:t #x:t #l:n attstorage:c attcompression:c attstattarget:s #c:t";
 }
 
 fn begin_room[&q](w: &!q exec.Work, sp: &static [byte]) -> [] int {
@@ -300,9 +301,24 @@ fn attr_row[&o, &m](one: &!o [byte], rel: int, nm: &m [byte], ty: int, num: int,
     return isch.text_s(one, o, type_text(ty));
 }
 
-// A row of `attr_row` with no default and no collation of its own.
-fn plain[&o](one: &!o [byte], o: int) -> [] int {
-    return isch.null_v(one, isch.null_v(one, o));
+// A row of `attr_row` with no default and no collation of its own, of the type `ty`.
+fn plain[&o](one: &!o [byte], o: int, ty: int) -> [] int {
+    return verbose(one, isch.null_v(one, isch.null_v(one, o)), ty);
+}
+
+// What psql's `\d+ TABLE` reads more of a column of the type `ty` (measured: docs/m3-engine.md 6en 4): `attstorage` (`x` for a type of variable length
+// that may be kept out of line, `p` otherwise), `attcompression` none (`\0`, an empty "char"), `attstattarget` -1 (the default), and the comment,
+// null.
+fn verbose[&o](one: &!o [byte], o: int, ty: int) -> [] int {
+    var at = o;
+    if ty == 25 || ty == 114 || ty == 17 {
+        at = isch.text_s(one, at, "x");
+    } else {
+        at = isch.text_s(one, at, "p");
+    }
+    at = isch.text_s(one, at, "");
+    at = isch.int_v(one, at, 0 - 1);
+    return isch.null_v(one, at);
 }
 
 // The six system columns of the relation `rel` (a table's or a sequence's), as PostgreSQL 16 numbers them (measured: docs/m3-engine.md 6ef 3).
@@ -317,7 +333,7 @@ fn sequence_rows[&q, &o](w: &!q exec.Work, one: &!o [byte], rel: int) -> [] bool
 
 // A column that is not null and has no default, the relation's of `rel`.
 fn fixed[&q, &o](w: &!q exec.Work, one: &!o [byte], rel: int, nm: &static [byte], ty: int, num: int) -> [] bool {
-    return add(w, one, plain(one, attr_row(one, rel, nm, ty, num, true, false, "", "")));
+    return add(w, one, plain(one, attr_row(one, rel, nm, ty, num, true, false, "", ""), ty));
 }
 
 fn pinned[&p](pins: &p [int], np: int, v: int) -> [] bool {
@@ -477,7 +493,7 @@ fn column[&o, &e, &d, &t](one: &!o [byte], e: &e [byte], def: &d [byte], c: int,
     } else {
         o = isch.null_v(one, o);
     }
-    return (isch.null_v(one, o), f);
+    return (verbose(one, isch.null_v(one, o), type_oid(ty)), f);
 }
 
 pub fn either(a: int, b: int) -> [] int {
@@ -639,6 +655,16 @@ pub fn probe_form[&s, &t](sql: &s [byte], toks: &t [int], n: int, ca: int, a: in
     }
     let op = a + 3;
     let eq = toks[4 * op] == lex.t_operator() && toks[4 * op + 2] == 1 && int_of(sql[toks[4 * op + 1]]) == '=';
+    let re = toks[4 * op] == lex.t_operator() && toks[4 * op + 2] == 1 && int_of(sql[toks[4 * op + 1]]) == '~';
+    if re && name(sql, toks, a + 2, n, "relname") && toks[4 * (a + 4)] == lex.t_string() {
+        // 3: `ca.relname ~ '^X$'`, a pattern of psql's as `prepass` writes it (docs/m3-engine.md 6en 3)
+        let s = toks[4 * (a + 4) + 1];
+        let e = s + toks[4 * (a + 4) + 2];
+        if pgpat.psql_regex(sql[s..e]) {
+            return (3, s, e);
+        }
+        return (0, 0, 0);
+    }
     if !eq {
         return (0, 0, 0);
     }
@@ -729,10 +755,10 @@ fn on_oid[&s, &t](sql: &s [byte], toks: &t [int], j: int, n: int, t: int) -> [] 
     return right || left;
 }
 
-// The statement with the forms psql writes that the engine reads otherwise written as it reads them, into `out` (docs/m3-engine.md 6ef 4): its length, or
-// -1 if `out` is too small.
-// - `OPERATOR(pg_catalog.OP)` is `OP`; `COLLATE pg_catalog.default` is nothing (the database's collation is C); `~ '^(NAME)$'`, NAME of letters, digits
-//   and `_`, is `= 'NAME'` (the engine's expressions have no groups: 6ef 4).
+// The statement with the forms psql writes that the engine reads otherwise written as it reads them, into `out` (docs/m3-engine.md 6ef 4): its length,
+// -1 if `out` is too small, or `codes.cat_pattern()` for a pattern psql does not write from `*`, `?`, quotes and a schema (6en 1).
+// - `OPERATOR(pg_catalog.OP)` is `OP`; `COLLATE pg_catalog.default` is nothing (the database's collation is C); `~ '^(X)$'` is `= 'NAME'` where X is a
+//   name (each `\c` the character c), else `~ '^X$'` (the engine's expressions have no groups: 6ef 4, 6en 1).
 // - psql's `CASE WHEN A.reloftype = 0 THEN '' ELSE A.reloftype::pg_catalog.regtype::pg_catalog.text END` is `CASE WHEN A."#t" = '-' THEN '' ELSE A."#t"
 //   END` (`#t` is `0::regtype::text`, `-`, and `reloftype` is 0 in every row: no `oid` is read in the item), named `reloftype` as PostgreSQL names it.
 // - `LEFT JOIN pg_catalog.pg_class T ON (X.col = T.oid)`, of which nothing else is read, is nothing: an oid names one row or none, so the join keeps every row
@@ -755,13 +781,23 @@ fn written[&s, &t, &o, &a](sql: &s [byte], toks: &t [int], n: int, out: &!o [byt
     var o = 0;
     var last = 0;
     var i = 0;
-    while i < n && o >= 0 {
+    var refused = 0;
+    while i < n && o >= 0 && refused == 0 {
         var skip = 0;
         var put = 0;
         var c0 = 0;
         var c1 = 0;
         let (wa, wz) = whole(sql, toks, i, i + 1, n);
-        if kw(sql, toks, i, n, "operator") && is(sql, toks, i + 1, n, '(') && name(sql, toks, i + 2, n, "pg_catalog") && is(sql, toks, i + 3, n, '.') && i + 4 < n && toks[4 * (i + 4)] == lex.t_operator() && is(sql, toks, i + 5, n, ')') {
+        let rel = pgpat.form_at(sql, toks, i, n, reloptions_form());
+        let cdesc = pgpat.form_at(sql, toks, i, n, coldesc_form());
+        if rel > 0 {
+            // psql's `\d+ TABLE`: the table's options and its TOAST table's, none (docs/m3-engine.md 6en 4)
+            skip = rel - i;
+            put = 8;
+        } else if cdesc > 0 {
+            skip = cdesc - i;
+            put = 10;
+        } else if kw(sql, toks, i, n, "operator") && is(sql, toks, i + 1, n, '(') && name(sql, toks, i + 2, n, "pg_catalog") && is(sql, toks, i + 3, n, '.') && i + 4 < n && toks[4 * (i + 4)] == lex.t_operator() && is(sql, toks, i + 5, n, ')') {
             skip = 6;
             put = 1;
             c0 = isch.tb(toks, i + 4);
@@ -826,9 +862,40 @@ fn written[&s, &t, &o, &a](sql: &s [byte], toks: &t [int], n: int, out: &!o [byt
                     }
                 }
             } else if put == 4 {
-                o = isch.put_s(out, o, " = '");
-                o = isch.put(out, o, sql[c0..c1]);
-                o = isch.put_s(out, o, "'");
+                // psql's pattern (docs/m3-engine.md 6en 1): a name `= 'NAME'`, else `~ '^X$'`, or refused
+                region v {
+                    let vb = alloc_slice[v](256, byte_of(0));
+                    let pat = alloc_slice[v](260, byte_of(0));
+                    let vl = pgpat.value_of(sql, c0 - 3, c1 + 3, vb);
+                    var kind = codes.cat_pattern();
+                    var pl = 0;
+                    if vl >= 0 {
+                        let (k2, l2) = pgpat.pattern(vb[0..vl], pat);
+                        kind = k2;
+                        pl = l2;
+                    }
+                    if kind == 1 {
+                        o = isch.put_s(out, o, " = ");
+                        o = pgpat.put_quoted(out, o, pat[0..pl]);
+                    } else if kind == 2 {
+                        o = isch.put_s(out, o, " ~ ");
+                        o = pgpat.put_quoted(out, o, pat[0..pl]);
+                    } else {
+                        refused = kind;
+                    }
+                }
+            } else if put == 8 {
+                o = isch.put_s(out, o, "''");
+                if (is(sql, toks, i - 1, n, ',') || kw(sql, toks, i - 1, n, "select")) && (i + skip >= n || is(sql, toks, i + skip, n, ',') || kw(sql, toks, i + skip, n, "from")) {
+                    o = isch.put_s(out, o, " AS array_to_string");
+                }
+            } else if put == 10 {
+                // `pg_catalog.col_description(a.attrelid, a.attnum)`: the room's `#c`, null (a column has no comment); psql's CASE of `attstattarget` is
+                // computed as written (the target is -1, the default: null)
+                o = isch.put_s(out, o, " a.\"#c\"");
+                if (is(sql, toks, i - 1, n, ',') || kw(sql, toks, i - 1, n, "select")) && (i + skip >= n || is(sql, toks, i + skip, n, ',') || kw(sql, toks, i + skip, n, "from")) {
+                    o = isch.put_s(out, o, " AS col_description");
+                }
             } else {
                 o = isch.put_s(out, o, " ");
             }
@@ -838,8 +905,20 @@ fn written[&s, &t, &o, &a](sql: &s [byte], toks: &t [int], n: int, out: &!o [byt
             i = i + 1;
         }
     }
+    if refused < 0 {
+        return refused;
+    }
     o = isch.put(out, o, sql[last..len(sql)]);
     return o;
+}
+
+// psql's forms of `\d+ TABLE` (6en 4), its aliases as psql writes them.
+fn reloptions_form() -> [] &static [byte] {
+    return "pg_catalog.array_to_string(c.reloptions || array(select 'toast.' || x from pg_catalog.unnest(tc.reloptions) x), ', ')";
+}
+
+fn coldesc_form() -> [] &static [byte] {
+    return "pg_catalog.col_description(a.attrelid, a.attnum)";
 }
 
 // psql's `CASE WHEN A . reloftype = 0 THEN '' ELSE A . reloftype :: [pg_catalog .] regtype :: [pg_catalog .] text END` at `i`: how many tokens, or 0.
@@ -873,24 +952,15 @@ fn of_type[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] int {
     return j + 2 - i;
 }
 
-// For the operator `~` at `j` and the string at `k` `'^(NAME)$'`, NAME of letters, digits and `_`: where NAME is in `sql` (a match of the whole of it,
-// which `=` is), or (-1, 0).
+// For the operator `~` at `j` and the string at `k` `'^(X)$'`, psql's pattern (6en 1): where X is in `sql`, or (-1, 0).
 fn whole[&s, &t](sql: &s [byte], toks: &t [int], j: int, k: int, n: int) -> [] (int, int) {
     if k >= n || toks[4 * j] != lex.t_operator() || toks[4 * j + 2] != 1 || int_of(sql[toks[4 * j + 1]]) != '~' || toks[4 * k] != lex.t_string() {
         return (0 - 1, 0);
     }
     let s = toks[4 * k + 1];
     let e = s + toks[4 * k + 2];
-    if e - s < 5 || int_of(sql[s]) != '^' || int_of(sql[s + 1]) != '(' || int_of(sql[e - 2]) != ')' || int_of(sql[e - 1]) != '$' {
+    if e - s < 4 || int_of(sql[s]) != '^' || int_of(sql[s + 1]) != '(' || int_of(sql[e - 2]) != ')' || int_of(sql[e - 1]) != '$' || s < 1 || e >= len(sql) {
         return (0 - 1, 0);
-    }
-    var i = s + 2;
-    while i < e - 2 {
-        let c = int_of(sql[i]);
-        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
-            return (0 - 1, 0);
-        }
-        i = i + 1;
     }
     return (s + 2, e - 2);
 }
@@ -937,11 +1007,28 @@ fn dropped_join[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] in
     if !(q >= n || toks[4 * q] == lex.t_semicolon() || isch.clause_word(sql, toks, q, n) || kw(sql, toks, q, n, "join") || kw(sql, toks, q, n, "left") || kw(sql, toks, q, n, "inner") || kw(sql, toks, q, n, "cross") || kw(sql, toks, q, n, "right") || kw(sql, toks, q, n, "full") || is(sql, toks, q, n, ',') || is(sql, toks, q, n, ')')) {
         return 0;
     }
-    // (T's alias, and T in the ON: nowhere else)
-    if uses(sql, toks, n, t) != 2 {
+    // (T's alias, and T in the ON: nowhere else; but in psql's `\d+ TABLE`, its options read where `prepass` writes none, 6en 4)
+    var u = uses(sql, toks, n, t);
+    if name(sql, toks, t, n, "tc") && reloptions_in(sql, toks, n) {
+        u = u - 1;
+    }
+    if u != 2 {
         return 0;
     }
     return q - i;
+}
+
+// Whether psql's form of the options of `\d+ TABLE` is in the statement (once).
+fn reloptions_in[&s, &t](sql: &s [byte], toks: &t [int], n: int) -> [] bool {
+    var c = 0;
+    var j = 0;
+    while j < n {
+        if pgpat.form_at(sql, toks, j, n, reloptions_form()) > 0 {
+            c = c + 1;
+        }
+        j = j + 1;
+    }
+    return c == 1;
 }
 
 // psql's subquery of a column's default (6ef 4): `A` is the slot 0 of `seq`'s aliases, `D` 3.
