@@ -3,8 +3,8 @@ module cdb.pgsys;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
-// The names of PostgreSQL 16.15's own relations and functions that a name pattern of psql's may reach (docs/m3-engine.md 6en 3), each list in C's order,
-// each name and a space. Measured in a new database of a cluster made by `initdb` (scripts/pg_throwaway.sh), with `psql -At -c "select relkind, relname
+// The names of PostgreSQL 16.15's own relations, functions and data types that a name pattern of psql's may reach (docs/m3-engine.md 6en 3, 6ep 2), each
+// list in C's order, each name and a space (a type's, and a comma). Measured in a new database of a cluster made by `initdb` (scripts/pg_throwaway.sh), with `psql -At -c "select relkind, relname
 // from pg_class where relnamespace = 11 order by 1, 2"` and `"select distinct proname from pg_proc where pronamespace = 11 order by 1"` (and 13256 for
 // `information_schema`'s functions; its relations are src/jdbcrows.cho `info_names`). `pg_toast`'s are numbered by their tables' oids, and not held.
 
@@ -98,4 +98,15 @@ pub fn proc_names(k: int) -> [] &static [byte] {
 // `information_schema`'s functions: 11 names.
 pub fn info_procs() -> [] &static [byte] {
     return "_pg_char_max_length _pg_char_octet_length _pg_datetime_precision _pg_expandarray _pg_index_position _pg_interval_type _pg_numeric_precision _pg_numeric_precision_radix _pg_numeric_scale _pg_truetypid _pg_truetypmod ";
+}
+
+// The data types of `pg_catalog` (`k` 0: 107, all visible) and the domains of `information_schema` (1: 5, not visible) that psql's `\dT` reads (docs/m3-engine.md
+// 6ep 2: `typrelid` 0 or a composite's, no array), each by its name and, where `format_type` prints it otherwise, by that too (15 of `pg_catalog`'s,
+// `int4` as `integer`; every domain qualified, `information_schema.yes_or_no`): each name and a `,`, in C's order. Measured with `psql -At -c "select
+// t.typname from pg_type t where t.typnamespace = 11 and (psql's two conditions) union select format_type(t.oid, NULL) ..."` (and 13256).
+pub fn type_names(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "\"any\",\"char\",aclitem,any,anyarray,anycompatible,anycompatiblearray,anycompatiblemultirange,anycompatiblenonarray,anycompatiblerange,anyelement,anyenum,anymultirange,anynonarray,anyrange,bigint,bit,bit varying,bool,boolean,box,bpchar,bytea,char,character,character varying,cid,cidr,circle,cstring,date,datemultirange,daterange,double precision,event_trigger,fdw_handler,float4,float8,gtsvector,index_am_handler,inet,int2,int2vector,int4,int4multirange,int4range,int8,int8multirange,int8range,integer,internal,interval,json,jsonb,jsonpath,language_handler,line,lseg,macaddr,macaddr8,money,name,numeric,nummultirange,numrange,oid,oidvector,path,pg_brin_bloom_summary,pg_brin_minmax_multi_summary,pg_ddl_command,pg_dependencies,pg_lsn,pg_mcv_list,pg_ndistinct,pg_node_tree,pg_snapshot,point,polygon,real,record,refcursor,regclass,regcollation,regconfig,regdictionary,regnamespace,regoper,regoperator,regproc,regprocedure,regrole,regtype,smallint,table_am_handler,text,tid,time,time with time zone,time without time zone,timestamp,timestamp with time zone,timestamp without time zone,timestamptz,timetz,trigger,tsm_handler,tsmultirange,tsquery,tsrange,tstzmultirange,tstzrange,tsvector,txid_snapshot,unknown,uuid,varbit,varchar,void,xid,xid8,xml,";
+    }
+    return "cardinal_number,character_data,information_schema.cardinal_number,information_schema.character_data,information_schema.sql_identifier,information_schema.time_stamp,information_schema.yes_or_no,sql_identifier,time_stamp,yes_or_no,";
 }

@@ -17,14 +17,15 @@ import cdb.pgsys;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
-// psql's `\di`, `\du` and `\df` (docs/m3-engine.md 6ek), their `+` forms and their name patterns (6en): each recognised whole in psql 16's text
-// (`head`, then the conditions psql writes with no pattern or a pattern's, then `tail`), and answered from a table of the room: the branch's indexes,
-// PostgreSQL 16.15's roles, and no function; a pattern that lets in a relation or a function of PostgreSQL's own is refused. And the second statement of
-// `\dn PATTERN`, the publications of the schema: none.
+// psql's `\di`, `\du` and `\df` (docs/m3-engine.md 6ek), their `+` forms and their name patterns (6en), and `\dT` and `\dx` (6ep): each recognised whole
+// in psql 16's text (`head`, then the conditions psql writes with no pattern or a pattern's, then `tail`), and answered from a table of the room: the
+// branch's indexes, PostgreSQL 16.15's roles, no function, no type, and `plpgsql`; a pattern that lets in a relation, a function or a type of PostgreSQL's
+// own is refused. And the second statement of `\dn PATTERN`, the publications of the schema: none; and of `\dx+`, the objects of `plpgsql`.
 
 // psql 16's text of each (src/bin/psql/describe.c `listTables`, `describeRoles`, `describeFunctions`, `listSchemas`, as recorded: tests/clients/psql.sql),
 // its runs of blanks outside its strings made one space (`pgpat.squash`), up to its conditions. Kinds: 0 `\di`, 1 `\du` (`\dg` is the same text), 2
-// `\df`, 3 `\du+` (`\dg+`), 4 `\df+`, 5 `\dn PATTERN`'s publications.
+// `\df`, 3 `\du+` (`\dg+`), 4 `\df+`, 5 `\dn PATTERN`'s publications; 6 `\dT`, 7 `\dT+`, 8 `\dx`, 9 `\dx+`'s extensions, 10 the objects of one (6ep:
+// `describeTypes`, `listExtensions`, `listExtensionContents`).
 fn head(k: int) -> [] &static [byte] {
     if k == 0 {
         return "SELECT n.nspname as \"Schema\", c.relname as \"Name\", CASE c.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' WHEN 'i' THEN 'index' WHEN 'S' THEN 'sequence' WHEN 't' THEN 'TOAST table' WHEN 'f' THEN 'foreign table' WHEN 'p' THEN 'partitioned table' WHEN 'I' THEN 'partitioned index' END as \"Type\", pg_catalog.pg_get_userbyid(c.relowner) as \"Owner\", c2.relname as \"Table\" FROM pg_catalog.pg_class c LEFT JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace LEFT JOIN pg_catalog.pg_am am ON am.oid = c.relam LEFT JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid LEFT JOIN pg_catalog.pg_class c2 ON i.indrelid = c2.oid WHERE c.relkind IN (";
@@ -44,11 +45,26 @@ fn head(k: int) -> [] &static [byte] {
     if k == 5 {
         return "SELECT pubname FROM pg_catalog.pg_publication p JOIN pg_catalog.pg_publication_namespace pn ON p.oid = pn.pnpubid JOIN pg_catalog.pg_namespace n ON n.oid = pn.pnnspid WHERE n.nspname = ";
     }
+    if k == 6 {
+        return "SELECT n.nspname as \"Schema\", pg_catalog.format_type(t.oid, NULL) AS \"Name\", pg_catalog.obj_description(t.oid, 'pg_type') as \"Description\" FROM pg_catalog.pg_type t LEFT JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace WHERE (t.typrelid = 0 OR (SELECT c.relkind = 'c' FROM pg_catalog.pg_class c WHERE c.oid = t.typrelid)) AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_type el WHERE el.oid = t.typelem AND el.typarray = t.oid)";
+    }
+    if k == 7 {
+        return "SELECT n.nspname as \"Schema\", pg_catalog.format_type(t.oid, NULL) AS \"Name\", t.typname AS \"Internal name\", CASE WHEN t.typrelid != 0 THEN CAST('tuple' AS pg_catalog.text) WHEN t.typlen < 0 THEN CAST('var' AS pg_catalog.text) ELSE CAST(t.typlen AS pg_catalog.text) END AS \"Size\", pg_catalog.array_to_string( ARRAY( SELECT e.enumlabel FROM pg_catalog.pg_enum e WHERE e.enumtypid = t.oid ORDER BY e.enumsortorder ), E'\\n' ) AS \"Elements\", pg_catalog.pg_get_userbyid(t.typowner) AS \"Owner\", pg_catalog.array_to_string(t.typacl, E'\\n') AS \"Access privileges\", pg_catalog.obj_description(t.oid, 'pg_type') as \"Description\" FROM pg_catalog.pg_type t LEFT JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace WHERE (t.typrelid = 0 OR (SELECT c.relkind = 'c' FROM pg_catalog.pg_class c WHERE c.oid = t.typrelid)) AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_type el WHERE el.oid = t.typelem AND el.typarray = t.oid)";
+    }
+    if k == 8 {
+        return "SELECT e.extname AS \"Name\", e.extversion AS \"Version\", n.nspname AS \"Schema\", c.description AS \"Description\" FROM pg_catalog.pg_extension e LEFT JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace LEFT JOIN pg_catalog.pg_description c ON c.objoid = e.oid AND c.classoid = 'pg_catalog.pg_extension'::pg_catalog.regclass";
+    }
+    if k == 9 {
+        return "SELECT e.extname, e.oid FROM pg_catalog.pg_extension e";
+    }
+    if k == 10 {
+        return "SELECT pg_catalog.pg_describe_object(classid, objid, 0) AS \"Object description\" FROM pg_catalog.pg_depend WHERE refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass AND refobjid = ";
+    }
     return "";
 }
 
 fn kinds() -> [] int {
-    return 6;
+    return 11;
 }
 
 // The conditions psql writes with no pattern.
@@ -58,6 +74,12 @@ fn none(k: int) -> [] &static [byte] {
     }
     if k == 1 || k == 3 {
         return " WHERE r.rolname !~ '^pg_'";
+    }
+    if k == 6 || k == 7 {
+        return " AND n.nspname <> 'pg_catalog' AND n.nspname <> 'information_schema' AND pg_catalog.pg_type_is_visible(t.oid)";
+    }
+    if k == 8 || k == 9 {
+        return "";
     }
     return " WHERE pg_catalog.pg_function_is_visible(p.oid) AND n.nspname <> 'pg_catalog' AND n.nspname <> 'information_schema'";
 }
@@ -70,7 +92,8 @@ fn before(k: int) -> [] &static [byte] {
     return "";
 }
 
-// The columns a pattern's parts are compared with, and the rule of visibility psql writes where the pattern names no schema ("" for none).
+// The columns a pattern's parts are compared with, and the rule of visibility psql writes where the pattern names no schema ("" for none). `\dT`'s
+// name is compared twice, `(t.typname ... OR pg_catalog.format_type(t.oid, NULL) ...)` (`type_twice`).
 fn name_var(k: int) -> [] &static [byte] {
     if k == 0 {
         return "c.relname";
@@ -78,11 +101,17 @@ fn name_var(k: int) -> [] &static [byte] {
     if k == 1 || k == 3 {
         return "r.rolname";
     }
+    if k == 6 || k == 7 {
+        return "(t.typname";
+    }
+    if k == 8 || k == 9 {
+        return "e.extname";
+    }
     return "p.proname";
 }
 
 fn schema_var(k: int) -> [] &static [byte] {
-    if k == 1 || k == 3 {
+    if k == 1 || k == 3 || k == 8 || k == 9 {
         return "";
     }
     return "n.nspname";
@@ -92,8 +121,11 @@ fn visible_rule(k: int) -> [] &static [byte] {
     if k == 0 {
         return "pg_catalog.pg_table_is_visible(c.oid)";
     }
-    if k == 1 || k == 3 {
+    if k == 1 || k == 3 || k == 8 || k == 9 {
         return "";
+    }
+    if k == 6 || k == 7 {
+        return "pg_catalog.pg_type_is_visible(t.oid)";
     }
     return "pg_catalog.pg_function_is_visible(p.oid)";
 }
@@ -105,10 +137,17 @@ fn tail(k: int) -> [] &static [byte] {
     if k == 2 || k == 4 {
         return " ORDER BY 1, 2, 4";
     }
+    if k == 6 || k == 7 {
+        return " ORDER BY 1, 2";
+    }
+    if k == 10 {
+        return " AND deptype = 'e' ORDER BY 1";
+    }
     return " ORDER BY 1";
 }
 
-// The columns of the answer to each, as a table of the room's (src/isch.cho `def_of`; `z` a `timestamptz`): PostgreSQL 16.15's types (6ek 2, 6en 4).
+// The columns of the answer to each, as a table of the room's (src/isch.cho `def_of`; `z` a `timestamptz`, `o` an `oid` of PostgreSQL's numbering):
+// PostgreSQL 16.15's types (6ek 2, 6en 4, 6ep 2 and 3).
 fn spec(k: int) -> [] &static [byte] {
     if k == 0 {
         return "e0:n e1:n e2:t e3:n e4:n";
@@ -124,6 +163,21 @@ fn spec(k: int) -> [] &static [byte] {
     }
     if k == 5 {
         return "pubname:n";
+    }
+    if k == 6 {
+        return "e0:n e1:t e2:t";
+    }
+    if k == 7 {
+        return "e0:n e1:t e2:n e3:t e4:t e5:n e6:t e7:t";
+    }
+    if k == 8 {
+        return "e0:n e1:t e2:n e3:t";
+    }
+    if k == 9 {
+        return "extname:n oid:o";
+    }
+    if k == 10 {
+        return "e0:t";
     }
     return "e0:n e1:n e2:t e3:t e4:t";
 }
@@ -144,6 +198,21 @@ fn items(k: int) -> [] &static [byte] {
     }
     if k == 5 {
         return "SELECT A.pubname FROM ";
+    }
+    if k == 6 {
+        return "SELECT A.e0 AS \"Schema\", A.e1 AS \"Name\", A.e2 AS \"Description\" FROM ";
+    }
+    if k == 7 {
+        return "SELECT A.e0 AS \"Schema\", A.e1 AS \"Name\", A.e2 AS \"Internal name\", A.e3 AS \"Size\", A.e4 AS \"Elements\", A.e5 AS \"Owner\", A.e6 AS \"Access privileges\", A.e7 AS \"Description\" FROM ";
+    }
+    if k == 8 {
+        return "SELECT A.e0 AS \"Name\", A.e1 AS \"Version\", A.e2 AS \"Schema\", A.e3 AS \"Description\" FROM ";
+    }
+    if k == 9 {
+        return "SELECT A.extname, A.oid FROM ";
+    }
+    if k == 10 {
+        return "SELECT A.e0 AS \"Object description\" FROM ";
     }
     return "SELECT A.e0 AS \"Schema\", A.e1 AS \"Name\", A.e2 AS \"Result data type\", A.e3 AS \"Argument data types\", A.e4 AS \"Type\" FROM ";
 }
@@ -211,6 +280,46 @@ fn cond[&s, &b, &f](sq: &s [byte], l: int, p: int, first: bool, var_: &static [b
     return (z + 27, 1);
 }
 
+// `\dT`'s name compared the second time (6ep 0): after the first condition, which ends at `e` with its string at `a`, ` OR pg_catalog.format_type(t.oid,
+// NULL) OPERATOR(pg_catalog.~) `, the same string, ` COLLATE pg_catalog.default)`. Where it ends, or -1 if it is not so.
+fn type_twice[&s](sq: &s [byte], a: int, e: int) -> [] int {
+    let w = " OR pg_catalog.format_type(t.oid, NULL) OPERATOR(pg_catalog.~) ";
+    let n = e - 27 - a;
+    if n <= 0 || !pgpat.starts(sq, e, w) || e + len(w) + n > len(sq) {
+        return 0 - 1;
+    }
+    let b = e + len(w);
+    if !isch.same2(sq[a..a + n], sq[b..b + n]) || !pgpat.starts(sq, b + n, " COLLATE pg_catalog.default)") {
+        return 0 - 1;
+    }
+    return b + n + 28;
+}
+
+// The oid of `\dx+`'s second statement, the string `sq[a..z]` (6ep 3): written into `f[0]` where it is 1 to 10 decimal digits below 2^32, the first not
+// `0` unless it is `0` alone (PostgreSQL's `oidin` reads a leading `0` as octal, and `0x` as hex); 1, or `codes.cat_oid()` for any other string (an
+// `E'...'` among them: its `E` or quote is no digit).
+fn oid_of[&s, &f](sq: &s [byte], a: int, z: int, f: &!f [int]) -> [] int {
+    let n = z - a - 2;
+    if n < 1 || n > 10 || n > 1 && int_of(sq[a + 1]) == '0' {
+        return codes.cat_oid();
+    }
+    var v = 0;
+    var i = a + 1;
+    while i < z - 1 {
+        let c = int_of(sq[i]);
+        if c < '0' || c > '9' {
+            return codes.cat_oid();
+        }
+        v = v * 10 + c - '0';
+        i = i + 1;
+    }
+    if v > 4294967295 {
+        return codes.cat_oid();
+    }
+    f[0] = v;
+    return 1;
+}
+
 // Whether `sq[0..l]` is statement `k`, and its pattern: 1 (`f`: 0..2 the name's pattern, its kind and where in `pb`; 3..5 the schema's; 6 1 if only what
 // is visible; 7 1 if psql wrote a pattern's conditions), 0 if it is not, or a refusal.
 fn matched[&s, &b, &f](sq: &s [byte], l: int, k: int, pb: &!b [byte], f: &!f [int]) -> [] int {
@@ -219,9 +328,12 @@ fn matched[&s, &b, &f](sq: &s [byte], l: int, k: int, pb: &!b [byte], f: &!f [in
         return 0;
     }
     var p = len(h);
-    if k == 5 {
+    if k == 5 || k == 10 {
         let z = pgpat.string_end(sq[0..l], p);
         if z > 0 && z + len(tail(k)) == l && pgpat.starts(sq[0..l], z, tail(k)) {
+            if k == 10 {
+                return oid_of(sq[0..l], p, z, f);
+            }
             return 1;
         }
         return 0;
@@ -236,15 +348,22 @@ fn matched[&s, &b, &f](sq: &s [byte], l: int, k: int, pb: &!b [byte], f: &!f [in
     }
     p = p + len(before(k));
     f[7] = 1;
-    var first = k != 0;
+    var first = k != 0 && k != 6 && k != 7;
     let (p1, r1) = cond(sq, l, p, first, name_var(k), pb, f, 0);
     if p1 < 0 {
         return p1;
     }
+    var q1 = p1;
     if r1 > 0 {
         first = false;
+        if k == 6 || k == 7 {
+            q1 = type_twice(sq[0..l], p + 5 + len(name_var(k)) + 24, p1);
+            if q1 < 0 {
+                return 0;
+            }
+        }
     }
-    let (p2, r2) = cond(sq, l, p1, first, schema_var(k), pb, f, 256);
+    let (p2, r2) = cond(sq, l, q1, first, schema_var(k), pb, f, 256);
     if p2 < 0 {
         return p2;
     }
@@ -290,10 +409,15 @@ fn keeps[&b, &f, &s, &n](pb: &b [byte], f: &f [int], schema: &s [byte], name: &n
 
 // Whether some name of `names` (each and a space) in the schema `schema`, visible or not, passes the pattern: 1 or 0, or a refusal.
 fn keeps_any[&b, &f](pb: &b [byte], f: &f [int], schema: &static [byte], names: &static [byte], visible: bool) -> [] int {
+    return keeps_sep(pb, f, schema, names, visible, ' ');
+}
+
+// The same, each name of `names` ended by `sep` (a type's name may hold a space: `pgsys.type_names`).
+fn keeps_sep[&b, &f](pb: &b [byte], f: &f [int], schema: &static [byte], names: &static [byte], visible: bool, sep: int) -> [] int {
     var a = 0;
     var z = 0;
     while z < len(names) {
-        if int_of(names[z]) == ' ' {
+        if int_of(names[z]) == sep {
             let r = keeps(pb, f, schema, names[a..z], visible);
             if r != 0 {
                 return r;
@@ -305,8 +429,8 @@ fn keeps_any[&b, &f](pb: &b [byte], f: &f [int], schema: &static [byte], names: 
     return 0;
 }
 
-// Whether the pattern lets in a relation or a function of PostgreSQL's own (6en 3), statement `k`: 0, or a refusal (`codes.cat_system()`). psql writes
-// no pattern's conditions without leaving out `pg_catalog`, `pg_toast` and `information_schema`; a pattern's do not.
+// Whether the pattern lets in a relation, a function or a type of PostgreSQL's own (6en 3, 6ep 2), statement `k`: 0, or a refusal (`codes.cat_system()`).
+// psql writes no pattern's conditions without leaving out `pg_catalog`, `pg_toast` and `information_schema`; a pattern's do not.
 fn own_rows[&b, &f](pb: &b [byte], f: &f [int], k: int) -> [] int {
     if f[7] == 0 {
         return 0;
@@ -335,6 +459,11 @@ fn own_rows[&b, &f](pb: &b [byte], f: &f [int], k: int) -> [] int {
         }
         if r == 0 {
             r = keeps_any(pb, f, "information_schema", pgsys.info_procs(), false);
+        }
+    } else if k == 6 || k == 7 {
+        r = keeps_sep(pb, f, "pg_catalog", pgsys.type_names(0), true, ',');
+        if r == 0 {
+            r = keeps_sep(pb, f, "information_schema", pgsys.type_names(1), false, ',');
         }
     }
     if r > 0 {
@@ -444,12 +573,57 @@ fn build_room[&z, &q, &b, &f](pg: &!z pager.Pager, w: &!q exec.Work, root: int, 
         rc = index_rows(pg, w, root, pb, f);
     } else if kind == 1 || kind == 3 {
         rc = role_rows(w, pb, f, kind == 3);
+    } else if kind >= 8 {
+        rc = ext_rows(w, pb, f, kind);
     }
     if rc < 0 {
         return rc;
     }
     vtab.keep(contents(w.vti));
     return k;
+}
+
+// `pg_extension` as a new database of PostgreSQL 16.15's holds it (6ep 3): `plpgsql` alone, its oid 13608, the four objects it is made of, in C's order;
+// the rows of statement `kind` (8 `\dx`, 9 `\dx+`'s first, 10 its second, for the oid `f[0]`) that the pattern `f` keeps.
+fn ext_rows[&q, &b, &f](w: &!q exec.Work, pb: &b [byte], f: &f [int], kind: int) -> [] int {
+    if kind == 10 {
+        if f[0] != 13608 {
+            return 0;
+        }
+        let objs = "function plpgsql_call_handler(),function plpgsql_inline_handler(internal),function plpgsql_validator(oid),language plpgsql,";
+        var rc = 0;
+        var a = 0;
+        var z = 0;
+        while rc == 0 && z < len(objs) {
+            if int_of(objs[z]) == ',' {
+                region g {
+                    let one = alloc_slice[g](128, byte_of(0));
+                    rc = add(w, one, isch.text_v(one, 0, objs[a..z]));
+                }
+                a = z + 1;
+            }
+            z = z + 1;
+        }
+        return rc;
+    }
+    let keep = keeps(pb, f, "pg_catalog", "plpgsql", true);
+    if keep != 1 {
+        return keep;
+    }
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](256, byte_of(0));
+        var o = isch.text_s(one, 0, "plpgsql");
+        if kind == 9 {
+            o = isch.int_v(one, o, 13608);
+        } else {
+            o = isch.text_s(one, o, "1.0");
+            o = isch.text_s(one, o, "pg_catalog");
+            o = isch.text_s(one, o, "PL/pgSQL procedural language");
+        }
+        rc = add(w, one, o);
+    }
+    return rc;
 }
 
 // PostgreSQL 16.15's roles in a cluster made by `initdb -U postgres` (measured: docs/m3-engine.md 6en 3), each name and a space: the bootstrap superuser

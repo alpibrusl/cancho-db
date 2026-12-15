@@ -3944,8 +3944,8 @@ a time: first what the clients send, then the pieces in order, each answered as 
 **0. What the clients send (measured).** `sh tools/record_clients.sh 5652` starts a throwaway PostgreSQL 16.15 (`scripts/pg_throwaway.sh`), turns on
 `log_statement = all`, makes a database `main` (UTF8, collation C) holding two invented tables and an index, runs each command in a session of its own
 behind a marker query, and cuts the server's log into `tests/clients/psql.sql` and `tests/clients/pgjdbc.sql`: statement text only, each under the call
-that sent it, with its parameters. psql 16.15 sends **80** statements: 31 for `\d` (1), `\dt` (1), `\d gadget` (12), `\d widget_part` (12), `\di`,
-`\dn`, `\l`, `\du`, `\df` (1 each), and 49 for their `+` forms and patterns (6en 0). pgJDBC 42.7.15 (`tools/RecordJdbc.java`, the jar from Maven Central held to its SHA-1) sends **45** for what a GUI does on
+that sent it, with its parameters. psql 16.15 sends **94** statements: 31 for `\d` (1), `\dt` (1), `\d gadget` (12), `\d widget_part` (12), `\di`,
+`\dn`, `\l`, `\du`, `\df` (1 each), 49 for their `+` forms and patterns (6en 0), and 14 for `\dv`, `\ds`, `\dT`, `\dx` and theirs (6ep 0). pgJDBC 42.7.15 (`tools/RecordJdbc.java`, the jar from Maven Central held to its SHA-1) sends **45** for what a GUI does on
 connecting and browsing: `SET application_name` and `SHOW TRANSACTION ISOLATION LEVEL` on connecting (its startup message sets `DateStyle`,
 `TimeZone`, `client_encoding`), `version()`, `current_schema()`, `current_database()`, `current_user`, `session_user`, nine `SHOW`s, then
 `getCatalogs`, `getSchemas`, `getTables` twice, and for each table `getColumns`, `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`,
@@ -4046,8 +4046,8 @@ letters); `src/codes.cho` (`catalog-function`, `catalog-oid`).
    statement (`PG16`, `L16` in `tests/engine_pgcat.py`): on 16 the live answer must equal it, on another major (CI's PostgreSQL is 18.7) the engine is
    held to it. Two statements: `select oid, nspname from pg_namespace order by oid` (18 gives `information_schema` the oid 13330) and `\l` (17 renamed
    `daticulocale`, so psql 16's statement is 42703 there).
-2. The recordings through the test program (the same command): psql's 80, **4 answered** by this slice (`\d`, `\dt`, `\dn`, `\l`), 6 more by
-   6ef, 18 by 6eg, 3 by 6ek and 43 by 6en, 6 refused on purpose (6en 2); pgJDBC's 45, **1 answered** by this slice (`getCatalogs`), 17 more by 6eh, 15 by 6ei, 3 by 6ej and 9 by
+2. The recordings through the test program (the same command): psql's 94, **4 answered** by this slice (`\d`, `\dt`, `\dn`, `\l`), 6 more by
+   6ef, 18 by 6eg, 3 by 6ek, 43 by 6en and 12 by 6ep, 8 refused on purpose (6en 2, 6ep 1); pgJDBC's 45, **1 answered** by this slice (`getCatalogs`), 17 more by 6eh, 15 by 6ei, 3 by 6ej and 9 by
    6em: all 45.
 3. psql 16 against the server (`tests/engine_wire.py`, `with_psql`): `\d`, `\dt` and `\dn` print what they print against PostgreSQL, with a table and a
    `bigserial` table. `tests/engine_branches.py`: `pg_database` lists the five branches, from `main` and from a branch.
@@ -4298,7 +4298,7 @@ column made before 6ej, refused at S5 (6ef 3); one made since is answered (6ej 2
      to S8 refused and answered before the second), `catalog-function` 4 (`lower(t) <> ''`, `lower(t) = t`, `octet_length`, an `in` of a `bigint`), `catalog-relation` 2 (two
      different oids, a statement that goes on after psql's).
    - On 16 the live answers must equal the recorded ones (`ROWS`, `HEADS`); on another major the engine is held to them and the server is not asked.
-2. The recordings (the same command): of psql's 31 statements of commands with no `+` or pattern, **28 answered** by 6ee, 6ef and this slice (6ee's 4, 6ef's 6, and S6 to S14 of `\d gadget` and
+2. The recordings (the same command): of the 31 statements of psql's first ten commands (6ee 0: no `+` or pattern), **28 answered** by 6ee, 6ef and this slice (6ee's 4, 6ef's 6, and S6 to S14 of `\d gadget` and
    `\d widget_part`), the other 3 (`\di`, `\du`, `\df`) by 6ek; pgJDBC's 34 as in 6ee 2.
 3. psql 16.15 against the server and against PostgreSQL 16.15, the same statements: `\d depot` and `\d crate` print the same bytes
    (`tests/engine_wire.py` `with_psql`, run by `scripts/check.sh` where `psql` is 16; 28 statements, 111 lines). By hand, with
@@ -4588,9 +4588,9 @@ differ from 16's (its `pg_type` is not recorded here).
 
 *Each statement is a choice (marked), a read (with the file), measured (with its command), or open.*
 
-**Why (choice).** Of the 31 statements psql 16 sends for its commands with no `+` or pattern (6ee 0), 6ee to 6eg answer 28; the other three are `\di`, `\du` and `\df`, one statement
-each, which read `pg_index`, `pg_roles` and `pg_proc` (each refused `catalog-relation` without this slice). They are the last of psql's commands the
-recording holds, and the lists a person types after `\d`.
+**Why (choice).** Of the 31 statements psql 16 sends for the ten commands 6ee 0 recorded first (no `+` or pattern), 6ee to 6eg answer 28; the other three are `\di`, `\du` and `\df`, one statement
+each, which read `pg_index`, `pg_roles` and `pg_proc` (each refused `catalog-relation` without this slice). They are the last of those ten, and the
+lists a person types after `\d`.
 
 **1. What they read (read: `tests/clients/psql.sql`, statements 27, 30 and 31).**
 - `\di`: `pg_class` of kind `i` or `I` joined to `pg_namespace`, `pg_am`, `pg_index` and the index's table in `pg_class`, the system schemas
@@ -4654,7 +4654,7 @@ than PostgreSQL's own (the engine logs in no other, 6eh). Functions (`\df`'s ans
      in `\df`).
    - PostgreSQL 16's answers are recorded in the test (`RECORDED`). On 16 the live answers must equal them (for `\du`, the live row of `postgres`:
      the cluster the gate runs on may hold the roles of other tests); on another major (CI's 18.7) the engine is held to them.
-2. The recordings through the test program (the same command): psql's 31 statements of commands with no `+` or pattern, **31 answered** (28 before
+2. The recordings through the test program (the same command): the 31 statements of psql's first ten commands (6ee 0), **31 answered** (28 before
    this slice), 6en 2 the others; pgJDBC's 45, 45 answered (6em's nine among them).
 3. psql 16.15 against the server and against PostgreSQL 16.15, the same tables: `\di` and `\df` print the same bytes (`tests/engine_wire.py`
    `with_psql`, run by `scripts/check.sh` where `psql` is 16). By hand, `psql -X -c '\di' -c '\du' -c '\df'` against `build/engine` and a throwaway
@@ -4844,8 +4844,8 @@ answers to these statements (CI's run prints them).
 (`\dt gad*`, `\d gadget`, `\di *_pkey`), and each such text was refused `catalog-relation` or `catalog-system`. This slice answers the `+` forms and
 patterns of the commands 6ee to 6ek answer, as PostgreSQL 16.15 answers them, or refuses them with a tag where an exact answer cannot be given.
 
-**0. What psql sends (measured).** `sh tools/record_clients.sh PORT` records 25 more commands, so `tests/clients/psql.sql` holds **80** statements
-(31 before): `\d+ gadget` (12), `\dt+`, `\di+`, `\d+`, `\dn+`, `\l+`, `\du+`, `\dg`, `\dg+`, `\df+`, `\dt gad*`, `\dt public.wid*`, `\dt "Gad"*`,
+**0. What psql sends (measured).** `sh tools/record_clients.sh PORT` records 25 more commands than 6ek's, 49 statements (31 before; 6ep's
+14 make 94): `\d+ gadget` (12), `\dt+`, `\di+`, `\d+`, `\dn+`, `\l+`, `\du+`, `\dg`, `\dg+`, `\df+`, `\dt gad*`, `\dt public.wid*`, `\dt "Gad"*`,
 `\dt *`, `\d gad?et` (12), `\di *_pkey`, `\di public.*`, `\df foo`, `\df public.*`, `\du post*`, `\du *`, `\dn pub*` (2), `\dn+ pub*` (2), `\l main`
 and `\dt+ gad*` (1 each). `\dg` sends `\du`'s text and `\dg+` `\du+`'s. `\dn PATTERN` sends a second statement, the publications of the schema the
 pattern names (`WHERE n.nspname = 'pub*'`, the pattern as typed).
@@ -4903,8 +4903,8 @@ c.relnamespace where n.nspname = 'pg_catalog' group by 1"` and the like; the nam
   calls `pg_table_size`, `pg_relation_size`, `pg_total_relation_size`, `pg_indexes_size` or `pg_database_size` reading these relations is refused
   `catalog-size` before anything else (`pgcat.sized`).
 
-**Out of scope here.** Sizes (refused). psql 18's text. The other commands (`\dv`, `\ds`, `\dT`, `\dx`, ...) and patterns of them. Roles other
-than PostgreSQL's 15 (the engine makes none). A function (there are none to list).
+**Out of scope here.** Sizes (refused). psql 18's text. The other commands and patterns of them (`\dv`, `\ds`, `\dT` and `\dx` are 6ep's).
+Roles other than PostgreSQL's 15 (the engine makes none). A function (there are none to list).
 
 **Where.** `src/pgpat.cho` (new: the patterns, `squash`, `form_at`, `plain_strings`), `src/pgsys.cho` (new: `pg_catalog`'s relations and
 functions, made from 16.15), `src/pglists.cho` (the six statements, their conditions, `own_rows`, `role_rows`), `src/pgcat.cho` (the probe's rows
@@ -4925,8 +4925,8 @@ four columns), `src/codes.cho` (`catalog-size`), `tools/record_clients.sh`.
      `\df`), `catalog-size` 5, `escape-string` 1, `catalog-function` 1 (`obj_description` of a schema named in another catalogue),
      `catalog-relation` 1 (`\di *_pkey` with `COLLATE pg_catalog."POSIX"`: not psql's text).
    - On 16 the live answers must equal the recorded ones (`RECORDED`, written by `PGPLUS_DUMP=FILE`); on another major the engine is held to them.
-2. The recordings (the same command): psql's 80, **74 answered**, 5 refused `catalog-size` (`\dt+`, `\di+`, `\d+`, `\l+`, `\dt+ gad*`) and 1
-   `catalog-system` (`\dt *`), as `tests/engine_pgcat.py` `PSQL_REFUSED` requires; pgJDBC's 45, 45 answered.
+2. The recordings (the same command): of psql's 49 statements of these commands, **43 answered**, 5 refused `catalog-size` (`\dt+`, `\di+`, `\d+`,
+   `\l+`, `\dt+ gad*`) and 1 `catalog-system` (`\dt *`), as `tests/engine_pgcat.py` `PSQL_REFUSED` requires; pgJDBC's 45, 45 answered.
 3. psql 16.15 against the server and against PostgreSQL 16.15, the same tables (`tests/engine_wire.py` `with_psql`): `\d+ depot`, `\d+ crate`,
    `\dn+`, `\dt dep*`, `\dt public.c*`, `\dt "Dep"*`, `\d dep?t`, `\di *_pkey`, `\di public.*`, `\df foo`, `\df public.*`, `\dn pub*` and
    `\dn+ pub*` print the same bytes (43 statements, 237 lines).
@@ -4984,6 +4984,111 @@ judges it by `tests/paths_check.py` on that program alone; all 34 are killed, mo
 **Not done.** A path the language refuses is refused, not repaired: a page file named `x..pages` cannot be used, and an operator names it
 otherwise. The `Exec` of `shadow` has the same rule (`exec_covers`); the engine's name is a part of ENGINE, which is asked, so it is not asked
 again.
+
+## 6ep. psql's `\dv`, `\ds`, `\dT` and `\dx`, their `+` forms and patterns
+
+*Each statement is a choice (marked), a read (with the file), measured (with its command), or open.*
+
+**Why (choice).** After 6en psql's lists of relations, indexes, schemas, databases, roles and functions were answered. The next lists a person
+types are the views (`\dv`), the sequences (`\ds`), the data types (`\dT`) and the extensions (`\dx`); each was refused `catalog-relation` but
+`\dv` and `\ds`, which 6ee's `pg_class` and 6en's patterns answered without anyone having checked them. This slice checks those and answers the
+other two, as PostgreSQL 16.15 answers them, or refuses them with a tag.
+
+**0. What psql sends (measured).** `sh tools/record_clients.sh PORT` records 13 more commands, so `tests/clients/psql.sql` holds **94** statements
+(80 before): `\dv`, `\ds`, `\dT`, `\dx`, `\dv+`, `\ds+`, `\dT+`, `\dx+` (2), `\dv gad*`, `\ds gad*`, `\dT gad*`, `\dT+ gad*` and `\dx plpgsql`
+(1 each but `\dx+`).
+- `\dv` and `\ds` send `\dt`'s statement with `relkind IN ('v','')` and `('S','')` and no join to `pg_am`; with a pattern, `('v','s','')` and
+  `('S','s','')`. Their `+` forms add `relpersistence`'s CASE, `pg_size_pretty(pg_table_size(c.oid))` and `obj_description(c.oid, 'pg_class')`.
+- `\dT` reads `pg_type` joined to `pg_namespace`: the types whose `typrelid` is 0 or names a composite type (`relkind = 'c'`), no array (the
+  `NOT EXISTS` over `typelem` and `typarray`), `pg_catalog` and `information_schema` left out, `pg_type_is_visible`; 3 columns, `ORDER BY 1, 2`.
+  A pattern is written twice: `(t.typname ~ X OR pg_catalog.format_type(t.oid, NULL) ~ X)`, then the schema's condition or the visibility.
+  `\dT+` has 8 columns (`Internal name`, `Size`, `Elements` from `pg_enum`, `Owner`, `Access privileges`).
+- `\dx` reads `pg_extension` joined to `pg_namespace` and `pg_description`; 4 columns, `ORDER BY 1`. A pattern is a name alone: `\dx a.b` is psql's
+  error (`improper qualified name`) and sends nothing.
+- `\dx+` sends `SELECT e.extname, e.oid FROM pg_catalog.pg_extension e ORDER BY 1` (with a pattern, its condition), then for each row
+  `pg_describe_object(classid, objid, 0)` over `pg_depend` where `refobjid = 'OID'`, the oid the first answered, as a string.
+Measured with psql's `-E` against a throwaway 16.15 too (`\dT public.gad*`, `\dT *.gad*`, `\dx+ plpgsql`, `\dx a.b`): the schema's condition
+is `AND n.nspname OPERATOR(pg_catalog.~) '^(X)$' COLLATE pg_catalog.default` in the visibility's place, as 6en 1 says of the others.
+
+**1. `\dv` and `\ds` (measured: no code).** Both read 6ee's `pg_class` as `\dt` does, so they are answered by its room and its probe, and their
+patterns by 6en 1 and 3. `\dv` lists nothing (the engine has no view); `\ds` lists each `create sequence`, and the sequence PostgreSQL makes for
+each `serial`, `bigserial` and identity column (`TABLE_COLUMN_seq`, 6ee 2), as PostgreSQL 16.15 lists them. Their refusals come from the same
+rules: `\dv *`, `\dv pg_stat*` and `\dv *.tables` reach PostgreSQL's views and are refused `catalog-system`; `\dv+` and `\ds+` call
+`pg_table_size` and are refused `catalog-size` (6en 4); while the connection holds a temporary table, both are refused `catalog-temporary` (6ee 5),
+as `\d` and `\dt` are.
+
+**2. `\dT` and `\dT+` (choice; measured).** Recognised whole as 6ek's (`src/pglists.cho`): psql's head, its conditions with no pattern or a
+pattern's (the name's written twice, the same string in both places, or it is not psql's text), its ORDER BY.
+- *The answer: no row.* The engine makes no type a statement can name (no `CREATE TYPE`, `CREATE DOMAIN`); a table's row type has the `typrelid`
+  of a relation of kind `r`, and its array type is an array, so psql's own conditions leave out every type of the branch's. On 16.15 `\dT` over
+  the recording's tables answers no row (`public` holds 4 types: the two tables' row types and their arrays; a sequence has none).
+- *PostgreSQL's own types.* With a pattern psql drops its condition on the system schemas. Measured on a new 16.15 database (`psql -At -c
+  "select n.nspname, count(*) from pg_type t join pg_namespace n on n.oid = t.typnamespace where (psql's two conditions) group by 1"`):
+  `pg_catalog` holds **107** such types, all visible, 15 of them printed by `format_type` otherwise than named (`int4` is `integer`, `timestamptz`
+  `timestamp with time zone`, `char` `"char"`); `information_schema` holds **5** domains, not visible, printed qualified
+  (`information_schema.cardinal_number`). Both names of each are in `src/pgsys.cho` `type_names`. A pattern that passes either name of one of the
+  112 (`\dT int*`, `\dT *`, `\dT pg_catalog.*`, `\dT "timestamp with time zone"`, `\dT *.card*`) is refused `catalog-system`; one that passes none
+  (`\dT gad*`, `\dT public.*`, `\dT *.gad*`) is answered with no row.
+- `\dT+`'s columns: `Schema` `name`, `Name` `text`, `Internal name` `name`, `Size`, `Elements` `text`, `Owner` `name`, `Access privileges`,
+  `Description` `text` (measured: psql's statement and `\gdesc` on 16.15).
+- Neither depends on a temporary table: its row type is of a relation of kind `r`, which psql leaves out.
+
+**3. `\dx` and `\dx+` (choice; measured).** Recognised whole in the same way.
+- `\dx`: the one extension of a new 16.15 database: `plpgsql | 1.0 | pg_catalog | PL/pgSQL procedural language` (`name`, `text`, `name`, `text`),
+  kept or not by the pattern (6en 1: a name compared with `=`, or the regular expression of the subset).
+- `\dx+`'s first statement: `plpgsql` and its oid, **13608**, as `oid` (26). The number is a choice: it is 16.15's on this machine, but `initdb`
+  numbers `plpgsql` after the objects it makes before it, among them a collation for each locale the machine has (853 here, oids 12344 to 13196:
+  `select min(oid), max(oid), count(*) from pg_collation where oid >= 10000`), so another machine's PostgreSQL may give it another. The test
+  reads each side's own oid, and holds the engine to 13608.
+- `\dx+`'s second statement: for `refobjid = '13608'` plpgsql's 4 objects in C's order (`function plpgsql_call_handler()`,
+  `function plpgsql_inline_handler(internal)`, `function plpgsql_validator(oid)`, `language plpgsql`), `Object description` `text`; for any other
+  oid, no row. The string is read where it is 1 to 10 decimal digits below 2^32, the first not `0` unless it is `0` alone; any other string is
+  refused `catalog-oid`. PostgreSQL's `oidin` reads with `strtoul` of base 0 (measured on 16.15: `select '010'::oid` is 8, `'0x3528'` and
+  `' 13608'` are 13608, `'013608'` is 22P02, `'4294967296'` 22003), so a leading `0` is octal and is refused rather than read as decimal.
+- Neither depends on the branch.
+
+**4. Refusals (choice).** No new tag: `catalog-system`, `catalog-size`, `catalog-temporary`, `catalog-oid` and `catalog-pattern` (any other regular
+expression psql passes on, 6en 1) as above; any text but psql 16's goes on as any statement does, refused `catalog-relation` (`pg_type`,
+`pg_extension` and `pg_depend` are not computed).
+
+**Out of scope here.** psql 18's text. A type, a domain, a view or an extension a statement makes (the engine makes none). `\dv+` and `\ds+`
+(sizes, refused). Other backslash commands (`\dm`, `\dE`, `\dD`, `\dc`, ...).
+
+**Where.** `src/pglists.cho` (the five statements: `\dT`, `\dT+`, `\dx`, `\dx+`'s two; `type_twice`, `oid_of`, `ext_rows`), `src/pgsys.cho`
+(`type_names`), `tools/record_clients.sh`.
+
+**Measured.**
+
+1. `ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5842 python3 tests/engine_check.py build/enginecheck` (`tests/engine_pgmore.py`, run by
+   `tests/engine_pgcat.py` and `scripts/check.sh`), over 6ee's tables (two tables, a `bigserial`, an identity, a sequence, an index):
+   - **35 statements answered as PostgreSQL 16.15 answers them**, names, types and rows: 12 in psql's recorded text of the 11 commands it answers
+     (`\dv`, `\ds`, `\dT`, `\dT+`, `\dx`, `\dx+`, `\dv gad*`, `\ds gad*`, `\dT gad*`, `\dT+ gad*`, `\dx plpgsql`); 18 written as psql writes
+     other patterns (`\ds part*`, `\ds *_seq`, `\ds public.*`, `\dv nothing`, `\dT public.*`, `\dT public.gad*`, `\dT *.gad*`,
+     `\dT information_schema.x*`, `\dT "information_schema.yes_or_no"` (not visible, so no row), `\dT+ public.gad*`, `\dx pl*`, `\dx nothing`,
+     `\dx+ plpgsql` (2), `\dx+ nothing`) or naming another oid (`'0'`, `'1'`, `'4294967295'`: no row); and `\dT`, `\dT gad*`, `\dx`, `\dx+` (5)
+     while a temporary table is held.
+   - **32 refused on purpose**, each beside PostgreSQL's answer: `catalog-system` 11 (`\dv *`, `\dv pg_stat*`, `\dv *.tables`, `\dT int*`,
+     `\dT+ int*`, `\dT *`, `\dT pg_catalog.*`, `\dT "timestamp with time zone"`, `\dT *.card*`, `\dT information_schema.s*`,
+     `\dT *."information_schema.yes_or_no"`), `catalog-oid` 8 (`' 13608'`, `'0x3528'`, `'010'`, `E'13608'`, which PostgreSQL answers; `'abc'`,
+     `''`, `'4294967296'`, `'18446744073709565224'`, which it refuses), `catalog-relation` 6 (psql's text otherwise: `\dT`'s two strings unlike,
+     its second comparison of `format_type(t.oid, (-1))` or in `COLLATE pg_catalog."POSIX"`, `\dx` with a schema's condition, a visibility, or
+     `LIMIT 1`), `catalog-temporary` 3 (`\dv`, `\ds`, `\ds gad*`), `catalog-size` 2 (`\dv+`, `\ds+`), `catalog-pattern` 2 (`\dT gad|wid`,
+     `\dx pl+`).
+   - On 16 the live answers must equal the recorded ones (`RECORDED`, written by `PGMORE_DUMP=FILE`); on another major the engine is held to them.
+2. The recordings (the same command): psql's 94, **86 answered**, 8 refused as `tests/engine_pgcat.py` `PSQL_REFUSED` requires (6en's 6, and
+   `\dv+` and `\ds+` `catalog-size`); pgJDBC's 45, 45 answered.
+3. psql 16.15 against the server and against PostgreSQL 16.15, the same tables (`tests/engine_wire.py` `with_psql`): `\dv`, `\ds`, `\ds bin*`,
+   `\dT`, `\dT+`, `\dT dep*`, `\dx`, `\dx+` and `\dx plpgsql` print the same bytes, with a `serial` and a `create sequence` beside 6en's tables
+   (55 statements, 291 lines in all).
+
+**Mutants.** `PG_E2E_PORT=5842 MUTANT_ONLY='pgcat: ' MUTANT_FILES=src/pglists.cho,src/pgsys.cho python3 tests/mutants.py engine $(which cancho)`,
+judged by `pgcat`: this slice's 53 (each statement's text, conditions, columns, names and types; `\dT`'s second comparison; the oid's digits,
+its leading `0`, its bound; the types and domains a pattern reaches, by either name and visibility; `plpgsql`'s rows) and 1 earlier one rewritten
+for the code it guards (`kinds`), all killed, with the 35 older ones of the two files; 286 `pgcat:` in all. Two changes are not mutants, being
+the same statement either way: `type_twice`'s -1 left unread (no condition begins at -1, so the statement is not psql's, `catalog-relation`),
+and `\dx`'s conditions of no pattern, `""`, being those of a pattern with none written.
+
+**Open.** psql 18's text of these statements, recorded beside 16's.
 
 ## 7. Taking over, safely
 
