@@ -26,7 +26,8 @@ import cdb.temp;
 // a routine's columns, `getProcedureColumns` and `getFunctionColumns` (one text, 6eq). What `matched` finds is in `ps`: [0]
 // the family, [1] the parameter of the schema's filter (0: none; the referenced table's for 5 and 6), [2] the relation's (a procedure's; the referenced
 // table's; the type's name or oid), [3] the column's, [4] 1 for `getIndexInfo`'s unique alone, [5] 1 if `getTables` names table types, [6] which (a bit
-// for each `clause`), [7] how many parameters, [8] and [9] the referencing table's schema and name (5 and 6).
+// for each `clause`), [7] how many parameters, [8] and [9] the referencing table's schema and name (5 and 6), [10] to [13] where parameter 1 to 4 is
+// written as a value in the text, plus one (0: it is `$n`; 6er).
 pub fn max_text() -> [] int {
     return 8192;
 }
@@ -172,18 +173,77 @@ fn param[&s](s: &s [byte], i: int, t: &static [byte], n: int) -> [] int {
     return j;
 }
 
-// A filter `t` with the next parameter, if it is at `i`: where it ends (`ps[slot]` its parameter), else `i`.
-fn take[&s, &p](s: &s [byte], i: int, t: &static [byte], ps: &!p [int], slot: int) -> [] int {
+// A value pgJDBC writes into the text where `$n` would be in its simple-protocol mode (docs/m3-engine.md 6er), at `i`: `('...')`, or `(E'...')` when the
+// value holds a backslash, each quote doubled and in the second each backslash too; then `)`, or `::int8)` where `cast`. Where it ends, or -1.
+fn written[&s](s: &s [byte], i: int, cast: bool) -> [] int {
+    var j = lit(s, i, "('");
+    let e = j < 0;
+    if e {
+        j = lit(s, i, "(E'");
+    }
+    while j >= 0 && j < len(s) {
+        let c = int_of(s[j]);
+        if c == '\'' && lit(s, j, "''") < 0 {
+            if cast {
+                return lit(s, j + 1, "::int8)");
+            }
+            return lit(s, j + 1, ")");
+        }
+        if e && c == '\\' && lit(s, j, "\\\\") < 0 {
+            return 0 - 1;
+        }
+        if c == '\'' || e && c == '\\' {
+            j = j + 1;
+        }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+// The value `written` at `i` into `out`: its length, or -2 if it does not fit.
+fn written_value[&s, &o](s: &s [byte], i: int, out: &!o [byte]) -> [] int {
+    var j = lit(s, i, "('");
+    let e = j < 0;
+    if e {
+        j = lit(s, i, "(E'");
+    }
+    var o = 0;
+    while j < len(s) && (int_of(s[j]) != '\'' || lit(s, j, "''") >= 0) {
+        if o >= len(out) {
+            return 0 - 2;
+        }
+        out[o] = s[j];
+        o = o + 1;
+        if int_of(s[j]) == '\'' || e && int_of(s[j]) == '\\' {
+            j = j + 1;
+        }
+        j = j + 1;
+    }
+    return o;
+}
+
+// A filter `t` with the next parameter, if it is at `i`, as `$n` or `written` (`cast` as there): where it ends (`ps[slot]` its parameter), else `i`.
+fn take_as[&s, &p](s: &s [byte], i: int, t: &static [byte], ps: &!p [int], slot: int, cast: bool) -> [] int {
     if i < 0 {
         return i;
     }
-    let j = param(s, i, t, ps[7] + 1);
+    var j = param(s, i, t, ps[7] + 1);
+    var at = 0 - 1;
+    if j < 0 {
+        at = lit(s, i, t);
+        j = written(s, at, cast);
+    }
     if j < 0 {
         return i;
     }
     ps[7] = ps[7] + 1;
     ps[slot] = ps[7];
+    ps[9 + ps[7]] = at + 1;
     return j;
+}
+
+fn take[&s, &p](s: &s [byte], i: int, t: &static [byte], ps: &!p [int], slot: int) -> [] int {
+    return take_as(s, i, t, ps, slot, false);
 }
 
 // Whether `s` ends with `t` at `i`, and nothing after.
@@ -193,7 +253,7 @@ fn ends[&s](s: &s [byte], i: int, t: &static [byte]) -> [] bool {
 
 // How many ints `matched` fills.
 fn slots() -> [] int {
-    return 10;
+    return 14;
 }
 
 fn max_keys() -> [] &static [byte] {
@@ -378,8 +438,9 @@ fn rest_more[&s, &p](s: &s [byte], i: int, f: int, ps: &!p [int]) -> [] int {
         }
         return 0 - 1;
     }
-    // (19: the oid pgJDBC binds as a `bigint`, which the Parse wrote into the text as a cast, src/wire.cho `typed`)
-    var j = take(s, i, " pg_type.oid OPERATOR(pg_catalog.=) ", ps, 2);
+    // (19: the oid pgJDBC binds as a `bigint`, which the Parse wrote into the text as a cast, src/wire.cho `typed`; or writes into the text as an
+    // `int8`, 6er)
+    var j = take_as(s, i, " pg_type.oid OPERATOR(pg_catalog.=) ", ps, 2, true);
     let c = lit(s, j, "::bigint");
     if c >= 0 {
         j = c;
@@ -443,7 +504,6 @@ pub fn recognized[&s](sql: &s [byte]) -> [] bool {
 
 // ---- the answer
 
-// The parameter `k` (0: no filter) into `out`: its length, -2 for none, -1 for a null; or a refusal past `out`.
 // The text of parameter `k` (`$1` first) of the statement into `out`: its length; -1 if it is a null or is not bound (a Describe's, before its values),
 // -2 if it does not fit.
 fn param_of[&q, &o](w: &q exec.Work, k: int, out: &!o [byte]) -> [] int {
@@ -462,11 +522,17 @@ fn param_of[&q, &o](w: &q exec.Work, k: int, out: &!o [byte]) -> [] int {
     return exec.copy(contents(w.ar), a, l, out, 0);
 }
 
-fn value_of[&q, &o](w: &q exec.Work, k: int, out: &!o [byte]) -> [] int {
+// The value of parameter `k` (0: no filter) of the squashed text `s` into `out`, bound or `written` (6er): its length, -2 for none, -1 for a null; or a refusal.
+fn value_of[&q, &s, &p, &o](w: &q exec.Work, s: &s [byte], ps: &p [int], k: int, out: &!o [byte]) -> [] int {
     if k == 0 {
         return 0 - 2;
     }
-    let l = param_of(w, k, out);
+    var l = 0;
+    if ps[9 + k] > 0 {
+        l = written_value(s, ps[9 + k] - 1, out);
+    } else {
+        l = param_of(w, k, out);
+    }
     if l == 0 - 2 {
         return exec.too_big();
     }
@@ -573,7 +639,7 @@ pub fn rewrite[&z, &q, &b, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &b 
     region r {
         let sq = alloc_slice[r](max_text(), byte_of(0));
         let ps = alloc_slice[r](slots(), 0);
-        let l = pgfoot.squash(sql, sq);
+        let l = pgfoot.squash_kept(sql, sq);
         var f = 0 - 1;
         if l > 0 {
             f = matched(sq[0..l], ps);
@@ -584,11 +650,11 @@ pub fn rewrite[&z, &q, &b, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &b 
             let col = alloc_slice[r](256, byte_of(0));
             let fs = alloc_slice[r](256, byte_of(0));
             let frel = alloc_slice[r](256, byte_of(0));
-            let nl = value_of(w, ps[1], ns);
-            let rl = value_of(w, ps[2], rel);
-            let cl = value_of(w, ps[3], col);
-            let fl = value_of(w, ps[8], fs);
-            let frl = value_of(w, ps[9], frel);
+            let nl = value_of(w, sq[0..l], ps, ps[1], ns);
+            let rl = value_of(w, sq[0..l], ps, ps[2], rel);
+            let cl = value_of(w, sq[0..l], ps, ps[3], col);
+            let fl = value_of(w, sq[0..l], ps, ps[8], fs);
+            let frl = value_of(w, sq[0..l], ps, ps[9], frel);
             let eq = equal(f);
             if nl < 0 - 2 || rl < 0 - 2 || cl < 0 - 2 || fl < 0 - 2 || frl < 0 - 2 {
                 rc = exec.too_big();

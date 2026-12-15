@@ -56,6 +56,15 @@ main | public | crate_flag | INDEX | null |  |  |  |  |
 main | public | crate_pkey | INDEX | null |  |  |  |  | 
 main | public | crate_two | INDEX | null |  |  |  |  | 
 main | public | crate | TABLE | null |  |  |  |  | 
+== getTables(public, bay\_a, null)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | TABLE_TYPE:text | REMARKS:text | TYPE_CAT:text | TYPE_SCHEM:text | TYPE_NAME:text | SELF_REFERENCING_COL_NAME:text | REF_GENERATION:text
+main | public | bay_a | TABLE | null |  |  |  |  | 
+== getColumns(public, bay\_%, %)
+TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
+main | public | bay_a | id | 4 | int4 | 10 | null | 0 | 10 | 0 | null | null | null | null | null | 1 | NO | null | null | null | null | NO | NO
+main | public | bay_a | dep | -5 | int8 | 19 | null | 0 | 10 | 1 | null | null | null | null | null | 2 | YES | null | null | null | null | NO | NO
+== getTables(public, it's, null)
+TABLE_CAT:name | TABLE_SCHEM:name | TABLE_NAME:name | TABLE_TYPE:text | REMARKS:text | TYPE_CAT:text | TYPE_SCHEM:text | TYPE_NAME:text | SELF_REFERENCING_COL_NAME:text | REF_GENERATION:text
 == getColumns(public, depot, %)
 TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | COLUMN_NAME:varchar | DATA_TYPE:int2 | TYPE_NAME:varchar | COLUMN_SIZE:int4 | BUFFER_LENGTH:varchar | DECIMAL_DIGITS:int4 | NUM_PREC_RADIX:int4 | NULLABLE:int4 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SCOPE_CATALOG:varchar | SCOPE_SCHEMA:varchar | SCOPE_TABLE:varchar | SOURCE_DATA_TYPE:int2 | IS_AUTOINCREMENT:varchar | IS_GENERATEDCOLUMN:varchar
 main | public | depot | id | -5 | int8 | 19 | null | 0 | 10 | 0 | null | null | null | null | null | 1 | NO | null | null | null | null | NO | NO

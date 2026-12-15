@@ -168,6 +168,36 @@ pub fn squash[&s, &o](sql: &s [byte], out: &!o [byte]) -> [] int {
     return o;
 }
 
+// `squash`, but the bytes between single quotes kept as they are: a value pgJDBC writes into the text in its simple-protocol mode (docs/m3-engine.md 6er).
+pub fn squash_kept[&s, &o](sql: &s [byte], out: &!o [byte]) -> [] int {
+    var o = 0;
+    var gap = false;
+    var quoted = false;
+    var i = 0;
+    while i < len(sql) {
+        let c = int_of(sql[i]);
+        if !quoted && space(c) {
+            gap = o > 0;
+        } else {
+            if o + 2 > len(out) {
+                return 0 - 1;
+            }
+            if gap {
+                out[o] = byte_of(' ');
+                o = o + 1;
+                gap = false;
+            }
+            out[o] = sql[i];
+            o = o + 1;
+            if c == '\'' {
+                quoted = !quoted;
+            }
+        }
+        i = i + 1;
+    }
+    return o;
+}
+
 // The oid in `s` if it is the template `t`, each `@` the same digits (one to ten); -1 if it is not.
 fn matched[&s](s: &s [byte], t: &static [byte]) -> [] int {
     var i = 0;
