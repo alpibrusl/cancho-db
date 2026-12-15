@@ -281,6 +281,14 @@ main | public | depot | label | 12 | text | 2147483647 | null | 0 | 10 | 0 | nul
 PROCEDURE_CAT:name | PROCEDURE_SCHEM:name | PROCEDURE_NAME:name | ?column?:text | ?column?:text | ?column?:text | REMARKS:text | PROCEDURE_TYPE:int4 | SPECIFIC_NAME:text
 == getFunctions(public, %)
 FUNCTION_CAT:name | FUNCTION_SCHEM:name | FUNCTION_NAME:name | REMARKS:text | FUNCTION_TYPE:int4 | SPECIFIC_NAME:text
+== getProcedureColumns(public, %, %)
+PROCEDURE_CAT:varchar | PROCEDURE_SCHEM:varchar | PROCEDURE_NAME:varchar | COLUMN_NAME:varchar | COLUMN_TYPE:int2 | DATA_TYPE:int2 | TYPE_NAME:varchar | PRECISION:int4 | LENGTH:int4 | SCALE:int2 | RADIX:int2 | NULLABLE:int2 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SPECIFIC_NAME:varchar
+== getProcedureColumns(public, x%, null)
+PROCEDURE_CAT:varchar | PROCEDURE_SCHEM:varchar | PROCEDURE_NAME:varchar | COLUMN_NAME:varchar | COLUMN_TYPE:int2 | DATA_TYPE:int2 | TYPE_NAME:varchar | PRECISION:int4 | LENGTH:int4 | SCALE:int2 | RADIX:int2 | NULLABLE:int2 | REMARKS:varchar | COLUMN_DEF:varchar | SQL_DATA_TYPE:int4 | SQL_DATETIME_SUB:int4 | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SPECIFIC_NAME:varchar
+== getFunctionColumns(public, %, %)
+FUNCTION_CAT:varchar | FUNCTION_SCHEM:varchar | FUNCTION_NAME:varchar | COLUMN_NAME:varchar | COLUMN_TYPE:int2 | DATA_TYPE:int2 | TYPE_NAME:varchar | PRECISION:int2 | LENGTH:int4 | SCALE:int2 | RADIX:int2 | NULLABLE:int2 | REMARKS:varchar | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SPECIFIC_NAME:varchar
+== getFunctionColumns(PUBLIC, null, c)
+FUNCTION_CAT:varchar | FUNCTION_SCHEM:varchar | FUNCTION_NAME:varchar | COLUMN_NAME:varchar | COLUMN_TYPE:int2 | DATA_TYPE:int2 | TYPE_NAME:varchar | PRECISION:int2 | LENGTH:int4 | SCALE:int2 | RADIX:int2 | NULLABLE:int2 | REMARKS:varchar | CHAR_OCTET_LENGTH:int4 | ORDINAL_POSITION:int4 | IS_NULLABLE:varchar | SPECIFIC_NAME:varchar
 == getTablePrivileges(public, %)
 TABLE_CAT:varchar | TABLE_SCHEM:varchar | TABLE_NAME:varchar | GRANTOR:varchar | GRANTEE:varchar | PRIVILEGE:varchar | IS_GRANTABLE:varchar
 main | public | Mixed | postgres | postgres | DELETE | YES

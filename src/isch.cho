@@ -337,6 +337,15 @@ pub fn def_of[&p, &o](sp: &p [byte], out: &!o [byte]) -> [] int {
         } else if c == 'a' {
             // (`relacl` and `attacl`, null: docs/m3-engine.md 6em)
             ty = row.t_aclitems();
+        } else if c == 'V' {
+            // (`pg_proc`'s arrays, of no row: docs/m3-engine.md 6eq)
+            ty = row.t_oidvector();
+        } else if c == 'T' {
+            ty = row.t_texts();
+        } else if c == 'C' {
+            ty = row.t_chars();
+        } else if c == 'O' {
+            ty = row.t_oids();
         } else if c == 'z' {
             // (`pg_roles`' `rolvaliduntil`: docs/m3-engine.md 6ek)
             ty = row.t_tstz();

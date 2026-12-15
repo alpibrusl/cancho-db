@@ -81,9 +81,10 @@ transaction):
     `DriverManager.getConnection`, `getMetaData().getCatalogs()` and a plain `select` work (6eh);
   - what a GUI's schema browser asks through pgJDBC, printed as against PostgreSQL 16: `getSchemas`, `getTables`, `getColumns`,
     `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`, `getExportedKeys`, `getCrossReference`, `getProcedures`, `getFunctions`,
-    `getTypeInfo`, `getTablePrivileges`, `getColumnPrivileges`, `getBestRowIdentifier`, `getVersionColumns`, `getUDTs`, `getSQLKeywords`,
-    `getDefaultTransactionIsolation` and the name lengths, recognized by their text, and results in binary where a driver asks them so, for
-    the integers, booleans, times and texts (6ei, 6ej, 6el, 6em); a `serial`, `bigserial`, `smallserial` or `generated always as identity` column is shown as it was declared, there
+    `getProcedureColumns`, `getFunctionColumns` (the engine has no routine: no row, 6eq), `getTypeInfo`, `getTablePrivileges`,
+    `getColumnPrivileges`, `getBestRowIdentifier`, `getVersionColumns`, `getUDTs`, `getSQLKeywords`, `getDefaultTransactionIsolation` and the
+    name lengths, recognized by their text, and results in binary where a driver asks them so, for the integers, booleans, times and texts
+    (6ei, 6ej, 6el, 6em, 6eq); a `serial`, `bigserial`, `smallserial` or `generated always as identity` column is shown as it was declared, there
     and in psql's `\d TABLE` (6ej);
   - `check` constraints of any expression it computes, including `~`, `!~` and `length`;
   - references to another table's key, with `on delete cascade` and `set null`.
@@ -141,9 +142,8 @@ the engine. Its later checks are to be counted again.
   a name is not the one PostgreSQL would have given or a temporary table is named as an index (`catalog-system`, `catalog-temporary`; 6ek);
   sizes, so `\dt+`, `\di+`, `\d+` and `\l+` (`catalog-size`: PostgreSQL's numbers are its files'), a pattern that lets through a relation or
   function of PostgreSQL's own (`\dt *`, `\df lower`: `catalog-system`), and one psql passes on that is no name or `*` and `?`
-  (`\dt gad|wid`: `catalog-pattern`; 6en); pgJDBC's `getProcedureColumns` and `getFunctionColumns`
-  (`catalog-relation`; 6em), a call that could reach PostgreSQL's own relations (`catalog-system`), one whose answer's order would be
-  PostgreSQL's plan's (`engine-order-dependent`), a type looked up while a temporary table is held (`catalog-temporary`), `getColumns` of such an
+  (`\dt gad|wid`: `catalog-pattern`; 6en); a pgJDBC call that could reach PostgreSQL's own relations or routines (`catalog-system`;
+  6ei, 6eq), one whose answer's order would be PostgreSQL's plan's (`engine-order-dependent`), a type looked up while a temporary table is held (`catalog-temporary`), `getColumns` of such an
   identity column (`catalog-column`), `getTypeInfo` while a table's name begins with `_` or is 63 bytes long (`catalog-system`), a pattern
   ending in its escape (`catalog-pattern`), binary results of other types (`binary-format`; 6ei); any other `SET` or `SHOW`
   (`session-setting`), a `SET` in a transaction (`session-in-transaction`), a time zone other than UTC (one given at login is not read),

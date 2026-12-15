@@ -19,7 +19,8 @@ import cdb.temp;
 // Copyright (c) 2026 Alpibru S.L.
 // The rest of pgJDBC's metadata a schema browser asks (docs/m3-engine.md 6em): `getTablePrivileges`, `getColumnPrivileges`, `getBestRowIdentifier`
 // (families 12 to 14 of src/jdbcmeta.cho, which recognises them), `getSQLKeywords`, `getDefaultTransactionIsolation` and the length of a `name` (15 to 17,
-// whole texts), a type looked up by its name or its oid (18, 19), and `getUDTs` (20, recognised here: its text holds a CASE of every type pgJDBC has met).
+// whole texts), a type looked up by its name or its oid (18, 19), `getUDTs` (20, recognised here: its text holds a CASE of every type pgJDBC has met), and
+// a routine's columns (21, 6eq), of which the engine has none.
 // Each answered from a table of the room as PostgreSQL 16.15 answers it, or refused.
 
 // ---- the whole texts (15 to 17), as src/jdbcmeta.cho squashes them
@@ -82,6 +83,10 @@ fn spec(f: int) -> [] &static [byte] {
     if f == 20 {
         return "c0:n c1:n c2:n c3:t c4:i c5:t c6:i";
     }
+    if f == 21 {
+        // (`V` an `oidvector`, `T` a `text[]`, `C` a `"char"[]`, `O` an `oid[]`: 6eq 1)
+        return "c0:n c1:n c2:n c3:o c4:V c5:c c6:o c7:T c8:C c9:O c10:o";
+    }
     // (18 and 19: `getTypeInfo`'s statement 32, `c4` whether the type is visible)
     return "c0:b c1:c c2:n c3:o c4:b";
 }
@@ -107,6 +112,9 @@ fn items(f: int) -> [] &static [byte] {
     }
     if f == 18 {
         return "SELECT A.c3 AS \"oid\", A.c2 AS \"typname\" FROM ";
+    }
+    if f == 21 {
+        return "SELECT A.c0 AS \"current_database\", A.c1 AS \"nspname\", A.c2 AS \"proname\", A.c3 AS \"prorettype\", A.c4 AS \"proargtypes\", A.c5 AS \"typtype\", A.c6 AS \"typrelid\", A.c7 AS \"proargnames\", A.c8 AS \"proargmodes\", A.c9 AS \"proallargtypes\", A.c10 AS \"oid\" FROM ";
     }
     if f == 20 {
         return "SELECT A.c0 AS \"TYPE_CAT\", A.c1 AS \"TYPE_SCHEM\", A.c2 AS \"TYPE_NAME\", A.c3 AS \"CLASS_NAME\", A.c4 AS \"DATA_TYPE\", A.c5 AS \"REMARKS\", A.c6 AS \"BASE_TYPE\" FROM ";
@@ -167,7 +175,7 @@ fn statement[&q, &o](w: &!q exec.Work, f: int, k: int, out: &!o [byte]) -> [] in
     return o;
 }
 
-// The answer of family `f` (12 to 19; the filters' values `ns`, `rel`, `col` of lengths `nl`, `rl`, `cl`, -2 for none; `none` if a parameter is null)
+// The answer of family `f` (12 to 19, 21; the filters' values `ns`, `rel`, `col` of lengths `nl`, `rl`, `cl`, -2 for none; `none` if a parameter is null)
 // for the branch `cur`: the statement over its table of the room written into `out` (its length), or a refusal.
 pub fn answer[&z, &q, &c, &a, &r, &l, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, cur: &c [byte], f: int, ns: &a [byte], nl: int, rel: &r [byte], rl: int, col: &l [byte], cl: int, none: bool, out: &!o [byte]) -> [file_read] int {
     var rc = 0;
@@ -223,7 +231,7 @@ fn rows[&z, &q, &c, &a, &r, &l, &n](pg: &!z pager.Pager, w: &!q exec.Work, root:
         }
         return jdbcrows.type_rows(pg, w, root, true, rel, 0 - 2, oid);
     }
-    // (the branch's relations are all `public`'s)
+    // (the branch's relations are all `public`'s; 21, a routine's columns, has no row: its `names` are none, 6eq 2)
     if !jdbcrows.passes_s(ns, nl, "public", f != 12) {
         return 0;
     }

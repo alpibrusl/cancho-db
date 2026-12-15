@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
-// pgJDBC's metadata as a GUI's schema browser reads it (docs/m3-engine.md 6ei, 6ej, 6el, 6em, tests/engine_jdbcmeta.py): invented tables made, then getSchemas,
-// getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, getCrossReference, getProcedures, getFunctions, getTablePrivileges,
-// getColumnPrivileges, getBestRowIdentifier, getVersionColumns, getUDTs (before getTypeInfo and after it, when its text names every type), the values of
+// pgJDBC's metadata as a GUI's schema browser reads it (docs/m3-engine.md 6ei, 6ej, 6el, 6em, 6eq, tests/engine_jdbcmeta.py): invented tables made, then getSchemas,
+// getTables, getColumns, getPrimaryKeys, getIndexInfo, getImportedKeys, getExportedKeys, getCrossReference, getProcedures, getFunctions, getProcedureColumns,
+// getFunctionColumns, getTablePrivileges, getColumnPrivileges, getBestRowIdentifier, getVersionColumns, getUDTs (before getTypeInfo and after it, when its text names every type), the values of
 // getSQLKeywords, getDefaultTransactionIsolation and getMaxTableNameLength, and getTypeInfo, each ResultSet
 // printed whole (its columns' labels and type names, then every value as getString gives it). The same program against PostgreSQL 16.15 and the engine's server prints the same text.
 // java -cp postgresql-42.7.15.jar JdbcMeta.java PORT DATABASE [ddl]
@@ -79,6 +79,11 @@ public class JdbcMeta {
             print("getColumns(public, %, l%)", m.getColumns(null, "public", "%", "l%"));
             print("getProcedures(public, %)", m.getProcedures(null, "public", "%"));
             print("getFunctions(public, %)", m.getFunctions(null, "public", "%"));
+            // (6eq) a routine's columns: the engine has no routine
+            print("getProcedureColumns(public, %, %)", m.getProcedureColumns(null, "public", "%", "%"));
+            print("getProcedureColumns(public, x%, null)", m.getProcedureColumns(null, "public", "x%", null));
+            print("getFunctionColumns(public, %, %)", m.getFunctionColumns(null, "public", "%", "%"));
+            print("getFunctionColumns(PUBLIC, null, c)", m.getFunctionColumns(null, "PUBLIC", null, "c"));
             print("getTablePrivileges(public, %)", m.getTablePrivileges(null, "public", "%"));
             print("getTablePrivileges(public, cr%)", m.getTablePrivileges(null, "public", "cr%"));
             for (String t : new String[] {"depot", "crate", "Mixed", "nothing"}) {
