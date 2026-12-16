@@ -41,6 +41,8 @@ def lists(P):
         (P("select $1, count(*) from hta group by 1", "g"), "set"),
         (P("select distinct $1 from hta", "d"), "set"),
         (P("select $1, nm from hta where nm = $1", "x"), "set"),
+        (P("select $1, nm from hta where nm = $1 and id in (select id from htb)", "x"), "set"),   # a subquery: 6ey writes no cast, the item is text here
+        (P("select id, $1 from hta where id in (select id from htb) order by id", "x"), "order"),
         # 3b. min and max of a literal alone
         ("select max('a'), min('b') from hta", "set"),
         ("select g, max('q'), min('p') from hta group by g order by g", "order"),

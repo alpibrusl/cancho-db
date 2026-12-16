@@ -242,6 +242,8 @@ def lists(P):
         ("select strpos(id, 'a') from sha", "42883", "engine-unsupported"),
         (P("select id from sha where id = $1 or lower($1) = 'x'", "1"), "42883", "engine-unsupported"),
         (P("select id from sha where $1 = true or lower($1) = 'a'", "t"), "42883", "engine-unsupported"),
+        # (a subquery: 6ey does not follow the statement and writes no cast, so chr's argument is the parameter of no type it was before 6ey)
+        (P("select id from sha where ($1 = '' or chr($1) = 'a') and id in (select id from shb)", "1"), "42883", "engine-unsupported"),
         # 9 (found after the build): calls that may raise at a row, in the WHERE of a join (6do: refused)
         ("select a.id from sha a left join shb b on b.id = a.p where left(b.nm, a.g) = 'x'", None, "engine-unsupported"),
         ("select a.id from sha a left join shb b on b.id = a.p where split_part(b.nm, '.', a.g - 1) = 'x'", "22023", "engine-unsupported"),

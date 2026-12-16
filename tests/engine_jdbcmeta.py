@@ -840,6 +840,8 @@ def compare(srv_port, pg_db, major, S):
                                                 ("a type by its oid: 2 3", S["typeoid"], ["2 3"], [20], "22P02", "22P02"),
                                                 ("a type by its oid: -1 (int8, binary)", S["typeoid"], [struct.pack(">q", -1)], [20], "catalog-oid", "22003"),
                                                 ("a type by its oid: 4294967296", S["typeoid"], ["4294967296"], [20], "catalog-oid", "22003"),
+                                                # (an int8 the Bind takes, in a form the oid's reading does not: PostgreSQL answers int8's row)
+                                                ("a type by its oid: 0x14", S["typeoid"], ["0x14"], [20], "catalog-oid", None),
                                                 # (6eq: a filter of 300 bytes, of either)
                                                 ("getProcedureColumns(public, 300 bytes)", fill(S, "pcols", ns="public", rel="f" * 300)[0], ["public", "f" * 300], None, "engine-too-big", None),
                                                 ("getProcedureColumns(300 bytes, %)", fill(S, "pcols", ns="p" * 300, rel="%")[0], ["p" * 300, "%"], None, "engine-too-big", None),
@@ -854,9 +856,9 @@ def compare(srv_port, pg_db, major, S):
             if p[0] == "E" and p[1] != err or tag[0].isdigit() and p != r:
                 fails += 1
                 print("FAIL 6em %s: PostgreSQL does not answer it: %r" % (label, p))
-    print("engine_jdbcmeta: %d refused with their tags (PostgreSQL answers each, a pattern ending in its escape by its plan, an oid out of range with its error), 2 oids "
+    print("engine_jdbcmeta: %d refused with their tags (PostgreSQL answers each, a pattern ending in its escape by its plan, an oid out of range with its error, an oid in hex), 2 oids "
           "that are no int8 with PostgreSQL's 22P02 at the Bind; %d with the connection's temporary table; %d cast to varchar engine-unsupported; an interval and a "
-          "write asked in binary refused binary-format" % (len(refused) + 8, len(TEMPORARY) + 3, len(SET_STRING_REFUSED)))
+          "write asked in binary refused binary-format" % (len(refused) + 9, len(TEMPORARY) + 3, len(SET_STRING_REFUSED)))
     # a table whose array PostgreSQL names otherwise than `_` and its name (6ej 3): refused while it is there; PostgreSQL answers
     for name in ("_under", "l" * 63):
         for fam in ("typenames", "typekinds"):

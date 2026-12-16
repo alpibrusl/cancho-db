@@ -1410,6 +1410,7 @@ FIXED += [
     (P("select k from fp order by k limit $1 offset $2", "2", "1"), "order"),
     (P("select k from fp order by k limit $1", None), "order"),
     (P("select k from fp order by k limit $1", "-1"), "order"),
+    ("select k from fp order by k limit '-1'", "order"),                  # a string, read as the bigint a LIMIT is (since 6ey a parameter of no type is cast so)
     (P("select k from fp order by k offset $1::bigint", "-1"), "order"),
     (P("select $1::integer + k, case when $2::boolean then s else $3 end from fp order by k", "100", "f", "other"), "order"),
     (P("select $1::bigint, $1::bigint + 1 from fp where k = $2::integer or k = $2::integer + 1 order by k", "7", "1"), "order"),
@@ -1419,6 +1420,7 @@ FIXED += [
     (P("update fp set a = $1, s = $2 where k = $3", "11", "uno", "1"), "write"),
     (P("update fp set a = a + $1::bigint where k >= $2::integer and $1::bigint > 0", "5", "2"), "write"),
     (P("update fp set k = $1 where k = $2", "2", "1"), "write"),
+    (P("update fp set s = $1 where s = $1 and k in (select k from fp)", "uno"), "write"),   # a subquery: 6ey writes no cast, the value assigned meets s's type
     (P("delete from fp where k = $1 and s = $2", "3", "it's"), "write"),
     (P("delete from fp where a = $1::bigint / $2::bigint", "32", "2"), "write"),
     ("select * from fp order by k", "order"),
@@ -2684,6 +2686,11 @@ UNSUP = [
     (P("select distinct $1::bigint, $1::text from fz", "01"), None),
     (P("select $1::bigint, $1::text from fz group by k", "01"), None),
     (P("select $1::bigint, $1::text from fz union all select 2, $1::text from fz", "01"), None),
+    ("select k from fz where n in ('3000000000', k::bigint)", "22003"),    # a string among integers of two widths: PostgreSQL reads it at the tested value's, not the widest
+    # a parameter where 6ey writes no cast (an aggregate) that meets no type (42P18), and one tested by IN (PostgreSQL's 42P08, integer versus text); the
+    # evaluator would read each as a literal: the first not null, the second an integer
+    (P("select count(*) from fz where $1 is null", "1"), "42P18"),
+    (P("select count(*) from fz where $1 in (k, '1')", "1"), "42P08"),
     ("select k from fz where exists (select 1 / m from fw)", None),             # PostgreSQL computes no item of an EXISTS; the engine would (1 / 0 at a row), and refuses
     ("insert into fz values (1, 1) on conflict (n) do nothing", "42P10"),                       # no unique index on it
     ("insert into fz values (1, 1) on conflict (k) do update set k = excluded.k", None),           # the key, assigned
@@ -2972,6 +2979,7 @@ VIAFIXED = [
     ("select k from fvi where a = '5'", "set", True),
     ("select k from fvi where a = ' 5 '", "set", True),
     (P("select k from fvi where s = $1", "3"), "set", True),
+    (P("select count(*) from fvi where a = $1", "5"), "set", True),          # an aggregate: 6ey writes no cast, and the parameter is still a constant to read by
     (P("select k from fvi where a = $1 and k > $2", "5", "2"), "set", False),
     (P("select k from fvi where a = $1", None), "set", False),
     ("select k from fvi where b = null", "set", False),
@@ -3934,6 +3942,7 @@ STMTFIXED = [
 # Refused on purpose (docs/m3-engine.md 6dk), each beside PostgreSQL 16's answer.
 STMTUNSUP = [
     ("with recursive a as (select 1 as n) select * from a", None),
+    (P("select coalesce($1, $1), (select 1)", "a"), None),     # a parameter of no type used twice, which 6ey does not cast beside a subquery and no column types (6cg)
     ("with recursive as (select 1 as n) select * from recursive", None),        # a CTE named `recursive`, to PostgreSQL
     ("with u as (update st2 set w = 0 returning id), v as (delete from st0 returning id) select 1", None),
     ("with u as (update st2 set w = 0 returning id) select * from st2 where id in (select id from u)", None),

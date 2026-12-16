@@ -6020,10 +6020,16 @@ inference to PostgreSQL. `tests/engine_check.py`'s `as_parsed`, which wrote a de
 - Tests: `tests/engine_drivers.py` (`UNTYPED`, `UNTYPED_DESCRIBE`, `UNTYPED_REFUSED`, `untyped_beside`; 6ex's statements of no type now beside
   PostgreSQL; asyncpg's), `tests/engine_check.py` and `tests/engine_shapes.py` (18 statements refused on purpose now answered with PostgreSQL's
   outcome, `UNSUPNOW`, whose disagreements fail the run, the rows `DEP_SETUP` wrote before it taken with the salts they are first said to have
-  (`compare`'s `outside`); 4 refused on purpose, `UNSUP`, where a parameter of no type is cast two ways and 6ey writes no cast or does not follow the
-  statement: PostgreSQL reads the second use as a value of the first's type, the evaluator would read the text sent; `as_parsed` gone), `tests/engine_hard.py`, `tests/engine_wire.py` (a Bind's error answered `1EZ`, a Parse's `EZ`; `select $1`
+  (`compare`'s `outside`); 7 refused on purpose, `UNSUP`: 4 where a parameter of no type is cast two ways and 6ey writes no cast or does not follow
+  the statement (PostgreSQL reads the second use as a value of the first's type, the evaluator would read the text sent), in a statement with an
+  aggregate a parameter that meets no type (42P18) and one tested by IN (42P08), and a string among integers of two widths (22003); in `FIXED` a
+  negative LIMIT written as a string and an UPDATE beside a subquery assigning a parameter compared with the column; in `VIAFIXED` a `count(*)` read
+  by an index by a parameter 6ey does not cast; in `STMTUNSUP` `coalesce($1, $1)` beside a subquery, refused where PostgreSQL answers; `as_parsed`
+  gone; in `tests/engine_shapes.py`, `chr` of a parameter compared with a string, beside a subquery, refused
+  with PostgreSQL's 42883 beside it), `tests/engine_hard.py` (a parameter that is an item, alone and compared with a text column, in a statement
+  with a subquery, which 6ey does not cast), `tests/engine_wire.py` (a Bind's error answered `1EZ`, a Parse's `EZ`; `select $1`
   typed `text`; a binary value of a parameter that is not typed `binary-format`), `tests/engine_jdbcmeta.py` (an oid that is no `int8`, 22P02 at
-  the Bind), `tests/engine_corr.py` (6dt's Describe of a parameter beside a view's column).
+  the Bind; one the Bind takes in a form the oid's reading does not, `0x14`, refused `catalog-oid`, PostgreSQL answering `int8`'s row), `tests/engine_corr.py` (6dt's Describe of a parameter beside a view's column).
 
 **Measured.**
 1. `PG_E2E_PORT=5977 python3 tests/engine_drivers.py build/engine build/enginecheck`, run by `scripts/check.sh`. Beside PostgreSQL 16.15, message
@@ -6070,6 +6076,18 @@ inference to PostgreSQL. `tests/engine_check.py`'s `as_parsed`, which wrote a de
   statement (`tests/engine_drivers.py`). Of `src/serve.cho`'s 196, the 9 whose code is within three lines of this slice's changes, all killed; of
   `src/via.cho`'s, the 2 of the conditions this slice changed (`neg:`, `via: a parameter in the WHERE is taken for what can raise`), killed.
   `src/ptype.cho` and `src/codes.cho` change no code a mutant reads (two functions made public, two codes added).
+- **12 older mutants whose tests this slice left unreached**, each held again by a statement that reaches its code (a literal, or a parameter in a
+  statement 6ey writes no cast into), all killed (`PG_E2E_PORT=PORT MUTANT_ONLY='LABEL' python3 tests/mutants.py engine $(which cancho)`, `wire` for
+  `jdbc:`): their tests sent a parameter of no type where 6ey now writes a cast or reads the value at the Bind, so the code met a typed value.
+  `params: a parameter used twice may have two casts` by the 4 statements cast two ways; `params: a negative LIMIT bound to a parameter is no error`
+  by `limit '-1'`; `params: a parameter among integers of two widths is read at the widest` by `n in ('3000000000', k::bigint)`; `params: a parameter
+  that met no type is let through` by `count(*) ... where $1 is null`; `params: a parameter tested by IN is read as a literal` by `count(*) ... where
+  $1 in (k, '1')` (`tests/engine_check.py`); `hard: a bare parameter item gives no type` by the item compared with a text column beside a subquery and
+  `hard: a bare parameter item is refused` by the item alone there (`tests/engine_hard.py`); `statements: a parameter twice with no cast is answered`
+  by `select coalesce($1, $1), (select 1)` (`STMTUNSUP`); `ptype: a value assigned meets no type` by the UPDATE beside a subquery (`FIXED`); `via: a
+  parameter is not a constant` by the `count(*)` read by an index (`VIAFIXED`); `shape: any call's argument is a text` by `chr($1)` beside a subquery
+  (`tests/engine_shapes.py`); `jdbc: an oid with text after it is answered` by the oid `0x14` (`tests/engine_jdbcmeta.py`; `... wire`), which the Bind
+  now reads as an `int8` before the oid's reading sees it, so that `2 3` no longer reaches it.
 
 **Open.**
 - PostgreSQL's errors at Parse other than 42P18 and 42P08 are the evaluator's at Execute, with its message, or a Describe refused (6cz).
