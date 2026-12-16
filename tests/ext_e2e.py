@@ -341,10 +341,11 @@ for i in range(33):
 check("the 33rd named statement of a connection is refused (54000)", errs(r) == ["54000"], r)
 v.close()
 
-# a statement the server itself refuses: the error comes from the server and everything after it up to Sync is discarded
-v = via()
+# a statement the server itself refuses: the error comes from the server and everything after it up to Sync is discarded. The row is written before the
+# connection, so that a comparator attached to the proxy (6dy J5f) loads it with the rest: a write made beside the proxy is not one it sees.
 psql("delete from xo")
 psql("insert into xo values (1, 'one')")
+v = via()
 r = v.run(Parse("", "insert into xo values ($1, $2)"), Bind("", "", [b"1", b"dup"]), Execute(), Parse("", "insert into xo values ($1, $2)"), Bind("", "", [b"2", b"ok"]), Execute(), Sync())
 check("a duplicate key (the server's error 23505): the rest of the group is discarded and ReadyForQuery I", errs(r) == ["23505"] and status(r) == "I" and psql("select count(*) from xo").stdout.strip() == "1", r)
 v.close()
