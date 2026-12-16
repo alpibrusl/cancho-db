@@ -621,7 +621,7 @@ def extended_protocol(srv):
     check("an error skips everything up to the Sync, and the next batch is answered", (skipped[0], skipped[6]) == ("26000", b"1EZ") and after[0] == "26000" and fine[4] == [[b"5"]] and fine[6] == b"12TDCZ", (skipped, after, fine))
     # what is refused, each with its tag
     refusals = [("describe-statement", parse(b"", "insert into ext values (9, $1) returning k") + M(b"D", b"S\0") + sync, b"1EZ"),
-                ("parameter-types", M(b"P", b"\0select $1 from ext\0" + struct.pack(">HI", 1, 1700)) + sync, b"EZ"),   # a type the engine has not (6cz)
+                ("parameter-types", M(b"P", b"\0select $1 from ext\0" + struct.pack(">HI", 1, 17)) + sync, b"EZ"),   # a type the engine has not (6cz): bytea
                 ("binary-format", parse(b"", "select v from ext where k = $1") + M(b"B", b"\0\0" + struct.pack(">HHHi", 1, 1, 1, 4) + struct.pack(">i", 1) + struct.pack(">H", 0)) + execute + sync, b"1EZ"),
                 ("binary-format", parse(b"", "select v from ext") + M(b"B", b"\0\0" + struct.pack(">HHHH", 0, 0, 1, 2)) + execute + sync, b"1EZ"),   # a result format of 2
                 # (a column whose binary form the engine does not write, 6ei 4: refused when it would be described)

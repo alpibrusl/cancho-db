@@ -1,0 +1,62 @@
+edition 9;
+module cdb.bounds;
+
+import cdb.row;
+import cdb.eval;
+import cdb.exec;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// The value of a SELECT's LIMIT or OFFSET (docs/m3-engine.md 6g; moved from src/execs.cho unchanged but for a `numeric`'s, 6ew).
+
+// A LIMIT or OFFSET at `at` of `e` (the flag of an `Opt`): the position after it, with its value in `info[2]` (-1: none), or a refusal. A negative one is an error of the statement (noted, `which`).
+pub fn bound[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], at: int, which: int) -> [] int {
+    contents(w.info)[2] = 0 - 1;
+    if at >= len(e) {
+        return exec.malformed();
+    }
+    if int_of(e[at]) == 0 {
+        return at + 1;
+    }
+    let r = exec.ev_open(w, e, at + 1, kinds, 0);
+    if r < 0 {
+        // an error of types in a LIMIT has its own rules in PostgreSQL: not answered here
+        return exec.unsupported();
+    }
+    let b = eval.max_nodes();
+    if contents(w.ws)[b] == row.t_numeric() {
+        // a `numeric` (docs/m3-engine.md 6ew): the bigint it is rounded to, or a null one. One past a bigint, PostgreSQL's 22003, is left a `numeric`
+        // (the assignment refused) and is refused below.
+        eval.assign(contents(w.ws), b, 1, contents(w.ar), contents(w.info));
+    }
+    let ty = contents(w.ws)[b];
+    let st = contents(w.ws)[b + 1];
+    let end = contents(w.info)[1];
+    if st == 1 && (ty == 0 || ty == 1 || ty == 5 || ty == 6) {
+        return end;
+    }
+    if st == 0 && ty == 0 {
+        // a parameter, or a string: read as the bigint a LIMIT is
+        let ra = eval.assign(contents(w.ws), b, 1, contents(w.ar), contents(w.info));
+        if ra < 0 || contents(w.ws)[b + 1] != 0 {
+            return exec.unsupported();
+        }
+        let v0 = contents(w.ws)[b + 2];
+        if v0 < 0 {
+            exec.note(w, which);
+            return end;
+        }
+        contents(w.info)[2] = v0;
+        return end;
+    }
+    if st != 0 || ty != 1 && ty != 5 && ty != 6 {
+        return exec.unsupported();
+    }
+    let v = contents(w.ws)[b + 2];
+    if v < 0 {
+        exec.note(w, which);
+        return end;
+    }
+    contents(w.info)[2] = v;
+    return end;
+}

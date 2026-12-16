@@ -18,6 +18,7 @@ import cdb.probe;
 import cdb.keyjoin;
 import cdb.regex;
 import cdb.otype;
+import cdb.bounds;
 
 // SELECT of the engine (docs/m3-engine.md 6g to 6i) over one table: the rows the WHERE lets through, their items, ORDER BY, DISTINCT, LIMIT and OFFSET; and, grouped, aggregates, GROUP BY and HAVING.
 
@@ -209,53 +210,6 @@ fn noted_in[&k](kinds: &k [int], from: int, to: int) -> [] bool {
         i = i + 1;
     }
     return false;
-}
-
-// A LIMIT or OFFSET at `at` of `e` (the flag of an `Opt`): the position after it, with its value in `info[2]` (-1: none), or a refusal. A negative one is an error of the statement (noted, `which`).
-fn bound[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], at: int, which: int) -> [] int {
-    contents(w.info)[2] = 0 - 1;
-    if at >= len(e) {
-        return exec.malformed();
-    }
-    if int_of(e[at]) == 0 {
-        return at + 1;
-    }
-    let r = exec.ev_open(w, e, at + 1, kinds, 0);
-    if r < 0 {
-        // an error of types in a LIMIT has its own rules in PostgreSQL: not answered here
-        return exec.unsupported();
-    }
-    let b = eval.max_nodes();
-    let ty = contents(w.ws)[b];
-    let st = contents(w.ws)[b + 1];
-    let end = contents(w.info)[1];
-    if st == 1 && (ty == 0 || ty == 1 || ty == 5 || ty == 6) {
-        return end;
-    }
-    if st == 0 && ty == 0 {
-        // a parameter, or a string: read as the bigint a LIMIT is
-        let ra = eval.assign(contents(w.ws), b, 1, contents(w.ar), contents(w.info));
-        if ra < 0 || contents(w.ws)[b + 1] != 0 {
-            return exec.unsupported();
-        }
-        let v0 = contents(w.ws)[b + 2];
-        if v0 < 0 {
-            exec.note(w, which);
-            return end;
-        }
-        contents(w.info)[2] = v0;
-        return end;
-    }
-    if st != 0 || ty != 1 && ty != 5 && ty != 6 {
-        return exec.unsupported();
-    }
-    let v = contents(w.ws)[b + 2];
-    if v < 0 {
-        exec.note(w, which);
-        return end;
-    }
-    contents(w.info)[2] = v;
-    return end;
 }
 
 // The rows of an answer, `n` of them in `idx`: DISTINCT, then the ORDER BY, then OFFSET and LIMIT (-1: none). 0.
@@ -1086,6 +1040,10 @@ fn emit_group[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], rec: 
             exec.note(w, contents(w.ws)[b + 2] - 1);
             bad = true;
         } else if !bad {
+            if contents(w.ws)[b] == row.t_numeric() && k < w.nitems {
+                // a `numeric` answered as its text (docs/m3-engine.md 6ew: never a key, `otype.keys`)
+                contents(w.ws)[b] = row.t_text();
+            }
             if row.is_json(contents(w.ws)[b]) && k < w.nitems && !distinct && !sorted_by(w, k, w.norder) {
                 // json and jsonb answered as their text (docs/m3-engine.md 6dm 1)
                 contents(w.ws)[b] = row.t_text();
@@ -1299,6 +1257,9 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
                 if s < 0 {
                     return s;
                 }
+            } else if contents(w.ws)[b] == row.t_numeric() && (kind != 1 || apart) {
+                // an aggregate of a `numeric` other than `count` (docs/m3-engine.md 6ew): PostgreSQL's, not here
+                return exec.unsupported();
             } else if apart && contents(w.ws)[b] == row.t_json() {
                 // `count(distinct j)`: no equality for `json` (42883, 6ec 4)
                 exec.note(w, 5);
@@ -1390,6 +1351,9 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
         i = i + 1;
     }
     otype.keys(w, distinct, ng);
+    if otype.numeric_keys(w, distinct) < 0 {
+        return exec.unsupported();
+    }
     contents(w.cx)[eval.slots_at()] = 0;
     var at = lat;
     if at >= len(e) {
@@ -1397,7 +1361,7 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
     }
     // as in `select`: a DISTINCT may be answered from the first row
     var bounded = distinct || int_of(e[at]) == 1;
-    at = bound(w, e, kinds, at, exec.e_limit());
+    at = bounds.bound(w, e, kinds, at, exec.e_limit());
     if at < 0 {
         return at;
     }
@@ -1408,7 +1372,7 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
     if int_of(e[at]) == 1 {
         bounded = true;
     }
-    at = bound(w, e, kinds, at, exec.e_offset());
+    at = bounds.bound(w, e, kinds, at, exec.e_offset());
     if at < 0 {
         return at;
     }
@@ -1472,6 +1436,10 @@ fn grouped[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &
                             if k >= ng && contents(w.pos)[exec.p_agg() + 8 * (k - ng) + 2] == 10 && json.element(contents(w.ws), b, contents(w.ar), contents(w.info)) < 0 {
                                 // json_agg's value written as JSON, a null `null` (6dm 5)
                                 return exec.unsupported();
+                            }
+                            if k >= ng && contents(w.pos)[exec.p_agg() + 8 * (k - ng) + 2] == 1 && contents(w.ws)[b] == row.t_numeric() {
+                                // `count` of a `numeric` reads only whether it is null (docs/m3-engine.md 6ew)
+                                contents(w.ws)[b] = row.t_text();
                             }
                             if k >= ng && contents(w.pos)[exec.p_agg() + 8 * (k - ng) + 2] == 1 && contents(w.ws)[b] == row.t_json() {
                                 // `count(j)` of a json reads only whether it is null (docs/m3-engine.md 6ec 4)
@@ -1841,6 +1809,9 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
         i = i + 1;
     }
     otype.keys(w, distinct, 0);
+    if otype.numeric_keys(w, distinct) < 0 {
+        return exec.unsupported();
+    }
     let rw = via.where_static(w, e, kinds, wpos);
     if rw < 0 {
         return rw;
@@ -1868,7 +1839,7 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
     }
     // a DISTINCT over items that cannot differ is a LIMIT 1 to PostgreSQL: it stops at the first row
     var bounded = distinct || int_of(e[at]) == 1;
-    at = bound(w, e, kinds, at, exec.e_limit());
+    at = bounds.bound(w, e, kinds, at, exec.e_limit());
     if at < 0 {
         return at;
     }
@@ -1879,7 +1850,7 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
     if int_of(e[at]) == 1 {
         bounded = true;
     }
-    at = bound(w, e, kinds, at, exec.e_offset());
+    at = bounds.bound(w, e, kinds, at, exec.e_offset());
     if at < 0 {
         return at;
     }
@@ -1959,6 +1930,10 @@ pub fn select[&q, &z, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e
                     } else if !bad {
                         if contents(w.ws)[b] == row.t_interval() && k < ni && !distinct && !sorted_by(w, k, no) && interval.to_text(contents(w.ws), b, contents(w.ar), contents(w.info)) < 0 {
                             return exec.unsupported();
+                        }
+                        if contents(w.ws)[b] == row.t_numeric() && k < ni {
+                            // a `numeric` answered as its text (docs/m3-engine.md 6ew: never a key, `otype.keys`)
+                            contents(w.ws)[b] = row.t_text();
                         }
                         if row.is_json(contents(w.ws)[b]) && k < ni && !distinct && !sorted_by(w, k, no) {
                             // json and jsonb answered as their text (docs/m3-engine.md 6dm 1)

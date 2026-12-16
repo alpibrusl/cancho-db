@@ -1826,7 +1826,7 @@ def run_eval(cancho):
                 continue
             f.write_text(text.replace(old, new))
             exe = work / "evalcheck"
-            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/evalcheck.cho")] + [str(work / "src" / x) for x in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho")] + ["-o", str(exe)],
+            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/evalcheck.cho")] + [str(work / "src" / x) for x in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho")] + ["-o", str(exe)],
                                capture_output=True, text=True)
             if b.returncode != 0:
                 print("BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]))
@@ -1875,7 +1875,7 @@ ENGINE = [
     ('spread: a disjunct is not cut at its ANDs', 'src/subq.cho', '                    m = conjuncts(sql, toks, n, a0, a1, cj2, m);', '                    cj2[2 * m] = a0;\n                    cj2[2 * m + 1] = a1;\n                    m = m + 1;'),
     ('spread: a constant disjunct is false', 'src/subq.cho', '                            if exec.count_of(w) > 0 {\n                                q = put_text(out, q, "true");', '                            if false {\n                                q = put_text(out, q, "true");'),
     # split_part (docs/m3-engine.md 6cq)
-    ('split_part: no such function', 'src/eval.cho', '    if name_is(e, at + 3, nl, "split_part") {\n        return 13;', '    if name_is(e, at + 3, nl, "split_part") {\n        return 0;'),
+    ('split_part: no such function', 'src/calls.cho', '    if name_is(e, at + 3, nl, "split_part") {\n        return 13;', '    if name_is(e, at + 3, nl, "split_part") {\n        return 0;'),
     ('split_part: a position 0 is a field', 'src/eval.cho', '        if ws[top - 12 + 2] == 0 {\n            code = 23;', '        if false {\n            code = 23;'),
     ('split_part: the position is a text', 'src/eval.cho', ' || which == 13 && m == 2 || which >= 17 && m == 1 {', ' || which >= 17 && m == 1 {'),
     ('split_part: a negative position counts from the left', 'src/bytefn.cho', '    if n < 0 {\n        want = count + n + 1;\n    }', '    if n < 0 {\n        want = 0 - n;\n    }'),
@@ -2170,7 +2170,7 @@ ENGINE = [
     ('regex: !~ is ~', 'src/eval.cho', '    if which == 5 || which == 25 {\n        found = 1 - found;', '    if which == 25 {\n        found = 1 - found;'),
     ('regex: length counts bytes', 'src/eval.cho', '            if c < 128 || c >= 192 {\n                chars = chars + 1;', '            if true {\n                chars = chars + 1;'),
     ('regex: octet_length counts characters', 'src/eval.cho', '    if which == 7 {\n        return set(ws, out, ty, 0, sn, 0, all_const);', '    if false {\n        return set(ws, out, ty, 0, sn, 0, all_const);'),
-    ('regex: char_length is octet_length', 'src/eval.cho', 'name_is(e, at + 3, nl, "length") || name_is(e, at + 3, nl, "char_length")', 'name_is(e, at + 3, nl, "length")'),
+    ('regex: char_length is octet_length', 'src/calls.cho', 'name_is(e, at + 3, nl, "length") || name_is(e, at + 3, nl, "char_length")', 'name_is(e, at + 3, nl, "length")'),
     ('regex: a pattern from a column outside the subset is no match', 'src/eval.cho', '        // a pattern outside the subset: refused, whatever the rows\n        return unsupported();', '        // a pattern outside the subset: refused, whatever the rows\n        found = 0;'),
     ('regex: !~ is lowered as ~', 'src/lower.cho', 'r = wname_lit(out, sc, "textregexne");', 'r = wname_lit(out, sc, "textregexeq");'),
     ('answer: a bigint is announced as an integer', 'src/answer.cho',
@@ -2468,7 +2468,7 @@ ENGINE = [
     ('grouped: the slots stay on while the rows are read', 'src/execs.cho',
      '    contents(w.cx)[eval.slots_at()] = 0;\n    var at = lat;',
      '    var at = lat;'),
-    ('grouped: an error in an item is a group left out', 'src/execs.cho', '        if contents(w.ws)[b + 1] == 2 {\n            exec.note(w, contents(w.ws)[b + 2] - 1);\n            bad = true;\n        } else if !bad {\n            if row.is_json(contents(w.ws)[b]) && k < w.nitems', '        if contents(w.ws)[b + 1] == 2 {\n            bad = true;\n        } else if !bad {\n            if row.is_json(contents(w.ws)[b]) && k < w.nitems'),
+    ('grouped: an error in an item is a group left out', 'src/execs.cho', '        if contents(w.ws)[b + 1] == 2 {\n            exec.note(w, contents(w.ws)[b + 2] - 1);\n            bad = true;\n        } else if !bad {\n            if contents(w.ws)[b] == row.t_numeric() && k < w.nitems', '        if contents(w.ws)[b + 1] == 2 {\n            bad = true;\n        } else if !bad {\n            if contents(w.ws)[b] == row.t_numeric() && k < w.nitems'),
     ("grouped: an error in a row's argument is a row left out", 'src/execs.cho', '                        if contents(w.ws)[b + 1] == 2 {\n                            exec.note(w, contents(w.ws)[b + 2] - 1);\n                            bad = true;\n                        } else if !bad {\n                            if k >= ng && contents(w.pos)', '                        if contents(w.ws)[b + 1] == 2 {\n                            bad = true;\n                        } else if !bad {\n                            if k >= ng && contents(w.pos)'),
     ('grouped: a query with only a HAVING is not grouped', 'src/execs.cho',
      '    if ng > 0 || hpos != 0 || calls {',
@@ -2568,10 +2568,10 @@ ENGINE = [
     ('limit: 0 is no limit', 'src/execs.cho',
      '    if limit >= 0 && limit < count {',
      '    if limit > 0 && limit < count {'),
-    ('limit: a negative one is no error', 'src/execs.cho',
+    ('limit: a negative one is no error', 'src/bounds.cho',
      '    if v < 0 {\n        exec.note(w, which);\n        return end;\n    }',
      '    if v < 0 {\n        return end;\n    }'),
-    ('limit: null is zero', 'src/execs.cho',
+    ('limit: null is zero', 'src/bounds.cho',
      '    if st == 1 && (ty == 0 || ty == 1 || ty == 5 || ty == 6) {\n        return end;\n    }',
      '    if st == 1 && (ty == 0 || ty == 1 || ty == 5 || ty == 6) {\n        contents(w.info)[2] = 0;\n        return end;\n    }'),
     ('order by 2 is order by 1', 'src/execs.cho',
@@ -2679,8 +2679,8 @@ ENGINE = [
      '        if m / 2 % 2 == 1 {\n            at = at + stored_len(ent, at);\n        }\n        if m / 4 % 2 == 1 {\n            at = at + 16;\n        }\n        k = k + 1;',
      '        if false {\n            at = at + stored_len(ent, at);\n        }\n        if m / 4 % 2 == 1 {\n            at = at + 16;\n        }\n        k = k + 1;'),
     ('assign: an integer is not stored as text', 'src/eval.cho',
-     '    return from == to || from == 0 || is_int(from) && is_int(to) || is_time(from) && is_time(to) || to == 3 || from == 17 && to == 16;',
-     '    return from == to || from == 0 || is_int(from) && is_int(to) || is_time(from) && is_time(to) || from == 17 && to == 16;'),
+     '    return from == to || from == 0 || is_int(from) && is_int(to) || is_time(from) && is_time(to) || to == 3 || from == 17 && to == 16 || from == 30 && is_int(to);',
+     '    return from == to || from == 0 || is_int(from) && is_int(to) || is_time(from) && is_time(to) || from == 17 && to == 16 || from == 30 && is_int(to);'),
     ('params: the second parameter is read where the third is', 'src/eval.cho',
      '            set(ws, out, 0, 0, cx[params_at() + 2 * idx - 1], pn, constant);',
      '            set(ws, out, 0, 0, cx[params_at() + 2 * idx + 1], pn, constant);'),
@@ -2709,7 +2709,7 @@ ENGINE = [
     ('params: the arena starts over the parameters', 'src/exec.cho',
      '    return w.pend;\n}',
      '    return 0;\n}'),
-    ('params: a negative LIMIT bound to a parameter is no error', 'src/execs.cho',
+    ('params: a negative LIMIT bound to a parameter is no error', 'src/bounds.cho',
      '        if v0 < 0 {\n            exec.note(w, which);\n            return end;\n        }',
      ''),
     ('schema: the marks after a column with a range are read 8 bytes early', 'src/tables.cho',
@@ -3533,7 +3533,7 @@ ENGINE = [
     ('times: a moment is not stored in a column of no zone', 'src/eval.cho', '|| is_int(from) && is_int(to) || is_time(from) && is_time(to) || to == 3 || from == 17', '|| is_int(from) && is_int(to) || to == 3 || from == 17'),
     ('times: a moment cast to text has no zone, and a time of no zone has one', 'src/eval.cho', '        let end = time.format(a, from == 8, false, ar, start);', '        let end = time.format(a, from == 7, false, ar, start);'),
     ('times: a text read as a time of no zone is moved by its offset', 'src/eval.cho', '            let rc = time.parse(ar, a, b, to == 8, ws[v + 3..v + 4]);', '            let rc = time.parse(ar, a, b, to == 7, ws[v + 3..v + 4]);'),
-    ('times: a CASE of the two types is a mismatch', 'src/eval.cho', '                } else if is_time(t) && is_time(bt) && t != bt {\n                    return unsupported();\n', '                } else if false {\n                    return unsupported();\n'),
+    ('times: a CASE of the two types is a mismatch', 'src/eval.cho', '                } else if (is_time(t) && is_time(bt) || t == 30 || bt == 30) && t != bt {\n                    return unsupported();\n', '                } else if (t == 30 || bt == 30) && t != bt {\n                    return unsupported();\n'),
     ('times: a COALESCE of the two types is a mismatch', 'src/eval.cho', '                } else if is_time(t) && is_time(mt) && t != mt {\n                    return unsupported();\n', '                } else if false {\n                    return unsupported();\n'),
     ('times: timestamp names the type of moments', 'src/eval.cho', '    if name_is(e, at, n, "timestamp") {\n        return 7;', '    if name_is(e, at, n, "timestamp") {\n        return 8;'),
     ("times: the row's image writes a moment with no zone", 'src/row.cho', 'ty == 8, true, out, w), \'"\');', 'ty == 7, true, out, w), \'"\');'),
@@ -3732,16 +3732,16 @@ ENGINE = [
     ('interval: an interval is not cast to text', 'src/eval.cho', '    if from == 15 && to == 3 {\n        return interval.to_text(ws, v, ar, info);', '    if false {\n        return interval.to_text(ws, v, ar, info);'),
     ("interval: a constant that is no interval is its error", 'src/eval.cho', '            if rc < 0 || rc > 0 && constant {', '            if rc < 0 {'),
     ("interval: an interval's minus is an integer's", 'src/eval.cho', '        } else if op == 1 && ws[x] == 15 {', '        } else if false {'),
-    ('interval: to_char is no function', 'src/eval.cho', '    if name_is(e, at + 3, nl, "to_char") {\n        return 14;', '    if name_is(e, at + 3, nl, "to_char") {\n        return 0;'),
+    ('interval: to_char is no function', 'src/calls.cho', '    if name_is(e, at + 3, nl, "to_char") {\n        return 14;', '    if name_is(e, at + 3, nl, "to_char") {\n        return 0;'),
     ("interval: AT TIME ZONE's arguments in the order written", 'src/lower.cho', '                return kids[first + 1];\n            }\n            return kids[first];\n        }',
      '                return kids[first];\n            }\n            return kids[first + 1];\n        }'),
     ("interval: AT TIME ZONE's column is ?column?", 'src/lower.cho', '            return put_text(out, at, "timezone");', '            return put_text(out, at, "?column?");'),
-    ('interval: an interval is stored', 'src/exec.cho', '    if ty == row.t_interval() {\n        return 0 - 2;\n    }\n', ''),
+    ('interval: an interval is stored', 'src/exec.cho', '    if ty == row.t_interval() || ty == row.t_numeric() {', '    if ty == row.t_numeric() {'),
     ('interval: an interval sorted by is answered as its text', 'src/execs.cho', ' && !distinct && !sorted_by(w, k, no) && ', ' && !distinct && '),
     ('interval: a distinct interval is answered as its text', 'src/execs.cho', 'row.t_interval() && k < ni && !distinct && ', 'row.t_interval() && k < ni && '),
     ('interval: an aggregate of intervals has no function', 'src/execs.cho', '                if ty == row.t_interval() {\n                    // sum, min and max', '                if false {\n                    // sum, min and max'),
     ('interval: a select of constants stores an interval', 'src/execd.cho', '            if contents(w.ws)[b] == row.t_interval() && interval.to_text(', '            if false && interval.to_text('),
-    ('interval: a UNION of intervals is answered', 'src/drive.cho', '                                if types[c] == row.t_interval() || row.is_json(types[c]) {', '                                if row.is_json(types[c]) {'),
+    ('interval: a UNION of intervals is answered', 'src/drive.cho', '                                if types[c] == row.t_interval() || row.is_json(types[c]) || types[c] == row.t_numeric() {', '                                if row.is_json(types[c]) || types[c] == row.t_numeric() {'),
     ('interval: an interval is described as a text', 'src/answer.cho', '        return 1186;', '        return 25;'),
     ("interval: a subquery's interval is not read back", 'src/subq.cho', '    if ty == 15 {\n        // an interval', '    if false {\n        // an interval'),
     ('interval: a generated column of to_char is taken', 'src/gencol.cho', '    if timeish(', '    if false && timeish('),
@@ -3819,7 +3819,7 @@ ENGINE = [
     ('functions: md5 pads one block short', 'src/bytefn.cho', '    let total = (n + 8) / 64 * 64 + 64;', '    let total = (n + 9) / 64 * 64 + 64;'),
     ("functions: md5's digits are written low first", 'src/bytefn.cho', '            out[o] = byte_of(hexd(v / 16));\n            out[o + 1] = byte_of(hexd(v % 16));', '            out[o] = byte_of(hexd(v % 16));\n            out[o + 1] = byte_of(hexd(v / 16));'),
     ('functions: md5 of a bytea is 42883', 'src/eval.cho', ' || which == 16 && ws[v] == 4 {', ' {'),
-    ('functions: md5 is not a function', 'src/eval.cho', '    if name_is(e, at + 3, nl, "md5") {\n        return 16;', '    if false {\n        return 16;'),
+    ('functions: md5 is not a function', 'src/calls.cho', '    if name_is(e, at + 3, nl, "md5") {\n        return 16;', '    if false {\n        return 16;'),
     # left and right (3)
     ('functions: left of a negative count keeps that many', 'src/bytefn.cho', '        if n < 0 {\n            k = l + n;\n        }', '        if n < 0 {\n            k = 0 - n;\n        }'),
     ('functions: right of the least integer skips it', 'src/bytefn.cho', '    if n < 0 && n > 0 - 2147483648 {', '    if n < 0 {'),
@@ -3862,8 +3862,8 @@ ENGINE = [
     ("json: jsonb's minus is json's", 'src/eval.cho', '            if tx == 17 || ty == 17 {\n                // jsonb has operators of these names (`-`), not here', '            if false {\n                // jsonb has operators of these names (`-`), not here'),
     ("json: a json in a list is compared", 'src/eval.cho', '            if row.is_json(mt) {\n                return unsupported();\n            }', ''),
     ("json: greatest of jsonb is json's", 'src/eval.cho', '            // GREATEST and LEAST compare: json cannot (42883), jsonb by its own order (6dm 1)\n            if t == 17 {', '            // GREATEST and LEAST compare: json cannot (42883), jsonb by its own order (6dm 1)\n            if false {'),
-    ("json: upper is lower", 'src/eval.cho', '    if name_is(e, at + 3, nl, "upper") {\n        return 22;', '    if name_is(e, at + 3, nl, "upper") {\n        return 21;'),
-    ("json: lower is not known", 'src/eval.cho', '    if name_is(e, at + 3, nl, "lower") {\n        return 21;', '    if false {\n        return 21;'),
+    ("json: upper is lower", 'src/calls.cho', '    if name_is(e, at + 3, nl, "upper") {\n        return 22;', '    if name_is(e, at + 3, nl, "upper") {\n        return 21;'),
+    ("json: lower is not known", 'src/calls.cho', '    if name_is(e, at + 3, nl, "lower") {\n        return 21;', '    if false {\n        return 21;'),
     # src/json.cho
     ("json: a control byte in a string is valid", 'src/json.cho', '        if c < 32 {\n            return 0 - 1;\n        }\n        if c == \'\\\\\' {\n            if i + 1 >= end {', '        if c < 0 {\n            return 0 - 1;\n        }\n        if c == \'\\\\\' {\n            if i + 1 >= end {'),
     ("json: a \\u0000 is read", 'src/json.cho', '                if cp == 0 || cp >= 56320 && cp <= 57343 {', '                if cp >= 56320 && cp <= 57343 {'),
@@ -3932,8 +3932,8 @@ ENGINE = [
     ("json: a json answer is sorted as text", 'src/execs.cho', '                        if row.is_json(contents(w.ws)[b]) && k < ni && !distinct && !sorted_by(w, k, no) {', '                        if row.is_json(contents(w.ws)[b]) && k < ni && !distinct {'),
     # composition
     ("json: a reused parameter met in subqueries is refused", 'src/drive.cho', '        if ptype.any(w) && !ptype.settled(w) {', '        if ptype.any(w) {'),
-    ("json: a json no-FROM item is not text", 'src/execd.cho', '                }\n                contents(w.ws)[b] = row.t_text();\n            }', '                }\n            }'),
-    ("json: a json no-FROM DISTINCT is answered", 'src/execd.cho', '                if nodes[6 * top + 1] != 0 {\n                    return exec.unsupported();\n                }\n                contents(w.ws)[b] = row.t_text();', '                contents(w.ws)[b] = row.t_text();'),
+    ("json: a json no-FROM item is not text", 'src/execd.cho', '                // json and jsonb answered as their text, and never compared as a DISTINCT would (docs/m3-engine.md 6dm 1)\n                if nodes[6 * top + 1] != 0 {\n                    return exec.unsupported();\n                }\n                contents(w.ws)[b] = row.t_text();', '                // json and jsonb answered as their text, and never compared as a DISTINCT would (docs/m3-engine.md 6dm 1)\n                if nodes[6 * top + 1] != 0 {\n                    return exec.unsupported();\n                }'),
+    ("json: a json no-FROM DISTINCT is answered", 'src/execd.cho', '                // json and jsonb answered as their text, and never compared as a DISTINCT would (docs/m3-engine.md 6dm 1)\n                if nodes[6 * top + 1] != 0 {\n                    return exec.unsupported();\n                }\n                contents(w.ws)[b] = row.t_text();', '                // json and jsonb answered as their text, and never compared as a DISTINCT would (docs/m3-engine.md 6dm 1)\n                contents(w.ws)[b] = row.t_text();'),
     ("json: a no-FROM item's error is a null", 'src/execd.cho', '        } else if contents(w.ws)[b + 1] == 2 {\n            // an error of a value', '        } else if false {\n            // an error of a value'),
     ("json: now() inside a call is a column's", 'src/nofrom.cho', '        if int_of(e[p]) == 3 && p >= inside || int_of(e[p]) == 0 {', '        if int_of(e[p]) == 3 || int_of(e[p]) == 0 {'),
     ("json: json_build_object makes a generated column", 'src/gencol.cho', ' || eval.scalar_fn(e, p) == 19)', ')'),
@@ -3957,7 +3957,7 @@ ENGINE = [
     ('jcol: an index of json is taken', 'src/execd.cho', '                if row.col_type(contents(w.ctx)[64..64 + dl], c) == row.t_json() {', '                if false {'),
     ('jcol: an index if not exists of json is noted', 'src/execd.cho', '                    if iflags / 2 % 2 == 1 {\n                        return exec.unsupported();\n                    }\n                    exec.note(w, codes.e_no_opclass());', '                    exec.note(w, codes.e_no_opclass());'),
     ('jcol: no opclass is 42883', 'src/codes.cho', '    if code == e_no_opclass() {\n        return "42704";', '    if code == e_no_opclass() {\n        return "42883";'),
-    ('jcol: a jsonb is not assigned to json', 'src/eval.cho', ' || to == 3 || from == 17 && to == 16;', ' || to == 3;'),
+    ('jcol: a jsonb is not assigned to json', 'src/eval.cho', ' || to == 3 || from == 17 && to == 16 || from == 30 && is_int(to);', ' || to == 3 || from == 30 && is_int(to);'),
     ('jcol: json is assigned as anything', 'src/eval.cho', '    if to == 16 {\n        return json.assign(ws, v, ar, info);\n    }', ''),
     ('jcol: a text is assigned to json', 'src/json.cho', '    if from != 0 && !is_json(from) {\n        return 0 - 6;\n    }', '    if from != 0 && !is_json(from) && from != 3 {\n        return 0 - 6;\n    }'),
     ('jcol: a jsonb is stored as jsonb', 'src/json.cho', '    let r = convert(ws, v, 16, true, ar, info);\n    ws[v + 4] = constant;', '    let r = convert(ws, v, ws[v], true, ar, info);\n    ws[v + 4] = constant;'),
@@ -4088,7 +4088,7 @@ ENGINE = [
     ("shape: a `*` among a UNION's items is named", 'src/pass.cho', '                if k >= 128 || star || q + 16 > len(nm) {', '                if k >= 128 || q + 16 > len(nm) {'),
     ("shape: an item ends at a comma in parentheses", 'src/pass.cho', "            if end || d == 0 && subq.tok_is(sql, toks, i, n, ',') {", "            if end || subq.tok_is(sql, toks, i, n, ',') {"),
     # found after the build (6dp 8): strpos, and the type of a parameter beside a string literal or under lower, upper or strpos
-    ('shape: strpos is no call the evaluator computes', 'src/eval.cho', '    if name_is(e, at + 3, nl, "strpos") {\n        return 23;', '    if name_is(e, at + 3, nl, "strpos") {\n        return 0;'),
+    ('shape: strpos is no call the evaluator computes', 'src/calls.cho', '    if name_is(e, at + 3, nl, "strpos") {\n        return 23;', '    if name_is(e, at + 3, nl, "strpos") {\n        return 0;'),
     ('shape: strpos takes one operand', 'src/eval.cho', '    if which <= 5 || which >= 23 {', '    if which <= 5 || which >= 24 {'),
     ("shape: strpos's operands are read the other way", 'src/eval.cho', 'bytefn.strpos(ar, sa, sa + sn, ar, ta, ta + ws[top - 6 + 3])', 'bytefn.strpos(ar, ta, ta + ws[top - 6 + 3], ar, sa, sa + sn)'),
     ('shape: strpos counts bytes', 'src/bytefn.cho', '            return chars(s, a, i) + 1;', '            return i - a + 1;'),
@@ -4157,7 +4157,7 @@ ENGINE = [
     ('sib: two columns of one name are taken', 'src/temp.cho', '                        rc = 15;', '                        rc = 0;'),
     ("sib: a table dropped keeps its rows' count", 'src/temp.cho', '    ti[2] = ti[2] - nb;\n    ti[3] = ti[3] - nr;', '    ti[2] = ti[2] - nb;\n    ti[3] = ti[3] - 0;'),
     ('sib: the room forgets what it keeps', 'src/vtab.cho', '    vi[0] = vi[137];\n    vi[1] = vi[138];\n    vi[2] = vi[139];', '    vi[0] = 0;\n    vi[1] = rows_at();\n    vi[2] = 0;'),
-    ('sib: a boolean is not cast for ||', 'src/eval.cho', '    return is_int(ty) || ty == 2 || ty == 7 || ty == 8 || ty == 15 || ty == 16;', '    return is_int(ty) || ty == 7 || ty == 8 || ty == 15 || ty == 16;'),
+    ('sib: a boolean is not cast for ||', 'src/eval.cho', '    return is_int(ty) || ty == 2 || ty == 7 || ty == 8 || ty == 15 || ty == 16 || ty == 30;', '    return is_int(ty) || ty == 7 || ty == 8 || ty == 15 || ty == 16 || ty == 30;'),
     ("sib: an aggregate's correlated argument takes no room", 'src/corr.cho', ' && !(place == 1 && in_aggregate(sql, toks, n, ps, i)) {', ' && !(place == 1 && false) {'),
     ("sib: coalesce's constant is dropped", 'src/corr.cho', '                if ca >= 0 {\n                    put(et, st, ", ");', '                if false {\n                    put(et, st, ", ");'),
     ('sib: a json_agg stays text', 'src/corr.cho', '                if js {\n                    put(et, st, "::json");', '                if false {\n                    put(et, st, "::json");'),
@@ -4222,7 +4222,7 @@ ENGINE = [
     ('nest: !~* is not negated', 'src/eval.cho', '    if which == 5 || which == 25 {', '    if which == 5 {'),
     ('nest: ~* is an integer', 'src/eval.cho', '    if which >= 6 && which != 24 && which != 25 {', '    if which >= 6 && which != 25 {'),
     ('nest: ~* is no text function', 'src/eval.cho', '        if which >= 23 && which <= 25 {', '        if which == 23 {'),
-    ('nest: repeat is no function', 'src/eval.cho', '    if name_is(e, at + 3, nl, "repeat") {\n        return 26;', '    if name_is(e, at + 3, nl, "repeat") {\n        return 0;'),
+    ('nest: repeat is no function', 'src/calls.cho', '    if name_is(e, at + 3, nl, "repeat") {\n        return 26;', '    if name_is(e, at + 3, nl, "repeat") {\n        return 0;'),
     ('nest: repeat past the arena is unsupported', 'src/eval.cho', '        if end < 0 {\n            return too_many();', '        if end < 0 {\n            return unsupported();'),
     ('nest: repeat once less', 'src/bytefn.cho', '    var k = 0;\n    while k < n {\n        var i = 0;\n        while i < sn {', '    var k = 1;\n    while k < n {\n        var i = 0;\n        while i < sn {'),
     ('nestrx: the case is never ignored', 'src/regex.cho', '    prog[room() - 1] = 1;', '    prog[room() - 1] = 0;'),
@@ -5036,8 +5036,8 @@ WIRE = [
     ("jdbc: an oid[] is no column's type", 'src/row.cho', ' && (ty < 26 || ty > 29) || nl < 1', ' && (ty < 26 || ty > 28) || nl < 1'),
     ("jdbc: an oidvector is not sent in binary", 'src/wire.cho', ' || oid == 30 || oid == 1009', ' || oid == 1009'),
     ("jdbc: a text[] is not sent in binary", 'src/wire.cho', ' || oid == 1009 || oid == 1002', ' || oid == 1002'),
-    ("jdbc: a \"char\"[] is not sent in binary", 'src/wire.cho', ' || oid == 1002 || oid == 1028;', ' || oid == 1028;'),
-    ("jdbc: an oid[] is not sent in binary", 'src/wire.cho', ' || oid == 1028;', ';'),
+    ("jdbc: a \"char\"[] is not sent in binary", 'src/wire.cho', ' || oid == 1002 || oid == 1028 || oid == 1700;', ' || oid == 1028 || oid == 1700;'),
+    ("jdbc: an oid[] is not sent in binary", 'src/wire.cho', ' || oid == 1028 || oid == 1700;', ' || oid == 1700;'),
     # (6er) pgJDBC's simple-protocol mode: each value written into the text, `('...')`, `(E'...')` with a backslash, `('...'::int8)` for an oid; the text
     # squashed with its quoted bytes kept; PostgreSQL's names of the integers in a cast
     ("jdbc: a quoted value's blanks are squashed", 'src/pgfoot.cho', '            if c == \'\\\'\' {\n                quoted = !quoted;', '            if c == \'\\\'\' {\n                quoted = false;'),
@@ -5267,8 +5267,8 @@ WIRE = [
     ("multi: an escape string's error is always refused", 'src/servein.cho', '        if v > 0 {\n            p = wire.error_at(', '        if v > 1000 {\n            p = wire.error_at('),
     ("multi: an error's position is not said", 'src/wire.cho', '    if pos > 0 && p >= 0 && p + 24 <= len(out) {', '    if false && p + 24 <= len(out) {'),
     ("multi: an error's hint is not said", 'src/wire.cho', "    if len(hint) > 0 {\n        p = zero(out, text(out, be(out, p, 'H', 1), hint));", "    if false {\n        p = zero(out, text(out, be(out, p, 'H', 1), hint));"),
-    ('multi: a byte that is not UTF-8 waits for the statements to parse', 'src/drive.cho', '    if er[0] == estr.k_bytes() {\n        // (raised', '    if false {\n        // (raised'),
-    ('multi: the string of an error is never found', 'src/drive.cho', 'contents(b.tb)[4 * j + 1] == s {', 'contents(b.tb)[4 * j + 1] == s + 1 {'),
+    ('multi: a byte that is not UTF-8 waits for the statements to parse', 'src/everdict.cho', '    if er[0] == estr.k_bytes() {\n        // (raised', '    if false {\n        // (raised'),
+    ('multi: the string of an error is never found', 'src/everdict.cho', 'contents(b.tb)[4 * j + 1] == s {', 'contents(b.tb)[4 * j + 1] == s + 1 {'),
     # (6ev) string constants in pieces, a string right after a string, U&'...' and U&"..." (src/estr.cho, docs/m3-engine.md 6ev): held to tests/engine_multi.py, against PostgreSQL
     ("multi: u&'...' is no Unicode string", 'src/estr.cho', "    if (c == 'U' || c == 'u') && r + 2 < z && at(t, r + 1) == '&' && at(t, r + 2) == '\\'' {", "    if c == 'U' && r + 2 < z && at(t, r + 1) == '&' && at(t, r + 2) == '\\'' {"),
     ('multi: U&"..." is no name', 'src/estr.cho', "        return c_uname();\n    }\n    if (c == 'B'", "        return 0;\n    }\n    if (c == 'B'"),
@@ -5326,11 +5326,11 @@ WIRE = [
     ("multi: UESCAPE's error is said as another", 'src/estr.cho', '        p = put_s(out, p, "UESCAPE must be followed by a simple string literal");', '        p = put_s(out, p, "UESCAPE must be followed by a string literal");'),
     ('multi: a U& error is said at or near something', 'src/estr.cho', "    if er[3] < 0 {\n        // (a `U&` constant's escape: its position alone)\n        return p;", "    if false {\n        // (a `U&` constant's escape: its position alone)\n        return p;"),
     ('multi: no hint for a U& escape', 'src/estr.cho', '        return "Unicode escapes must be \\\\XXXX or \\\\+XXXXXX.";', '        return "";'),
-    ('multi: the blanks before a constant are tokens', 'src/drive.cho', "    while e > a && (int_of(t[e - 1]) == ' '", "    while false && (int_of(t[e - 1]) == ' '"),
-    ('multi: the text before a constant is not read', 'src/drive.cho', '    if before_parses(b, t[a..e]) {\n        return code;', '    if false {\n        return code;'),
-    ('multi: the text with a constant is not read', 'src/drive.cho', '    if ok {\n        return code;\n    }', '    if false {\n        return code;\n    }'),
-    ("multi: a name's error is read as a string's", 'src/drive.cho', "            sc[e - a + 2] = byte_of('u');", '            sc[e - a + 2] = byte_of(\'"\');'),
-    ('multi: a statement before a constant is not read', 'src/drive.cho', '            ok = q >= 0 && contents(b.st)[12] == 0;', '            ok = true;'),
+    ('multi: the blanks before a constant are tokens', 'src/everdict.cho', "    while e > a && (int_of(t[e - 1]) == ' '", "    while false && (int_of(t[e - 1]) == ' '"),
+    ('multi: the text before a constant is not read', 'src/everdict.cho', '    if before_parses(b, t[a..e]) {\n        return code;', '    if false {\n        return code;'),
+    ('multi: the text with a constant is not read', 'src/everdict.cho', '    if ok {\n        return code;\n    }', '    if false {\n        return code;\n    }'),
+    ("multi: a name's error is read as a string's", 'src/everdict.cho', "            sc[e - a + 2] = byte_of('u');", '            sc[e - a + 2] = byte_of(\'"\');'),
+    ('multi: a statement before a constant is not read', 'src/everdict.cho', '            ok = q >= 0 && contents(b.st)[12] == 0;', '            ok = true;'),
     ('side: a reference stored is put on a branch that moved', 'src/merge.cho', '                        if cur != base {\n                            out = conflict();\n                        }\n', ''),
     ('side: one that stores a reference is held to the rule of its level', 'src/refs.cho', '    return alone(p, w);\n}', '    if false {\n        return alone(p, w);\n    }\n    return 0;\n}'),
     ('side: one that takes a row that may be referenced is held to the rule of its level', 'src/refs.cho', '    var status = alone(p, w);', '    var status = 0;\n    if false {\n        status = alone(p, w);\n    }'),
@@ -5982,6 +5982,61 @@ WIRE = [
     ('sibw: an erase beside a temporary table runs', 'src/serve.cho', '                } else if el >= 0 && temp.any(w) {', '                } else if false {'),
     ("sibw: a transaction's end keeps its temporary tables", 'src/serve.cho', '                    temp.ended(w, slot, sd == 3 || sd == 5 || lost);', '                    temp.ended(w, slot, false);'),
     ("sibw: a constraint's message is not sent", 'src/serve.cho', '                        if len(cmsg.text(w, drive.code(m))) > 0 {', '                        if false {'),
+    # pgJDBC's numeric parameters, setBigDecimal (docs/m3-engine.md 6ew): held to tests/engine_drivers.py, beside PostgreSQL
+    ("drivers: (6ew) a numeric's blanks before it are not trimmed", 'src/numeric.cho', '    while s < z && is_ws(int_of(ar[s])) {', '    while false && is_ws(int_of(ar[s])) {'),
+    ("drivers: (6ew) a numeric's minus sign is dropped", 'src/numeric.cho', "        neg = int_of(ar[i]) == '-';", '        neg = false;'),
+    ("drivers: (6ew) a numeric's exponent is never negative", 'src/numeric.cho', "            eneg = int_of(ar[i]) == '-';", '            eneg = false;'),
+    ("drivers: (6ew) a numeric's scale ignores its exponent", 'src/numeric.cho', '    var scale = fl - ex;', '    var scale = fl;'),
+    ("drivers: (6ew) a numeric's leading zeros are kept", 'src/numeric.cho', '        if !lead || d != 0 || j == point - 1 {', '        if true {'),
+    ('drivers: (6ew) a numeric zero keeps its minus sign', 'src/numeric.cho', "    if neg && nz {\n        ar[start] = byte_of('-');", "    if neg {\n        ar[start] = byte_of('-');"),
+    ('drivers: (6ew) two negative numerics compare as their magnitudes', 'src/numeric.cho', '    if xneg {\n        return 0 - m;', '    if false {\n        return 0 - m;'),
+    ('drivers: (6ew) magnitudes compare the wrong way', 'src/numeric.cho', '            if c < d {', '            if c > d {'),
+    ("drivers: (6ew) a numeric's half rounds down", 'src/numeric.cho', "    if fl > 0 && int_of(ar[fa]) >= '5' {", "    if fl > 0 && int_of(ar[fa]) > '5' {"),
+    ("drivers: (6ew) a numeric past an integer's range is not 22003", 'src/numeric.cho', '    if !row.int_fits(t, v) {', '    if false {'),
+    ('drivers: (6ew) a numeric is not cast to text', 'src/numeric.cho', '    let out = from == ty() && explicit && (is_int(to) || to == 3);', '    let out = from == ty() && explicit && is_int(to);'),
+    ("drivers: (6ew) a sum's carry is lost", 'src/numeric.cho', '                    carry = 1;', '                    carry = 0;'),
+    ("drivers: (6ew) a difference's borrow is lost", 'src/numeric.cho', '                    carry = 0 - 1;', '                    carry = 0;'),
+    ("drivers: (6ew) a sum's scale is the first's", 'src/numeric.cho', '    if yfl > scale {\n        scale = yfl;', '    if false {\n        scale = yfl;'),
+    ('drivers: (6ew) a numeric minus is a plus', 'src/numeric.cho', '    if op == 9 {\n        yneg = !yneg0;', '    if false {\n        yneg = !yneg0;'),
+    ('drivers: (6ew) the smaller magnitude is taken from the larger blindly', 'src/numeric.cho', '    if mag_cmp(ar, xa, xn, ya, yn) >= 0 {', '    if true {'),
+    ("drivers: (6ew) a product's scale is the first's", 'src/numeric.cho', '    let scale = xfl + yfl;', '    let scale = xfl;'),
+    ("drivers: (6ew) a product's carry is lost", 'src/numeric.cho', '                        d[k + 1] = d[k + 1] + d[k] / 10;', '                        d[k + 1] = d[k + 1];'),
+    ('drivers: (6ew) a result keeps its leading zeros', 'src/numeric.cho', '    while top > scale && d[top] == 0 {', '    while false && d[top] == 0 {'),
+    ("drivers: (6ew) a null numeric's arithmetic is computed", 'src/numeric.cho', '    if ws[x + 1] == 1 || ws[y + 1] == 1 {', '    if false {'),
+    ('drivers: (6ew) minus zero is -0', 'src/numeric.cho', '    } else if !zero {', '    } else {'),
+    ("drivers: (6ew) a binary numeric's weight is never negative", 'src/numeric.cho', '        weight = weight - 65536;', '        weight = 0;'),
+    ("drivers: (6ew) a binary numeric's digit of 10000 is taken", 'src/numeric.cho', '            if v > 9999 {', '            if v > 10000 {'),
+    ("drivers: (6ew) a binary numeric's sign is dropped", 'src/numeric.cho', '            e = put_at(d, width, scale, sign == 16384, out, oat);', '            e = put_at(d, width, scale, false, out, oat);'),
+    ('drivers: (6ew) a numeric sent keeps its trailing zero groups', 'src/numeric.cho', '    while lo <= hi && group(t, ia, il, fa, fl, lo) == 0 {', '    while false && group(t, ia, il, fa, fl, lo) == 0 {'),
+    ('drivers: (6ew) a numeric is sent positive', 'src/numeric.cho', '        sg = 16384;', '        sg = 0;'),
+    ("drivers: (6ew) a numeric's negative weight is sent as 0", 'src/numeric.cho', '        w = w + 65536;', '        w = 0;'),
+    ('drivers: (6ew) a parameter declared 1700 is not numeric', 'src/wire.cho', '        return "numeric";', '        return "text";'),
+    ('drivers: (6ew) a numeric is not sent in binary', 'src/wire.cho', ' || oid == 1028 || oid == 1700;', ' || oid == 1028;'),
+    ('drivers: (6ew) a binary numeric result is its text', 'src/wire.cho', '    if oid == 1700 {\n        // a `numeric`, its text sent', '    if false {\n        // a `numeric`, its text sent'),
+    ('drivers: (6ew) a binary numeric parameter is refused', 'src/wire.cho', '    if oid == 1700 {\n        // (its text is at most', '    if false {\n        // (its text is at most'),
+    ('drivers: (6ew) a cast to numeric in the text declares nothing', 'src/wire.cho', '    while oid < 1800 {', '    while oid < 1200 {'),
+    ('drivers: (6ew) a numeric column is described as a text', 'src/answer.cho', '        return 1700;', '        return 25;'),
+    ("drivers: (6ew) a numeric limit is not made a bigint", 'src/bounds.cho', '    if contents(w.ws)[b] == row.t_numeric() {\n        // a `numeric` (docs/m3-engine.md 6ew)', '    if false {\n        // a `numeric` (docs/m3-engine.md 6ew)'),
+    ('drivers: (6ew) the type named numeric is not read', 'src/eval.cho', '    if name_is(e, at, n, "numeric") {', '    if false {'),
+    ('drivers: (6ew) a numeric is not assigned to an integer column', 'src/eval.cho', ' || from == 17 && to == 16 || from == 30 && is_int(to);', ' || from == 17 && to == 16;'),
+    ('drivers: (6ew) numerics compare as equal', 'src/eval.cho', '        return numeric.cmp(ar, ws[x + 2], ws[x + 3], ws[y + 2], ws[y + 3]);', '        return 0;'),
+    ('drivers: (6ew) an IN list of integers and numerics is not numeric', 'src/eval.cho', '                } else if t == 30 && is_int(mt) || is_int(t) && mt == 30 {', '                } else if false {'),
+    ('drivers: (6ew) a CASE of integers and numerics is not numeric', 'src/eval.cho', '                } else if t == 30 && is_int(bt) || is_int(t) && bt == 30 {', '                } else if false {'),
+    ("drivers: (6ew) a numeric's minus is not computed", 'src/eval.cho', '        } else if op == 1 && ws[x] == 30 {', '        } else if false {'),
+    ('drivers: (6ew) a call of a numeric is computed', 'src/eval.cho', '            if ws[top - 6 * m0] == 30 {', '            if false {'),
+    ('drivers: (6ew) a numeric is not concatenated', 'src/eval.cho', ' || ty == 16 || ty == 30;', ' || ty == 16;'),
+    ('drivers: (6ew) an aggregate of a numeric is computed', 'src/execs.cho', '            } else if contents(w.ws)[b] == row.t_numeric() && (kind != 1 || apart) {', '            } else if false {'),
+    ('drivers: (6ew) a numeric key of a select is taken', 'src/execs.cho', '    otype.keys(w, distinct, 0);\n    if otype.numeric_keys(w, distinct) < 0 {', '    otype.keys(w, distinct, 0);\n    if false {'),
+    ('drivers: (6ew) a numeric key of a grouped select is taken', 'src/execs.cho', '    otype.keys(w, distinct, ng);\n    if otype.numeric_keys(w, distinct) < 0 {', '    otype.keys(w, distinct, ng);\n    if false {'),
+    ('drivers: (6ew) a numeric item is not made text', 'src/execs.cho', '                        if contents(w.ws)[b] == row.t_numeric() && k < ni {', '                        if false {'),
+    ('drivers: (6ew) a grouped numeric item is not made text', 'src/execs.cho', '            if contents(w.ws)[b] == row.t_numeric() && k < w.nitems {', '            if false {'),
+    ('drivers: (6ew) a count of a numeric reads it', 'src/execs.cho', '                            if k >= ng && contents(w.pos)[exec.p_agg() + 8 * (k - ng) + 2] == 1 && contents(w.ws)[b] == row.t_numeric() {', '                            if false {'),
+    ('drivers: (6ew) a distinct numeric is taken', 'src/otype.cho', '        if distinct && contents(w.pos)[exec.p_itype() + i] == row.t_numeric() {', '        if false {'),
+    ('drivers: (6ew) an order by a numeric is taken', 'src/otype.cho', '        if slot < w.nitems && contents(w.pos)[exec.p_itype() + slot] == row.t_numeric() {', '        if false {'),
+    ('drivers: (6ew) a distinct numeric with no table is taken', 'src/execd.cho', '                // a `numeric` answered as its text (docs/m3-engine.md 6ew)\n                if nodes[6 * top + 1] != 0 {', '                // a `numeric` answered as its text (docs/m3-engine.md 6ew)\n                if false {'),
+    ('drivers: (6ew) a numeric with no table is not made text', 'src/execd.cho', '            if contents(w.ws)[b] == row.t_numeric() {\n                // a `numeric` answered as its text', '            if false {\n                // a `numeric` answered as its text'),
+    ('drivers: (6ew) a numeric reaches a row', 'src/exec.cho', '    if ty == row.t_interval() || ty == row.t_numeric() {', '    if ty == row.t_interval() {'),
+    ('drivers: (6ew) a union of a numeric is answered', 'src/drive.cho', '                                if types[c] == row.t_interval() || row.is_json(types[c]) || types[c] == row.t_numeric() {', '                                if types[c] == row.t_interval() || row.is_json(types[c]) {'),
 ]
 
 
@@ -6376,7 +6431,7 @@ def run_export(cancho):
     """Each mutant is an export tool of its own, held against what the test assembles from the test program's output (build/enginecheck, not mutated here)."""
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in EXPORT if not only or only in m[0]]
-    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "codes.cho", "otype.cho", "aggd.cho", "oagg.cho",
+    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "codes.cho", "otype.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "facts.cho", "ir.cho")
     survivors = []
     for label, rel, old, new in table:
@@ -6435,8 +6490,8 @@ def run_wire(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
+    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho",
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -6504,10 +6559,10 @@ SHADOW_ENGINE_TEEONLY = [
 ]
 
 # What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
-ENGINE_SRCS = ("lex", "estr", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
-               "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "aggd", "oagg", "checks", "refs", "gencol",
+ENGINE_SRCS = ("lex", "estr", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "calls", "numeric", "pager",
+               "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "bounds", "aggd", "oagg", "checks", "refs", "gencol",
                "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "pgpat", "pgsys", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "pglists", "sessq", "jdbcrows", "pgtypes", "jdbcmore", "jdbcmeta", "pgcat",
-               "front", "temp", "wipe", "drive", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
+               "front", "temp", "wipe", "drive", "everdict", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
                "merge", "tlsio", "tlsid")
 
 
@@ -6845,7 +6900,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
+    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant

@@ -29,6 +29,7 @@ import cdb.revoke;
 import cdb.tlsio;
 import cdb.tlsid;
 import cdb.estr;
+import cdb.everdict;
 import cdb.merge;
 import cdb.temp;
 import cdb.cmsg;
@@ -467,7 +468,7 @@ pub fn unescaped[&i](buf: &!i [byte], n: int, t: int) -> [] bool {
 }
 
 // The answer to a Query or Parse that `unescaped` found a byte that is not UTF-8 or such a string in, written at `at`: PostgreSQL's error, with its
-// message, hint and position, when it is the one PostgreSQL raises first (`drive.escape_verdict`), else refused `engine-ambiguous-error`. Nothing of the
+// message, hint and position, when it is the one PostgreSQL raises first (`everdict.escape_verdict`), else refused `engine-ambiguous-error`. Nothing of the
 // message is run; an open transaction fails, and after a Parse what follows is skipped up to the Sync.
 pub fn escape_error[&b, &i, &o, &t](sub: &!b subq.Sub, buf: &!i [byte], n: int, t: int, out: &!o [byte], at: int, st: &!t [int]) -> [] int {
     let (a, z) = query_span(buf, n, t);
@@ -479,7 +480,7 @@ pub fn escape_error[&b, &i, &o, &t](sub: &!b subq.Sub, buf: &!i [byte], n: int, 
         let ml = estr.message(buf, a, z, er, mb);
         let k = er[0];
         let pos = er[2];
-        let v = drive.escape_verdict(sub, buf, a, z, er);
+        let v = everdict.escape_verdict(sub, buf, a, z, er);
         if v > 0 {
             p = wire.error_at(out, at, estr.state(k), mb[0..ml], estr.hint(k), pos);
         } else {

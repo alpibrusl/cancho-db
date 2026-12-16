@@ -1,0 +1,741 @@
+edition 9;
+module cdb.numeric;
+
+import cdb.commit;
+import cdb.build;
+import cdb.row;
+import cdb.bytefn;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// PostgreSQL's `numeric`, as a value of the evaluator alone (docs/m3-engine.md 6ew): pgJDBC's `setBigDecimal` parameters. No column is of it. A value is
+// its text as `numeric_out` writes it, kept in the arena as a text is (`a` where it starts, `b` its length): a sign if it is below zero, the integer
+// digits with no leading zero ("0" if there are none), and, if its display scale is above 0, a point and exactly that many digits. Two values of one
+// number may differ in scale (`1.5`, `1.50`), and are equal. Read from a text as `numeric_in` reads it, from the binary form as `numeric_recv` does;
+// compared by value; `+`, `-`, `*` and a minus sign exact, as `numeric_add`, `numeric_sub` and `numeric_mul` keep the scale; made an integer as
+// `numeric_int4` and its kind do, half away from zero. What this file cannot answer exactly is refused: NaN and the infinities, a text of other forms
+// PostgreSQL 16 reads (`1_000`, `0x1A`), more than `most()` characters, a division and a remainder.
+//
+// The evaluator's answers (src/eval.cho, which calls this file and is not imported by it): `unsupported` -1, `no_operator` -5 (42883), `no_cast` -7 (42846);
+// a value's error 3 (22003) and 4 (22P02).
+
+// The evaluator's type of a `numeric` (src/row.cho's codes).
+pub fn ty() -> [] int {
+    return 30;
+}
+
+// The most characters a value may have here: past it, refused.
+pub fn most() -> [] int {
+    return 1000;
+}
+
+fn unsupported() -> [] int {
+    return 0 - 1;
+}
+
+fn no_operator() -> [] int {
+    return 0 - 5;
+}
+
+fn no_cast() -> [] int {
+    return 0 - 7;
+}
+
+fn is_int(t: int) -> [] bool {
+    return t == 1 || t == 5 || t == 6;
+}
+
+fn is_digit(c: int) -> [] bool {
+    return c >= '0' && c <= '9';
+}
+
+fn is_ws(c: int) -> [] bool {
+    return c == ' ' || c == 9 || c == 10 || c == 11 || c == 12 || c == 13;
+}
+
+fn set[&w](ws: &!w [int], v: int, t: int, state: int, a: int, b: int, constant: int) -> [] int {
+    ws[v] = t;
+    ws[v + 1] = state;
+    ws[v + 2] = a;
+    ws[v + 3] = b;
+    ws[v + 4] = constant;
+    ws[v + 5] = 0;
+    return 0;
+}
+
+// A parameter of no type that meets one (src/eval.cho's `met`): it is counted.
+fn met[&w, &i](ws: &!w [int], v: int, info: &!i [int]) -> [] int {
+    if ws[v + 5] == 1 {
+        ws[v + 5] = 0;
+        info[3] = info[3] + 1;
+    }
+    return 0;
+}
+
+// ---- reading a text
+
+// The text `ar[a..a + n]` read as `numeric_in` reads it, its value written as this file keeps one at the arena's fill: (where, length); (-1, 4) if
+// PostgreSQL 16 says it is no number (22P02); (-1, 0) if it is one this file does not read (a character that is not a digit, a sign, a point, an
+// `e` or a blank: NaN, Infinity, `_`, `0x`; an exponent past 1,000; too long), or the arena is full.
+pub fn read[&a, &i](ar: &!a [byte], a: int, n: int, info: &!i [int]) -> [] (int, int) {
+    var s = a;
+    var z = a + n;
+    while s < z && is_ws(int_of(ar[s])) {
+        s = s + 1;
+    }
+    while z > s && is_ws(int_of(ar[z - 1])) {
+        z = z - 1;
+    }
+    if z - s > most() {
+        return (0 - 1, 0);
+    }
+    var k = s;
+    while k < z {
+        let c = int_of(ar[k]);
+        if !is_digit(c) && c != '+' && c != '-' && c != '.' && c != 'e' && c != 'E' {
+            return (0 - 1, 0);
+        }
+        k = k + 1;
+    }
+    // [+-]? (D+ ('.' D*)? | '.' D+) ([eE] [+-]? D+)?
+    var i = s;
+    var neg = false;
+    if i < z && (int_of(ar[i]) == '+' || int_of(ar[i]) == '-') {
+        neg = int_of(ar[i]) == '-';
+        i = i + 1;
+    }
+    let ia = i;
+    while i < z && is_digit(int_of(ar[i])) {
+        i = i + 1;
+    }
+    let il = i - ia;
+    var fa = i;
+    var fl = 0;
+    if i < z && int_of(ar[i]) == '.' {
+        i = i + 1;
+        fa = i;
+        while i < z && is_digit(int_of(ar[i])) {
+            i = i + 1;
+        }
+        fl = i - fa;
+    }
+    if il + fl == 0 {
+        return (0 - 1, 4);
+    }
+    var ex = 0;
+    if i < z && (int_of(ar[i]) == 'e' || int_of(ar[i]) == 'E') {
+        i = i + 1;
+        var eneg = false;
+        if i < z && (int_of(ar[i]) == '+' || int_of(ar[i]) == '-') {
+            eneg = int_of(ar[i]) == '-';
+            i = i + 1;
+        }
+        let ea = i;
+        while i < z && is_digit(int_of(ar[i])) {
+            if ex <= most() {
+                ex = ex * 10 + int_of(ar[i]) - '0';
+            }
+            i = i + 1;
+        }
+        if i == ea {
+            return (0 - 1, 4);
+        }
+        if ex > most() {
+            // (PostgreSQL's 22003 past 1,000: not answered here)
+            return (0 - 1, 0);
+        }
+        if eneg {
+            ex = 0 - ex;
+        }
+    }
+    if i != z {
+        return (0 - 1, 4);
+    }
+    // the digits `ia..ia+il` then `fa..fa+fl`, the point after the `il + ex`th of them; the scale is `fl - ex`, at least 0
+    let point = il + ex;
+    var scale = fl - ex;
+    if scale < 0 {
+        scale = 0;
+    }
+    let nd = il + fl;
+    var ip = point;
+    if ip < 1 {
+        ip = 1;
+    }
+    let start = info[0];
+    if ip + scale + 2 > most() + 2 || start + ip + scale + 2 > len(ar) {
+        return (0 - 1, 0);
+    }
+    // the mantissa's digit `j` (0 its first), 0 outside it; the integer part's leading zeros dropped but the units'
+    var o = start + 1;
+    var lead = true;
+    var nz = false;
+    var j = point - ip;
+    while j < point + scale {
+        var d = 0;
+        if j >= 0 && j < il {
+            d = int_of(ar[ia + j]) - '0';
+        } else if j >= il && j < nd {
+            d = int_of(ar[fa + j - il]) - '0';
+        }
+        if d != 0 {
+            nz = true;
+        }
+        if j == point {
+            ar[o] = byte_of('.');
+            o = o + 1;
+        }
+        if !lead || d != 0 || j == point - 1 {
+            ar[o] = byte_of('0' + d);
+            o = o + 1;
+            lead = false;
+        }
+        j = j + 1;
+    }
+    var first = start + 1;
+    if neg && nz {
+        ar[start] = byte_of('-');
+        first = start;
+    }
+    info[0] = o;
+    return (first, o - first);
+}
+
+// ---- the parts of a value
+
+// Where the integer digits of the value at `a` (of `n` bytes) start, how many, where its fraction starts and how many (its scale), and whether it is below 0.
+fn parts[&a](ar: &a [byte], a: int, n: int) -> [] (int, int, int, int, bool) {
+    var s = a;
+    var neg = false;
+    if n > 0 && int_of(ar[a]) == '-' {
+        neg = true;
+        s = a + 1;
+    }
+    var p = s;
+    while p < a + n && int_of(ar[p]) != '.' {
+        p = p + 1;
+    }
+    if p < a + n {
+        return (s, p - s, p + 1, a + n - p - 1, neg);
+    }
+    return (s, p - s, p, 0, neg);
+}
+
+// The digit at place `k` of a value's parts (0 the units, 1 the tens, -1 the tenths), 0 outside them.
+fn dig[&a](ar: &a [byte], ia: int, il: int, fa: int, fl: int, k: int) -> [] int {
+    if k >= 0 {
+        if k < il {
+            return int_of(ar[ia + il - 1 - k]) - '0';
+        }
+        return 0;
+    }
+    if 0 - k <= fl {
+        return int_of(ar[fa - k - 1]) - '0';
+    }
+    return 0;
+}
+
+// -1, 0 or 1: how the magnitudes of two values compare.
+fn mag_cmp[&a](ar: &a [byte], xa: int, xn: int, ya: int, yn: int) -> [] int {
+    let (xi, xil, xf, xfl, xneg) = parts(ar, xa, xn);
+    let (yi, yil, yf, yfl, yneg) = parts(ar, ya, yn);
+    var hi = xil;
+    if yil > hi {
+        hi = yil;
+    }
+    var lo = xfl;
+    if yfl > lo {
+        lo = yfl;
+    }
+    var k = hi - 1;
+    while k >= 0 - lo {
+        let c = dig(ar, xi, xil, xf, xfl, k);
+        let d = dig(ar, yi, yil, yf, yfl, k);
+        if c != d {
+            if c < d {
+                return 0 - 1;
+            }
+            return 1;
+        }
+        k = k - 1;
+    }
+    return 0;
+}
+
+// -1, 0 or 1: how the two values at `xa` and `ya` of the arena compare (by number, whatever their scales).
+pub fn cmp[&a](ar: &a [byte], xa: int, xn: int, ya: int, yn: int) -> [] int {
+    let xneg = xn > 0 && int_of(ar[xa]) == '-';
+    let yneg = yn > 0 && int_of(ar[ya]) == '-';
+    if xneg != yneg {
+        // (a value is never "-0": a negative one is below every other)
+        if xneg {
+            return 0 - 1;
+        }
+        return 1;
+    }
+    let m = mag_cmp(ar, xa, xn, ya, yn);
+    if xneg {
+        return 0 - m;
+    }
+    return m;
+}
+
+// ---- conversions
+
+// The value at `a` as an integer of type `t` (1 bigint, 5 integer, 6 smallint), rounded half away from zero: (0, value), or (3, 0) if it is out of the
+// type's range.
+pub fn to_int[&a](ar: &a [byte], a: int, n: int, t: int) -> [] (int, int) {
+    let (ia, il, fa, fl, neg) = parts(ar, a, n);
+    if il > 19 {
+        return (3, 0);
+    }
+    // the magnitude, negated, so that the least bigint has one
+    var v = 0;
+    var k = 0;
+    while k < il {
+        let d = int_of(ar[ia + k]) - '0';
+        if v < 0 - 922337203685477580 || v == 0 - 922337203685477580 && d > 8 {
+            return (3, 0);
+        }
+        v = v * 10 - d;
+        k = k + 1;
+    }
+    if fl > 0 && int_of(ar[fa]) >= '5' {
+        if v == 0 - 9223372036854775807 - 1 {
+            return (3, 0);
+        }
+        v = v - 1;
+    }
+    if !neg {
+        if v == 0 - 9223372036854775807 - 1 {
+            return (3, 0);
+        }
+        v = 0 - v;
+    }
+    if !row.int_fits(t, v) {
+        return (3, 0);
+    }
+    return (0, v);
+}
+
+// Give the value at `v` the type `to`, one of the two being `numeric` (src/eval.cho's `convert`, which has counted a parameter that met its type): from
+// a literal or a parameter of no type, an integer, or (`explicit`, as an assignment is too) a text; to an integer or (`explicit`) a text. 0, or an answer
+// of the evaluator's: `no_cast` (explicit) or `no_operator` for any other pair; `unsupported` for a `json` or `jsonb` (PostgreSQL has `jsonb` to
+// `numeric`), a value this file does not read, and an error of a constant (PostgreSQL's, as it plans).
+pub fn convert[&w, &a, &i](ws: &!w [int], v: int, to: int, explicit: bool, ar: &!a [byte], info: &!i [int]) -> [] int {
+    let from = ws[v];
+    if from == 16 || from == 17 || to == 16 || to == 17 {
+        return unsupported();
+    }
+    let into = to == ty() && (from == 0 || is_int(from) || explicit && from == 3);
+    let out = from == ty() && explicit && (is_int(to) || to == 3);
+    if !into && !out {
+        if explicit {
+            return no_cast();
+        }
+        return no_operator();
+    }
+    if ws[v + 1] != 0 {
+        // a null or an error keeps its state and takes the type
+        ws[v] = to;
+        return 0;
+    }
+    let a = ws[v + 2];
+    let b = ws[v + 3];
+    let constant = ws[v + 4];
+    if into && is_int(from) {
+        let (at, n) = bytefn.int_text(a, ar, info);
+        if at < 0 {
+            return unsupported();
+        }
+        return set(ws, v, ty(), 0, at, n, constant);
+    }
+    if into {
+        let (at, n) = read(ar, a, b, info);
+        if at < 0 && (n == 0 || constant == 1) {
+            return unsupported();
+        }
+        if at < 0 {
+            return set(ws, v, ty(), 2, n, 0, 0);
+        }
+        return set(ws, v, ty(), 0, at, n, constant);
+    }
+    if to == 3 {
+        ws[v] = 3;
+        return 0;
+    }
+    let (st, x) = to_int(ar, a, b, to);
+    if st != 0 {
+        if constant == 1 {
+            return unsupported();
+        }
+        return set(ws, v, to, 2, st, 0, 0);
+    }
+    return set(ws, v, to, 0, x, 0, constant);
+}
+
+// Make the values at `x` and `y`, one a `numeric` and the other a `numeric`, an integer or of no type (made one already by src/eval.cho's `unify`),
+// comparable: `ty()`, or `no_operator`.
+pub fn unify[&w, &a, &i](ws: &!w [int], x: int, y: int, ar: &!a [byte], info: &!i [int]) -> [] int {
+    if ws[x] != ty() {
+        let r = convert(ws, x, ty(), false, ar, info);
+        if r < 0 {
+            return r;
+        }
+    }
+    if ws[y] != ty() {
+        let r = convert(ws, y, ty(), false, ar, info);
+        if r < 0 {
+            return r;
+        }
+    }
+    return ty();
+}
+
+// ---- arithmetic
+
+// The magnitude of `x` plus (or, `sub`, minus: `x`'s magnitude the larger) the magnitude of `y`, with `scale` digits after the point, into the arena:
+// (where, length) of a value of the sign `neg`, or (-1, 0) if it is too long or the arena is full.
+fn add_mag[&a, &i](ar: &!a [byte], xa: int, xn: int, ya: int, yn: int, sub: bool, neg: bool, scale: int, info: &!i [int]) -> [] (int, int) {
+    let (xi, xil, xf, xfl, xneg) = parts(ar, xa, xn);
+    let (yi, yil, yf, yfl, yneg) = parts(ar, ya, yn);
+    var hi = xil;
+    if yil > hi {
+        hi = yil;
+    }
+    hi = hi + 1;
+    let width = hi + scale;
+    if width > most() {
+        return (0 - 1, 0);
+    }
+    var r = (0 - 1, 0);
+    region g {
+        let d = alloc_slice[g](width, 0);
+        var carry = 0;
+        var k = 0 - scale;
+        while k < hi {
+            var s = dig(ar, xi, xil, xf, xfl, k) + carry;
+            if sub {
+                s = s - dig(ar, yi, yil, yf, yfl, k);
+                carry = 0;
+                if s < 0 {
+                    s = s + 10;
+                    carry = 0 - 1;
+                }
+            } else {
+                s = s + dig(ar, yi, yil, yf, yfl, k);
+                carry = 0;
+                if s >= 10 {
+                    s = s - 10;
+                    carry = 1;
+                }
+            }
+            d[k + scale] = s;
+            k = k + 1;
+        }
+        r = put(d, width, scale, neg, ar, info);
+    }
+    return r;
+}
+
+// The digits `d[0..n]` (the least first, the first `scale` of them after the point) as a value of the sign `neg` into the arena: (where, length), or
+// (-1, 0) if the arena is full.
+fn put[&d, &a, &i](d: &d [int], n: int, scale: int, neg: bool, ar: &!a [byte], info: &!i [int]) -> [] (int, int) {
+    let start = info[0];
+    let e = put_at(d, n, scale, neg, ar, start);
+    if e < 0 {
+        return (0 - 1, 0);
+    }
+    info[0] = e;
+    return (start, e - start);
+}
+
+// As `put`, into `out` from `at`: where it ends, or -1 if it does not fit. Leading zeros are dropped but the units'; a zero has no sign.
+fn put_at[&d, &o](d: &d [int], n: int, scale: int, neg: bool, out: &!o [byte], at: int) -> [] int {
+    var top = n - 1;
+    while top > scale && d[top] == 0 {
+        top = top - 1;
+    }
+    var nz = false;
+    var k = 0;
+    while k < n {
+        if d[k] != 0 {
+            nz = true;
+        }
+        k = k + 1;
+    }
+    let ip = top - scale + 1;
+    if at + ip + scale + 2 > len(out) {
+        return 0 - 1;
+    }
+    var o = at;
+    if neg && nz {
+        out[o] = byte_of('-');
+        o = o + 1;
+    }
+    k = top;
+    while k >= scale {
+        out[o] = byte_of('0' + d[k]);
+        o = o + 1;
+        k = k - 1;
+    }
+    if scale > 0 {
+        out[o] = byte_of('.');
+        o = o + 1;
+        k = scale - 1;
+        while k >= 0 {
+            out[o] = byte_of('0' + d[k]);
+            o = o + 1;
+            k = k - 1;
+        }
+    }
+    return o;
+}
+
+// `x op y` of two values (op 8 `+`, 9 `-`, 10 `*`): (where, length) in the arena, or (-1, 0) if it is too long for this file.
+fn compute[&a, &i](op: int, ar: &!a [byte], xa: int, xn: int, ya: int, yn: int, info: &!i [int]) -> [] (int, int) {
+    let (xi, xil, xf, xfl, xneg) = parts(ar, xa, xn);
+    let (yi, yil, yf, yfl, yneg0) = parts(ar, ya, yn);
+    if op == 10 {
+        return mul(ar, xi, xil, xf, xfl, yi, yil, yf, yfl, xneg != yneg0, info);
+    }
+    var yneg = yneg0;
+    if op == 9 {
+        yneg = !yneg0;
+    }
+    var scale = xfl;
+    if yfl > scale {
+        scale = yfl;
+    }
+    if xneg == yneg {
+        return add_mag(ar, xa, xn, ya, yn, false, xneg, scale, info);
+    }
+    // of two signs: the larger magnitude less the smaller, with the larger's sign
+    if mag_cmp(ar, xa, xn, ya, yn) >= 0 {
+        return add_mag(ar, xa, xn, ya, yn, true, xneg, scale, info);
+    }
+    return add_mag(ar, ya, yn, xa, xn, true, yneg, scale, info);
+}
+
+// The product of two magnitudes (each its integer and fraction digits), of the sign `neg`, its scale the sum of theirs, as `numeric_mul` keeps it.
+fn mul[&a, &i](ar: &!a [byte], xi: int, xil: int, xf: int, xfl: int, yi: int, yil: int, yf: int, yfl: int, neg: bool, info: &!i [int]) -> [] (int, int) {
+    let xn = xil + xfl;
+    let yn = yil + yfl;
+    let scale = xfl + yfl;
+    let width = xn + yn + 1;
+    if width > most() {
+        return (0 - 1, 0);
+    }
+    var r = (0 - 1, 0);
+    region g {
+        let d = alloc_slice[g](width, 0);
+        // the digits of each, the least first: place `k` of `x` is `dig(.., k - xfl)`
+        var p = 0;
+        while p < xn {
+            let a = dig(ar, xi, xil, xf, xfl, p - xfl);
+            if a != 0 {
+                var q = 0;
+                while q < yn {
+                    d[p + q] = d[p + q] + a * dig(ar, yi, yil, yf, yfl, q - yfl);
+                    q = q + 1;
+                }
+                // (carried at once, so that no place grows past what an int holds)
+                var k = p;
+                while k < width - 1 {
+                    if d[k] >= 10 {
+                        d[k + 1] = d[k + 1] + d[k] / 10;
+                        d[k] = d[k] % 10;
+                    }
+                    k = k + 1;
+                }
+            }
+            p = p + 1;
+        }
+        r = put(d, width, scale, neg, ar, info);
+    }
+    return r;
+}
+
+// `x op y` (op 8 `+`, 9 `-`, 10 `*`, 11 `/`, 17 `%`), one of them a `numeric` (src/eval.cho's arithmetic): the other an integer or of no type is made
+// one, as PostgreSQL resolves them; any other type is `no_operator`. A division and a remainder are refused (PostgreSQL's scale for them is its own).
+// The answer at `out`, as the evaluator's: 0, or a negative answer.
+pub fn arith[&w, &a, &i](op: int, x: int, y: int, out: int, all_const: int, ws: &!w [int], ar: &!a [byte], info: &!i [int]) -> [] int {
+    if (is_int(ws[x]) || ws[x] == 0) && ws[y] == ty() || ws[x] == ty() && (is_int(ws[y]) || ws[y] == 0) {
+        met(ws, x, info);
+        met(ws, y, info);
+        let r = unify(ws, x, y, ar, info);
+        if r < 0 {
+            return r;
+        }
+    }
+    if ws[x] != ty() || ws[y] != ty() {
+        return no_operator();
+    }
+    if op != 8 && op != 9 && op != 10 {
+        return unsupported();
+    }
+    if ws[x + 1] == 1 && ws[x + 4] == 1 || ws[y + 1] == 1 && ws[y + 4] == 1 {
+        return set(ws, out, ty(), 1, 0, 0, 1);
+    }
+    if ws[x + 1] == 2 {
+        return set(ws, out, ty(), 2, ws[x + 2], 0, 0);
+    }
+    if ws[y + 1] == 2 {
+        return set(ws, out, ty(), 2, ws[y + 2], 0, 0);
+    }
+    if ws[x + 1] == 1 || ws[y + 1] == 1 {
+        return set(ws, out, ty(), 1, 0, 0, all_const);
+    }
+    let (at, n) = compute(op, ar, ws[x + 2], ws[x + 3], ws[y + 2], ws[y + 3], info);
+    if at < 0 {
+        return unsupported();
+    }
+    return set(ws, out, ty(), 0, at, n, all_const);
+}
+
+// `-x` of a `numeric` at `x`, at `out`.
+pub fn neg[&w, &a, &i](x: int, out: int, all_const: int, ws: &!w [int], ar: &!a [byte], info: &!i [int]) -> [] int {
+    if ws[x + 1] != 0 {
+        let st = ws[x + 1];
+        let code = ws[x + 2];
+        return set(ws, out, ty(), st, code, 0, all_const);
+    }
+    let a = ws[x + 2];
+    let n = ws[x + 3];
+    let start = info[0];
+    if start + n + 1 > len(ar) {
+        return unsupported();
+    }
+    var zero = true;
+    var k = 0;
+    while k < n {
+        let c = int_of(ar[a + k]);
+        if c >= '1' && c <= '9' {
+            zero = false;
+        }
+        k = k + 1;
+    }
+    var o = start;
+    var from = a;
+    if n > 0 && int_of(ar[a]) == '-' {
+        from = a + 1;
+    } else if !zero {
+        ar[o] = byte_of('-');
+        o = o + 1;
+    }
+    k = from;
+    while k < a + n {
+        ar[o] = ar[k];
+        o = o + 1;
+        k = k + 1;
+    }
+    info[0] = o;
+    return set(ws, out, ty(), 0, start, o - start, all_const);
+}
+
+// ---- the binary form (`numeric_recv`, `numeric_send`): a u16 count of base-10000 digits, an i16 weight (the place of the first), a u16 sign (0
+// positive, 0x4000 negative; NaN and the infinities others), a u16 display scale, then the digits
+
+// The binary value `body[at..at + l]` as this file's text into `out` from `oat`: where it ends; -1 if it is not one or is one this file does not hold
+// (NaN, an infinity, a digit past 9999, a scale past 1,000, a weight past 250 groups). A digit beyond the scale is cut away, as `trunc_var` does.
+pub fn recv[&b, &o](body: &b [byte], at: int, l: int, out: &!o [byte], oat: int) -> [] int {
+    if l < 8 {
+        return 0 - 1;
+    }
+    let nd = commit.be(body, at, 2);
+    var weight = commit.be(body, at + 2, 2);
+    if weight >= 32768 {
+        weight = weight - 65536;
+    }
+    let sign = commit.be(body, at + 4, 2);
+    let scale = commit.be(body, at + 6, 2);
+    if l != 8 + 2 * nd || sign != 0 && sign != 16384 || scale > most() || weight > most() / 4 || weight < 0 - most() / 4 {
+        return 0 - 1;
+    }
+    var top = weight;
+    if top < 0 {
+        top = 0;
+    }
+    // decimal place `q` (0 the units, -1 the tenths) is `d[q + scale]`
+    let width = 4 * top + 4 + scale;
+    var e = 0 - 1;
+    region g {
+        let d = alloc_slice[g](width, 0);
+        var ok = true;
+        var i = 0;
+        while i < nd {
+            let v = commit.be(body, at + 8 + 2 * i, 2);
+            if v > 9999 {
+                ok = false;
+            }
+            let place = weight - i;
+            var j = 0;
+            var m = v;
+            while j < 4 {
+                let q = 4 * place + j + scale;
+                if q >= 0 && q < width {
+                    d[q] = m % 10;
+                }
+                m = m / 10;
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        if ok {
+            e = put_at(d, width, scale, sign == 16384, out, oat);
+        }
+    }
+    return e;
+}
+
+// The value `t` (this file's text) in the binary form, as `numeric_send` writes it (no leading or trailing zero group; a zero has none, and weight 0),
+// into `out` from `oat`: its length, or -2 if it does not fit.
+pub fn send[&t, &o](t: &t [byte], out: &!o [byte], oat: int) -> [] int {
+    let (ia, il, fa, fl, neg) = parts(t, 0, len(t));
+    var hi = (il + 3) / 4 - 1;
+    var lo = 0 - (fl + 3) / 4;
+    while hi >= lo && group(t, ia, il, fa, fl, hi) == 0 {
+        hi = hi - 1;
+    }
+    while lo <= hi && group(t, ia, il, fa, fl, lo) == 0 {
+        lo = lo + 1;
+    }
+    var nd = 0;
+    var weight = 0;
+    if hi >= lo {
+        nd = hi - lo + 1;
+        weight = hi;
+    }
+    if oat + 8 + 2 * nd > len(out) {
+        return 0 - 2;
+    }
+    build.put_be(out, oat, nd, 2);
+    var w = weight;
+    if w < 0 {
+        w = w + 65536;
+    }
+    build.put_be(out, oat + 2, w, 2);
+    var sg = 0;
+    if neg {
+        sg = 16384;
+    }
+    build.put_be(out, oat + 4, sg, 2);
+    build.put_be(out, oat + 6, fl, 2);
+    var k = 0;
+    while k < nd {
+        build.put_be(out, oat + 8 + 2 * k, group(t, ia, il, fa, fl, weight - k), 2);
+        k = k + 1;
+    }
+    return 8 + 2 * nd;
+}
+
+// The base-10000 digit at place `p` of a value's parts (0 the units' group, -1 the first four digits of the fraction).
+fn group[&t](t: &t [byte], ia: int, il: int, fa: int, fl: int, p: int) -> [] int {
+    var g = 0;
+    var j = 3;
+    while j >= 0 {
+        g = g * 10 + dig(t, ia, il, fa, fl, 4 * p + j);
+        j = j - 1;
+    }
+    return g;
+}

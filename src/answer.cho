@@ -49,6 +49,10 @@ pub fn oid(ty: int) -> [] int {
     if ty == row.t_jsonb() {
         return 3802;
     }
+    if ty == row.t_numeric() {
+        // (answered as its text, docs/m3-engine.md 6ew)
+        return 1700;
+    }
     if ty == row.t_name() {
         // the catalogue's `sql_identifier`, sent as its base type (docs/m3-engine.md 6dt 3)
         return 19;

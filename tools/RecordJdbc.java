@@ -3,7 +3,7 @@
 // What a GUI's JDBC metadata sends (docs/m3-engine.md 6ee 0): connect, the reads DBeaver and DataGrip make on connecting, then a schema browsed and each of
 // its tables, then (6em) the rest of what a browser asks, the last calls on a second connection, (6eq) a routine's columns among them, then (6er) a third
 // connection in pgJDBC's simple-protocol mode (`preferQueryMode=simple`), which writes each parameter into the text, then (6et) a statement prepared on the
-// first connection, its text a parameter declared `varchar`. Run by tools/record_clients.sh, which reads the statements from PostgreSQL's log; each call is preceded by a statement of the recorder's own,
+// first connection, its text a parameter declared `varchar`, and (6ew) one with numerics. Run by tools/record_clients.sh, which reads the statements from PostgreSQL's log; each call is preceded by a statement of the recorder's own,
 // `/* recorder: CALL */ select 1`, which names it there and is not part of the recording.
 import java.sql.*;
 import java.util.Properties;
@@ -166,6 +166,13 @@ public class RecordJdbc {
                 q.setLong(1, 1);
                 q.setString(2, "it's");
                 q.setInt(3, 3);
+                drain(q.executeQuery());
+            }
+            // (6ew) numerics (`setBigDecimal`), declared `numeric` (1700) and sent in binary; the log gives their text, `2.5E+1` as `25`
+            call("a prepared statement, setBigDecimal");
+            try (PreparedStatement q = c.prepareStatement("select name, weight from gadget where id = ? and weight < ?")) {
+                q.setBigDecimal(1, new java.math.BigDecimal("1"));
+                q.setBigDecimal(2, new java.math.BigDecimal("2.5E+1"));
                 drain(q.executeQuery());
             }
         }

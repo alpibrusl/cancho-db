@@ -6,6 +6,9 @@
   * Beside PostgreSQL, message by message: Parse declaring each of the seven types the engine has (and `varchar`, 6et), Bind by text and by binary values (the least and greatest
     of each integer, a negative, a null, a quote and an empty text, times before and after 2000 and at the ends of the engine's range); a `$1` inside a string, a comment and a
     quoted name; the answers the same. Refused, with their tags: a type the engine has not, a binary value of an undeclared parameter, an `int4` of three bytes.
+  * (6ew) Parameters declared `numeric`, as pgJDBC's setBigDecimal sends them: compared with, inserted into and updated into each integer column, a text
+    and a boolean; limit and offset; arithmetic; Described; by text and binary values, with text and binary results; beside PostgreSQL, every message, or
+    its SQLSTATE where it raises an error. What the engine does not answer exactly is refused, with its tag.
   * The drivers of build/venv (scripts/drivers_setup.sh) against the server: psycopg2 and psycopg 3 through a parametrised insert, executemany, a select by
     parameter, a transaction that commits and one that rolls back, their rows the same; pg8000 and asyncpg refused, with their tags, until the engine
     describes a statement (6cz's next piece).
@@ -134,7 +137,6 @@ def wire_beside(d):
     for i, (a, b) in enumerate(zip(got["engine"], got["postgres"])):
         check("declared types and binary values, step %d, as PostgreSQL's" % i, a == b, (a, b))
     # refused, with their tags
-    numeric = run(eng, [parse(b"", "select $1", [1700]), bind(b"", [b"1"], [0]), EXEC])
     bytea = run(eng, [parse(b"", "select $1", [17]), bind(b"", [b"1"], [0]), EXEC])
     undeclared = run(eng, [parse(b"", "select k from tp where k = $1", []), bind(b"", [binary(23, 1)], [1]), EXEC])
     short = run(eng, [parse(b"", "select k from tp where k = $1", [23]), bind(b"", [b"\x00\x00\x01"], [1]), EXEC])
@@ -146,7 +148,7 @@ def wire_beside(d):
     # (6et) a row limit where rows are answered: PostgreSQL would stop at it and suspend the portal
     limited = [run(eng, [parse(b"", sql, [23]), bind(b"", [b"14"], [0]), message(b"E", b"\0" + struct.pack(">I", 1))])[:2]
                for sql in ("select k from tp where k > $1", "insert into tp (k) values ($1) returning k")]
-    check("a type the engine has not is refused parameter-types (numeric, bytea)", numeric[:2] == bytea[:2] == ("0A000", "cancho-db: refused parameter-types"), (numeric[:2], bytea[:2]))
+    check("a type the engine has not is refused parameter-types (bytea)", bytea[:2] == ("0A000", "cancho-db: refused parameter-types"), bytea[:2])
     check("a row limit where rows are answered is refused row-limit (a select, a returning)", limited == [("0A000", "cancho-db: refused row-limit")] * 2, limited)
     check("a binary value of a parameter with no declared type is refused binary-format", undeclared[:2] == ("0A000", "cancho-db: refused binary-format"), undeclared[:2])
     check("an int4 of three bytes is refused binary-format", short[:2] == ("0A000", "cancho-db: refused binary-format"), short[:2])
@@ -156,12 +158,174 @@ def wire_beside(d):
     check("an int4 of five bytes is refused binary-format", five[:2] == ("0A000", "cancho-db: refused binary-format"), five[:2])
     check("the server is alive after them", eng.query("select count(*) from tp")[4] == pg.query("select count(*) from tp")[4])
     described(eng, pg)
+    numeric_beside(eng, pg)
     for c in (eng, pg):
         c.close()
     srv.stop()
 
 
 STMT = message(b"D", b"S\0")
+
+
+def nbin(s):
+    """numeric's binary form of the decimal text `s`, as pgJDBC's setBigDecimal writes it and PostgreSQL's numeric_send: base-10000 groups, weight, sign, scale."""
+    import decimal
+    d = decimal.Decimal(s)
+    sign = 0x4000 if d.is_signed() and d != 0 else 0
+    ip, _, fp = format(abs(d), "f").partition(".")
+    ip = ip.lstrip("0")
+    ipp, fpp = ip.rjust((len(ip) + 3) // 4 * 4, "0"), fp.ljust((len(fp) + 3) // 4 * 4, "0")
+    groups = [int(ipp[i:i + 4]) for i in range(0, len(ipp), 4)] + [int(fpp[i:i + 4]) for i in range(0, len(fpp), 4)]
+    weight = len(ipp) // 4 - 1
+    while groups and groups[0] == 0:
+        groups.pop(0)
+        weight -= 1
+    while groups and groups[-1] == 0:
+        groups.pop()
+    if not groups:
+        weight, sign = 0, 0
+    return struct.pack(">HhHH", len(groups), weight, sign, len(fp)) + b"".join(struct.pack(">H", g) for g in groups)
+
+
+N1, N2 = [1700], [1700, 1700]
+# (6ew) numeric parameters, as pgJDBC's setBigDecimal declares them: (sql, oids, values, formats, result formats, what is judged). "same": every message
+# beside PostgreSQL 16's (the parameters described, the columns, the rows, the tag); "run": the same, the statement not Described; "code": PostgreSQL's
+# SQLSTATE, the engine's message its own
+NUMERIC = [
+    # comparisons with each integer column, by text values in every form numeric_in reads
+    *[("select id from pn where id = $1", N1, [v], [0], [], "same") for v in ("2", "2.0", "1.5", "-0", "1e0", " 2 ", "99999999999999999999", "+2.", ".5e1", "2E-0")],
+    ("select id from pn where b < $1 order by id", N1, ["20.5"], [0], [], "same"),
+    ("select id from pn where s >= $1 order by id", N1, ["2.5"], [0], [], "same"),
+    ("select id from pn where id in ($1, $2) order by id", N2, ["1", "3.0"], [0], [], "same"),
+    ("select id from pn where id not in ($1, 2) order by id", N1, ["1.0"], [0], [], "same"),
+    ("select id from pn where id between $1 and $2 order by id", N2, ["1.5", "3"], [0], [], "same"),
+    ("select id from pn where $1 = $2", N2, ["1.5", "1.50"], [0], [], "same"),
+    *[("select $1 < $2, $1 > $2, $1 = $2, $1 <= $2", N2, v, [0], [], "same") for v in (["-1.5", "-2"], ["-2", "-1.5"], ["-0.5", "0.5"], ["2", "-2"])],
+    ("select id from pn where b = $1 or id = $2", [1700, 23], ["10.000", "3"], [0], [], "same"),
+    ("select id from pn where $1 > id and t = 'x'", N1, ["1.5"], [0], [], "same"),
+    ("select id from pn where id + $1 > '2.5' order by id", N1, ["1"], [0], [], "same"),
+    ("select a.id, m.k from pn a join pm m on m.pid = a.id where m.k > $1 order by m.k", N1, ["15.5"], [0], [], "same"),
+    ("select k from pm where pid = $1 order by k", N1, ["2.0"], [0], [], "same"),
+    ("select k from pm where k >= $1 order by k", N1, ["19.99"], [0], [], "same"),
+    ("select id from pn where t = $1", N1, ["1"], [0], [], "code"),
+    ("select id from pn where f = $1", N1, ["1"], [0], [], "code"),
+    # items and arithmetic: numeric_out's text, the scale of a sum the greater, of a product the sum
+    *[("select $1", N1, [v], [0], [], "same") for v in ("1.50", "001.500", "-0.0", "1e3", "1.5e-3", "-12345678901234567890.123456789", "1E+2", "0", None, "1e-20")],
+    ("select $1 as v, id + $1, $1 * 2, -$1, $1 - b, b * $1, s - $1 from pn order by id", N1, ["1.25"], [0], [], "same"),
+    ("select $1 + $2, $1 * $2, $1 - $2", N2, ["1.25", "-0.75"], [0], [], "same"),
+    ("select $1 * $2, $1 * $2", N2, ["-0.5", "0.0"], [0], [], "same"),
+    ("select $1 + 1, - - $1, $1 - $1, $1 * $1 * $1", N1, ["99999999999.99999"], [0], [], "same"),
+    ("select $1::integer, $1::text, cast($1 as bigint), $1::smallint", N1, ["2.5"], [0], [], "same"),
+    ("select $1::integer, $1 = '1.50', $1 is null, t || $1 from pn order by id", N1, ["-2.5"], [0], [], "same"),
+    ("select $1 is null, $1 is not null", N1, [None], [0], [], "same"),
+    ("select $1 + 1, -$1, $1 * id, id - $1 from pn order by id", N1, [None], [0], [], "same"),
+    # a cast the text writes declares the parameter, as a declaration does
+    ("select $1::numeric, $1::numeric * 2", [0], ["1.50"], [0], [], "same"),
+    ("select id from pn where id = $1::numeric", [0], ["1.0"], [0], [], "same"),
+    ("select case when id > 1 then $1 else 0 end, case when id > 2 then $1 else $2 end from pn order by id", N2, ["2.5", "1"], [0], [], "same"),
+    ("select id from pn where b = (select max(k) from pm where k < $1)", N1, ["25"], [0], [], "same"),
+    ("select $1 || 'x'", N1, ["1.0"], [0], [], "same"),
+    *[("select $1, $1 like '1%'", N1, ["1"], [0], [], "code"), ("select not $1", N1, ["1"], [0], [], "code"), ("select $1::boolean", N1, ["1"], [0], [], "code"),
+      ("select $1::timestamp", N1, ["1"], [0], [], "code")],
+    # limit and offset: an assignment to bigint, rounded
+    *[("select id from pn order by id limit $1", N1, [v], [0], [], "same") for v in ("1.5", "2.4", "-0.4", None)],
+    ("select id from pn order by id offset $1", N1, ["0.5"], [0], [], "same"),
+    ("select id from pn order by id limit $1", N1, ["-1"], [0], [], "code"),
+    ("select id from pn order by id offset $1", N1, ["-1"], [0], [], "code"),
+    # binary values, as pgJDBC sends them, and binary results, as it asks for them once a statement is prepared on the server
+    *[("select $1, $1::integer", N1, [nbin(v)], [1], [], "same") for v in ("1.50", "-2147483647.5", "0", "-0.000", "0.0001", "12345678.9", "1e-20", "100000000")],
+    *[("select $1, -$1", N1, [v], [0], [1], "same") for v in ("1.50", "-12345678901234567890.123456789", "0", "0.00", "100", "0.0001", "-0.5", "10000.0001", "10000",
+                                                                 "1.00000000", "100000000.000000001000")],
+    ("select id from pn where id = $1 or b = $2", N2, [nbin("3.0"), nbin("10")], [1], [1], "same"),
+    ("select id from pn where id = $1", N1, [b"\x00\x02\x00\x00\x00\x00\x00\x00\x00\x02\x13\x88"], [1], [], "same"),
+    ("select id from pn where id = $1", N1, [b"\x00\x02\x00\x00\x00\x00\x00\x01\x00\x02\x00\x07"], [1], [], "same"),
+    # inserts and updates into each column: rounded half away from zero, 22003 out of range, 42804 into a boolean
+    *[("insert into pn (id) values ($1)", N1, [v], [0], [], "same") for v in ("4.5", "-5.5", "2147483647.4999", "1e3")],
+    *[("insert into pn (id) values ($1)", N1, [v], [0], [], "code") for v in ("2147483647.5", "-2147483648.5")],
+    ("insert into pn (id, s) values ($1, $2)", [23, 1700], ["10", "32767.5"], [0], [], "code"),
+    ("insert into pn (id, b) values ($1, $2)", [23, 1700], ["11", "9223372036854775807.5"], [0], [], "code"),
+    ("insert into pn (id, b, s) values ($1, $2, $3)", [23, 1700, 1700], ["12", "-9223372036854775808.4", "-32768.49"], [0], [], "same"),
+    ("insert into pn (id, t) values ($1, $2)", [23, 1700], ["13", "001.50"], [0], [], "same"),
+    ("insert into pn (id, b) values ($1, $2)", [1700, 1700], [nbin("14.5"), nbin("-0.5")], [1], [], "same"),
+    ("insert into pn (id, f) values ($1, $2)", [23, 1700], ["15", "1"], [0], [], "code"),
+    ("update pn set b = $1 where id = $2", [1700, 23], ["-7.5", "1"], [0], [], "same"),
+    ("update pn set s = $1 where id = $2", [1700, 23], ["40000", "1"], [0], [], "code"),
+    ("update pn set f = $1 where id = $2", [1700, 23], ["1", "1"], [0], [], "code"),
+    ("update pn set b = b + $1 where id = $2", [1700, 23], ["0.5", "2"], [0], [], "same"),
+    # a RETURNING, and an aggregate times a parameter, are answered when run; their statement's Describe is refused (describe-statement, engine-unsupported)
+    ("update pn set s = $1 where id = $2 returning s, $1", [1700, 23], ["-0.5", "4"], [0], [], "run"),
+    ("insert into pn (id, b) values ($1, $2) returning $2, b", [23, 1700], ["16", "15.5"], [0], [], "run"),
+    ("select count(*) * $1, count(*) from pn", N1, ["1.5"], [0], [], "run"),
+    *[("select count($1), count(*) from pn", N1, [v], [0], [], "run") for v in ("1.5", None)],
+    ("select * from pn order by id", [], [], [0], [], "same"),
+]
+# refused by the engine, with their tags, where PostgreSQL answers (or raises an error the engine does not compute)
+NUMERIC_REFUSED = [
+    *[("select id from pn where id = $1", N1, [v], [0], "engine-unsupported") for v in ("NaN", "Infinity", "-Infinity", "abc", "", "1e1001")],
+    ("select $1 / 2", N1, ["1"], [0], "engine-unsupported"),
+    ("select $1 % 2", N1, ["5.5"], [0], "engine-unsupported"),
+    ("select coalesce($1, 0)", N1, ["1.5"], [0], "engine-unsupported"),
+    ("select upper($1)", N1, ["1.5"], [0], "engine-unsupported"),
+    ("select $1, $1 + 0.5", N1, ["1"], [0], "engine-unsupported"),
+    ("select $1::numeric(5,2)", N1, ["1.234"], [0], "engine-unsupported"),
+    ("select $1::json", N1, ["1"], [0], "engine-unsupported"),
+    ("select $1 + now()", N1, ["1"], [0], "engine-unsupported"),
+    ("select json_build_object('a', $1)", N1, ["1.5"], [0], "engine-unsupported"),
+    ("select $1 from pn order by 1", N1, ["1"], [0], "engine-unsupported"),
+    ("select distinct $1 from pn", N1, ["1"], [0], "engine-unsupported"),
+    ("select distinct $1", N1, ["1"], [0], "engine-unsupported"),
+    ("select id * $1, count(*) from pn group by id * $1", N1, ["1"], [0], "engine-unsupported"),
+    ("select sum(id * $1), max($1) from pn", N1, ["1.5"], [0], "engine-unsupported"),
+    ("select $1::integer", N1, ["2147483647.5"], [0], "engine-unsupported"),
+    ("select x from (select id * $1 as x from pn) d", N1, ["2"], [0], "engine-unsupported"),
+    ("select (select $1)", N1, ["2.5"], [0], "subquery"),
+    ("select id from pn union select $1", N1, ["1"], [0], "cannot-lower"),
+    ("select id * $1 from pn union all select 1", N1, ["1.5"], [0], "engine-unsupported"),
+    ("select count(*) * $1 from pn order by 1", N1, ["1.5"], [0], "engine-unsupported"),
+    ("select distinct count(*) * $1 from pn", N1, ["1.5"], [0], "engine-unsupported"),
+    ("select id * $1, count(*) from pn group by 1", N1, ["1.5"], [0], "engine-unsupported"),
+    ("select id from pn order by id limit $1", N1, ["9223372036854775808"], [0], "engine-unsupported"),
+    # malformed binary values: NaN's sign, a digit of 10000, a short value
+    *[("select id from pn where id = $1", N1, [v], [1], "binary-format")
+      for v in (b"\x00\x01\x00\x00\xc0\x00\x00\x00", b"\x00\x01\x00\x00\x00\x00\x00\x00\x27\x10", b"\x00\x01\x00\x00\x00\x00\x00\x00\x00")],
+]
+
+
+def numeric_beside(eng, pg):
+    """6ew: numeric (1700) parameters beside PostgreSQL, by text and binary values, Described, with text and binary results; then what is refused."""
+    for c in (eng, pg):
+        c.query("create table pn (id integer primary key, b bigint, s smallint, t text, f boolean)")
+        c.query("insert into pn values (1, 10, 2, 'x', true), (2, 20, 3, 'y', false), (3, null, null, null, null)")
+        c.query("create table pm (k bigint primary key, pid integer)")
+        c.query("create index pm_pid on pm (pid)")
+        c.query("insert into pm values (10, 1), (20, 2), (30, 2)")
+    same = code = 0
+    for sql, oids, values, formats, rformats, judged in NUMERIC:
+        values = [v.encode() if isinstance(v, str) else v for v in values]
+        got = []
+        for c in (eng, pg):
+            c.last_params, c.strict = None, not rformats and c is eng
+            msgs = [parse(b"", sql, oids)] + ([] if judged == "run" else [STMT]) + [message(b"B", bind(b"", values, formats)[5:-2] + struct.pack(">H", len(rformats))
+                                                         + b"".join(struct.pack(">H", f) for f in rformats)), DESC, EXEC]
+            a = run(c, msgs)
+            got.append(a[0] if judged == "code" else (a[0], a[2], a[3], a[4], a[5], c.last_params))
+            if judged == "code":
+                got.append(a[1])
+        eng.strict = True
+        if judged == "code":
+            ok = got[0] == got[2] is not None and got[1] == "cancho-db: error " + got[0]
+            code += 1
+        else:
+            ok = got[0] == got[1]
+            same += 1
+        check("(6ew) numeric parameters %r %r, formats %r, results %r: as PostgreSQL 16's%s" % (sql[:70], values, formats, rformats, " SQLSTATE" if judged == "code" else ""), ok, got)
+    for sql, oids, values, formats, tag in NUMERIC_REFUSED:
+        values = [v.encode() if isinstance(v, str) else v for v in values]
+        a = run(eng, [parse(b"", sql, oids), bind(b"", values, formats), EXEC])
+        check("(6ew) numeric parameters %r %r: refused %s" % (sql[:70], values, tag), a[:2] == ("0A000", "cancho-db: refused " + tag), a[:2])
+    check("(6ew) the server is alive after them", eng.query("select count(*) from pn")[4] == pg.query("select count(*) from pn")[4])
+    print("engine_drivers: numeric parameters (6ew), %d statements answered as PostgreSQL 16 answers them, %d raising its SQLSTATE, %d refused with their tags"
+          % (same, code, len(NUMERIC_REFUSED)))
 
 
 def described(eng, pg):

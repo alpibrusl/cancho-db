@@ -393,9 +393,8 @@ def simple_mode(en, pg, pg_db, major, S, want):
                 ("a type by its oid: ('27')", inline(S["typeoid"], ["27"]), "catalog-relation"),
                 ("getTables(public, % and 300 blanks)", inline(*fill(S, "tables", ns="public", rel="%" + " " * 300)), "engine-too-big"),
                 ("getTables('public', '%'), with no parentheses", fill(S, "tables", ns="public", rel="%")[0].replace("$1", "'public'").replace("$2", "'%'"), "catalog-relation"),
-                # (an ordinary statement as pgJDBC writes it: a `float8` and a `numeric`, which the engine has not)
-                ("select ('2.5'::double precision)", "select ('2.5'::double precision)", "unknown-type"),
-                ("select ('1.5'::numeric)", "select ('1.5'::numeric)", "engine-unsupported")]
+                # (an ordinary statement as pgJDBC writes it: a `float8`, which the engine has not)
+                ("select ('2.5'::double precision)", "select ('2.5'::double precision)", "unknown-type")]
     # (a value whose quote is not closed: PostgreSQL's syntax error, the engine's refusal by its lexer)
     sql = fill(S, "tables", ns="public", rel="%")[0].replace("$1", "('public')").replace(" AND c.relname OPERATOR(pg_catalog.~~) $2", " AND c.relname OPERATOR(pg_catalog.~~) ('%")
     r, p = answer(en.simple(sql)), answer(pg.simple(sql)) if pg else ["E", "42601"]
@@ -416,7 +415,9 @@ def simple_mode(en, pg, pg_db, major, S, want):
     # backslash, and with a quote too: each written as a plain string before it is read, and answered as PostgreSQL answers it)
     live = [("getTables(public, (E'bay\\_a'))", fill(S, "tables", ns="public", rel="%")[0].replace("$1", "('public')").replace("$2", "(E'bay\\_a')")),
             ("select (E'a\\\\b')", "select k from bins where d = (E'a\\\\b')"),
-            ("select (E'a''\\\\b')", "select d from bins where d <> (E'a''\\\\b') order by d")]
+            ("select (E'a''\\\\b')", "select d from bins where d <> (E'a''\\\\b') order by d"),
+            # (6ew) `setBigDecimal`'s values as pgJDBC writes them, `numeric`s
+            ("select ('1.5'::numeric)", "select ('1.5'::numeric), k * ('-0.50'::numeric) from bins where k > ('0.5'::numeric) order by k")]
     for label, sql in live:
         r = answer(en.simple(sql))
         p = answer(pg.simple(sql), pg_db) if pg else r
@@ -425,7 +426,7 @@ def simple_mode(en, pg, pg_db, major, S, want):
             print("FAIL 6eu %s in the simple-protocol mode: %r\n     PostgreSQL: %r" % (label, r, p))
     print("engine_jdbcmeta: %d statements in the simple-protocol mode, their values written into the text, answered as by the extended protocol "
           "(PostgreSQL 16.15's recorded answers); %d refused with their tags, PostgreSQL answering each; a value whose quote is not closed refused; %d "
-          "with an escape string answered as PostgreSQL answers them" % (n, len(refused), len(live)))
+          "with an escape string or a `numeric` answered as PostgreSQL answers them" % (n, len(refused), len(live)))
     return fails
 
 

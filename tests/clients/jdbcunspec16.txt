@@ -1215,3 +1215,31 @@ id:int8 | label:text
 == select of depot by a text for its key
 id:int8
 7
+== select of depot by numerics 0
+v:numeric | id:int8 | ?column?:numeric
+1.50 | -9223372036854775807 | 1073741824.0
+== select of depot by numerics 1
+v:numeric | id:int8 | ?column?:numeric
+-12345678901234567890.0001 | -9223372036854775807 | 1073741824.0
+== select of depot by numerics 2
+v:numeric | id:int8 | ?column?:numeric
+1.50 | -9223372036854775807 | 1073741824.0
+== select of depot by numerics 3
+v:numeric | id:int8 | ?column?:numeric
+-12345678901234567890.0001 | -9223372036854775807 | 1073741824.0
+-12345678901234567890.0001 | 7 | -2.0
+== select of depot by numerics 4
+v:numeric | id:int8 | ?column?:numeric
+1.50 | -9223372036854775807 | 1073741824.0
+1.50 | 7 | -2.0
+== select of depot by numerics 5
+v:numeric | id:int8 | ?column?:numeric
+-12345678901234567890.0001 | -9223372036854775807 | 1073741824.0
+-12345678901234567890.0001 | 7 | -2.0
+== select of depot by numerics 6
+v:numeric | id:int8 | ?column?:numeric
+1.50 | -9223372036854775807 | 1073741824.0
+1.50 | 7 | -2.0
+== update depot by numerics
+1
+22003
