@@ -6,6 +6,7 @@ import cdb.row;
 import cdb.eval;
 import cdb.exec;
 import cdb.codes;
+import cdb.calls;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -13,7 +14,7 @@ import cdb.codes;
 // that is the column itself is answered with the column's type (`name`, `character varying`); an item whose PostgreSQL type follows such a column's
 // (`coalesce`, `nullif`, `greatest`, `least`, a CASE) is refused `catalog-type`; any other item keeps the type the evaluator gave it.
 // And the keys of a SELECT that `json` cannot be (docs/m3-engine.md 6ec 4). And a parameter declared `varchar` (docs/m3-engine.md 6et), which the evaluator reads as
-// a text: an item that is it alone is a `varchar`, one whose type follows it is refused, as for a column of the catalogue.
+// a text: an item that is it alone is a `varchar`, and one whose type follows it is typed by PostgreSQL's rule (6ex).
 
 // Before any row: an item of a DISTINCT, an ORDER BY that is an item, or a GROUP BY (`ng` of them, their types known) of type `json` is noted 42883, as
 // PostgreSQL raises it when it reads the statement (it has no equality and no order for `json`). `jsonb` has both; the engine refuses it as a key later.
@@ -91,61 +92,93 @@ pub fn item[&q, &x](w: &!q exec.Work, e: &x [byte], at: int, ty: int) -> [] int 
     return ty;
 }
 
-// The type of the item at `at` of `e` by a parameter declared `varchar` in it (docs/m3-engine.md 6et): `varchar` if it is one (`$n::varchar`), refused if its
-// type follows one (`coalesce`, `nullif`, `greatest`, `least` with one among their arguments, a CASE with one among its results: PostgreSQL's is the first of
-// their types, `varchar` or `text`); else 0, the evaluator's type stands.
+// The type of the item at `at` of `e` by a parameter declared `varchar` in it (docs/m3-engine.md 6et, 6ex): `varchar` if PostgreSQL's rule makes it one,
+// else 0, the evaluator's type stands (the evaluator reads such a parameter as a text).
 pub fn varchar_item[&x](e: &x [byte], at: int) -> [] int {
-    if at < 0 || at >= len(e) {
-        return 0;
-    }
-    let tag = int_of(e[at]);
-    if tag == 10 && row.varchar_param(e, at) {
+    if at >= 0 && at < len(e) && strings(e, at) == 2 {
         return row.t_varchar();
-    }
-    if tag == 9 && results_have(e, at) || tag == 4 && follows(e, at) && any_varchar(e, at) {
-        return codes.param_type();
     }
     return 0;
 }
 
-// Whether a parameter declared `varchar` is among the nodes of the expression at `at`.
-fn any_varchar[&x](e: &x [byte], at: int) -> [] bool {
-    let end = past(e, at);
-    var p = at;
-    while p >= 0 && p < end {
-        let (size, ops) = eval.node_of(e, p);
-        if size < 0 {
-            return true;
+// Which of PostgreSQL's string types the expression at `at` of `e` is, as its rule for `coalesce`, `greatest`, `least` and a CASE (`select_common_type`)
+// sees it: 2 `varchar`, 0 a type yet to be chosen (a string, a null, a parameter of no type), 1 any other (`text`, `integer`, ...). Of the arguments of
+// one of the three, and of a CASE's results with its ELSE first (a CASE with none has a null there), the first that has a type gives it; `text` beside
+// `varchar` is a `text`, `varchar` beside `text` a `varchar` (neither type is made the other's by the rule; any other pair the evaluator judges).
+// A NULLIF is of its first argument's type as `=` makes it: a `varchar` compared is a `text` (`texteq`). The nodes are read once going forward and
+// judged going backward, each finding its operands' kinds on a stack, the first operand on top.
+fn strings[&x](e: &x [byte], at: int) -> [] int {
+    var kind = 1;
+    region r {
+        let pos = alloc_slice[r](eval.max_nodes(), 0);
+        let st = alloc_slice[r](eval.max_nodes(), 0);
+        var n = 0;
+        var owed = 1;
+        var p = at;
+        while owed > 0 && n < eval.max_nodes() && p >= 0 {
+            let (size, ops) = eval.node_of(e, p);
+            pos[n] = p;
+            n = n + 1;
+            p = p + size;
+            owed = owed - 1 + ops;
+            if size < 0 {
+                p = 0 - 1;
+            }
         }
-        if int_of(e[p]) == 10 && row.varchar_param(e, p) {
-            return true;
+        var sp = 0;
+        var i = n - 1;
+        while i >= 0 && owed == 0 && p >= 0 {
+            let q = pos[i];
+            let (size, ops) = eval.node_of(e, q);
+            let tag = int_of(e[q]);
+            var k = 1;
+            if sp < ops {
+                p = 0 - 1;
+            } else if tag == 2 || tag == 1 && (int_of(e[q + 1]) == 0 || int_of(e[q + 1]) == 2) {
+                k = 0;
+            } else if tag == 10 && row.varchar_param(e, q) {
+                k = 2;
+            } else if tag == 4 && follows(e, q) {
+                k = first_typed(st, sp, ops, 1, 0);
+            } else if tag == 9 && !calls.nullif_at(e, q) {
+                // the ELSE (the last operand) first, then each result (every second operand from the second)
+                k = 0;
+                if int_of(e[q + 5]) == 1 {
+                    k = st[sp - ops];
+                }
+                if k == 0 {
+                    k = first_typed(st, sp, ops, 2, 1);
+                }
+            }
+            if k == 0 && (tag == 4 || tag == 9) {
+                // all of them yet to be chosen: a text
+                k = 1;
+            }
+            sp = sp - ops;
+            if sp >= 0 {
+                st[sp] = k;
+            }
+            sp = sp + 1;
+            i = i - 1;
         }
-        p = p + size;
+        if owed == 0 && p >= 0 && sp == 1 {
+            kind = st[0];
+        }
     }
-    return end < 0;
+    return kind;
 }
 
-// Whether a parameter declared `varchar` is among the results of the CASE at `at` (a THEN or the ELSE).
-fn results_have[&x](e: &x [byte], at: int) -> [] bool {
-    if at + 6 > len(e) {
-        return false;
-    }
-    let pairs = commit.be(e, at + 1, 4);
-    let k = 2 * pairs + int_of(e[at + 5]);
-    var p = at + 6;
-    var i = 0;
-    while i < k {
-        if (i % 2 == 1 || i == 2 * pairs) && any_varchar(e, p) {
-            return true;
+// The first kind (`strings`) that is not 0 among `count` operands on the stack `st` of `sp` (the first on top), from operand `from` by `stride`; 0 if none.
+fn first_typed[&s](st: &s [int], sp: int, count: int, stride: int, from: int) -> [] int {
+    var j = from;
+    while j < count {
+        let k = st[sp - 1 - j];
+        if k != 0 {
+            return k;
         }
-        let end = past(e, p);
-        if end < 0 {
-            return true;
-        }
-        p = end;
-        i = i + 1;
+        j = j + stride;
     }
-    return false;
+    return 0;
 }
 
 // Whether a column of type `oid` is among the nodes of the expression at `at`.

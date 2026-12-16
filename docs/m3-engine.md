@@ -1443,8 +1443,9 @@ statements with parameters, 323 to 353 answered). **10 mutants, all killed.**
 ## 6ch. `nullif`
 
 `nullif(a, b)` is PostgreSQL's `case when a = b then null else a end`. The parser reads it as a call; the lowering writes that `Case`, so its
-comparison, errors and type are the evaluator's; its column is `nullif`; the IR has no call, so a token grants nothing new. Where `a` has no type
-of its own (a string, a parameter, a null) PostgreSQL's type is `b`'s: refused `cannot-lower`. One argument is `42601`. **Measured:** 16 fixed
+comparison, errors and type are the evaluator's; its column is `nullif`; the IR has no call, so a token grants nothing new. Its null is written
+under a cast to `nullif`, which tells it from a CASE written so; where `a` has no type of its own (a string, a parameter, a null) its type is
+`b`'s, and an integer compared with a `numeric` is one (6ex 4). One argument is `42601`. **Measured:** 16 fixed
 statements against PostgreSQL 16.15 and 6 refused on purpose, seeds 1 to 3; 5 mutants, killed.
 
 ## 6ci. A subquery that names the statement around it
@@ -5390,10 +5391,8 @@ value is the bytes, compared and stored as text. A value bound in binary is its 
 parameters uncast (`messages.parse_message`, `meta`), read by `jdbcmeta.param_of` as before. `Describe` of the statement gives each parameter 1043.
 
 **3. The result's type and name (choice; measured).** `otype.varchar_item`: an item that is a `varchar` parameter, or a `varchar` cast of one, is
-answered as `varchar` (1043), on a table or with no `FROM` (`execd.constant_row`). An item whose type follows its arguments' (a function of 6cz's
-`follows`: `coalesce`, `nullif`, `greatest`, `least`) or its results' (`CASE`) with a `varchar` parameter among them is refused
-`parameter-types`: PostgreSQL's type is the first argument's or result's after its rules, which the engine does not follow (`coalesce(d, $1)` is
-25, `coalesce($1, d)` 1043). Any other item is typed as before (an operator, a function of a fixed type, a comparison). A cast written by the
+answered as `varchar` (1043), on a table or with no `FROM` (`execd.constant_row`). An item whose type follows its arguments' (`coalesce`, `nullif`,
+`greatest`, `least`) or its results' (`CASE`) with a `varchar` parameter among them is typed by PostgreSQL's rule (6ex 3). Any other item is typed as before (an operator, a function of a fixed type, a comparison). A cast written by the
 client after the parameter names its column by its type (`$3::text` is `text`); the declared one does not (`$1` stays `?column?`): `wire.typed`
 writes a blank between `$k` and a `::` the client wrote, so a cast right after `$k` is always the declared one (`parse.declared_cast`, read by
 `lower.write_output_name`), and `param_oid` skips the blank. The test program (`build/enginecheck`) has no Parse: `tests/engine_check.py` feeds it a
@@ -5408,7 +5407,6 @@ runs it, the limit meaning nothing to it. pgJDBC's `executeUpdate` sends such a 
 
 | What | Tag | PostgreSQL |
 |---|---|---|
-| `coalesce`, `nullif`, `greatest`, `least` or `CASE` with a `varchar` parameter as an argument or result | `parameter-types` | 1043 or 25 by its rules |
 | a cast to `varchar` of what is not a parameter (`d::varchar`) | `engine-unsupported` (as before) | `varchar` |
 | a `bytea`, `json`, `interval` parameter (a `numeric` is 6ew's) | `parameter-types` (as before) | taken |
 | a row limit on a statement that answers rows | `row-limit` (as before) | suspends the portal |
@@ -5434,7 +5432,8 @@ two more and an error), `tools/RecordJdbc.java` (a prepared statement by `setStr
      reads one, `upper`, `length`, `||` and `=` as items, casts to `integer`, `timestamptz` and `boolean`, `$1::varchar` and `cast($2 as varchar)`,
      a derived table, `group by`, a join with `exists`, `insert ... returning $1`, `update`, `delete`; and 7 of PostgreSQL's errors by their code
      (42883 for `integer`, `bigint`, `timestamptz`, `boolean` and `$1 + 1`, 42804 for an `insert` and an `update` of an integer column).
-   - **8 refused** with 3's tags (`parameter-types` 7, `engine-unsupported` 1), each answered by PostgreSQL; with the 48 of 6ei to 6eq and 6er's 46.
+   - **1 refused** (`d::varchar` of a column, `engine-unsupported`), answered by PostgreSQL; with the 48 of 6ei to 6eq and 6er's 46. The 7 of
+     `coalesce`, `nullif`, `greatest`, `least` and CASE it refused `parameter-types` are answered by 6ex.
    - **pgJDBC 42.7.15 itself** (`tests/clients/JdbcMeta.java`), in four modes against the server and against PostgreSQL 16.15: the prepared
      statements, now in every mode, with a statement by `setString` run seven times (past `prepareThreshold`, then by name in binary), one with
      `cast(? as bigint)` and `?::integer`, and `where id = ?` of an integer column by `setString` (`42883` printed in the extended modes, a row in
@@ -5454,15 +5453,14 @@ two more and an error), `tools/RecordJdbc.java` (a prepared statement by `setStr
 **Mutants.** `PG_E2E_PORT=5921 MUTANT_ONLY='jdbc: ' MUTANT_FILES=src/codes.cho,src/eval.cho,src/execd.cho,src/lower.cho,src/messages.cho,src/otype.cho,src/parse.cho,src/row.cho,src/serve.cho,src/wire.cho
 python3 tests/mutants.py wire $(which cancho)`, and `MUTANT_ONLY` `drivers: `, `bind: ` and three `serve:`: this slice's 25, all killed: 16 `jdbc:`
 (a `varchar` declared no type or every statement taken as metadata, the metadata's written as a cast; the evaluator not reading it, a cast of
-anything read as one, nested casts; the item `text`; `coalesce` and `CASE` answered, only `ELSE` read, `ELSE` not a result, the condition taken as
-one, no argument looked at; with no `FROM`, the item `text` or a function answered; a cast the client wrote taken as declared) and 9 `drivers:` (no
+anything read as one, nested casts; the item `text`; with no `FROM`, the item `text` or a function answered; a cast the client wrote taken as
+declared; 8 more, of `coalesce` and CASE, went with the code they guarded and 6ex's mutants of `otype.strings` replace them) and 9 `drivers:` (no
 type for `varchar`, its binary value not read, any seven-letter cast read as one, a cast after a blank, a row limit refusing a statement of no rows or
 taken where rows are answered, a declared cast naming its item, every cast of a parameter declared, a cast of what is not a parameter declared); and 5
 earlier ones rewritten for the code they break (`jdbc:` the metadata's `varchar`, `drivers:` a declared type not written, `serve:` an Execute
 with no portal, a row limit ignored, the declared types ignored).
 
-**Open.** The type rule of `coalesce`, `nullif`, `greatest`, `least` and `CASE` over a `varchar` parameter;
-PostgreSQL's errors at `Parse` (the engine's at `Execute`, its `Describe` of such a statement answered); a parameter the statement does not type,
+**Open.** PostgreSQL's errors at `Parse` (the engine's at `Execute`, its `Describe` of such a statement answered); a parameter the statement does not type,
 described 25 (PostgreSQL may say 23), and `cast($1 as varchar)` declared 0 described 25 (PostgreSQL 1043); `varchar(n)`; a `varchar` cast of a
 column; 1's statements refused for `text` too; PostgreSQL 18's answers (CI's run prints them).
 
@@ -5743,7 +5741,7 @@ over `tests/engine_wire.py`'s messages for the bytes).**
 | `NaN`, `Infinity`, `-Infinity`; a text of more than 1,000 characters, or an exponent past 1,000; any other form (`1_000`) | `engine-unsupported` | its value |
 | a text that is no number (`abc`, empty) | `engine-unsupported` | 22P02 at `Bind` |
 | `/`, `%` | `engine-unsupported` | its value, at its own scale |
-| a function of one (`coalesce`, `upper`, `json_build_object`), a cast to `numeric(5,2)` or `json`, `$1 + now()` | `engine-unsupported` | its value, or 42846 / 42883 |
+| a function of one but `coalesce`, `greatest` and `least` (6ex) (`upper`, `json_build_object`), a cast to `numeric(5,2)` or `json`, `$1 + now()` | `engine-unsupported` | its value, or 42846 / 42883 |
 | a `numeric` constant written in the text (`$1 + 0.5`) | `engine-unsupported` (as before) | its value |
 | an aggregate of one but `count` (`sum`, `max`), and an aggregate times one where the statement is Described | `engine-unsupported` | its value |
 | a key of `distinct`, `order by` or `group by`; a derived table's column | `engine-unsupported` | its rows |
@@ -5773,7 +5771,7 @@ over `tests/engine_wire.py`'s messages for the bytes).**
      of one and an aggregate times one are run without the statement's Describe.
    - **15 raise PostgreSQL's SQLSTATE**, with the engine's message: 22003 for `integer`, `smallint` and `bigint` (insert and update); 42883 for
      `text` and `boolean` and for `like`; 42804 for a `boolean` column and `not`; 42846 for `boolean` and `timestamp`; 2201W and 2201X.
-   - **32 are refused** with the table's tags (27 `engine-unsupported`, 3 `binary-format`, one each of `subquery` and `cannot-lower`). The server is
+   - **31 are refused** with the table's tags (26 `engine-unsupported`, 3 `binary-format`, one each of `subquery` and `cannot-lower`). The server is
      alive after them.
 2. `PG_E2E_PORT=5985 JDBC_JAR=postgresql-42.7.15.jar python3 tests/engine_jdbcmeta.py build/engine build/enginecheck`:
    - pgJDBC 42.7.15's `tests/clients/JdbcMeta.java` against the server and against PostgreSQL 16.15. A statement by `setBigDecimal` (a `numeric`
@@ -5809,6 +5807,136 @@ over `tests/engine_wire.py`'s messages for the bytes).**
 - PostgreSQL's errors at `Bind` (22P02, 22003) and at `Parse`. The engine refuses the first and raises the others at `Execute`, without
   PostgreSQL's message or position.
 - PostgreSQL 18's answers: not measured here. CI runs the same test against 18 and judges it; no difference is known.
+
+## 6ex. `coalesce`, `nullif`, `greatest`, `least` and CASE over pgJDBC's parameters
+
+**What.** pgJDBC declares a parameter by its setter: `setString` `varchar` (1043), `setBigDecimal` `numeric` (1700), `setInt` and `setLong` `int4`
+and `int8` (23, 20), and with `stringtype=unspecified` a `setString` no type (0). Before this slice an item of `coalesce`, `nullif`, `greatest`,
+`least` or a CASE with a `varchar` parameter among its arguments or results was refused `parameter-types` (6et 3), and `coalesce`, `greatest` and
+`least` of a `numeric` `engine-unsupported` (6ew). Now they are answered as PostgreSQL 16.15 answers them, in a select list, a WHERE, the values of
+an INSERT and an UPDATE, and an ORDER BY: the type the Describe reports, the value, and PostgreSQL's errors by their SQLSTATE. What the engine does
+not answer exactly is refused with a tag.
+
+**1. PostgreSQL's rule (read: `src/backend/parser/parse_coerce.c` `select_common_type` and `parse_expr.c` `transformCaseExpr`,
+`transformCoalesceExpr`, `transformMinMaxExpr`, `transformAExprNullIf` of `REL_16_STABLE` and `REL_18_STABLE`, fetched from GitHub; the functions
+are the same in both but for a message's translation note in `transformAExprNullIf`).**
+- The arguments of `coalesce`, `greatest` and `least` are typed together; so are a CASE's results, its ELSE first (`lcons`), a CASE with none having
+  a null there. If all have one type, that is the type. If not, the first that has a type (not a string, a null or a parameter of no type) gives
+  it; one of another category is 42804 `%s types %s and %s cannot be matched` at the second's place. Within a category, a later type replaces it
+  when the first is not the category's preferred type, the first converts to the later implicitly and the later does not convert to the first.
+- So for strings, `text` is preferred: `varchar` then `text` is `varchar`, `text` then `varchar` is `text`. For numbers, an integer then a
+  `numeric` is a `numeric`, and a `numeric` then an integer too; `integer` then `bigint` is `bigint`.
+- All without a type: `text`.
+- `nullif(a, b)` is of `a`'s type as the operator `=` takes it: a `varchar` is compared as a `text` (`texteq`), so `nullif` of one is a `text`; an
+  integer compared with a `numeric` is a `numeric`; `a` of no type takes `b`'s.
+- A simple CASE whose operand has no type (`case $1 when ...`, `case '1' when ...`) makes it a `text` before it compares.
+
+**2. Measured (a client over `tests/engine_wire.py`'s messages, Parse, Describe of the statement, Bind, Describe of the portal and Execute, on a
+throwaway PostgreSQL 16.15 started by `sh scripts/pg_throwaway.sh start PORT`, invented tables).**
+- `varchar`: `coalesce($1, 'z')`, `coalesce($1, d)`, `greatest($1, d)`, `least($1, d)`, a CASE of `then $1 else 'q'`, `coalesce(coalesce($1, 'a'),
+  d)`, `coalesce($1, $2)` of two `varchar`s or of `varchar` then `text`, and a CASE written as a `nullif` is (`case when $1 = 'x' then null else $1
+  end`) are 1043. `coalesce(d, $1)`, `coalesce($1::text, d)`, a CASE of `then $1 else d`, `coalesce($2, $1)` of `text` then `varchar`, and
+  `nullif($1, 'x')`, `nullif($1, d)`, `nullif(d, $1)`, `nullif($1, $2)` are 25.
+- `numeric`: `coalesce($1, 0)`, `coalesce(n, $1)`, `greatest($1, n)`, `least($1, b)`, `coalesce($1, $2)` of an `int4` and a `numeric` either way,
+  and `nullif(n, $1)` of an integer `n` are 1700, each value a `numeric`'s text (`coalesce(n, $1)` of 10 is `10`).
+- Errors at Parse, each with its place: 42804 for `coalesce($1, n)` of a `varchar` or a `text` and an integer, `coalesce($1, true)`, a CASE of a
+  `varchar` and an integer (`CASE types integer and character varying cannot be matched`, the ELSE named first), `coalesce(d, $1)` and
+  `greatest($1, d)` of a `numeric` and a `text`, `coalesce($1, now())` of a `numeric`; 42883 for `nullif($1, 1)` of a `varchar`
+  (`operator does not exist: character varying = integer`), `case $1 when n` of no type and `case '1' when 1` (`text = integer`). 42804 for an
+  INSERT of `coalesce($1, 'k')` (`varchar`) into an integer column. 22P02 for `coalesce($1, 'z')` of an `int4` or a `numeric`, raised as it plans.
+- 42P18 `could not determine data type of parameter $1` is not reached by these shapes: of no type, their arguments are `text`
+  (`coalesce($1, $2) is null`, `nullif($1, $2) is null`, `case when true then $1 end is null` are answered); `select $1 is null` raises it.
+
+**3. The type of an item (choice).** The evaluator reads a `varchar` parameter as a `text` (6et 2), so the type of an item is the evaluator's but
+where `otype.varchar_item` says `varchar`: `otype.strings` reads the item's nodes once and judges them backward, each a kind, `varchar`, of no type
+yet (a string, a null, a parameter of no type) or any other; `coalesce`, `greatest`, `least` and a CASE take the first of their arguments or
+results (the ELSE first) that has one, as 1 says, and are a `text` when none has; a NULLIF is any other (a `text`, or what the evaluator gives). An
+item, a derived table's column, a `group by` and a `distinct` are typed so, with a `FROM` or without (`execd.constant_row`). The evaluator types the
+rest: a `numeric` among integers, the category's mismatch (42804).
+
+**4. NULLIF (choice).** NULLIF is lowered to `CASE WHEN a = b THEN NULL ELSE a END` (6ch), which a CASE written so cannot be told from, and which
+is not of NULLIF's type (1). The lowering writes its null under a cast to `nullif`, a type no statement can name (a cast's type is one of
+`parse.type_name`'s), so `calls.nullif_at` tells the two apart by its first result alone; the evaluator gives the cast's operand as it is. The comparison `=` keeps the type
+it compared in its boolean's unused second word, and a NULLIF's CASE takes it where its `a` has none or is an integer compared with a `numeric`. So
+`nullif` of a string, a parameter of no type or a null first, refused `cannot-lower` before, is answered.
+
+**5. A simple CASE's operand of no type (choice).** The lowering writes it under a cast to `text`, as PostgreSQL makes it. Before, `case '1' when 1
+then 'a' end` was answered `a` where PostgreSQL raises 42883.
+
+**6. `numeric` (choice).** The evaluator takes a `numeric` in `coalesce`, `greatest` and `least`, an integer among `numeric`s made one, as in a CASE
+(6ew); a `numeric` beside a type of another category in a CASE or in one of the three is 42804. Any other function of one is still refused.
+
+**7. The files split (choice).** `src/lower.cho` was 1,997 lines. The name of an output column (`write_output_name`, `cast_name`, `put_text`) and
+`name_text` are moved, unchanged, to `src/colname.cho`; `lower.name_text` calls it. `src/eval.cho`'s `node` (the size of an IR node) is moved to
+`src/calls.cho`, and `eval.node` calls it. `src/colname.cho` is in every build line `src/lower.cho` is in (`scripts/check.sh`, `tests/authority.sh`,
+`tests/mutants.py`'s source lists).
+
+**Refused, each answered by PostgreSQL 16.15:**
+
+| What | Tag | PostgreSQL |
+|---|---|---|
+| a `numeric` key of `order by` or `distinct` (`order by coalesce($1, n)`) | `engine-unsupported` (as 6ew) | its rows |
+| an error PostgreSQL raises as it plans, from constants (`coalesce($1, 'z')` of an `int4` or `numeric`, `nullif('q', n)`) | `engine-unsupported` | 22P02 |
+| a `union` of one, a scalar subquery of one | `engine-unsupported`, `subquery` (as for `text`) | its rows |
+| a cast to `varchar` of one (`coalesce($1, d)::varchar`) | `engine-unsupported` (as 6et) | 1043 |
+| `select $1` and `select $1 is null` of no type | `engine-unsupported` | 25; 42P18 |
+| a parameter of no type in two places (`coalesce($1, n), nullif(n, $1)`), as anywhere (6dp 8) | `engine-unsupported` | its type and rows |
+
+**Where.**
+- New file: `src/colname.cho` (7).
+- Changed: `src/lower.cho` (4, 5), `src/eval.cho` (the type `=` keeps, a NULLIF's type, the marker, `numeric` in the three), `src/calls.cho`
+  (`nullif_at`, `node`), `src/otype.cho` (`strings`, which replaces 6et's `any_varchar` and `results_have`), `src/execd.cho`, `src/outnames.cho`,
+  `src/codes.cho` (`param_type`, no longer used, removed).
+- Tests: `tests/engine_drivers.py` (`COMMON`, `COMMON_REFUSED`, `common_beside`, and `beside` and `refused`, which `numeric_beside` uses too),
+  `tests/engine_check.py` (NULLIF of a string, a parameter or a null first, a CASE written as one, a simple CASE's operand of no type),
+  `tests/engine_jdbcmeta.py` (3 statements by `setString` answered that were refused) and `tests/clients/jdbcmeta16.json` (re-recorded: 9 answers
+  added, none changed).
+- pgJDBC: `tests/clients/JdbcMeta.java` and its three outputs.
+
+**Measured.**
+
+1. `PG_E2E_PORT=5985 python3 tests/engine_drivers.py build/engine build/enginecheck`, run by `scripts/check.sh`. Beside PostgreSQL 16.15, message
+   by message (the statement's Describe, the parameters it describes, the portal's Describe, the rows and the tag), on a table `pc` of an `integer`,
+   a `bigint`, a `text` and a `boolean`:
+   - **47 statements are answered as PostgreSQL answers them**, each of 2's shapes among them: `varchar` parameters (by text, and in binary),
+     `numeric`, `int4` and `int8` ones, in items, nested calls, `upper`, `||`, `length`, a derived table, `group by`, `distinct`, `where`, `order by`,
+     `in`, `insert` and `update`; a CASE written as a NULLIF, and one whose THEN is a column of a table named `"nullif"`.
+   - **19 raise PostgreSQL's SQLSTATE** at Execute: 42804 (13), 42883 (5), 22003 (1).
+   - **6 are answered but for a parameter of no type, described `text`** (open), their items' types and rows PostgreSQL's.
+   - **10 are refused** with the table's tags (9 `engine-unsupported`, one `subquery`). The server is alive after them. 6ew's statements are
+     answered as before (91, 15, and 31 refused: `coalesce($1, 0)` is now this slice's).
+2. `PG_E2E_PORT=5985 JDBC_JAR=postgresql-42.7.15.jar python3 tests/engine_jdbcmeta.py build/engine build/enginecheck`:
+   - **520 answers equal to PostgreSQL 16.15's recorded ones** (511 before): the 9 added are the 3 statements by `setString` of `coalesce`,
+     `greatest`, `least`, `nullif` and CASE, each its Describe and its answer in text and binary. `d::varchar` of a column is still refused.
+   - pgJDBC 42.7.15's `tests/clients/JdbcMeta.java` against the server and against PostgreSQL 16.15: a statement of `coalesce`, `nullif`,
+     `greatest` and a CASE over `setString` and `setBigDecimal` run seven times (by name and in binary after five), an `update` of `coalesce(?, note)`
+     and `greatest(?, qty)`, and `coalesce(?, qty)` by `setString` (42804 printed in the extended modes, rows in the simple one). `extended` and
+     `extendedForPrepared` print **1276 lines identical** (`tests/clients/jdbcmeta16.txt`); `simple` and `unspecified` **1279**
+     (`tests/clients/jdbcsimple16.txt`, `tests/clients/jdbcunspec16.txt`).
+3. `PG_E2E_PORT=5985 python3 tests/engine_check.py build/enginecheck 3000 S`, S 1 to 3 (run by `scripts/check.sh`): no disagreement, NULLIF's new
+   cases and the simple CASE's among the fixed ones.
+
+**Mutants.** `PG_E2E_PORT=5985 MUTANT_ONLY='drivers: (6ex)' python3 tests/mutants.py wire $(which cancho)`, each a server held to
+`tests/engine_drivers.py`:
+- **This slice's 27, all killed.** They cover `otype.strings` (a parameter of no type, a null, a string, a `varchar` parameter, each judged as
+  another kind; the three typed as `text`, read by their first argument alone; a NULLIF read as a CASE; the ELSE not first, after the results; the
+  conditions read; no argument of a type made none; the last with a type taken; `varchar_item`), `calls.nullif_at` (any CASE, any THEN, any cast),
+  the evaluator (the type `=` keeps; a NULLIF's type of no type first and of an integer beside a `numeric`; any CASE taken as a NULLIF; the marker
+  read as a cast; `numeric` refused in `coalesce` and `least`; integers and `numeric`s a mismatch, either way) and the lowering (NULLIF's null not
+  marked, a simple CASE's operand of no type not made a `text`).
+- **2 were equivalent and are removed, with the code they showed was not needed**: `calls.nullif_at`'s check of one pair and an ELSE (only a
+  NULLIF has the marker), and `strings`' leaving the ELSE out of the results (it is never among the operands read).
+- **3 earlier mutants were rewritten** for the code they guard, all killed: `times:` a CASE of the two types (`engine`) and two `drivers: (6ew)`.
+  **10 are removed with their code**: 6et's 8 `jdbc:` of `any_varchar`, `results_have` and `execd`'s refusal, and 2 `nullif:` of the lowering's
+  refusal. **11 moved** with their code to `src/colname.cho`.
+- The older mutants of every changed file, run again: `MUTANT_FILES=src/eval.cho,src/calls.cho,src/lower.cho,src/colname.cho,src/otype.cho,src/codes.cho,src/execd.cho,src/outnames.cho`
+  with `engine`, `wire` and `lower`: 170, 42 (this slice's among them) and 44, all killed.
+
+**Open.**
+- PostgreSQL's errors at Parse are raised at Execute, with the engine's message and no place (6cz, 6et, 6ew).
+- A parameter of no type is described `text` (25), where PostgreSQL describes the type it is given (23 for `coalesce($1, n)`); its value is
+  answered as PostgreSQL answers it.
+- PostgreSQL 18's answers: the functions read are the same; CI runs the same test against 18.
 
 ## 7. Taking over, safely
 

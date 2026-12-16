@@ -2,6 +2,7 @@ module cdb.outnames;
 
 import cdb.parse;
 import cdb.lower;
+import cdb.colname;
 
 // The names of a SELECT's output columns, as a client is sent them: what the lowering knows and the IR does not carry. Moved here from src/lower.cho
 // unchanged (docs/m3-engine.md 6dl 8), to make room there; it reads the statement through the lowering's own helpers.
@@ -67,7 +68,7 @@ pub fn output_names[&s, &t, &n, &k, &m, &c, &o](sql: &s [byte], toks: &t [int], 
                     end = at + 2 + n;
                 }
             } else {
-                end = lower.write_output_name(sql, toks, nodes, kids, kids[nodes[6 * it + 2]], out, at + 2);
+                end = colname.write_output_name(sql, toks, nodes, kids, kids[nodes[6 * it + 2]], out, at + 2);
             }
             if end < 0 {
                 return 0 - parse.e_too_big();

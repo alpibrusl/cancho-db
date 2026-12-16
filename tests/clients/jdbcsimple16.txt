@@ -1243,3 +1243,37 @@ v:numeric | id:int8 | ?column?:numeric
 == update depot by numerics
 1
 22003
+== select of depot by coalesce and its kin 0
+a:text | b:text | c:text | g:text | k:text | n:numeric | m:numeric | z:numeric
+null | x0 | null | m | none | 2.50 | -9223372036854775807 | -2147483648
+x | x | null | seven | pos | 2.50 | -1.5 | null
+== select of depot by coalesce and its kin 1
+a:text | b:text | c:text | g:text | k:text | n:numeric | m:numeric | z:numeric
+none | x1 | e | m | none | 2.50 | -9223372036854775807 | -2147483648
+none | x | e | seven | pos | 2.50 | -1.5 | null
+== select of depot by coalesce and its kin 2
+a:text | b:text | c:text | g:text | k:text | n:numeric | m:numeric | z:numeric
+null | x2 | null | m | none | 2.50 | -9223372036854775807 | -2147483648
+x | x | null | seven | pos | 2.50 | -1.5 | null
+== select of depot by coalesce and its kin 3
+a:text | b:text | c:text | g:text | k:text | n:numeric | m:numeric | z:numeric
+none | x3 | e | m | none | 2.50 | -9223372036854775807 | -2147483648
+none | x | e | seven | pos | 2.50 | 7 | null
+== select of depot by coalesce and its kin 4
+a:text | b:text | c:text | g:text | k:text | n:numeric | m:numeric | z:numeric
+null | x4 | null | m | none | 2.50 | -9223372036854775807 | -2147483648
+x | x | null | seven | pos | 2.50 | 7 | null
+== select of depot by coalesce and its kin 5
+a:text | b:text | c:text | g:text | k:text | n:numeric | m:numeric | z:numeric
+none | x5 | e | m | none | 2.50 | -9223372036854775807 | -2147483648
+none | x | e | seven | pos | 2.50 | 7 | null
+== select of depot by coalesce and its kin 6
+a:text | b:text | c:text | g:text | k:text | n:numeric | m:numeric | z:numeric
+null | x6 | null | m | none | 2.50 | -9223372036854775807 | -2147483648
+x | x | null | seven | pos | 2.50 | 7 | null
+== update depot by coalesce and greatest
+1
+== select of depot by a text beside an integer
+coalesce:int4
+1
+1

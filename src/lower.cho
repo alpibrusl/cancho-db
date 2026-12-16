@@ -3,6 +3,7 @@ module cdb.lower;
 import cdb.lex;
 import cdb.parse;
 import cdb.stmt;
+import cdb.colname;
 
 // Lowering (docs/m1-lowering.md section 4 and 4.1: slice P1c), sans-io: the tree of src/parse.cho and src/stmt.cho in, the bytes
 // of an IR v2 statement (docs/spec/ir.md section 6) out, given a SCHEMA SNAPSHOT.
@@ -967,13 +968,8 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
             }
             if parse.word_is(sql, a, l, "nullif") {
                 // NULLIF(a, b) is `CASE WHEN a = b THEN NULL ELSE a END`, as PostgreSQL defines it (docs/m3-engine.md 6ch): a `Case` of one pair and an else, `a`
-                // written twice. Its type is the type `a` has after it meets `b`, which the second `a` read alone would not have if it had none of its own (a
-                // string, a parameter, a null): refused
+                // written twice. Its type is the type `a` has after it meets `b`, which the evaluator gives the second `a` (6ex 4)
                 if count != 2 || nodes[6 * node + 4] != 0 {
-                    return fail(sc, data, e_cannot_lower());
-                }
-                let ak = nodes[6 * kids[first]];
-                if ak == parse.n_str() || ak == parse.n_param() || ak == parse.n_null() {
                     return fail(sc, data, e_cannot_lower());
                 }
                 r = w8(out, sc, 9);
@@ -1033,12 +1029,19 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
             return 0;
         }
         if parse.word_is(sql, parse.tstart(toks, data), parse.tlen(toks, data), "nullif") {
-            // NULLIF's steps: `a`, `b`, then the null and `a` again
+            // NULLIF's steps: `a`, `b`, then the null and `a` again. The null is under a cast to `nullif`, a type no statement can name, which tells this
+            // CASE from one written as it (docs/m3-engine.md 6ex 4): its type is not its results' (`calls.nullif_at`)
             if step == 1 || step == 2 {
                 sc[4] = 0;
                 return kids[first + step - 1];
             }
-            r = w8(out, sc, 1);
+            r = w8(out, sc, 10);
+            if r >= 0 {
+                r = wname_lit(out, sc, "nullif");
+            }
+            if r >= 0 {
+                r = w8(out, sc, 1);
+            }
             if r >= 0 {
                 r = w8(out, sc, 0);
             }
@@ -1118,6 +1121,14 @@ fn visit[&s, &t, &n, &k, &m, &o, &c](sql: &s [byte], toks: &t [int], nodes: &n [
                 r = w8(out, sc, 5);
                 if r >= 0 {
                     r = w8(out, sc, 0);
+                }
+                let xk = nodes[6 * kids[first]];
+                if r >= 0 && (xk == parse.n_str() || xk == parse.n_param() || xk == parse.n_null()) {
+                    // an operand of no type is a text, as PostgreSQL makes it before it compares (docs/m3-engine.md 6ex 5)
+                    r = w8(out, sc, 10);
+                    if r >= 0 {
+                        r = wname_lit(out, sc, "text");
+                    }
                 }
                 if r < 0 {
                     return r;
@@ -1213,29 +1224,9 @@ pub fn check[&s, &t, &n, &k, &m, &r, &o, &c](sql: &s [byte], toks: &t [int], nod
     return sc[0];
 }
 
-// The name the token `tok` stands for, as a `Name` holds it (an unquoted name in lower case, a quoted one with its doubled quotes made single), into `out` from `at`: its length, or -1 if it does not fit.
+// The name the token `tok` stands for, as a `Name` holds it (`colname.name_text`, moved there with the names of output columns).
 pub fn name_text[&s, &t, &o](sql: &s [byte], toks: &t [int], tok: int, out: &!o [byte], at: int) -> [] int {
-    let start = parse.tstart(toks, tok);
-    let n = parse.tlen(toks, tok);
-    let quoted = parse.tkind(toks, tok) == lex.t_quoted();
-    var i = 0;
-    var written = 0;
-    while i < n {
-        var ch = int_of(sql[start + i]);
-        if quoted && ch == '"' && i + 1 < n {
-            i = i + 1;
-        }
-        if !quoted {
-            ch = low(ch);
-        }
-        if at + written >= len(out) {
-            return 0 - 1;
-        }
-        out[at + written] = byte_of(ch);
-        written = written + 1;
-        i = i + 1;
-    }
-    return written;
+    return colname.name_text(sql, toks, tok, out, at);
 }
 
 // ---- statements
@@ -1343,39 +1334,13 @@ fn tok_word[&s, &t](sql: &s [byte], toks: &t [int], tok: int, word: &static [byt
     return true;
 }
 
-// The name PostgreSQL gives a column that is a cast to the type of code `code` (src/parse.cho) and has no better name: the type's own name in its catalog.
-fn cast_name(code: int) -> [] &static [byte] {
-    if code == 1 {
-        return "int2";
-    }
-    if code == 2 {
-        return "int4";
-    }
-    if code == 3 {
-        return "int8";
-    }
-    if code == 5 {
-        return "bool";
-    }
-    if code == 6 {
-        return "numeric";
-    }
-    if code == 7 {
-        return "varchar";
-    }
-    if code == 11 {
-        return "float4";
-    }
-    return parse.type_name(code);
-}
-
 // Whether `name` is the name PostgreSQL gives the output column of the expression `x0` when it has no alias (`write_output_name`: there is one account of that name, and this asks it).
 fn names_output[&s, &t, &n, &k](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], x0: int, name: int) -> [] bool {
     var same = false;
     region r {
         let a = alloc_slice[r](256, byte_of(0));
         let b = alloc_slice[r](256, byte_of(0));
-        let n = write_output_name(sql, toks, nodes, kids, x0, a, 0);
+        let n = colname.write_output_name(sql, toks, nodes, kids, x0, a, 0);
         let m = name_text(sql, toks, name, b, 0);
         if n >= 0 && m == n {
             same = true;
@@ -1478,71 +1443,6 @@ fn count_outputs[&s, &t, &n, &k, &m, &c](sql: &s [byte], toks: &t [int], nodes: 
         i = i + 1;
     }
     return found;
-}
-
-// Copy static text into `out` at `at`: the position after it, or -1 if it does not fit.
-fn put_text[&o](out: &!o [byte], at: int, text: &static [byte]) -> [] int {
-    if at < 0 || at + len(text) > len(out) {
-        return 0 - 1;
-    }
-    var i = 0;
-    while i < len(text) {
-        out[at + i] = text[i];
-        i = i + 1;
-    }
-    return at + len(text);
-}
-
-// The name PostgreSQL gives the output column of the expression `x0` when it has no alias (`names_output` asks whether a name IS that name; this writes it), into `out` at `at`: the position after it,
-// or -1. A column's name; a function's; through a cast or a CASE the name of what is cast or of the ELSE if that has one of those; otherwise the type's name, `case`, or `?column?`.
-pub fn write_output_name[&s, &t, &n, &k, &o](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], x0: int, out: &!o [byte], at: int) -> [] int {
-    var x = x0;
-    var weak = 0;
-    var code = 0;
-    var going = true;
-    while going {
-        let kind = nodes[6 * x];
-        if kind == parse.n_col() || kind == parse.n_call() {
-            var tok = nodes[6 * x + 1];
-            if kind == parse.n_col() && nodes[6 * x + 4] >= 0 {
-                tok = nodes[6 * x + 4];
-            }
-            let n = name_text(sql, toks, tok, out, at);
-            if n < 0 {
-                return 0 - 1;
-            }
-            return at + n;
-        }
-        if kind == parse.n_bin() && nodes[6 * x + 1] == 27 {
-            // AT TIME ZONE is the call `timezone` (6di)
-            return put_text(out, at, "timezone");
-        }
-        if kind == parse.n_cast() {
-            if weak == 0 && !parse.declared_cast(sql, toks, nodes, kids, x) {
-                weak = 1;
-                code = nodes[6 * x + 1];
-            }
-            x = kids[nodes[6 * x + 2]];
-        } else if kind == parse.n_case() {
-            if weak == 0 {
-                weak = 2;
-            }
-            if nodes[6 * x + 5] == 1 && nodes[6 * x + 3] > 0 {
-                x = kids[nodes[6 * x + 2] + nodes[6 * x + 3] - 1];
-            } else {
-                going = false;
-            }
-        } else {
-            going = false;
-        }
-    }
-    if weak == 1 {
-        return put_text(out, at, cast_name(code));
-    }
-    if weak == 2 {
-        return put_text(out, at, "case");
-    }
-    return put_text(out, at, "?column?");
 }
 
 // A SELECT: Select2 (ir.md section 6).

@@ -6,6 +6,7 @@ import cdb.commit;
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
 // The calls the evaluator (src/eval.cho) computes, by their names: moved unchanged from there (docs/m3-engine.md 6ew), its answer `eval.scalar_fn`'s.
+// And the size of an IR node, moved from there too, and what tells a NULLIF from the CASE it is lowered to (6ex).
 
 fn low(c: int) -> [] int {
     if c >= 'A' && c <= 'Z' {
@@ -118,4 +119,110 @@ pub fn scalar_fn[&x](e: &x [byte], at: int) -> [] int {
         return 26;
     }
     return 0;
+}
+
+fn name_len[&x](e: &x [byte], at: int) -> [] int {
+    if at + 2 > len(e) {
+        return 0 - 1;
+    }
+    let n = commit.be(e, at, 2);
+    if at + 2 + n > len(e) {
+        return 0 - 1;
+    }
+    return n;
+}
+
+// The bytes one node takes at `at` (not its operands) and how many operands it has: (size, operands), or (-1, 0) if it is not a node: moved unchanged from
+// src/eval.cho (docs/m3-engine.md 6ex 7).
+pub fn node[&x](e: &x [byte], at: int) -> [] (int, int) {
+    if at >= len(e) {
+        return (0 - 1, 0);
+    }
+    let tag = int_of(e[at]);
+    if tag == 0 {
+        let a = name_len(e, at + 1);
+        if a < 0 {
+            return (0 - 1, 0);
+        }
+        let b = name_len(e, at + 3 + a);
+        if b < 0 {
+            return (0 - 1, 0);
+        }
+        return (1 + 2 + a + 2 + b, 0);
+    }
+    if tag == 1 {
+        if at + 2 > len(e) {
+            return (0 - 1, 0);
+        }
+        let vt = int_of(e[at + 1]);
+        if vt == 0 {
+            return (2, 0);
+        }
+        if vt == 1 && at + 10 <= len(e) {
+            return (10, 0);
+        }
+        if vt == 2 && at + 6 <= len(e) {
+            let n = commit.be(e, at + 2, 4);
+            if at + 6 + n <= len(e) {
+                return (6 + n, 0);
+            }
+        }
+        return (0 - 1, 0);
+    }
+    if tag == 2 && at + 5 <= len(e) {
+        return (5, 0);
+    }
+    if tag == 3 || tag == 10 {
+        let a = name_len(e, at + 1);
+        if a < 0 {
+            return (0 - 1, 0);
+        }
+        if tag == 10 {
+            return (3 + a, 1);
+        }
+        return (3 + a, 0);
+    }
+    if tag == 4 {
+        let a = name_len(e, at + 1);
+        if a < 0 || at + 3 + a + 4 > len(e) {
+            return (0 - 1, 0);
+        }
+        return (3 + a + 4, commit.be(e, at + 3 + a, 4));
+    }
+    if tag == 5 && at + 2 <= len(e) {
+        return (2, 2);
+    }
+    if tag == 6 {
+        return (1, 0);
+    }
+    if tag == 7 && at + 2 <= len(e) {
+        return (2, 1);
+    }
+    if tag == 8 && at + 6 <= len(e) {
+        return (6, 1 + commit.be(e, at + 2, 4));
+    }
+    if tag == 9 && at + 6 <= len(e) {
+        return (6, 2 * commit.be(e, at + 1, 4) + int_of(e[at + 5]));
+    }
+    return (0 - 1, 0);
+}
+
+// Whether the CASE at `at` of `e` is a NULLIF's (docs/m3-engine.md 6ex 4): its first result is a null under a cast to `nullif`, a type no statement can
+// name, which the lowering writes there (and only for a NULLIF, of one pair and an ELSE).
+pub fn nullif_at[&x](e: &x [byte], at: int) -> [] bool {
+    if at + 6 > len(e) || int_of(e[at]) != 9 {
+        return false;
+    }
+    // past the condition
+    var owed = 1;
+    var p = at + 6;
+    while owed > 0 {
+        let (size, ops) = node(e, p);
+        if size < 0 {
+            return false;
+        }
+        p = p + size;
+        owed = owed - 1 + ops;
+    }
+    return p + 9 <= len(e) && int_of(e[p]) == 10 && name_is(e, p + 3, commit.be(e, p + 1, 2), "nullif");
 }
