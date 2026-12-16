@@ -4488,7 +4488,7 @@ the room only), `src/codes.cho` (`catalog-pattern`), `src/layout.cho` (the index
      a schema `p_bli%`, `PUBLIC` for `=`, no filter, no type, every type), a `select` of the integers, booleans, times and `json` of `bins` in
      binary, all and column by column, null values, and a Describe of each call's statement. On 16 the live answers must equal the recording;
      on another major (CI's 18.7) the differences are printed beside 16's, not judged.
-   - **48 refused with their tags** (6eq's 11 among them), each answered by PostgreSQL (the escape's `c%\` by 22025; 6em's oids by its own errors); 12 more while the connection holds a temporary
+   - **47 refused with their tags** (6eq's 11 among them), each answered by PostgreSQL (the escape's `c%\` by 22025; 6em's oids by its own errors); 12 more while the connection holds a temporary
      table (6ej's two, 6el's three and 6em's four among them); 6ej's 4 with a table whose array PostgreSQL names otherwise; 6et's 8; an `interval` and a write asked in binary `binary-format`, the write not done.
    - **pgJDBC 42.7.15 itself** (`tests/clients/JdbcMeta.java`, the jar held to its SHA-1): `getSchemas`, `getTables` three ways, then for each
      table `getColumns`, `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`, `getExportedKeys`, then (6el) `getCrossReference`, `getProcedures`,
