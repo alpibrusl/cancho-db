@@ -32,6 +32,7 @@ import cdb.estr;
 import cdb.everdict;
 import cdb.derived;
 import cdb.pinfer;
+import cdb.pparts;
 import cdb.wire;
 import cdb.pgin;
 
@@ -475,7 +476,7 @@ fn parsed[&z, &q, &b, &s, &v, &o](pg: &!z pager.Pager, w: &!q exec.Work, sub: &!
         exec.copy(line, 0, len(line), body, 1);
         let tys = alloc_slice[pa](len(body) + 256, byte_of(0));
         let got = alloc_slice[pa](2, 0);
-        let m = pinfer.at_parse(pg, w, sub, body, root, active, tys, got);
+        let m = pparts.at_parse(pg, w, sub, body, root, active, tys, got);
         if got[0] == 2 {
             r = derived.refuse(sub, codes.e_param_undetermined());
         } else if got[0] >= 3 {

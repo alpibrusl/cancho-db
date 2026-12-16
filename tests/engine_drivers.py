@@ -15,6 +15,7 @@
     executemany, a select by parameter, a transaction that commits and one that rolls back, their rows the same.
 """
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -139,7 +140,7 @@ def wire_beside(d):
         check("declared types and binary values, step %d, as PostgreSQL's" % i, a == b, (a, b))
     # refused, with their tags
     bytea = run(eng, [parse(b"", "select $1", [17]), bind(b"", [b"1"], [0]), EXEC])
-    undeclared = run(eng, [parse(b"", "select k from tp where k = $1 union select k from tp where k = $2", []), bind(b"", [binary(23, 1)] * 2, [1]), EXEC])
+    undeclared = run(eng, [parse(b"", "select x from (select k as x from tp) d where x = $1 or x = $2", []), bind(b"", [binary(23, 1)] * 2, [1]), EXEC])
     # (6ey) a binary value of a parameter of no type that PostgreSQL infers is read as that type
     inferred = [run(c, [parse(b"", "select k from tp where k = $1", []), bind(b"", [binary(23, 1)], [1]), EXEC]) for c in (eng, pg)]
     short = run(eng, [parse(b"", "select k from tp where k = $1", [23]), bind(b"", [b"\x00\x00\x01"], [1]), EXEC])
@@ -165,6 +166,7 @@ def wire_beside(d):
     numeric_beside(eng, pg)
     common_beside(eng, pg)
     untyped_beside(eng, pg)
+    parts_beside(eng, pg)
     for c in (eng, pg):
         c.close()
     srv.stop()
@@ -491,9 +493,7 @@ UNTYPED = [
 ]
 # a parameter of no type that the engine does not type (a statement in parts, an operator over it alone, a type it does not name): its Describe refused
 UNTYPED_DESCRIBE = [
-    "select id from pu where n in (select n from pu where d = $1)",
     "select $1 from (select 1) x",
-    "select id from pu where n = $1 union select id from pu where b = $2",
     "select -$1",
     "select $1::timestamp with time zone",
     "select $1::int[]",
@@ -507,6 +507,133 @@ UNTYPED_REFUSED = [
     # (a timestamp before an integer: the Bind reads no value past one of a type it is not followed in, as PostgreSQL may raise that one's error first)
     ("select id from pu where ts = $1 and id = $2", U2, ["garbage", "x"], [0], "engine-unsupported"),
 ]
+
+
+# (6ez) parameters of no type in subqueries, derived tables and the SELECTs of a UNION, and beside aggregates, GROUP BY, HAVING and DISTINCT: each described as
+# PostgreSQL 16 infers it, its value read as that type at the Bind, PostgreSQL's error at the Parse where it raises one. On `pu` (6ey's) and `pw` (k, pid integer, w text)
+U1B = [binary(20, 2)]
+PARTS = [
+    # a scalar subquery, an IN's, a NOT IN's, an EXISTS's and a NOT EXISTS's, correlated or not; a subquery's item left of no type is a `text`
+    ("select (select max(n) from pu where id > $1)", U1, ["2"], [0], [], "same"),
+    ("select id, (select w from pw where k = $1) from pu order by id", U1, ["2"], [0], [], "same"),
+    ("select id from pu where n = (select max(n) from pu where id > $1)", U1, ["1"], [0], [], "same"),
+    ("select id from pu where $1 = (select max(n) from pu) order by id", U1, ["30"], [0], [], "same"),
+    ("select id from pu where $1 = (select max(w) from pw) order by id", U1, ["c"], [0], [], "same"),
+    ("select $1 from pu union select $2 from pw order by 1", U2, ["a", "b"], [0], [], "same"),
+    ("select id from pu where d = (select $1)", U1, ["x"], [0], [], "same"),
+    ("select id from pu where id in (select pid from pw where w = $1) order by id", U1, ["a"], [0], [], "same"),
+    ("select id from pu where id not in (select pid from pw where w <> $1) order by id", U1, ["a"], [0], [], "same"),
+    ("select id from pu where n > $1 and id in (select pid from pw where w = $2) order by id", U2, ["2", "b"], [0], [], "same"),
+    ("select id from pu where id in (select pid from pw where w = $1 union select 3) order by id", U1, ["a"], [0], [], "same"),
+    ("select count(*) from pu where $1::bigint in (select id from pu union select k from pw)", U1, ["2"], [0], [], "same"),
+    ("select id from pu where exists (select 1 from pu where d = $1) order by id", U1, ["x"], [0], [], "same"),
+    ("select id from pu p1 where exists (select 1 from pu p2 where p2.id = p1.id + $1) order by id", U1, ["1"], [0], [], "same"),
+    ("select id from pu where not exists (select 1 from pw where pw.pid = pu.id and pw.w = $1) order by id", U1, ["a"], [0], [], "same"),
+    ("select id from pu where exists (select 1 from pw where pid = id and w = $1) order by id", U1, ["b"], [0], [], "same"),
+    ("select id from pu where n > $1 or exists (select 1 from pw where pw.pid = pu.id and w = $2) order by id", U2, ["1", "a"], [0], [], "same"),
+    ("select id from pu where n > $1 and exists (select 1 from pw where pw.pid = pu.id) order by id", U1, ["5"], [0], [], "same"),
+    ("select id from pu where (select count(*) from pw where pw.pid = pu.id) < $1 order by id", U1, ["2"], [0], [], "same"),
+    ("select count(*) from pu where id in (select k from pw where pid = $1)", U1, ["1"], [0], [], "same"),
+    ("select id from pu where id in (select k from pw where pid = $1) order by id", U1, [binary(23, 1)], [1], [1], "same"),
+    # a derived table's parameter, and the SELECTs of a UNION typed together from the left (a LIMIT of the UNION a bigint)
+    ("select x from (select id * $1 as x from pu) d order by x", U1, ["5"], [0], [], "same"),
+    ("select count(*) from (select id from pu where n > $1) d", U1, ["1"], [0], [], "same"),
+    ("select id from pu union select $1 order by 1", U1, ["5"], [0], [], "same"),
+    ("select id, d from pu union select $1, 'q' order by 1", U1, ["5"], [0], [], "same"),
+    ("select $1, d from pu union select id, 'q' from pu order by 1, 2", U1, ["5"], [0], [], "same"),
+    ("select n from pu union select b from pu union select $1 order by 1", U1, ["5"], [0], [], "same"),
+    ("select d from pu union select $1 order by 1", U1, ["q"], [0], [], "same"),
+    ("select id from pu where d = $1 union select k from pw order by 1", U1, ["x"], [0], [], "same"),
+    ("select $1 from pu union select w from pw order by 1", U1, ["x"], [0], [], "same"),
+    ("select id from pu union all select k from pw where k > $1 order by 1", U1, ["1"], [0], [], "same"),
+    # (a UNION's LIMIT and OFFSET `bigint`s, described, not written: the engine's UNION takes no cast there, so its values are not read at the Bind)
+    ("select id from pu union select k from pw order by 1 limit $1", U1, ["2"], [0], [], "same"),
+    ("select id from pu where d = $1 union all select k from pw order by 1 limit $2 offset $3", U3, ["a", "2", "1"], [0], [], "same"),
+    # beside aggregates, GROUP BY, HAVING and DISTINCT: typed, cast and read at the Bind
+    ("select count(*) > $1, sum(n) + $2 from pu", U2, ["1", "5"], [0], [], "same"),
+    ("select count(*) + $1 from pu", U1, [None], [0], [], "same"),
+    ("select count(*) > $1 from pu", U1, U1B, [1], [1], "same"),
+    ("select n, count(*) from pu group by n having count(*) > $1 order by n", U1, ["1"], [0], [], "same"),
+    ("select n, count(*) from pu group by n having sum(n) > $1 order by n", U1, ["5"], [0], [], "same"),
+    ("select n, count(*) from pu group by n order by n limit $1", U1, ["5"], [0], [], "same"),
+    ("select n, count(*) from pu where id > $1 group by n order by n", U1, ["1"], [0], [], "same"),
+    ("select n + $1, count(*) from pu group by n order by 1", U1, ["5"], [0], [], "same"),
+    ("select n, count(*) from pu group by 1 having count(*) < $1 order by 1", U1, ["5"], [0], [], "same"),
+    ("select count(distinct n) + $1, max(n) - $2, min(d) || $2 from pu", U2, ["5", "1"], [0], [], "same"),
+    ("select max(d) = $1 from pu", U1, ["z"], [0], [], "same"),
+    ("select distinct n, $1 from pu order by 1", U1, ["5"], [0], [], "same"),
+    ("select n from pu where id > $1 group by 1 order by 1", U1, ["1"], [0], [], "same"),
+    ("select id, count(*) from pu group by id having $1 = 'x' order by id", U1, ["x"], [0], [], "same"),
+    ("select id, (select count(*) from pw where pw.pid = pu.id) + $1 from pu order by id", U1, ["5"], [0], [], "same"),
+    # PostgreSQL's errors: at the Parse (42P18) and at the Bind (22P02) in a subquery and beside an aggregate
+    ("select (select $1 is null)", U1, ["1"], [0], [], "error"),
+    ("select id from pu where exists (select 1 from pw where $1 is null)", U1, ["1"], [0], [], "error"),
+    ("select (select max(n) from pu where id > $1)", U1, ["x"], [0], [], "error"),
+    ("select count(*) > $1 from pu", U1, ["x"], [0], [], "error"),
+    ("select sum(n) > $1 from pu", U1, ["1.5"], [0], [], "error"),
+    ("select id from pu union select $1 from pw order by 1", U1, ["1.5"], [0], [], "error"),
+    # PostgreSQL's errors at the Parse that the engine raises as it runs, with its own message (6ey 3): its SQLSTATE
+    *[(sql, U1, ["1"], [0], [], "code") for sql in ("select id from pu where id = (select $1)", "select min(d) || $1, max(b) - $1 from pu")],
+    # (a grouping PostgreSQL's Parse refuses, 42803: in doubt, its value not read at the Bind, the engine's 42803 as it runs)
+    ("select n, count(*) from pu where id > $1", U1, ["x"], [0], [], "code"),
+    ("select n from pu where id > $1 group by d", U1, ["x"], [0], [], "code"),
+    # (a grouping PostgreSQL takes, a key the number of an item: its value read at the Bind)
+    ("select n from pu where id > $1 group by 1 order by 1", U1, ["x"], [0], [], "error"),
+    # a WITH's query (the engine does not describe a WITH: run without a Describe)
+    ("with c as (select id from pu where n > $1) select id from c order by id", U1, ["5"], [0], [], "run"),
+    # writes
+    ("update pu set n = (select max(n) from pu where id > $1) where id = 2", U1, ["2"], [0], [], "same"),
+    ("insert into pw values (9, (select max(id) from pu), $1)", U1, ["z"], [0], [], "same"),
+    ("delete from pw where pid in (select id from pu where id = $1)", U1, ["3"], [0], [], "same"),
+    ("update pu set n = $1 where id = (select max(id) from pu)", U1, ["31"], [0], [], "same"),
+    ("select * from pw order by k", [], [], [0], [], "same"),
+]
+# typed now, and refused by the engine as it runs, with the tag a declared type has (PostgreSQL answers, or raises 42883, 42P10)
+PARTS_REFUSED = [
+    ("select (select $1)", U1, ["5"], [0], "subquery"),
+    ("select $1 union select id from pu", U1, ["5"], [0], "cannot-lower"),
+    ("select id from pu union select $1 limit $2", U2, ["5", "2"], [0], "engine-unsupported"),
+    ("select id from pu union select k from pw order by 1 limit $1", U1, ["x"], [0], "engine-unsupported"),
+    ("select id from pu where n in (select $1)", U1, ["5"], [0], "engine-unsupported"),
+    ("select n, count(*) from pu group by id having n > $1", U1, ["5"], [0], "engine-unsupported"),
+    ("select distinct n + $1 from pu order by n", U1, ["5"], [0], "engine-unsupported"),
+    ("select n from pu where id > $1 group by d", U1, ["x"], [0], "engine-unsupported"),     # a grouping in doubt not Described: PostgreSQL's 42803
+    ("select sum(b) + $1 from pu", U1, ["5"], [0], "engine-unsupported"),
+]
+# not followed: a parameter of a statement whose FROM is a derived table or a WITH's query, one in two parts, a correlated subquery whose statement joins, ANY,
+# INTERSECT: its Describe refused untyped-parameter
+# typed, and refused by the engine as it runs: the parameters a Describe gives before its refusal are PostgreSQL's
+PARTS_TYPED = ["select (select $1)", "select $1 union select id from pu"]
+PARTS_DESCRIBE = [
+    "select x from (select id as x from pu) d where x > $1",
+    "select id from pu where n = $1 or id in (select id from pu where b = $1)",
+    "select pu.id from pu join pu q on q.id = pu.id where exists (select 1 from pu r where r.n = pu.n and r.d = $1)",
+    "select id from pu where n > any (select n from pu where d = $1)",
+    "select id from pu intersect select $1",
+]
+
+
+def parts_beside(eng, pg):
+    """6ez: parameters of no type in the parts of a statement and beside aggregates, beside PostgreSQL; then what is refused, and the Describes refused."""
+    for c in (eng, pg):
+        c.query("create table pw (k integer primary key, pid integer, w text)")
+        c.query("insert into pw values (1, 1, 'a'), (2, 1, 'b'), (3, 3, 'c')")
+    same, code = beside(eng, pg, PARTS, "(6ez) parameters of no type in parts")
+    for sql in PARTS_DESCRIBE:
+        a = run(eng, [parse(b"", sql, [0] * max(int(x) for x in re.findall(r"\$(\d+)", sql))), STMT])
+        check("(6ez) parameters of no type: the Describe of %r refused untyped-parameter" % sql, a[:2] == ("0A000", "cancho-db: refused untyped-parameter"), a[:2])
+    refused(eng, PARTS_REFUSED, "(6ez) parameters of no type in parts")
+    for sql in PARTS_TYPED:
+        got = []
+        for c in (eng, pg):
+            c.last_params = None
+            run(c, [parse(b"", sql, [0]), STMT])
+            got.append(c.last_params)
+        check("(6ez) the parameters of %r described as PostgreSQL's" % sql, got[0] == got[1] is not None, got)
+    check("(6ez) the server is alive after them", eng.query("select * from pu order by id")[4] == pg.query("select * from pu order by id")[4])
+    print("engine_drivers: parameters of no type in subqueries, derived tables, UNIONs and beside aggregates (6ez), %d statements answered as PostgreSQL 16 "
+          "answers them, %d raising its SQLSTATE, %d refused with their tags, %d refused as they run described as PostgreSQL describes them, %d Describes refused "
+          "untyped-parameter" % (same, code, len(PARTS_REFUSED), len(PARTS_TYPED), len(PARTS_DESCRIBE)))
 
 
 def untyped_beside(eng, pg):

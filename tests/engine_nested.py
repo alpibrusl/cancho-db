@@ -91,6 +91,8 @@ def lists(P):
         (P("delete from nd n where exists (select 1 from grp g where n.path = g.name || $1::text)", ".top"), "write", None, "nd"),
         # (a parameter whose type is not said: not this form, 6do's room answers the SELECT, its ON quiet by 2; found after the build, added with the mutants)
         (P("select id from node n where exists (select 1 from grp g where g.name = substr(n.path, 1, 2) || $1) order by id", ""), "order"),
+        # (and by 6ez: a correlation whose parameter's type is not said, `n.path = g.name || $1`, typed `text` as PostgreSQL types it and answered)
+        (P("select id from node n where exists (select 1 from grp g where n.path = g.name || $1) order by id", ".top"), "order"),
         ("update nd n set kind = 0 where exists (select 1 from pfx t where t.len > 1 and n.path like t.name || '%' or t.id = 4 and n.kind > 4)", "write", None, "nd"),
         ("select id, kind, flag from node order by id", "order"),
     ]
@@ -159,9 +161,6 @@ def lists(P):
         ("update nu n set kind = 9 where exists (select count(*) from pfq t where t.name = n.path)", None, "subquery"),
         ("select count(*) from nu n where exists (select count(*) from pfq t where t.name = n.path)", None, "subquery"),
         ("select count(*) from nu n where exists (select max(t.len) from pfq t where n.path like t.name || '%')", None, "subquery"),
-        # a parameter whose type is not said, in a correlation 6do's room does not take either (its ON `n.path = g.name || $1` is no key and not this form):
-        # refused as at c9ef243
-        (P("select id from nu n where exists (select 1 from pfq g where n.path = g.name || $1)", ".x"), None, "engine-unsupported"),
         # a correlated scalar subquery whose correlation is no key (6do 9)
         ("update nu n set kind = (select max(t.len) from pfq t where n.path like t.name || '%')", None, "subquery"),
         # a pattern that is a column, a parameter, a LIKE pattern that ends in a backslash, in a join

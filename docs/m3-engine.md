@@ -5961,22 +5961,23 @@ by its type's input function: `x`, `1.5` and an empty text for an integer, `mayb
 "x"`; `2147483648` for an `integer` is 22003 `value "2147483648" is out of range for type integer`.
 
 **2. Inference at the Parse (choice).** `src/pinfer.cho` follows that over the statement's IR, lowered when the Parse arrives in the tree the session
-reads (`pinfer.at_parse`, called by `serve.parse_step`): the uses of each parameter in the order above, its type when first coerced, the uses left
+reads (`pparts.at_parse`, called by `serve.parse_step`): the uses of each parameter in the order above, its type when first coerced, the uses left
 `unknown`, and a verdict: typed, 42P18 or 42P08 (raised there, with PostgreSQL's message), or not followed. Each type it gives is written into the
 kept text as a declared type is (`$1::integer`, 6cz), so the statement runs with the parameter of PostgreSQL's type, and kept as the statement's
 declaration, so the Describe gives it and a binary value is read by it. Not followed, and the statement is as before 6ey (each use meets its place
 when it runs), its Describe refused `untyped-parameter`:
-- a statement in parts or that does not lower: a subquery, a derived table, a UNION, a WITH, `insert ... select`, `on conflict`, a call that is not
-  deterministic;
+- a statement in parts that 6ez does not follow (a parameter of the statement around a derived table or a WITH's query, one in two parts, INTERSECT,
+  EXCEPT, ANY, LATERAL), or that does not lower: `insert ... select`, `on conflict`, a call that is not deterministic;
 - an operator over a parameter alone (`-$1`: PostgreSQL's 42725), a comparison or an arithmetic with no exact rule for the two types, a function
   other than the eight above with a parameter of no type among its arguments, a type the engine has no name for;
 - a cast written by the client to a type of more words, a length or an array (`$1::timestamp with time zone`, `$1::int[]`).
 A parameter whose every use is a cast to one type the engine names (`$1::int`, `$1::bigint`, ...) has that type even in such a statement
-(`pinfer.cast_everywhere`): PostgreSQL gives it that type in whatever order it reads them.
+(`pparts.cast_everywhere`): PostgreSQL gives it that type in whatever order it reads them.
 
 **3. Doubt (choice).** PostgreSQL's Parse raises its own error for many shapes the evaluator reads otherwise (42883 for `chr($1)` of a `text`, 42804
 for a string read as a `boolean`, 42803 for an aggregate out of place). Where the statement holds something it may raise for (an operator or a cast
-with no exact rule, a string read as a number, a function or an aggregate it does not follow, DISTINCT, GROUP BY, HAVING, a key of a literal), the
+with no exact rule, a string read as a number, a function it does not follow, an aggregate, a grouping or a DISTINCT PostgreSQL may refuse (6ez 3),
+a key of a literal), the
 types stand for the Describe and for binary values, but are not written into the text (a `text` is: it takes every value) and no value is read at the
 Bind (`wire.unread`, a flag over the oid): the statement runs as before 6ey, and the evaluator raises what it raises. A 42P18 or 42P08 found in such a
 statement is not raised: PostgreSQL's own error would come first.
@@ -5998,20 +5999,20 @@ that compares a key or an indexed column with one is still read by the key's run
 the cast of the bound value is computed once, and must raise nothing).
 
 **7. The test program (choice).** `build/enginecheck` has no Parse of its own; a statement with parameters (`!params`) is parsed as the server
-parses it (`enginecheck.parsed`: `pinfer.at_parse`, `wire.typed`, each value read as at the Bind), so `tests/engine_check.py`'s histories hold the
+parses it (`enginecheck.parsed`: `pparts.at_parse`, `wire.typed`, each value read as at the Bind), so `tests/engine_check.py`'s histories hold the
 inference to PostgreSQL. `tests/engine_check.py`'s `as_parsed`, which wrote a declaration-less Parse's text, is removed.
 
 **Refused, each answered by PostgreSQL 16.15:**
 
 | What | Tag | PostgreSQL |
 |---|---|---|
-| a Describe of a parameter not typed (2): a subquery, a derived table, a UNION of parameters of no type, `-$1`, a cast to `timestamp with time zone` or an array; one compared with a view's column (PostgreSQL's `name`) | `untyped-parameter` | its type; 42725 for `-$1` |
-| a statement in doubt (3) the evaluator does not run untyped: an aggregate beside a parameter (`sum(n) + $1`, `count(*) > $1`, `having count(*) > $1`), `$1 > now()`, `$1 + 2.5` | `engine-unsupported` (as before) | its rows |
+| a Describe of a parameter not typed (2): one 6ez does not follow, `-$1`, a cast to `timestamp with time zone` or an array; one compared with a view's column (PostgreSQL's `name`) | `untyped-parameter` | its type; 42725 for `-$1` |
+| a statement in doubt (3) the evaluator does not run untyped: `sum(b) + $1` of a `bigint`, `$1 > now()`, `$1 + 2.5` | `engine-unsupported` (as before) | its rows |
 | an integer in a form the evaluator does not read (`0x1f`), a time PostgreSQL does not read (`garbage`) | `engine-unsupported` (as before) | its rows; 22007 |
 | PostgreSQL's other errors at Parse (42883, 42804, 42725, 42703, 42702) | the evaluator's at Execute, or the Describe refused | at Parse |
 
 **Where.**
-- New files: `src/pinfer.cho` (2, 3), `src/pgin.cho` (4).
+- New files: `src/pinfer.cho` (2, 3; its entry at the Parse is `src/pparts.cho`'s since 6ez), `src/pgin.cho` (4).
 - Changed: `src/serve.cho` (`parse_step`: the inference and its errors; `describe_statement`: `untyped-parameter`; `execute_message`: binary results of
   a statement that answers no rows), `src/messages.cho` (`parse_message` keeps the types written; `bind_message` reads the values), `src/wire.cho`
   (`untyped`, `written_oid`, `unread`, `cast_oid`: a type of more words, `int4`, `int8`, `int2` and `bool` read in a cast; `bind_types` and
@@ -6020,14 +6021,16 @@ inference to PostgreSQL. `tests/engine_check.py`'s `as_parsed`, which wrote a de
 - Tests: `tests/engine_drivers.py` (`UNTYPED`, `UNTYPED_DESCRIBE`, `UNTYPED_REFUSED`, `untyped_beside`; 6ex's statements of no type now beside
   PostgreSQL; asyncpg's), `tests/engine_check.py` and `tests/engine_shapes.py` (18 statements refused on purpose now answered with PostgreSQL's
   outcome, `UNSUPNOW`, whose disagreements fail the run, the rows `DEP_SETUP` wrote before it taken with the salts they are first said to have
-  (`compare`'s `outside`); 7 refused on purpose, `UNSUP`: 4 where a parameter of no type is cast two ways and 6ey writes no cast or does not follow
-  the statement (PostgreSQL reads the second use as a value of the first's type, the evaluator would read the text sent), in a statement with an
-  aggregate a parameter that meets no type (42P18) and one tested by IN (42P08), and a string among integers of two widths (22003); in `FIXED` a
-  negative LIMIT written as a string and an UPDATE beside a subquery assigning a parameter compared with the column; in `VIAFIXED` a `count(*)` read
-  by an index by a parameter 6ey does not cast; in `STMTUNSUP` `coalesce($1, $1)` beside a subquery, refused where PostgreSQL answers; `as_parsed`
-  gone; in `tests/engine_shapes.py`, `chr` of a parameter compared with a string, beside a subquery, refused
+  (`compare`'s `outside`); 4 refused on purpose, `UNSUP`: one where a parameter of no type is cast two ways in two arms of a UNION (PostgreSQL
+  reads the second use as a value of the first's type, the evaluator would read the text sent; beside an aggregate, DISTINCT or GROUP BY 6ez types it,
+  and those 3 are in `UNSUPNOW`), in a statement in doubt (a
+  string read as the column's type) a parameter that meets no type (42P18) and one tested by IN (42P08; beside an aggregate both are in `UNSUPNOW`), and a string among integers of two widths (22003); in `FIXED` a
+  negative LIMIT written as a string and an UPDATE assigning a parameter compared with the column, beside a subquery and in doubt; in `VIAFIXED` a read
+  by an index by a parameter in doubt, not cast; in `STMTUNSUP` `$1 = 1, $1 = 2` beside a string read as a number, a parameter in doubt used twice, refused where PostgreSQL answers (`coalesce($1, $1)`
+  beside a subquery, which 6ez answers, in `STMTFIXED`); `as_parsed`
+  gone; in `tests/engine_shapes.py`, `chr` of a parameter compared with a string, beside a subquery in doubt, refused
   with PostgreSQL's 42883 beside it), `tests/engine_hard.py` (a parameter that is an item, alone and compared with a text column, in a statement
-  with a subquery, which 6ey does not cast), `tests/engine_wire.py` (a Bind's error answered `1EZ`, a Parse's `EZ`; `select $1`
+  with a subquery, and in one whose subquery's UNION has a DISTINCT part, which is not cast), `tests/engine_wire.py` (a Bind's error answered `1EZ`, a Parse's `EZ`; `select $1`
   typed `text`; a binary value of a parameter that is not typed `binary-format`), `tests/engine_jdbcmeta.py` (an oid that is no `int8`, 22P02 at
   the Bind; one the Bind takes in a form the oid's reading does not, `0x14`, refused `catalog-oid`, PostgreSQL answering `int8`'s row), `tests/engine_corr.py` (6dt's Describe of a parameter beside a view's column).
 
@@ -6040,7 +6043,8 @@ inference to PostgreSQL. `tests/engine_check.py`'s `as_parsed`, which wrote a de
      binary by the type described, a client's cast in a statement the server does not follow, and binary result formats for an `insert` and a
      `delete`.
    - **16 raising PostgreSQL's SQLSTATE and message**: 42P18 and 42P08 at the Parse (8), 22P02 and 22003 at the Bind (8).
-   - **7 Describes refused `untyped-parameter`**, and **3 values refused** `engine-unsupported`.
+   - **5 Describes refused `untyped-parameter`**, and **3 values refused** `engine-unsupported` (an IN subquery's and a UNION's, refused here before
+     6ez, are 6ez's).
    - 6ex's statements: **54 answered as PostgreSQL** (7 of them with a parameter of no type), **21 with its SQLSTATE**, **8 refused**; 6ew's 91, 15
      and 31 as before.
    - **asyncpg** against the engine alone: a table made, rows inserted by parameters, a transaction rolled back, a select by parameter; the rows
@@ -6079,21 +6083,132 @@ inference to PostgreSQL. `tests/engine_check.py`'s `as_parsed`, which wrote a de
 - **12 older mutants whose tests this slice left unreached**, each held again by a statement that reaches its code (a literal, or a parameter in a
   statement 6ey writes no cast into), all killed (`PG_E2E_PORT=PORT MUTANT_ONLY='LABEL' python3 tests/mutants.py engine $(which cancho)`, `wire` for
   `jdbc:`): their tests sent a parameter of no type where 6ey now writes a cast or reads the value at the Bind, so the code met a typed value.
-  `params: a parameter used twice may have two casts` by the 4 statements cast two ways; `params: a negative LIMIT bound to a parameter is no error`
+  `params: a parameter used twice may have two casts` by the statement cast two ways in a UNION; `params: a negative LIMIT bound to a parameter is no error`
   by `limit '-1'`; `params: a parameter among integers of two widths is read at the widest` by `n in ('3000000000', k::bigint)`; `params: a parameter
-  that met no type is let through` by `count(*) ... where $1 is null`; `params: a parameter tested by IN is read as a literal` by `count(*) ... where
-  $1 in (k, '1')` (`tests/engine_check.py`); `hard: a bare parameter item gives no type` by the item compared with a text column beside a subquery and
-  `hard: a bare parameter item is refused` by the item alone there (`tests/engine_hard.py`); `statements: a parameter twice with no cast is answered`
-  by `select coalesce($1, $1), (select 1)` (`STMTUNSUP`); `ptype: a value assigned meets no type` by the UPDATE beside a subquery (`FIXED`); `via: a
-  parameter is not a constant` by the `count(*)` read by an index (`VIAFIXED`); `shape: any call's argument is a text` by `chr($1)` beside a subquery
-  (`tests/engine_shapes.py`); `jdbc: an oid with text after it is answered` by the oid `0x14` (`tests/engine_jdbcmeta.py`; `... wire`), which the Bind
+  that met no type is let through` by `... where $1 is null and n = '10'`; `params: a parameter tested by IN is read as a literal` by `... where
+  $1 in (k, '1') and n = '10'` (`tests/engine_check.py`); `hard: a bare parameter item gives no type` by the item compared with a text column beside a subquery whose
+  UNION has a DISTINCT part, which the Parse's typing does not follow, and `hard: a bare parameter item is refused` by the item alone there
+  (`tests/engine_hard.py`); `statements: a parameter twice with no cast is answered`
+  by `select $1 = 1, $1 = 2, 1 + '2'` (`STMTUNSUP`, a parameter in doubt and so not cast); `ptype: a value assigned meets no type` by an UPDATE in doubt (`FIXED`, `... where a = $1 and k = '1'`); `via: a
+  parameter is not a constant` by a read by an index in doubt (`VIAFIXED`, `... where a = $1 and f = 't'`); `shape: any call's argument is a text` by `chr($1)` beside a subquery
+  that a string read as a column's type puts in doubt (`tests/engine_shapes.py`); `jdbc: an oid with text after it is answered` by the oid `0x14` (`tests/engine_jdbcmeta.py`; `... wire`), which the Bind
   now reads as an `int8` before the oid's reading sees it, so that `2 3` no longer reaches it.
 
 **Open.**
 - PostgreSQL's errors at Parse other than 42P18 and 42P08 are the evaluator's at Execute, with its message, or a Describe refused (6cz).
-- A statement in doubt (3) is run untyped as before, and one the server does not follow (2) has its Describe refused: a subquery's parameter, a
-  UNION's, a derived table's, and a parameter beside an aggregate are the common ones.
+- A statement in doubt (3) is run untyped as before, and one the server does not follow (2) has its Describe refused: 6ez's Open says which.
 - A value of a type `src/pgin.cho` does not read (a `numeric`, a time) is read when the statement runs, its error the evaluator's.
+- PostgreSQL 18.7's answers: CI runs the same tests against it; not run here.
+
+## 6ez. Parameters of no type in subqueries, UNIONs and beside aggregates
+
+**What.** 6ey typed a parameter of no type in a statement of one SELECT, UPDATE, INSERT or DELETE, and refused the Describe of one in a subquery,
+a derived table, a UNION or a WITH (`untyped-parameter`); a parameter beside an aggregate, a GROUP BY, a HAVING or a DISTINCT was typed and described
+but run untyped, and `count(*) > $1`, `sum(n) + $1` and `having count(*) > $1` were refused as they ran. Now the server follows the parts of a
+statement: a scalar subquery's parameters, an IN's, an EXISTS's (correlated or not), a derived table's and a WITH's own, and the SELECTs of a UNION;
+an aggregate has PostgreSQL's type, and a parameter beside aggregates, a GROUP BY, a HAVING or a DISTINCT that PostgreSQL's Parse takes is typed,
+written, described and read at the Bind as 6ey's are. What it does not follow keeps 6ey's refusal, with its tag.
+
+**1. PostgreSQL's rule (measured: the statements of Measured 1, beside PostgreSQL 16.15).** A subquery is analysed as a query of its own where
+PostgreSQL meets it, and its items left `unknown` at its end are made `text`: `(select $1)` is a `text`, `n in (select $1)` of an integer `n` is
+42883 `operator does not exist: integer = text` at the Parse, and an EXISTS's or an IN's WHERE types its parameters as a WHERE does. A derived
+table's and a WITH's query are such queries too (their items `text`). The SELECTs of a UNION are not resolved one by one: each column takes the type
+of its two sides by `select_common_type`, from the left (`select $1 union select id` is an `integer`, `select $1 union select $2` two `text`s,
+`select id union select $1 limit $2` an `integer` and a `bigint`). An aggregate's type is its function's: `count` a `bigint`, `sum` of an `integer`
+or a `smallint` a `bigint` and of a `bigint` a `numeric`, `max` and `min` their argument's. Beside aggregates a parameter is typed as anywhere else
+(`count(*) > $1` a `bigint`, `having sum(n) > $1` a `bigint`); a grouping PostgreSQL's Parse refuses is 42803 there (`select n from t group by d`),
+a DISTINCT whose ORDER BY is no item 42P10, and either comes before any value is read.
+
+**2. The parts (choice).** `src/pparts.cho` cuts the statement's text into its parts (`parts`: the statement, each scalar or IN subquery, each
+EXISTS, each derived table and each WITH's query), and follows them from the innermost out (`follow`), each with 6ey's inference
+(`pinfer.statement`, `pinfer.select`). A part already followed is written into the one around it as a constant of its type (`cast(null as T)`, or
+`true` for an EXISTS: `written`), so the outer part reads it as PostgreSQL reads the subquery's value. A correlated subquery, which names a column of
+the statement around it, is followed again with that statement's tables beside it in its FROM (`beside`), when that statement's FROM is a list of
+tables. A UNION's SELECTs are followed without making their items `text` (`union_of`), their columns then typed two by two from the left (`pair`),
+and its ORDER BY, LIMIT and OFFSET read (`trailing`). A parameter used in two parts, or in a part that names a WITH's query, a derived table's or
+a WITH's query whose statement has parameters of its own, INTERSECT, EXCEPT, ANY, SOME, ALL, LATERAL, a recursive WITH or one inside another are
+not followed: the Describe refused `untyped-parameter`, as in 6ey.
+
+**3. Aggregates and grouping (choice).** `pinfer` gives `count`, `sum`, `max` and `min` their types (1); `avg` and the others are in doubt (6ey 3). A
+statement with an aggregate is in doubt as a whole: PostgreSQL's Parse may raise for it (42803 for one out of place, 42883 for one of no such type),
+so its types are described and read in binary but not written, and no value is read at the Bind. `src/pgroup.cho` judges a grouping as
+PostgreSQL's `parseCheckAggregates` does: no aggregate in a GROUP BY key, every column of an item, a HAVING and an ORDER BY inside an aggregate or
+a key (a key may be an item's number), no aggregate in a WHERE, an ON, a LIMIT or an OFFSET; and a DISTINCT's ORDER BY keys among its items. A
+grouping it does not take (PostgreSQL's 42803 or 42P10, or a key that holds by the table's key) puts the statement in doubt; a statement with no
+aggregate whose grouping it takes is typed and written as 6ey's are.
+
+**4. A cast the client writes, and a UNION's LIMIT (choice).** A parameter whose every use is the client's cast to the type the inference gives it
+(`$1::bigint in (select ... union ...)`) is not written a second time (`$1::bigint ::bigint` is no shape the pass takes): it is described, its
+value read by the client's cast. A parameter in a UNION's LIMIT or OFFSET is a `bigint`, described so; the engine's UNION takes no cast there, so
+the statement is in doubt (3) and runs untyped as before.
+
+**5. The Describe of an aggregate beside a parameter (choice).** A Describe runs the statement with its parameters null (6da). `count(*) + $1` of a
+null is then a constant over an aggregate, which PostgreSQL folds as it plans (`max(1 % c) - null` raises nothing), and which `execs.folded_away`
+refuses because the engine computes every aggregate it reads. It is answered now where no aggregate in it can raise (`aggd.quiet`: each of one
+argument, a column or `*`, or `distinct` of a column).
+
+**Refused, each answered by PostgreSQL 16.15:**
+
+| What | Tag | PostgreSQL |
+|---|---|---|
+| a Describe of a parameter not followed (2): of a statement around a derived table or a WITH's query, in two parts, beside a correlated subquery whose statement joins, under ANY, in an INTERSECT or an EXCEPT | `untyped-parameter` | its types |
+| a scalar subquery of a parameter alone, `(select $1)` | `subquery` | `text`, its rows |
+| a UNION whose first SELECT has no FROM, `select $1 union select id from t` | `cannot-lower` | its rows |
+| a UNION with a parameter among its items and a LIMIT; a UNION's LIMIT whose text is no integer | `engine-unsupported` | its rows; 22P02 at the Bind |
+| `n in (select $1)`, a HAVING of a column not grouped, a DISTINCT ordered by no item, a grouping in doubt not described | `engine-unsupported` | 42883, 42803, 42P10, 42803 at the Parse |
+| `sum(b) + $1` of a `bigint` (a `numeric`) | `engine-unsupported` (as before) | its rows |
+| a WITH's Describe | `describe-statement` (as before, 6da) | its types |
+| PostgreSQL's other errors at the Parse in a statement in doubt (42883, 42803) | the evaluator's at Execute, with its message | at the Parse |
+
+**Where.**
+- New files: `src/pparts.cho` (2, 4; and 6ey's `at_parse`, `cast_everywhere` and `param_number`, moved from `src/pinfer.cho`), `src/pgroup.cho` (3).
+- Changed: `src/pinfer.cho` (an aggregate's type, the items kept for a UNION, a grouping judged; its functions the parts use made public),
+  `src/aggd.cho` (`quiet`), `src/execs.cho` (`folded_away`), `src/serve.cho` and `proxy/enginecheck.cho` (`pparts.at_parse`); every build line holds
+  the two new files (`scripts/check.sh`, `tests/authority.sh`, `tests/mutants.py`).
+- Tests: `tests/engine_drivers.py` (`PARTS`, `PARTS_REFUSED`, `PARTS_TYPED`, `PARTS_DESCRIBE`, `parts_beside`; 6ey's `UNTYPED_DESCRIBE` without the
+  IN subquery and the UNION it refused), `tests/engine_check.py` (a parameter the statement does not name beside a subquery, 42P18, answered now),
+  `tests/engine_nested.py` (a correlation of a parameter of no type, `n.path = g.name || $1`, refused before, answered now).
+
+**Measured.**
+1. `PG_E2E_PORT=5965 python3 tests/engine_drivers.py build/engine build/enginecheck`, run by `scripts/check.sh`. Beside PostgreSQL 16.15, message by
+   message, each parameter declared 0:
+   - **54 statements answered as PostgreSQL answers them** (the parameters described, the columns, the rows, the tag): scalar subqueries in the
+     items and the WHERE, IN and NOT IN, EXISTS and NOT EXISTS, correlated and not, derived tables, UNION and UNION ALL typed from the left, a
+     UNION's LIMIT and OFFSET, `count(*) > $1`, `sum(n) + $2`, HAVING, GROUP BY by name and by number, `count(distinct n) + $1`, `max(d) = $1`,
+     DISTINCT, a value in binary, an UPDATE, an INSERT and a DELETE with a subquery, and a WITH's query run without a Describe.
+   - **11 raising its SQLSTATE**: 42P18 at the Parse in a subquery, 22P02 at the Bind in a subquery, beside an aggregate and in a UNION (with
+     PostgreSQL's message), 42883 and 42803 at the Parse (the engine's at Execute).
+   - **9 refused with their tags**, **2 refused as they run, described as PostgreSQL describes them**, **5 Describes refused
+     `untyped-parameter`** (the table above).
+2. `PG_E2E_PORT=5965 python3 tests/engine_check.py build/enginecheck 3000 S`, S 1 to 3: no disagreement; 6dw's `$1::bigint in (... union ...)`
+   answered as before (4); 6dp's UNIONs with a parameter in their LIMIT answered as before; two statements refused on purpose before answered now
+   with PostgreSQL's outcome (a 42P18, and rows).
+3. `PG_E2E_PORT=5965 python3 tests/engine_wire.py build/engine build/enginecheck 1500 S`, S 1 to 3: the server answers as the test program.
+
+**Mutants.**
+- **This slice's 22, all killed.** 21 `drivers: (6ez)`, each a server held to `tests/engine_drivers.py` (`PG_E2E_PORT=5965 MUTANT_ONLY='(6ez)'
+  python3 tests/mutants.py wire $(which cancho)`): a UNION's left side not typed, its right side not typed, two sides of no type an integer, a
+  UNION's LIMIT an integer, a UNION's LIMIT written, a UNION's SELECTs making their items `text`, INTERSECT read as a UNION, an EXISTS a scalar
+  subquery, a correlated subquery not followed beside its statement, its statement's tables put after its FROM's as a FROM, a parameter in two parts
+  followed, a subquery's type an integer, a `count` an integer, a `sum` of integers an integer, a `max` a `text`, an aggregate's DISTINCT a type
+  not followed, a grouping PostgreSQL refuses not in doubt, a column outside an aggregate and the keys grouped, a key that numbers an item not the
+  item, an aggregate beside a null never answered, an aggregate of a column taken to raise. 1 `insub: (6ez)` (`engine`, a test program held to
+  `ENGINE_CHECK_ONLY=insub`): a parameter its text casts at each use written a second time.
+- **1 earlier mutant rewritten** for the code it guards, killed: `grouped: an aggregate that PostgreSQL folds away is computed` (`execs.folded_away`).
+  6ey's 8 mutants of the inference keep their code, moved to `src/pparts.cho` where it moved.
+- The older mutants of the changed files, run again: `PG_E2E_PORT=5965 MUTANT_FILES=src/pinfer.cho,src/pparts.cho,src/pgroup.cho,src/aggd.cho,src/execs.cho
+  python3 tests/mutants.py wire $(which cancho)`, 35, all killed; `MUTANT_FILES=src/aggd.cho,src/pparts.cho,src/pinfer.cho,src/pgroup.cho ... engine`,
+  4 (`aggd.cho`'s 3 `functions:` and this slice's `insub:`), all killed; of `src/execs.cho`'s `engine` mutants, the one within three lines of this
+  slice's change (`folded_away`), killed. `src/serve.cho` and `proxy/enginecheck.cho` change one call's module, which no mutant reads.
+
+**Open.**
+- A parameter of the statement around a derived table or a WITH's query, one used in two parts, one beside a correlated subquery whose statement
+  joins, and one under ANY, SOME, ALL, INTERSECT, EXCEPT or LATERAL are not followed: their Describes refused `untyped-parameter`.
+- PostgreSQL's errors at the Parse of a subquery's or a grouping's (42883 for `n in (select $1)`, 42803, 42P10) are the evaluator's at Execute, or
+  a refusal: such a statement is in doubt.
+- A statement with an aggregate is in doubt as a whole: its values are read as it runs, not at the Bind (a text that is no integer is still
+  PostgreSQL's 22P02, raised later).
+- A `numeric` value (`sum` of a `bigint`, a parameter declared 1700) is not read at the Bind; its 22P02 is the evaluator's when it runs.
 - PostgreSQL 18.7's answers: CI runs the same tests against it; not run here.
 
 ## 7. Taking over, safely

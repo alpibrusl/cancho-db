@@ -37,6 +37,7 @@ import cdb.shadowmode;
 import cdb.servein;
 import cdb.sessq;
 import cdb.pinfer;
+import cdb.pparts;
 import cdb.jdbcmeta;
 import std.io;
 import tls;
@@ -1036,7 +1037,7 @@ fn parse_step[&z, &q, &b, &i, &a, &x, &o, &r, &t](pg: &!z pager.Pager, w: &!q ex
         if session.state(st[8..16]) != session.idle() {
             root = session.tree(st[8..16]);
         }
-        let m = pinfer.at_parse(pg, w, sub, body, root, session.state(st[8..16]) != session.failed(), tys, got);
+        let m = pparts.at_parse(pg, w, sub, body, root, session.state(st[8..16]) != session.failed(), tys, got);
         if got[0] >= 2 {
             let num = alloc_slice[pt](8, byte_of(0));
             num[0] = byte_of('$');

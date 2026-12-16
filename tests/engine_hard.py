@@ -41,7 +41,10 @@ def lists(P):
         (P("select $1, count(*) from hta group by 1", "g"), "set"),
         (P("select distinct $1 from hta", "d"), "set"),
         (P("select $1, nm from hta where nm = $1", "x"), "set"),
-        (P("select $1, nm from hta where nm = $1 and id in (select id from htb)", "x"), "set"),   # a subquery: 6ey writes no cast, the item is text here
+        (P("select $1, nm from hta where nm = $1 and id in (select id from htb)", "x"), "set"),
+        # (a DISTINCT in a part of a UNION, which the Parse's typing does not follow: no cast is written, the item is text here and alone below)
+        (P("select $1, nm from hta where nm = $1 and id in (select id from htb union select distinct id from htb)", "x"), "set"),
+        (P("select id, $1 from hta where id in (select id from htb union select distinct id from htb) order by id", "x"), "order"),
         (P("select id, $1 from hta where id in (select id from htb) order by id", "x"), "order"),
         # 3b. min and max of a literal alone
         ("select max('a'), min('b') from hta", "set"),
