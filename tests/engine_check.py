@@ -932,8 +932,9 @@ def unhex(s):
 ERRS = []
 
 
-def compare(pg, stmts, eng, must):
-    """Run `stmts` on PostgreSQL and hold the engine's answers `eng` against its: (counts, failures, answered by PostgreSQL and refused by the engine, answered by PostgreSQL)."""
+def compare(pg, stmts, eng, must, outside=False):
+    """Run `stmts` on PostgreSQL and hold the engine's answers `eng` against its: (counts, failures, answered by PostgreSQL and refused by the engine, answered by PostgreSQL).
+    `outside`: the rows were written before `stmts`, by statements not given here; the first write of each such row takes the salts it says the row had."""
     if len(eng) != len(stmts):
         raise SystemExit("engine_check: %d answers for %d statements" % (len(eng), len(stmts)))
     def snapshot(name):
@@ -984,6 +985,10 @@ def compare(pg, stmts, eng, must):
         """One change's salts against the row's history (6ag): what it says the row had is what the write before gave; a key's salt stays while the row does; no salt is given twice."""
         t, k, o, nw, ks, osalt, nsalt = row
         had = over[(t, k)] if (t, k) in over else live.get((t, k))
+        if outside and o is not None and (t, k) not in over and (t, k) not in live and ks not in given and osalt not in given:
+            had = (ks, osalt)
+            given.add(ks)
+            given.add(osalt)
         if o is None:
             if had is not None or osalt is not None or ks in given:
                 fail(i, "a new row's salts: the row was there, or its key's salt is not new")
@@ -2673,6 +2678,12 @@ UNSUP = [
     (P("select k from fz where k = $1 and $1 like '1%'", "1"), "42883"),   # PostgreSQL reads the second as an integer, the evaluator as a text
     (P("select k from fz where $1 between k and n or $1 like '1%'", "1"), "42883"),   # BETWEEN's two typed uses beside one with none
     (P("select k from ft where $1 between k and s", "1"), "42883"),         # BETWEEN's two uses, of two types
+    # a parameter of no type cast two ways where 6ey types it but writes no cast (an aggregate, DISTINCT, GROUP BY) or does not follow the statement (a UNION):
+    # PostgreSQL reads the second use as a value of the first's type (`1`), the evaluator would read the text sent (`01`)
+    (P("select count(*), $1::bigint, $1::text from fz", "01"), None),
+    (P("select distinct $1::bigint, $1::text from fz", "01"), None),
+    (P("select $1::bigint, $1::text from fz group by k", "01"), None),
+    (P("select $1::bigint, $1::text from fz union all select 2, $1::text from fz", "01"), None),
     ("select k from fz where exists (select 1 / m from fw)", None),             # PostgreSQL computes no item of an EXISTS; the engine would (1 / 0 at a row), and refuses
     ("insert into fz values (1, 1) on conflict (n) do nothing", "42P10"),                       # no unique index on it
     ("insert into fz values (1, 1) on conflict (k) do update set k = excluded.k", None),           # the key, assigned
@@ -2900,6 +2911,7 @@ UNSUPNOW = [
     (P("select k from fz where k = $1 and $1 = 5", "1"), "set"),             # compared with a constant
     (P("select k from fz where n > $1 or k = $1::integer", "1"), "set"),     # one use bare, one cast
     (P("select $1::bigint, $1::text from fz", "1"), "set"),              # and with two casts
+    (P("select $1::bigint, $1::text from fz", "01"), "set"),             # the second read as the first made it: PostgreSQL's '1', not the text sent
     (P("select k from fz where $1 in (k, 1)", "2"), "set"),               # and so does IN
     (P("select k from fz where n in ($1, k::bigint)", "2"), "set"),       # a parameter among integers of two widths
     (P("select k from fz where $1 is null", "1"), "set"),
@@ -3567,7 +3579,9 @@ def order_dependent(pg):
             notes.append("%s: %s, where PostgreSQL 16 says %s" % (sql, err, want))
     with tempfile.TemporaryDirectory() as d:
         eng = run_engine(os.path.join(d, "unsupnow.db"), DEP_SETUP + lines(x[0] for x in UNSUPNOW))
-    compare(pg, [(sql, how, "fz") for sql, how in UNSUPNOW], eng[len(DEP_SETUP):], True)
+    _, ufails, _, _ = compare(pg, [(sql, how, "fz") for sql, how in UNSUPNOW], eng[len(DEP_SETUP):], True, outside=True)
+    if ufails:
+        raise SystemExit("engine_check: %d of the statements answered since 6dp (UNSUPNOW) not answered as PostgreSQL answers them" % ufails)
     pg.query("drop table fz")
     pg.query("drop table fw")
     pg.query("drop table fi")

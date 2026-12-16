@@ -6019,7 +6019,9 @@ inference to PostgreSQL. `tests/engine_check.py`'s `as_parsed`, which wrote a de
   test program), `proxy/enginecheck.cho` (7); every build line holds the two new files (`scripts/check.sh`, `tests/authority.sh`, `tests/mutants.py`).
 - Tests: `tests/engine_drivers.py` (`UNTYPED`, `UNTYPED_DESCRIBE`, `UNTYPED_REFUSED`, `untyped_beside`; 6ex's statements of no type now beside
   PostgreSQL; asyncpg's), `tests/engine_check.py` and `tests/engine_shapes.py` (18 statements refused on purpose now answered with PostgreSQL's
-  outcome, `UNSUPNOW`; `as_parsed` gone), `tests/engine_hard.py`, `tests/engine_wire.py` (a Bind's error answered `1EZ`, a Parse's `EZ`; `select $1`
+  outcome, `UNSUPNOW`, whose disagreements fail the run, the rows `DEP_SETUP` wrote before it taken with the salts they are first said to have
+  (`compare`'s `outside`); 4 refused on purpose, `UNSUP`, where a parameter of no type is cast two ways and 6ey writes no cast or does not follow the
+  statement: PostgreSQL reads the second use as a value of the first's type, the evaluator would read the text sent; `as_parsed` gone), `tests/engine_hard.py`, `tests/engine_wire.py` (a Bind's error answered `1EZ`, a Parse's `EZ`; `select $1`
   typed `text`; a binary value of a parameter that is not typed `binary-format`), `tests/engine_jdbcmeta.py` (an oid that is no `int8`, 22P02 at
   the Bind), `tests/engine_corr.py` (6dt's Describe of a parameter beside a view's column).
 
