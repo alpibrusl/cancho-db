@@ -835,8 +835,9 @@ def compare(srv_port, pg_db, major, S):
     for label, sql, params, types, tag, err in (("getUDTs(null, c%\\)", udts(S, None, "c%\\"), [], None, "catalog-pattern", "22025"),
                                                 ("getUDTs(c%\\, null)", udts(S, "c%\\"), [], None, "catalog-pattern", "22025"),
                                                 ("getUDTs(null, %) with a literal over 256 bytes", udts(S, None, "%" + "x" * 300), [], None, "engine-too-big", None),
-                                                ("a type by its oid: x", S["typeoid"], ["x"], [20], "catalog-oid", "22P02"),
-                                                ("a type by its oid: 2 3", S["typeoid"], ["2 3"], [20], "catalog-oid", "22P02"),
+                                                # (an oid that is no int8: PostgreSQL's own error at the Bind, its message too, 6ey 4)
+                                                ("a type by its oid: x", S["typeoid"], ["x"], [20], "22P02", "22P02"),
+                                                ("a type by its oid: 2 3", S["typeoid"], ["2 3"], [20], "22P02", "22P02"),
                                                 ("a type by its oid: -1 (int8, binary)", S["typeoid"], [struct.pack(">q", -1)], [20], "catalog-oid", "22003"),
                                                 ("a type by its oid: 4294967296", S["typeoid"], ["4294967296"], [20], "catalog-oid", "22003"),
                                                 # (6eq: a filter of 300 bytes, of either)
@@ -845,17 +846,17 @@ def compare(srv_port, pg_db, major, S):
                                                 # (another statement: as any over `pg_type`)
                                                 ("getUDTs(null, null) limit 1", udts(S) + " limit 1", [], None, "catalog-relation", None)):
         r = answer(en.extended(sql, params, types=types))
-        if tag_of(r) != tag:
+        if (r[:2] != ["E", tag] or r[2] != 'invalid input syntax for type bigint: "%s"' % params[0]) if tag[0].isdigit() else tag_of(r) != tag:
             fails += 1
             print("FAIL 6em %s: %r, not %s" % (label, r, tag))
         if pg:
             p = answer(pg.extended(sql, params, types=types))
-            if p[0] == "E" and p[1] != err:
+            if p[0] == "E" and p[1] != err or tag[0].isdigit() and p != r:
                 fails += 1
                 print("FAIL 6em %s: PostgreSQL does not answer it: %r" % (label, p))
-    print("engine_jdbcmeta: %d refused with their tags (PostgreSQL answers each, a pattern ending in its escape by its plan, an oid that is none with its error), %d with the connection's temporary table; %d "
-          "cast to varchar engine-unsupported; an interval and a write asked in binary refused binary-format"
-          % (len(refused) + 10, len(TEMPORARY) + 3, len(SET_STRING_REFUSED)))
+    print("engine_jdbcmeta: %d refused with their tags (PostgreSQL answers each, a pattern ending in its escape by its plan, an oid out of range with its error), 2 oids "
+          "that are no int8 with PostgreSQL's 22P02 at the Bind; %d with the connection's temporary table; %d cast to varchar engine-unsupported; an interval and a "
+          "write asked in binary refused binary-format" % (len(refused) + 8, len(TEMPORARY) + 3, len(SET_STRING_REFUSED)))
     # a table whose array PostgreSQL names otherwise than `_` and its name (6ej 3): refused while it is there; PostgreSQL answers
     for name in ("_under", "l" * 63):
         for fam in ("typenames", "typekinds"):
@@ -901,6 +902,15 @@ def compare(srv_port, pg_db, major, S):
             fails += 1
             print("FAIL 6el getCrossReference with a filter of 300 bytes: %r, not engine-too-big" % (r,))
     print("engine_jdbcmeta: the references of a table whose constraint PostgreSQL would name cut refused catalog-system (3 calls); a filter of 300 bytes, of either, engine-too-big")
+    # (6ey) a metadata statement whose parameters are declared no type (pgJDBC's `stringtype=unspecified`) is not typed by the server: each is described
+    # `text`, as 6ei 2 reads them (PostgreSQL describes the type of the column each meets)
+    sql, params = fill(S, "tables", ns="public", rel="crate")
+    msgs = en.described(b"S_1", sql, len(params), [0] * len(params))
+    texts = struct.pack(">H", len(params)) + struct.pack(">I", 25) * len(params)
+    if not params or [b for t, b in msgs if t == "t"] != [texts]:
+        fails += 1
+        print("FAIL 6ey getTables' statement with %d parameters declared no type: %r, not described text" % (len(params), [m for m in msgs if m[0] == "t"]))
+    print("engine_jdbcmeta: getTables' statement with %d parameters declared no type described text" % len(params))
     en.close()
     if pg:
         pg.close()

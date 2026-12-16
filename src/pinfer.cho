@@ -1,0 +1,1458 @@
+edition 9;
+module cdb.pinfer;
+
+import cdb.commit;
+import cdb.row;
+import cdb.eval;
+import cdb.exec;
+import cdb.pager;
+import cdb.ptype;
+import cdb.lex;
+import cdb.parse;
+import cdb.stmt;
+import cdb.lower;
+import cdb.nofrom;
+import cdb.subq;
+import cdb.build;
+import cdb.wire;
+import cdb.cut;
+import cdb.jdbcmeta;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// The type PostgreSQL 16 gives a parameter its Parse declares no type for (docs/m3-engine.md 6ey). PostgreSQL reads the statement in an order of its own (a
+// SELECT's FROM, its items, WHERE, HAVING, ORDER BY, GROUP BY, DISTINCT, OFFSET, LIMIT, and its items left of no type made `text` last; an UPDATE's WHERE, its
+// RETURNING, then its SET), each expression from its operands up. A parameter of no type is `unknown` where it stands until something coerces it: an operator
+// to the type of its other operand, `coalesce`, `greatest`, `least` and a CASE to the type their arguments or results have together (`select_common_type`),
+// a column to its own type, LIMIT and OFFSET to `bigint`, a cast to its type, AND, OR, NOT and a condition to `boolean`. The first coercion gives the
+// parameter its type, and a use read after it is a value of that type. A second coercion to another type is 42P08 (`inconsistent types deduced`); a use left
+// `unknown` beside a parameter that has a type is 42P08 (`could not determine data type`), and a parameter that has none at the end 42P18.
+//
+// This file follows that over the statement's IR (docs/spec/ir.md), lowered when the statement is parsed. What it cannot follow exactly (a function it does not
+// know, an operator of no exact match, a type no Parse can declare, a statement that does not lower: subqueries, a UNION, a WITH, INSERT ... SELECT) gives no
+// type, and the statement is then as it was before 6ey: run as each use meets its place, its Describe refused.
+//
+// The state `s` (1024 ints): `s[0]` the verdict (0 going, 1 not followed, 2 42P18, 3 42P08 inconsistent, 4 42P08 undetermined), `s[1]` its parameter;
+// `s[2..5]` the last expression's type, the parameter it is if one of no type yet, and whether a column is in it; `s[6]` 1 if PostgreSQL's Parse may
+// raise an error of its own first (`doubt`); for parameter `k` (1 to 64) `s[10 + k]` its
+// type (0 none yet), `s[100 + k]` its uses still `unknown`, `s[200 + k]` its uses in the IR, `s[300 + k]` in the text; `s[399]` how many items are kept, and
+// from `s[400]` the parameter each is if it is one of no type yet.
+//
+// Types are the evaluator's (`src/row.cho`): 1 `bigint`, 2 `boolean`, 3 `text`, 5 `integer`, 6 `smallint`, 7 `timestamp`, 8 `timestamptz`, 15
+// `interval`, 19 `varchar`, 30 `numeric`; 0 `unknown` (a string, a null, a parameter of no type yet); -1 a type this file does not follow.
+
+pub fn most() -> [] int {
+    return 64;
+}
+
+fn give_up[&s](s: &!s [int]) -> [] int {
+    if s[0] == 0 {
+        s[0] = 1;
+    }
+    return 0;
+}
+
+// Something in the statement PostgreSQL's Parse may raise an error for (an operator or a cast it may have none of, a string it reads as a number, a
+// function, an aggregate, DISTINCT): the types stand, but a value is not read at the Bind, where an error of its would come before PostgreSQL's (`s[6]`).
+fn doubt[&s](s: &!s [int]) -> [] int {
+    s[6] = 1;
+    return 0;
+}
+
+// Whether the value `x` of `v` is a string of no type yet (not a null, not a parameter): PostgreSQL reads it by the input function of the type it is
+// coerced to, at the Parse.
+fn string_at[&v](v: &v [int], x: int) -> [] bool {
+    return v[3 * x] == 0 && v[3 * x + 1] == 0 && v[3 * x + 2] != 2;
+}
+
+// Something PostgreSQL's Parse raises an error for (no such operator, 42883; a value of another type where one is wanted, 42804), or may: the error is
+// not this file's to say, so it is a `doubt`, the statement run untyped as before 6ey and the evaluator raising its own (a 42P18 or 42P08 found after it
+// is not said either: `infer`).
+fn wrong[&s](s: &!s [int], a: int, b: int) -> [] int {
+    return doubt(s);
+}
+
+// Whether a cast of a value of type `a` to `b` is one PostgreSQL has: in a category, to or from a string, `integer` to and from `boolean`.
+fn castable(a: int, b: int) -> [] bool {
+    return assignable(a, b) || category(a) == 2 || a == 5 && b == 2 || a == 2 && b == 5;
+}
+
+// Whether a value of type `a` (0 a string or a null) is taken where one of type `b` is: in its category, or by a string type (an assignment).
+fn assignable(a: int, b: int) -> [] bool {
+    return a == b || a > 0 && category(a) != 0 && category(a) == category(b) || category(b) == 2;
+}
+
+// PostgreSQL's oid of the type `t`, as a Parse declares it (`wire.declared`), or 0.
+pub fn oid_of(t: int) -> [] int {
+    if t == 1 {
+        return 20;
+    }
+    if t == 2 {
+        return 16;
+    }
+    if t == 3 {
+        return 25;
+    }
+    if t == 5 {
+        return 23;
+    }
+    if t == 6 {
+        return 21;
+    }
+    if t == 7 {
+        return 1114;
+    }
+    if t == 8 {
+        return 1184;
+    }
+    if t == 19 {
+        return 1043;
+    }
+    if t == 30 {
+        return 1700;
+    }
+    return 0;
+}
+
+// The type of a parameter a Parse declared `oid`: -1 for one this file has no type of.
+pub fn type_of_oid(oid: int) -> [] int {
+    var t = 1;
+    while t <= 30 {
+        if oid_of(t) == oid {
+            return t;
+        }
+        t = t + 1;
+    }
+    return 0 - 1;
+}
+
+// PostgreSQL's category: 1 numeric, 2 string, 3 boolean, 4 date and time, 0 any other.
+fn category(t: int) -> [] int {
+    if t == 1 || t == 5 || t == 6 || t == 30 {
+        return 1;
+    }
+    if t == 3 || t == 19 {
+        return 2;
+    }
+    if t == 2 {
+        return 3;
+    }
+    if t == 7 || t == 8 {
+        return 4;
+    }
+    return 0;
+}
+
+// A number's place among the numeric types, each converted to the next implicitly and not back.
+fn rank(t: int) -> [] int {
+    if t == 6 {
+        return 1;
+    }
+    if t == 5 {
+        return 2;
+    }
+    if t == 1 {
+        return 3;
+    }
+    return 4;
+}
+
+// The type `select_common_type` keeps after `a` when it meets `b`: a type, or -2 if they are of two categories (PostgreSQL's 42804). In a category the later
+// type takes the place where the first is not the category's preferred type and converts to the later implicitly, and not the later to the first: a number
+// to a wider one, a `timestamp` to a `timestamptz`; `text` and `varchar` convert either way, so the first stays.
+fn pick(a: int, b: int) -> [] int {
+    if a == b {
+        return a;
+    }
+    let c = category(a);
+    if c == 0 || c != category(b) {
+        return 0 - 2;
+    }
+    if c == 1 {
+        if rank(b) > rank(a) {
+            return b;
+        }
+        return a;
+    }
+    if c == 4 && b == 8 {
+        return 8;
+    }
+    return a;
+}
+
+// Parameter `k` given the type `t`, or 42P08 if it had another.
+fn set_type[&s](s: &!s [int], k: int, t: int) -> [] int {
+    if s[0] != 0 {
+        return 0;
+    }
+    if k < 1 || k > most() || oid_of(t) == 0 {
+        return give_up(s);
+    }
+    if s[10 + k] == 0 {
+        s[10 + k] = t;
+    } else if s[10 + k] != t {
+        s[0] = 3;
+        s[1] = k;
+    }
+    return 0;
+}
+
+// The use of parameter `pk` (0: none, or one that has a type) coerced to `t`.
+fn coerce[&s](s: &!s [int], pk: int, t: int) -> [] int {
+    if pk > 0 && pk <= most() {
+        s[100 + pk] = s[100 + pk] - 1;
+        set_type(s, pk, t);
+    }
+    return 0;
+}
+
+fn low(c: int) -> [] int {
+    if c >= 'A' && c <= 'Z' {
+        return c + 32;
+    }
+    return c;
+}
+
+// Whether the name of `n` bytes at `at` of `e` is `word`, whatever its case.
+fn name_is[&x](e: &x [byte], at: int, n: int, word: &static [byte]) -> [] bool {
+    if n != len(word) || at + n > len(e) {
+        return false;
+    }
+    var i = 0;
+    while i < n {
+        if low(int_of(e[at + i])) != int_of(word[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The type a cast to the name of `n` bytes at `at` of `e` makes: -1 for a name this file does not follow, -3 for the `nullif` the lowering writes a
+// NULLIF's null under (docs/m3-engine.md 6ex 4).
+fn cast_type[&x](e: &x [byte], at: int, n: int) -> [] int {
+    if name_is(e, at, n, "integer") || name_is(e, at, n, "int") || name_is(e, at, n, "int4") {
+        return 5;
+    }
+    if name_is(e, at, n, "bigint") || name_is(e, at, n, "int8") {
+        return 1;
+    }
+    if name_is(e, at, n, "smallint") || name_is(e, at, n, "int2") {
+        return 6;
+    }
+    if name_is(e, at, n, "text") {
+        return 3;
+    }
+    if name_is(e, at, n, "varchar") {
+        return 19;
+    }
+    if name_is(e, at, n, "numeric") || name_is(e, at, n, "decimal") {
+        return 30;
+    }
+    if name_is(e, at, n, "boolean") || name_is(e, at, n, "bool") {
+        return 2;
+    }
+    if name_is(e, at, n, "timestamp") {
+        return 7;
+    }
+    if name_is(e, at, n, "timestamptz") {
+        return 8;
+    }
+    if name_is(e, at, n, "nullif") {
+        return 0 - 3;
+    }
+    return 0 - 1;
+}
+
+// A column's type as this file follows it: -1 for one it does not.
+fn followed(t: int) -> [] int {
+    if t == 1 || t == 2 || t == 3 || t == 5 || t == 6 || t == 7 || t == 8 || t == 30 {
+        return t;
+    }
+    return 0 - 1;
+}
+
+// Whether `t` has comparisons with itself that an `unknown` beside it takes (`=`, `<`, ...).
+fn comparable(t: int) -> [] bool {
+    return followed(t) > 0;
+}
+
+// ---- an expression
+
+// The value stack: three ints a value (its type, the parameter it is if of no type yet, whether a column is in it).
+fn vsize() -> [] int {
+    return 768;
+}
+
+// A comparison of the values `x` and `y` of the stack `v` (or of `kx` for `x`, a copy of an IN's tested parameter, docs/m3-engine.md 6ey 1): a parameter of
+// no type takes the other's type; two of no type are `text`.
+fn compare_pair[&s, &v](s: &!s [int], v: &!v [int], x: int, y: int) -> [] int {
+    let xt = v[3 * x];
+    let xk = v[3 * x + 1];
+    let yt = v[3 * y];
+    let yk = v[3 * y + 1];
+    if xk == 0 && yk == 0 {
+        // (two values with types: an operator between them, or a string read as the other's type)
+        if xt > 0 && yt > 0 && pick(xt, yt) < 0 {
+            wrong(s, xt, yt);
+        } else if xt < 0 || yt < 0 || string_at(v, x) && yt > 0 && category(yt) != 2 || string_at(v, y) && xt > 0 && category(xt) != 2 {
+            doubt(s);
+        }
+        return 0;
+    }
+    if xk > 0 && yk > 0 {
+        coerce(s, xk, 3);
+        coerce(s, yk, 3);
+        return 0;
+    }
+    var k = xk;
+    var t = yt;
+    if yk > 0 {
+        k = yk;
+        t = xt;
+    }
+    if t == 0 || t == 19 {
+        // (a string, a null, or a `varchar`, which has no comparison of its own: PostgreSQL takes `text`'s)
+        coerce(s, k, 3);
+    } else if comparable(t) {
+        coerce(s, k, t);
+    } else {
+        give_up(s);
+    }
+    return 0;
+}
+
+// The type `select_common_type` gives the `count` values of `v` from `from`, `stride` apart; their parameters of no type coerced to it. -1 if one is of a
+// type not followed or the categories differ (a parameter among them: not followed).
+fn common[&s, &v](s: &!s [int], v: &!v [int], from: int, count: int, stride: int) -> [] int {
+    var t = 0;
+    var off = false;
+    var pending = false;
+    var i = 0;
+    while i < count {
+        let at = from + stride * i;
+        let vt = v[3 * at];
+        if v[3 * at + 1] > 0 {
+            pending = true;
+        }
+        if vt < 0 {
+            off = true;
+        } else if vt > 0 {
+            if t == 0 {
+                t = vt;
+            } else {
+                let p = pick(t, vt);
+                if p < 0 {
+                    off = true;
+                } else {
+                    t = p;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    if off {
+        if pending {
+            give_up(s);
+        }
+        doubt(s);
+        return 0 - 1;
+    }
+    if t == 0 {
+        t = 3;
+    }
+    i = 0;
+    while i < count {
+        let at = from + stride * i;
+        coerce(s, v[3 * at + 1], t);
+        if string_at(v, at) && category(t) != 2 {
+            doubt(s);
+        }
+        i = i + 1;
+    }
+    return t;
+}
+
+// An operand of a node that coerces it as soon as it is read (AND, OR and NOT to `boolean`; a CASE's condition): the value on top of `v`.
+fn as_read[&s, &x, &v](s: &!s [int], e: &x [byte], parent: int, index: int, v: &!v [int], top: int) -> [] int {
+    let tag = int_of(e[parent]);
+    var bool = false;
+    if tag == 5 && (int_of(e[parent + 1]) == 6 || int_of(e[parent + 1]) == 7) {
+        bool = true;
+    } else if tag == 7 && int_of(e[parent + 1]) == 0 {
+        bool = true;
+    } else if tag == 9 && index < 2 * commit.be(e, parent + 1, 4) && index % 2 == 0 {
+        bool = true;
+    }
+    if bool && v[3 * top + 1] > 0 {
+        coerce(s, v[3 * top + 1], 2);
+        v[3 * top] = 2;
+        v[3 * top + 1] = 0;
+    } else if bool && (v[3 * top] != 2 && v[3 * top + 2] != 2) {
+        // (a string read as a boolean, or a value of another type: 42804)
+        wrong(s, v[3 * top], 2);
+    }
+    return 0;
+}
+
+// The value of a node with no operands at `q` of `e`, into `v` at `top`.
+fn leaf[&z, &q, &s, &x, &k, &v](p: &!z pager.Pager, w: &!q exec.Work, root: int, s: &!s [int], e: &x [byte], kinds: &k [int], q: int, v: &!v [int], top: int) -> [file_read] int {
+    let tag = int_of(e[q]);
+    var t = 0 - 1;
+    var pk = 0;
+    var col = 0;
+    if tag == 0 {
+        t = followed(ptype.col_type(p, w, root, e, q));
+        col = 1;
+    } else if tag == 1 {
+        let vt = int_of(e[q + 1]);
+        if vt == 0 {
+            // (a null: no input to read)
+            t = 0;
+            col = 2;
+        } else if vt == 1 {
+            t = 5;
+            if !row.int_fits(5, row.int_at(e, q + 2)) {
+                t = 1;
+            }
+        } else {
+            let kind = eval.noted(kinds, q);
+            if kind == 0 {
+                t = 0;
+            } else if kind == 2 {
+                t = 30;
+            } else if kind == 4 || kind == 5 {
+                t = 2;
+            }
+        }
+    } else if tag == 2 {
+        let k = commit.be(e, q + 1, 4);
+        if k < 1 || k > most() {
+            give_up(s);
+        } else {
+            s[200 + k] = s[200 + k] + 1;
+            t = s[10 + k];
+            if t == 0 {
+                s[100 + k] = s[100 + k] + 1;
+                pk = k;
+            }
+        }
+    } else if tag == 3 {
+        let n = commit.be(e, q + 1, 2);
+        if name_is(e, q + 3, n, "now") || name_is(e, q + 3, n, "current_timestamp") || name_is(e, q + 3, n, "transaction_timestamp") || name_is(e, q + 3, n, "statement_timestamp") || name_is(e, q + 3, n, "clock_timestamp") {
+            t = 8;
+        }
+    } else if tag != 6 {
+        give_up(s);
+    }
+    v[3 * top] = t;
+    v[3 * top + 1] = pk;
+    v[3 * top + 2] = col;
+    return 0;
+}
+
+// The value of the node at `q` of `e` with `ops` operands, which are the values of `v` from `base`: into `v` at `base`.
+fn combine[&s, &x, &v](s: &!s [int], e: &x [byte], q: int, ops: int, v: &!v [int], base: int) -> [] int {
+    let tag = int_of(e[q]);
+    var col = 0;
+    var i = 0;
+    while i < ops {
+        if v[3 * (base + i) + 2] == 1 {
+            col = 1;
+        }
+        i = i + 1;
+    }
+    var t = 0 - 1;
+    if tag == 10 {
+        let n = commit.be(e, q + 1, 2);
+        let ct = cast_type(e, q + 3, n);
+        if ct == 0 - 3 {
+            t = 0;
+            col = 2;
+        } else {
+            let ft = v[3 * base];
+            if v[3 * base + 1] > 0 {
+                if ct > 0 {
+                    coerce(s, v[3 * base + 1], ct);
+                } else {
+                    give_up(s);
+                }
+            } else if ct < 0 || ft < 0 || string_at(v, base) && category(ct) != 2 || ft > 0 && !castable(ft, ct) {
+                doubt(s);
+            }
+            t = ct;
+        }
+    } else if tag == 5 {
+        t = operator(s, int_of(e[q + 1]), v, base);
+    } else if tag == 7 {
+        let op = int_of(e[q + 1]);
+        if op == 0 || op == 2 || op == 3 {
+            // NOT (its operand made a boolean as it was read), IS NULL and IS NOT NULL (which leave it as it is)
+            t = 2;
+        } else if v[3 * base + 1] > 0 {
+            // `- $1`: PostgreSQL's 42725, no operator of one
+            give_up(s);
+        } else if category(v[3 * base]) == 1 {
+            t = v[3 * base];
+        } else {
+            doubt(s);
+        }
+    } else if tag == 8 {
+        in_list(s, v, base, ops);
+        t = 2;
+    } else if tag == 9 {
+        // the results, the ELSE first (a null where there is none), as `transformCaseExpr` hands them to `select_common_type`
+        let n = commit.be(e, q + 1, 4);
+        let has_else = int_of(e[q + 5]);
+        let r = base + ops;
+        if 3 * (r + n + 1) > len(v) {
+            give_up(s);
+        } else {
+            if has_else == 1 {
+                v[3 * r] = v[3 * (base + 2 * n)];
+                v[3 * r + 1] = v[3 * (base + 2 * n) + 1];
+                v[3 * r + 2] = v[3 * (base + 2 * n) + 2];
+            } else {
+                v[3 * r] = 0;
+                v[3 * r + 1] = 0;
+                v[3 * r + 2] = 2;
+            }
+            var j = 0;
+            while j < n {
+                v[3 * (r + 1 + j)] = v[3 * (base + 2 * j + 1)];
+                v[3 * (r + 1 + j) + 1] = v[3 * (base + 2 * j + 1) + 1];
+                v[3 * (r + 1 + j) + 2] = v[3 * (base + 2 * j + 1) + 2];
+                j = j + 1;
+            }
+            t = common(s, v, r, n + 1, 1);
+        }
+    } else if tag == 4 {
+        t = call(s, e, q, ops, v, base);
+    } else {
+        give_up(s);
+    }
+    v[3 * base] = t;
+    v[3 * base + 1] = 0;
+    v[3 * base + 2] = col;
+    return 0;
+}
+
+// An `Op` (docs/spec/ir.md 2, 6) of the values `base` and `base + 1`: its type.
+fn operator[&s, &v](s: &!s [int], op: int, v: &!v [int], base: int) -> [] int {
+    let x = base;
+    let y = base + 1;
+    let xt = v[3 * x];
+    let xk = v[3 * x + 1];
+    let yt = v[3 * y];
+    let yk = v[3 * y + 1];
+    if op <= 5 {
+        compare_pair(s, v, x, y);
+        return 2;
+    }
+    if op == 6 || op == 7 {
+        return 2;
+    }
+    if op >= 12 && op <= 15 {
+        // LIKE and ILIKE: `text`'s, and a parameter of no type beside a string or another is one
+        if xk > 0 && (category(yt) == 2 || yt == 0) {
+            coerce(s, xk, 3);
+        } else if xk > 0 {
+            give_up(s);
+        }
+        if yk > 0 && (category(xt) == 2 || xt == 0) {
+            coerce(s, yk, 3);
+        } else if yk > 0 {
+            give_up(s);
+        }
+        if xk == 0 && category(xt) != 2 && xt != 0 {
+            wrong(s, xt, 3);
+        }
+        if yk == 0 && category(yt) != 2 && yt != 0 {
+            wrong(s, yt, 3);
+        }
+        return 2;
+    }
+    if op == 16 {
+        // `||`: a parameter of no type beside anything but an array, a `jsonb` or a `bytea` is a `text`
+        if xk > 0 && (yt >= 0 && (followed(yt) > 0 || yt == 0 || yt == 19 || yt == 15)) {
+            coerce(s, xk, 3);
+        } else if xk > 0 {
+            give_up(s);
+        }
+        if yk > 0 && (xt >= 0 && (followed(xt) > 0 || xt == 0 || xt == 19 || xt == 15)) {
+            coerce(s, yk, 3);
+        } else if yk > 0 {
+            give_up(s);
+        }
+        if xt == 17 || yt == 17 || xt == 4 || yt == 4 || xt < 0 || yt < 0 || xk == 0 && yk == 0 && category(xt) != 2 && xt != 0 && category(yt) != 2 && yt != 0 {
+            doubt(s);
+            return 0 - 1;
+        }
+        return 3;
+    }
+    // + - * / %
+    if xk > 0 && yk > 0 {
+        // PostgreSQL's 42725: an operator of two unknowns is not unique
+        give_up(s);
+        return 0 - 1;
+    }
+    if xk > 0 || yk > 0 {
+        var k = xk;
+        var t = yt;
+        if yk > 0 {
+            k = yk;
+            t = xt;
+        }
+        if category(t) == 1 {
+            coerce(s, k, t);
+            return t;
+        }
+        if (t == 7 || t == 8) && op == 9 {
+            // `timestamp - timestamp`, an interval
+            coerce(s, k, t);
+            return 15;
+        }
+        give_up(s);
+        return 0 - 1;
+    }
+    if string_at(v, x) || string_at(v, y) {
+        // (a string read as a number, at the Parse)
+        doubt(s);
+    }
+    if category(xt) == 1 && category(yt) == 1 {
+        return pick(xt, yt);
+    }
+    if category(xt) == 1 && yt == 0 {
+        return xt;
+    }
+    if xt == 0 && category(yt) == 1 {
+        return yt;
+    }
+    if (xt == 7 || xt == 8) && yt == xt && op == 9 {
+        return 15;
+    }
+    if (xt == 7 || xt == 8) && yt == 15 && (op == 8 || op == 9) {
+        return xt;
+    }
+    wrong(s, xt, yt);
+    return 0 - 1;
+}
+
+// `x IN (...)`, as `transformAExprIn`: the members that read no column, if there are two or more, are typed with `x` together (`select_common_type`); every
+// other member is compared with `x` by `=` on its own, each time with a copy of `x` as `x` was written (one of no type is `unknown` in each).
+fn in_list[&s, &v](s: &!s [int], v: &!v [int], base: int, ops: int) -> [] int {
+    var nonvars = 0;
+    var i = 1;
+    while i < ops {
+        if v[3 * (base + i) + 2] != 1 {
+            nonvars = nonvars + 1;
+        }
+        i = i + 1;
+    }
+    let r = base + ops;
+    let xk = v[3 * base + 1];
+    var together = false;
+    if nonvars > 1 {
+        if 3 * (r + nonvars + 1) > len(v) {
+            return give_up(s);
+        }
+        v[3 * r] = v[3 * base];
+        v[3 * r + 1] = xk;
+        v[3 * r + 2] = v[3 * base + 2];
+        var j = 1;
+        i = 1;
+        while i < ops {
+            if v[3 * (base + i) + 2] != 1 {
+                v[3 * (r + j)] = v[3 * (base + i)];
+                v[3 * (r + j) + 1] = v[3 * (base + i) + 1];
+                v[3 * (r + j) + 2] = v[3 * (base + i) + 2];
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        let t = common(s, v, r, nonvars + 1, 1);
+        if t < 0 {
+            return give_up(s);
+        }
+        v[3 * base] = t;
+        v[3 * base + 1] = 0;
+        together = true;
+    } else if xk > 0 {
+        // the copies are each a use; the one written is not in what PostgreSQL keeps
+        s[100 + xk] = s[100 + xk] - 1;
+    }
+    i = 1;
+    while i < ops {
+        if !together || v[3 * (base + i) + 2] == 1 {
+            if xk > 0 && !together {
+                // a fresh copy of the tested parameter of no type
+                s[100 + xk] = s[100 + xk] + 1;
+                v[3 * base + 1] = xk;
+                v[3 * base] = 0;
+            }
+            compare_pair(s, v, base, base + i);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A `Call`: its type, its arguments' parameters of no type coerced as the function takes them.
+fn call[&s, &x, &v](s: &!s [int], e: &x [byte], q: int, ops: int, v: &!v [int], base: int) -> [] int {
+    let n = commit.be(e, q + 1, 2);
+    let at = q + 3;
+    if name_is(e, at, n, "coalesce") || name_is(e, at, n, "greatest") || name_is(e, at, n, "least") {
+        return common(s, v, base, ops, 1);
+    }
+    var text_args = false;
+    var t = 0 - 1;
+    if name_is(e, at, n, "lower") || name_is(e, at, n, "upper") {
+        text_args = true;
+        t = 3;
+    } else if name_is(e, at, n, "length") || name_is(e, at, n, "char_length") || name_is(e, at, n, "strpos") {
+        text_args = true;
+        t = 5;
+    }
+    var i = 0;
+    while i < ops {
+        let k = v[3 * (base + i) + 1];
+        if k > 0 {
+            if text_args {
+                coerce(s, k, 3);
+            } else {
+                give_up(s);
+            }
+        } else if text_args && v[3 * (base + i)] != 0 && category(v[3 * (base + i)]) != 2 {
+            doubt(s);
+        }
+        i = i + 1;
+    }
+    if text_args {
+        return t;
+    }
+    // (an aggregate, whose place PostgreSQL's Parse judges (42803), or a function this file does not know)
+    doubt(s);
+    let a = v[3 * base];
+    if name_is(e, at, n, "count") {
+        return 1;
+    }
+    if ops == 1 && (name_is(e, at, n, "max") || name_is(e, at, n, "min")) {
+        return a;
+    }
+    if ops == 1 && name_is(e, at, n, "sum") {
+        if a == 5 || a == 6 {
+            return 1;
+        }
+        if a == 1 || a == 30 {
+            return 30;
+        }
+    }
+    if ops == 1 && name_is(e, at, n, "avg") && category(a) == 1 {
+        return 30;
+    }
+    if ops == 0 && name_is(e, at, n, "now") {
+        return 8;
+    }
+    return 0 - 1;
+}
+
+// The expression at `at` of `e`, each parameter in it noted as PostgreSQL reads it: where it ends (its value in `s[2..5]`), or -1.
+fn expr[&z, &q, &s, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, s: &!s [int], e: &x [byte], kinds: &k [int], at: int) -> [file_read] int {
+    var end = 0;
+    region g {
+        // the nodes still open: where each is, how many of its operands have been read, how many it has, and where its first operand's value is
+        let spos = alloc_slice[g](256, 0);
+        let sdone = alloc_slice[g](256, 0);
+        let sops = alloc_slice[g](256, 0);
+        let sbase = alloc_slice[g](256, 0);
+        let v = alloc_slice[g](3 * vsize(), 0);
+        var sp = 0;
+        var vp = 0;
+        var q = at;
+        var first = true;
+        while end == 0 && (first || sp > 0) {
+            first = false;
+            let (size, ops) = eval.node_of(e, q);
+            if size < 0 || vp + 1 >= vsize() - 64 {
+                end = 0 - 1;
+            } else if ops == 0 {
+                leaf(p, w, root, s, e, kinds, q, v, vp);
+                vp = vp + 1;
+                q = q + size;
+                // the node is read: its parent may coerce it now, and nodes whose operands are all read are judged
+                var closing = true;
+                while closing && end == 0 {
+                    if sp > 0 {
+                        as_read(s, e, spos[sp - 1], sdone[sp - 1], v, vp - 1);
+                        sdone[sp - 1] = sdone[sp - 1] + 1;
+                    }
+                    if sp > 0 && sdone[sp - 1] == sops[sp - 1] {
+                        sp = sp - 1;
+                        combine(s, e, spos[sp], sops[sp], v, sbase[sp]);
+                        vp = sbase[sp] + 1;
+                    } else {
+                        closing = false;
+                    }
+                }
+            } else if sp >= 256 {
+                end = 0 - 1;
+            } else {
+                spos[sp] = q;
+                sdone[sp] = 0;
+                sops[sp] = ops;
+                sbase[sp] = vp;
+                sp = sp + 1;
+                q = q + size;
+            }
+        }
+        if end == 0 {
+            end = q;
+            s[2] = v[0];
+            s[3] = v[1];
+            s[4] = v[2];
+        }
+    }
+    if end < 0 {
+        give_up(s);
+    }
+    return end;
+}
+
+// Where the expression at `at` of `e` ends, or -1.
+fn skip[&x](e: &x [byte], at: int) -> [] int {
+    var owed = 1;
+    var q = at;
+    while owed > 0 {
+        let (size, ops) = eval.node_of(e, q);
+        if size < 0 {
+            return 0 - 1;
+        }
+        owed = owed - 1 + ops;
+        q = q + size;
+    }
+    return q;
+}
+
+// An `Opt` at `at`: where its expression is (-2 if none), and where it ends; (-1, -1) if it is not one.
+fn opt_at[&x](e: &x [byte], at: int) -> [] (int, int) {
+    if at < 0 || at >= len(e) {
+        return (0 - 1, 0 - 1);
+    }
+    if int_of(e[at]) == 0 {
+        return (0 - 2, at + 1);
+    }
+    let end = skip(e, at + 1);
+    return (at + 1, end);
+}
+
+fn name_end[&x](e: &x [byte], at: int) -> [] int {
+    if at < 0 || at + 2 > len(e) {
+        return 0 - 1;
+    }
+    let n = commit.be(e, at, 2);
+    if at + 2 + n > len(e) {
+        return 0 - 1;
+    }
+    return at + 2 + n;
+}
+
+fn count_at[&x](e: &x [byte], at: int) -> [] int {
+    if at < 0 || at + 4 > len(e) {
+        return 0 - 1;
+    }
+    return commit.be(e, at, 4);
+}
+
+// The expression at `at` (if there is one, `at` >= 0) read and coerced to `t` (0: not coerced): where it ends.
+fn one[&z, &q, &s, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, s: &!s [int], e: &x [byte], kinds: &k [int], at: int, t: int) -> [file_read] int {
+    if at < 0 || s[0] != 0 {
+        return at;
+    }
+    let end = expr(p, w, root, s, e, kinds, at);
+    if end >= 0 && t > 0 {
+        coerce(s, s[3], t);
+        // (a value of no parameter that is not of the type, nor a null: a condition, a LIMIT, a key that is a string or of a type of no order)
+        if s[3] == 0 && s[4] != 2 && (t == 2 && s[2] != 2 || t == 1 && s[2] != 1 && s[2] != 5 && s[2] != 6) {
+            wrong(s, s[2], t);
+        } else if s[3] == 0 && s[4] != 2 && t == 3 && s[2] <= 0 {
+            doubt(s);
+        }
+    }
+    return end;
+}
+
+// Each of `n` items from `at` read, the parameter each is (if of no type) kept from `s[400]`: where they end, or -1.
+fn items[&z, &q, &s, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, s: &!s [int], e: &x [byte], kinds: &k [int], at: int, n: int) -> [file_read] int {
+    var q = at;
+    var i = 0;
+    while i < n && q >= 0 && s[0] == 0 {
+        q = expr(p, w, root, s, e, kinds, q);
+        if s[399] >= 600 {
+            give_up(s);
+        } else {
+            s[400 + s[399]] = s[3];
+            s[399] = s[399] + 1;
+        }
+        i = i + 1;
+    }
+    return q;
+}
+
+// The kept items' parameters of no type made `text` (`resolveTargetListUnknowns`, and DISTINCT), from the `from`-th kept.
+fn items_text[&s](s: &!s [int], from: int) -> [] int {
+    var i = from;
+    while i < s[399] {
+        coerce(s, s[400 + i], 3);
+        s[400 + i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A SELECT (tag 6) in PostgreSQL's order. `just_items`: a RETURNING's, whose items are all that is read.
+fn select[&z, &q, &s, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, s: &!s [int], e: &x [byte], kinds: &k [int], just_items: bool) -> [file_read] int {
+    if len(e) < 6 || int_of(e[0]) != 6 {
+        return give_up(s);
+    }
+    let distinct = int_of(e[1]) == 1;
+    let ni = count_at(e, 2);
+    var q = 6;
+    let items_at = q;
+    var i = 0;
+    while i < ni && q >= 0 {
+        q = skip(e, q);
+        i = i + 1;
+    }
+    let nf = count_at(e, q);
+    if q < 0 || nf < 0 || nf > 64 {
+        return give_up(s);
+    }
+    q = q + 4;
+    let kept = s[399];
+    // the FROM's ONs first
+    var f = 0;
+    region g {
+        let ons = alloc_slice[g](64, 0 - 2);
+        while f < nf && q >= 0 {
+            q = name_end(e, q);
+            if q >= 0 {
+                let (oa, oe) = opt_at(e, q + 1);
+                ons[f] = oa;
+                q = oe;
+            }
+            f = f + 1;
+        }
+        let (wa, we) = opt_at(e, q);
+        let ng = count_at(e, we);
+        q = we + 4;
+        let group_at = q;
+        i = 0;
+        while i < ng && q >= 0 {
+            q = skip(e, q);
+            i = i + 1;
+        }
+        let (ha, he) = opt_at(e, q);
+        let no = count_at(e, he);
+        q = he + 4;
+        let order_at = q;
+        i = 0;
+        while i < no && q >= 0 {
+            q = skip(e, q);
+            if q >= 0 {
+                q = q + 2;
+            }
+            i = i + 1;
+        }
+        let (la, le) = opt_at(e, q);
+        let (oa2, oe2) = opt_at(e, le);
+        if distinct || ng > 0 || ha >= 0 {
+            // (what PostgreSQL's Parse judges of a grouping, 42803, and of DISTINCT's keys, 42P10, 42883)
+            doubt(s);
+        }
+        if we < 0 || ng < 0 || he < 0 || no < 0 || q < 0 || le < 0 || oe2 != len(e) {
+            give_up(s);
+        } else if just_items {
+            items(p, w, root, s, e, kinds, items_at, ni);
+            items_text(s, kept);
+        } else {
+            f = 0;
+            while f < nf {
+                one(p, w, root, s, e, kinds, ons[f], 2);
+                f = f + 1;
+            }
+            items(p, w, root, s, e, kinds, items_at, ni);
+            one(p, w, root, s, e, kinds, wa, 2);
+            one(p, w, root, s, e, kinds, ha, 2);
+            // ORDER BY and GROUP BY: a key of no type is a `text`
+            q = order_at;
+            i = 0;
+            while i < no && q >= 0 {
+                q = one(p, w, root, s, e, kinds, q, 3);
+                if q >= 0 {
+                    q = q + 2;
+                }
+                i = i + 1;
+            }
+            q = group_at;
+            i = 0;
+            while i < ng && q >= 0 {
+                q = one(p, w, root, s, e, kinds, q, 3);
+                i = i + 1;
+            }
+            if distinct {
+                items_text(s, kept);
+            }
+            one(p, w, root, s, e, kinds, oa2, 1);
+            one(p, w, root, s, e, kinds, la, 1);
+            items_text(s, kept);
+        }
+    }
+    return 0;
+}
+
+// The type of the column named at `name` of the table named at `table`, as this file follows it.
+fn column[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], table: int, name: int) -> [file_read] int {
+    return followed(ptype.named_type(p, w, root, e, table, name));
+}
+
+// The values of `n` expressions from `at` read, then each coerced to the type of its column (the `n` names from `names`): where they end.
+fn assigned[&z, &q, &s, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, s: &!s [int], e: &x [byte], kinds: &k [int], table: int, names: int, at: int, n: int, sets: bool) -> [file_read] int {
+    let kept = s[399];
+    var q = at;
+    var i = 0;
+    var cn = names;
+    while i < n && q >= 0 {
+        if sets {
+            cn = q;
+            q = name_end(e, q);
+        }
+        if q >= 0 {
+            q = expr(p, w, root, s, e, kinds, q);
+        }
+        if s[3] == 0 && s[4] != 2 && s[0] == 0 {
+            // (a value that is not a parameter of no type, nor a null: its column takes it as an assignment does, 42804 if not; a string by its input)
+            let ct = column(p, w, root, e, table, cn);
+            if s[2] > 0 && ct > 0 && category(s[2]) != 0 && category(ct) != 0 && !assignable(s[2], ct) {
+                // (42804 when its column takes it, below)
+                s[3] = 0 - 1;
+            } else if s[2] < 0 || ct < 0 || s[2] == 0 && category(ct) != 2 || s[2] > 0 && !assignable(s[2], ct) {
+                doubt(s);
+            }
+        }
+        if !sets && cn >= 0 {
+            cn = name_end(e, cn);
+        }
+        if s[399] >= 600 {
+            give_up(s);
+        } else {
+            s[400 + s[399]] = s[3];
+            s[399] = s[399] + 1;
+        }
+        i = i + 1;
+    }
+    // each value its column's type
+    var nm = names;
+    i = 0;
+    while i < n && nm >= 0 && s[0] == 0 {
+        let k = s[400 + kept + i];
+        if k > 0 {
+            let t = column(p, w, root, e, table, nm);
+            if t > 0 {
+                coerce(s, k, t);
+            } else {
+                give_up(s);
+            }
+        } else if k < 0 {
+            give_up(s);
+        }
+        nm = name_end(e, nm);
+        if sets && nm >= 0 {
+            nm = skip(e, nm);
+        }
+        i = i + 1;
+    }
+    s[399] = kept;
+    return q;
+}
+
+// The statement `e` (an INSERT, UPDATE, DELETE or SELECT of the IR) and its RETURNING `r` (empty if none), in PostgreSQL's order.
+fn statement[&z, &q, &s, &x, &k, &r, &c](p: &!z pager.Pager, w: &!q exec.Work, root: int, s: &!s [int], e: &x [byte], kinds: &k [int], r: &r [byte], rk: &c [int]) -> [file_read] int {
+    let tag = int_of(e[0]);
+    if tag == 6 {
+        return select(p, w, root, s, e, kinds, false);
+    }
+    if tag != 1 && tag != 2 && tag != 3 {
+        return give_up(s);
+    }
+    let table = 1;
+    var q = name_end(e, table);
+    if tag == 1 {
+        let nc = count_at(e, q);
+        if nc < 0 || nc > 256 {
+            return give_up(s);
+        }
+        q = q + 4;
+        let cols = q;
+        var c = 0;
+        while c < nc && q >= 0 {
+            q = name_end(e, q);
+            c = c + 1;
+        }
+        let nr = count_at(e, q);
+        if nr < 0 {
+            return give_up(s);
+        }
+        q = q + 4;
+        var i = 0;
+        while i < nr && q >= 0 && s[0] == 0 {
+            if count_at(e, q) != nc {
+                return give_up(s);
+            }
+            q = assigned(p, w, root, s, e, kinds, table, cols, q + 4, nc, false);
+            i = i + 1;
+        }
+        if len(r) > 0 {
+            select(p, w, root, s, r, rk, true);
+        }
+        return 0;
+    }
+    var sets = 0 - 1;
+    var ns = 0;
+    if tag == 2 {
+        ns = count_at(e, q);
+        if ns < 1 {
+            return give_up(s);
+        }
+        q = q + 4;
+        sets = q;
+        var i = 0;
+        while i < ns && q >= 0 {
+            q = name_end(e, q);
+            if q >= 0 {
+                q = skip(e, q);
+            }
+            i = i + 1;
+        }
+    }
+    let (wa, we) = opt_at(e, q);
+    if we != len(e) {
+        return give_up(s);
+    }
+    one(p, w, root, s, e, kinds, wa, 2);
+    if len(r) > 0 {
+        select(p, w, root, s, r, rk, true);
+    }
+    if tag == 2 {
+        assigned(p, w, root, s, e, kinds, table, sets, sets, ns, true);
+    }
+    return 0;
+}
+
+// ---- the statement
+
+// The number `$k` the parameter token `i` names.
+fn param_number[&q, &t](sql: &q [byte], toks: &t [int], i: int) -> [] int {
+    var v = 0;
+    var j = 1;
+    while j < toks[4 * i + 2] && v < 100000 {
+        v = v * 10 + int_of(sql[toks[4 * i + 1] + j]) - '0';
+        j = j + 1;
+    }
+    return v;
+}
+
+// Where the statement is one this file does not follow: the type of parameter `k` when each of its uses in `sql` (of `nt` tokens in `toks`) is a cast of it
+// to the same type this file names (`$k::integer`, ...), which PostgreSQL gives it whatever the order it reads them in; else -1 (none, or a use of another).
+fn cast_everywhere[&q, &t](sql: &q [byte], toks: &t [int], nt: int, k: int) -> [] int {
+    var t = 0 - 1;
+    var i = 0;
+    while i < nt {
+        if parse.tkind(toks, i) == lex.t_param() && param_number(sql, toks, i) == k {
+            if i + 2 >= nt || parse.tkind(toks, i + 1) != lex.t_cast() || parse.tkind(toks, i + 2) != lex.t_ident() {
+                return 0 - 1;
+            }
+            let c = cast_type(sql, parse.tstart(toks, i + 2), parse.tlen(toks, i + 2));
+            if c < 1 || t >= 0 && c != t {
+                return 0 - 1;
+            }
+            // (a name of more words, a length or an array is another type)
+            if i + 3 < nt && (parse.kw(sql, toks, i + 3, nt, "with") || parse.kw(sql, toks, i + 3, nt, "without") || parse.kw(sql, toks, i + 3, nt, "varying") || parse.kw(sql, toks, i + 3, nt, "precision") || parse.tkind(toks, i + 3) == lex.t_punct() && (int_of(sql[parse.tstart(toks, i + 3)]) == '(' || int_of(sql[parse.tstart(toks, i + 3)]) == '[' || int_of(sql[parse.tstart(toks, i + 3)]) == '.')) {
+                return 0 - 1;
+            }
+            t = c;
+        }
+        i = i + 1;
+    }
+    return t;
+}
+
+// The types of the parameters of `sql`, whose tables are in the tree `root`, into `s` (`decl[k]`: the type a Parse declared parameter `k`, 0 none,
+// for `k` up to `n`): `s[0]` as above; when it is 0, `s[10 + k]` is each parameter's type.
+pub fn infer[&z, &q, &b, &t, &d, &s](p: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, root: int, sql: &t [byte], decl: &d [int], n: int, s: &!s [int]) -> [file_read] int {
+    var z = 0;
+    while z < len(s) {
+        s[z] = 0;
+        z = z + 1;
+    }
+    if n > most() || len(s) < 1024 || len(decl) <= n {
+        return give_up(s);
+    }
+    var k = 1;
+    while k <= n {
+        s[10 + k] = decl[k];
+        k = k + 1;
+    }
+    let sl = exec.schema(p, w, root, contents(sub.schema));
+    if sl < 0 || 4 * (len(sql) + 8) > len(contents(sub.tb)) {
+        return give_up(s);
+    }
+    let nt = lex.tokenize(sql, contents(sub.tb));
+    if nt < 1 {
+        return give_up(s);
+    }
+    // one SELECT at most, and none of a UNION or a WITH: a statement in parts is the pass's (src/pass.cho), which this file does not follow
+    var selects = 0;
+    var i = 0;
+    while i < nt {
+        let tk = parse.tkind(contents(sub.tb), i);
+        if tk == lex.t_param() {
+            let v = param_number(sql, contents(sub.tb), i);
+            if v < 1 || v > n {
+                return give_up(s);
+            }
+            s[300 + v] = s[300 + v] + 1;
+        }
+        if parse.kw(sql, contents(sub.tb), i, nt, "select") {
+            selects = selects + 1;
+        }
+        if parse.kw(sql, contents(sub.tb), i, nt, "union") || parse.kw(sql, contents(sub.tb), i, nt, "intersect") || parse.kw(sql, contents(sub.tb), i, nt, "except") || parse.kw(sql, contents(sub.tb), i, nt, "with") || parse.kw(sql, contents(sub.tb), i, nt, "conflict") {
+            return give_up(s);
+        }
+        i = i + 1;
+    }
+    if selects > 1 || selects == 1 && !parse.kw(sql, contents(sub.tb), 0, nt, "select") {
+        return give_up(s);
+    }
+    parse.reset(contents(sub.st));
+    let q0 = stmt.statement(sql, contents(sub.tb), 0, nt, contents(sub.nb), contents(sub.kb), contents(sub.vb), contents(sub.ob), contents(sub.gb), contents(sub.cb), contents(sub.st));
+    if q0 < 0 {
+        return give_up(s);
+    }
+    let top = contents(sub.st)[2];
+    let head = contents(sub.nb)[6 * top];
+    if head == parse.n_select() && nofrom.shape(contents(sub.nb), contents(sub.kb), top) {
+        no_from(p, w, root, s, sub, sql, top);
+    } else if head == parse.n_select() || head == parse.n_insert() || head == parse.n_update() || head == parse.n_delete() {
+        let ln = lower.lower(sql, contents(sub.tb), contents(sub.nb), contents(sub.kb), top, contents(sub.schema)[0..sl], contents(sub.rb), contents(sub.ir), contents(sub.sc));
+        if ln < 1 {
+            return give_up(s);
+        }
+        // (an INSERT ... SELECT is the pass's; a RETURNING is lowered on its own, as `drive.run` lowers it)
+        let rn = contents(sub.nb)[6 * top + 5];
+        if head == parse.n_insert() && contents(sub.nb)[6 * top + 1] > 0 {
+            return give_up(s);
+        }
+        region rr {
+            let ir2 = alloc_slice[rr](32768, byte_of(0));
+            let sc2 = alloc_slice[rr](1024, 0);
+            var l2 = 0;
+            if head != parse.n_select() && rn >= 0 {
+                l2 = lower.lower(sql, contents(sub.tb), contents(sub.nb), contents(sub.kb), rn, contents(sub.schema)[0..sl], contents(sub.rb), ir2, sc2);
+            }
+            if l2 < 0 {
+                give_up(s);
+            } else {
+                statement(p, w, root, s, contents(sub.ir)[0..ln], contents(sub.sc), ir2[0..l2], sc2);
+            }
+        }
+    } else {
+        return give_up(s);
+    }
+    settle(s, n);
+    // (an error PostgreSQL's Parse may raise first, 6ey 2: not this file's to say)
+    if s[6] != 0 && s[0] >= 2 {
+        s[0] = 1;
+    }
+    return 0;
+}
+
+// A SELECT with no FROM (`nofrom.shape`): its items and its WHERE, each lowered alone (`lower.literal`), then its items of no type made `text`.
+fn no_from[&z, &q, &s, &b, &t](p: &!z pager.Pager, w: &!q exec.Work, root: int, s: &!s [int], sub: &!b subq.Sub, sql: &t [byte], top: int) -> [file_read] int {
+    let nodes = contents(sub.nb);
+    let kids = contents(sub.kb);
+    let toks = contents(sub.tb);
+    let its = kids[nodes[6 * top + 2]];
+    let ni = nodes[6 * its + 3];
+    var i = 0;
+    while i <= ni && s[0] == 0 {
+        var ex = 0 - 1;
+        if i < ni {
+            let it = kids[nodes[6 * its + 2] + i];
+            if nodes[6 * it] != parse.n_item() || nodes[6 * it + 3] < 1 {
+                return give_up(s);
+            }
+            ex = kids[nodes[6 * it + 2]];
+        } else if nodes[6 * top + 3] >= 2 {
+            let wh = kids[nodes[6 * top + 2] + 1];
+            if nodes[6 * wh + 3] >= 1 {
+                ex = kids[nodes[6 * wh + 2]];
+            }
+        }
+        if ex >= 0 {
+            let ln = lower.literal(sql, toks, nodes, kids, ex, contents(w.lrs), contents(w.lit), contents(w.lsc));
+            if ln < 1 {
+                return give_up(s);
+            }
+            region c {
+                let e = alloc_slice[c](ln, byte_of(0));
+                exec.copy(contents(w.lit), 0, ln, e, 0);
+                let nk = len(contents(w.lsc));
+                let kinds = alloc_slice[c](nk, 0);
+                var j = 0;
+                while j < nk {
+                    kinds[j] = contents(w.lsc)[j];
+                    j = j + 1;
+                }
+                if i < ni {
+                    items(p, w, root, s, e, kinds, 0, 1);
+                } else {
+                    one(p, w, root, s, e, kinds, 0, 2);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    items_text(s, 0);
+    return 0;
+}
+
+// The verdict once the statement is read: a parameter the text names that the IR does not is not followed; a use left `unknown` of a parameter that has a
+// type is 42P08, a parameter of no type 42P18 (the first of each, as PostgreSQL's `check_variable_parameters` and then Parse find them).
+fn settle[&s](s: &!s [int], n: int) -> [] int {
+    if s[0] != 0 {
+        return 0;
+    }
+    var k = 1;
+    while k <= n {
+        if s[200 + k] < s[300 + k] {
+            return give_up(s);
+        }
+        k = k + 1;
+    }
+    k = 1;
+    while k <= n {
+        if s[100 + k] > 0 && s[10 + k] > 0 {
+            s[0] = 4;
+            s[1] = k;
+            return 0;
+        }
+        k = k + 1;
+    }
+    k = 1;
+    while k <= n {
+        if s[10 + k] == 0 {
+            s[0] = 2;
+            s[1] = k;
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// ---- at Parse
+
+// The types to write into the text of the Parse whose body is `body` (docs/m3-engine.md 6ey), into `tys` (4 bytes each, at least `len(body)` bytes): each a
+// type its Parse declared, else the one PostgreSQL infers, else 0. How many there are (the larger of the types declared and the highest `$k` of the text).
+// `out[0]`: 0, or PostgreSQL's error at Parse (2 42P18, 3 and 4 42P08) for parameter `out[1]`. Nothing is inferred for a body that is not whole (Parse
+// refuses it), in a failed transaction (`active` false: PostgreSQL answers 25P02 first), or for pgJDBC's metadata (6ei, answered by src/jdbcmeta.cho).
+pub fn at_parse[&z, &q, &b, &y, &t, &r](p: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, body: &y [byte], root: int, active: bool, tys: &!t [byte], out: &!r [int]) -> [file_read] int {
+    out[0] = 0;
+    out[1] = 0;
+    let ne = wire.string_end(body, 0);
+    let se = wire.string_end(body, ne + 1);
+    if ne < 0 || se < 0 || se + 3 > len(body) {
+        return 0;
+    }
+    let nt = commit.be(body, se + 1, 2);
+    if se + 3 + 4 * nt != len(body) || 4 * nt > len(tys) {
+        return 0;
+    }
+    exec.copy(body, se + 3, 4 * nt, tys, 0);
+    let sl = cut.query_end(body[ne + 1..se + 1]);
+    let text = body[ne + 1..ne + 1 + sl];
+    let pc = wire.param_count(text);
+    if pc < 0 || nt > most() {
+        return nt;
+    }
+    var m = nt;
+    if pc > m {
+        m = pc;
+    }
+    if 4 * m > len(tys) {
+        return nt;
+    }
+    var k = nt + 1;
+    while k <= m {
+        build.put_be(tys, 4 * (k - 1), 0, 4);
+        k = k + 1;
+    }
+    if !active {
+        return m;
+    }
+    region g {
+        let decl = alloc_slice[g](most() + 1, 0);
+        let s = alloc_slice[g](1024, 0);
+        var undeclared = false;
+        k = 1;
+        while k <= m {
+            let oid = commit.be(tys, 4 * (k - 1), 4);
+            if oid == 0 || oid == 705 {
+                undeclared = true;
+            } else {
+                decl[k] = type_of_oid(oid);
+            }
+            k = k + 1;
+        }
+        if undeclared && !jdbcmeta.recognized(text) {
+            infer(p, w, sub, root, text, decl, m, s);
+            if s[0] >= 2 {
+                out[0] = s[0];
+                out[1] = s[1];
+            } else if s[0] == 0 {
+                k = 1;
+                while k <= m {
+                    if decl[k] == 0 {
+                        // (in doubt, a type whose input function could raise is not written, the statement run untyped; `text` takes every value)
+                        var flag = s[6] * wire.unread();
+                        if s[10 + k] == 3 {
+                            flag = 0;
+                        }
+                        build.put_be(tys, 4 * (k - 1), oid_of(s[10 + k]) + flag, 4);
+                    }
+                    k = k + 1;
+                }
+            } else if 4 * (len(text) + 8) <= len(contents(sub.tb)) {
+                // (given up: each parameter of no type that the text casts to one type at each of its uses has that type)
+                let nk = lex.tokenize(text, contents(sub.tb));
+                var all = nk >= 1;
+                k = 1;
+                while k <= m && all {
+                    if decl[k] == 0 {
+                        s[10 + k] = cast_everywhere(text, contents(sub.tb), nk, k);
+                        all = s[10 + k] >= 1;
+                    }
+                    k = k + 1;
+                }
+                k = 1;
+                while k <= m && all {
+                    if decl[k] == 0 {
+                        build.put_be(tys, 4 * (k - 1), oid_of(s[10 + k]) + wire.unread(), 4);
+                    }
+                    k = k + 1;
+                }
+            }
+        }
+    }
+    return m;
+}

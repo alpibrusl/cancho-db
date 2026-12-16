@@ -31,6 +31,9 @@ import cdb.sessq;
 import cdb.estr;
 import cdb.everdict;
 import cdb.derived;
+import cdb.pinfer;
+import cdb.wire;
+import cdb.pgin;
 
 // `enginecheck PAGEFILE [CRASH TORN]`: the engine's statements (src/exec.cho, src/execw.cho) over a page file, for tests/engine_check.py. PAGEFILE is made if it is missing; the branch is slot 0 of its catalog. Standard
 // input, a line each:
@@ -461,6 +464,84 @@ fn set_param[&q, &t](w: &!q exec.Work, tok: &t [byte]) -> [] bool {
     return ok;
 }
 
+// The statement `line` with the parameters `vals` (a `!params` line's) as the server takes it (docs/m3-engine.md 6ey): the types src/pinfer.cho infers written
+// into it as src/serve.cho's Parse writes them, into `out`, and where it ends; or -3 with the error the derived refusal holds: PostgreSQL's at the Parse
+// (42P18, 42P08), or at the Bind for a value its type does not read (22P02, 22003; not in a failed transaction, `active` false, which is 25P02 first).
+fn parsed[&z, &q, &b, &s, &v, &o](pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, line: &s [byte], root: int, active: bool, vals: &v [byte], out: &!o [byte]) -> [file_read] int {
+    var r = 0 - 1;
+    region pa {
+        // an unnamed statement's Parse: its name, the text, no types declared
+        let body = alloc_slice[pa](len(line) + 4, byte_of(0));
+        exec.copy(line, 0, len(line), body, 1);
+        let tys = alloc_slice[pa](len(body) + 256, byte_of(0));
+        let got = alloc_slice[pa](2, 0);
+        let m = pinfer.at_parse(pg, w, sub, body, root, active, tys, got);
+        if got[0] == 2 {
+            r = derived.refuse(sub, codes.e_param_undetermined());
+        } else if got[0] >= 3 {
+            r = derived.refuse(sub, codes.e_param_inconsistent());
+        } else {
+            r = wire.typed(line, tys, 0, m, false, out, 0, len(out));
+            if r < 0 {
+                r = derived.refuse(sub, exec.too_big());
+            }
+        }
+        // each value, as the Bind reads it
+        var k = 1;
+        var a = 0;
+        while r >= 0 && active && a <= len(vals) {
+            var e = a;
+            while e < len(vals) && int_of(vals[e]) != ' ' {
+                e = e + 1;
+            }
+            let oid = wire.written_oid(out[0..r], k);
+            let v = value_verdict(vals[a..e], oid);
+            if v == 1 {
+                r = derived.refuse(sub, 3);
+            } else if v == 2 {
+                r = derived.refuse(sub, 2);
+            }
+            // a value of a type the Bind is not followed in ends the reading, as the server's does (a null does not)
+            let null = e - a == 1 && int_of(vals[a]) == '-';
+            k = k + 1;
+            a = e + 1;
+            if !pgin.reads(oid) && !null {
+                a = len(vals) + 1;
+            }
+        }
+    }
+    return r;
+}
+
+// `pgin.verdict` of a value of a `!params` line (in hex; `-` a null, `.` or nothing an empty one) for a parameter of type `oid`: 0 for a null.
+fn value_verdict[&t](tok: &t [byte], oid: int) -> [] int {
+    if len(tok) == 1 && int_of(tok[0]) == '-' {
+        return 0;
+    }
+    var v = 0;
+    region r {
+        let b = alloc_slice[r](len(tok) / 2, byte_of(0));
+        var i = 0;
+        var hex = true;
+        while i < len(b) {
+            let hi = unhex(int_of(tok[2 * i]));
+            let lo = unhex(int_of(tok[2 * i + 1]));
+            if hi < 0 || lo < 0 {
+                hex = false;
+            } else {
+                b[i] = byte_of(hi * 16 + lo);
+            }
+            i = i + 1;
+        }
+        if len(tok) == 1 && int_of(tok[0]) == '.' {
+            v = pgin.verdict(b[0..0], oid);
+        } else if hex && len(tok) % 2 == 0 {
+            v = pgin.verdict(b, oid);
+        }
+    }
+    return v;
+}
+
 // The facts of a commit, as a line: `F`, how many, and `changes` in hex (docs/m3-engine.md 6af); `F -` if they are not to be had (`froot` below 0).
 fn put_facts[&i, &z, &q](io: &!i Io, pg: &!z pager.Pager, w: &!q exec.Work, froot: int) -> [io_write, file_read] int {
     var n = froot;
@@ -604,6 +685,9 @@ fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, 
     var status = 0;
     var cur = 0;
     var view = 0 - 1;
+    // where the values of the last `!params` line are, in `all`
+    var pls = 0;
+    var ple = 0;
     var flags = box_slice(heap, 49 + 4096 + 1, 0);
     borrow mut flags as &!fw in {
         borrow mut roots as &!rw in {
@@ -1010,6 +1094,8 @@ fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, 
                 } else if begins(all, ls, le, "!params ") {
                     // the values bound to the parameters of the next statement: each in hex, `.` (or nothing between two spaces) for an empty one, `-` for a null
                     exec.params_clear(w);
+                    pls = ls + 8;
+                    ple = le;
                     var okp = true;
                     var a = ls + 8;
                     while a < le && okp {
@@ -1073,16 +1159,28 @@ fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, 
                                 } else {
                                     let mode = session.mode(fl[40..48]);
                                     var pl = 0 - 1;
-                                    if ll < 0 {
-                                        pl = 0 - 3;
-                                    } else if mode == 0 {
-                                        pl = drive.prepare(pg, w, sub, line, on);
-                                    }
                                     var after = 0;
-                                    if pl >= 0 {
-                                        after = run_sql(heap, io, pg, w, drive.text(sub)[0..pl], on, mode, fl, true, subq.reads(sub), sub, pl);
-                                    } else {
-                                        after = run_sql(heap, io, pg, w, line, on, mode, fl, false, all[0..0], sub, pl);
+                                    region pz {
+                                        // a statement with parameters as the server's Parse keeps it and its Bind reads the values (docs/m3-engine.md 6ey)
+                                        let pt = alloc_slice[pz](len(line) + 1024, byte_of(0));
+                                        var tl = exec.copy(line, 0, len(line), pt, 0);
+                                        if ll >= 0 && exec.params_bound(w) > 0 {
+                                            tl = parsed(pg, w, sub, line, on, session.state(fl[40..48]) != session.failed(), all[pls..ple], pt);
+                                            if tl < 0 {
+                                                pl = tl;
+                                                tl = 0;
+                                            }
+                                        }
+                                        if ll < 0 {
+                                            pl = 0 - 3;
+                                        } else if mode == 0 && pl == 0 - 1 {
+                                            pl = drive.prepare(pg, w, sub, pt[0..tl], on);
+                                        }
+                                        if pl >= 0 {
+                                            after = run_sql(heap, io, pg, w, drive.text(sub)[0..pl], on, mode, fl, true, subq.reads(sub), sub, pl);
+                                        } else {
+                                            after = run_sql(heap, io, pg, w, pt[0..tl], on, mode, fl, false, all[0..0], sub, pl);
+                                        }
                                     }
                                     region cr {
                                         // commits of the first branch are records of the log once a key was given (`!log`)

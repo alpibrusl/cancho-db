@@ -5,13 +5,14 @@
 
   * Beside PostgreSQL, message by message: Parse declaring each of the seven types the engine has (and `varchar`, 6et), Bind by text and by binary values (the least and greatest
     of each integer, a negative, a null, a quote and an empty text, times before and after 2000 and at the ends of the engine's range); a `$1` inside a string, a comment and a
-    quoted name; the answers the same. Refused, with their tags: a type the engine has not, a binary value of an undeclared parameter, an `int4` of three bytes.
+    quoted name; the answers the same. Refused, with their tags: a type the engine has not, a binary value of a parameter of no type that is not inferred (6ey), an `int4` of three bytes.
   * (6ew) Parameters declared `numeric`, as pgJDBC's setBigDecimal sends them: compared with, inserted into and updated into each integer column, a text
     and a boolean; limit and offset; arithmetic; Described; by text and binary values, with text and binary results; beside PostgreSQL, every message, or
     its SQLSTATE where it raises an error. What the engine does not answer exactly is refused, with its tag.
-  * The drivers of build/venv (scripts/drivers_setup.sh) against the server: psycopg2 and psycopg 3 through a parametrised insert, executemany, a select by
-    parameter, a transaction that commits and one that rolls back, their rows the same; pg8000 and asyncpg refused, with their tags, until the engine
-    describes a statement (6cz's next piece).
+  * (6ex, 6ey) Parameters in coalesce, nullif, greatest, least and CASE, declared or of no type; a parameter of no type described as PostgreSQL infers it
+    (6ey), or its error at Parse (42P18, 42P08), and its value read as that type (22P02, 22003 at Bind); what is not inferred refused `untyped-parameter`.
+  * The drivers of build/venv (scripts/drivers_setup.sh) against the server: psycopg2, psycopg 3, pg8000 and asyncpg through a parametrised insert,
+    executemany, a select by parameter, a transaction that commits and one that rolls back, their rows the same.
 """
 import os
 import struct
@@ -138,7 +139,9 @@ def wire_beside(d):
         check("declared types and binary values, step %d, as PostgreSQL's" % i, a == b, (a, b))
     # refused, with their tags
     bytea = run(eng, [parse(b"", "select $1", [17]), bind(b"", [b"1"], [0]), EXEC])
-    undeclared = run(eng, [parse(b"", "select k from tp where k = $1", []), bind(b"", [binary(23, 1)], [1]), EXEC])
+    undeclared = run(eng, [parse(b"", "select k from tp where k = $1 union select k from tp where k = $2", []), bind(b"", [binary(23, 1)] * 2, [1]), EXEC])
+    # (6ey) a binary value of a parameter of no type that PostgreSQL infers is read as that type
+    inferred = [run(c, [parse(b"", "select k from tp where k = $1", []), bind(b"", [binary(23, 1)], [1]), EXEC]) for c in (eng, pg)]
     short = run(eng, [parse(b"", "select k from tp where k = $1", [23]), bind(b"", [b"\x00\x00\x01"], [1]), EXEC])
     two = run(eng, [parse(b"", "select k from tp where b = $1", [16]), bind(b"", [b"\x02"], [1]), EXEC])
     codes = run(eng, [parse(b"", "select k from tp where k = $1 or k = $2 or k = $3", [23, 23, 23]), bind(b"", [binary(23, 1)] * 3, [1, 1]), EXEC])
@@ -150,7 +153,8 @@ def wire_beside(d):
                for sql in ("select k from tp where k > $1", "insert into tp (k) values ($1) returning k")]
     check("a type the engine has not is refused parameter-types (bytea)", bytea[:2] == ("0A000", "cancho-db: refused parameter-types"), bytea[:2])
     check("a row limit where rows are answered is refused row-limit (a select, a returning)", limited == [("0A000", "cancho-db: refused row-limit")] * 2, limited)
-    check("a binary value of a parameter with no declared type is refused binary-format", undeclared[:2] == ("0A000", "cancho-db: refused binary-format"), undeclared[:2])
+    check("a binary value of a parameter of no type that is not inferred is refused binary-format", undeclared[:2] == ("0A000", "cancho-db: refused binary-format"), undeclared[:2])
+    check("(6ey) a binary value of a parameter of no type inferred int4 is read as PostgreSQL reads it", inferred[0] == inferred[1] and inferred[0][0] is None, inferred)
     check("an int4 of three bytes is refused binary-format", short[:2] == ("0A000", "cancho-db: refused binary-format"), short[:2])
     check("a boolean byte of 2 is refused binary-format", two[:2] == ("0A000", "cancho-db: refused binary-format"), two[:2])
     check("two format codes for three values, three for one, and a code of 2, are refused binary-format",
@@ -160,6 +164,7 @@ def wire_beside(d):
     described(eng, pg)
     numeric_beside(eng, pg)
     common_beside(eng, pg)
+    untyped_beside(eng, pg)
     for c in (eng, pg):
         c.close()
     srv.stop()
@@ -293,9 +298,9 @@ NUMERIC_REFUSED = [
 
 def beside(eng, pg, cases, what):
     """Each case beside PostgreSQL (6ew, 6ex): (sql, oids, values, formats, result formats, judged). "same": every message (the parameters described, the
-    columns, the rows, the tag); "run": the same, the statement not Described; "code": PostgreSQL's SQLSTATE, the engine's message its own; "untyped": the
-    same but for the description of a parameter of no type, which the engine describes `text` (6ex, open). Returns how many of each."""
-    counts = {"same": 0, "run": 0, "code": 0, "untyped": 0}
+    columns, the rows, the tag); "run": the same, the statement not Described; "code": PostgreSQL's SQLSTATE, the engine's message its own;
+    "error": PostgreSQL's SQLSTATE and message (6ey: its errors at Parse over a parameter of no type). Returns how many answered and how many raised."""
+    counts = {"same": 0, "run": 0, "code": 0, "error": 0}
     for sql, oids, values, formats, rformats, judged in cases:
         values = [v.encode() if isinstance(v, str) else v for v in values]
         got = []
@@ -304,17 +309,19 @@ def beside(eng, pg, cases, what):
             msgs = [parse(b"", sql, oids)] + ([] if judged == "run" else [STMT]) + [message(b"B", bind(b"", values, formats)[5:-2] + struct.pack(">H", len(rformats))
                                                          + b"".join(struct.pack(">H", f) for f in rformats)), DESC, EXEC]
             a = run(c, msgs)
-            got.append(a[0] if judged == "code" else (a[0], a[2], a[3], a[4], a[5], None if judged == "untyped" else c.last_params))
+            got.append(a[0] if judged == "code" else a[:2] if judged == "error" else (a[0], a[2], a[3], a[4], a[5], c.last_params))
             if judged == "code":
                 got.append(a[1])
         eng.strict = True
         if judged == "code":
             ok = got[0] == got[2] is not None and got[1] == "cancho-db: error " + got[0]
+        elif judged == "error":
+            ok = got[0] == got[1] and got[0][0] is not None
         else:
             ok = got[0] == got[1] and got[0][0] is None
         counts[judged] += 1
-        check("%s %r %r, formats %r, results %r: as PostgreSQL 16's%s" % (what, sql[:70], values, formats, rformats, " SQLSTATE" if judged == "code" else ""), ok, got)
-    return counts["same"] + counts["run"], counts["code"], counts["untyped"]
+        check("%s %r %r, formats %r, results %r: as PostgreSQL 16's%s" % (what, sql[:70], values, formats, rformats, " SQLSTATE" if judged == "code" else " error" if judged == "error" else ""), ok, got)
+    return counts["same"] + counts["run"], counts["code"] + counts["error"]
 
 
 def refused(eng, cases, what):
@@ -333,7 +340,7 @@ def numeric_beside(eng, pg):
         c.query("create table pm (k bigint primary key, pid integer)")
         c.query("create index pm_pid on pm (pid)")
         c.query("insert into pm values (10, 1), (20, 2), (30, 2)")
-    same, code, _ = beside(eng, pg, NUMERIC, "(6ew) numeric parameters")
+    same, code = beside(eng, pg, NUMERIC, "(6ew) numeric parameters")
     refused(eng, NUMERIC_REFUSED, "(6ew) numeric parameters")
     check("(6ew) the server is alive after them", eng.query("select count(*) from pn")[4] == pg.query("select count(*) from pn")[4])
     print("engine_drivers: numeric parameters (6ew), %d statements answered as PostgreSQL 16 answers them, %d raising its SQLSTATE, %d refused with their tags"
@@ -395,18 +402,22 @@ COMMON = [
     ("select coalesce($1, n), greatest($1, n, 3), least($1, b), nullif(n, $1), coalesce(b, $1) from pc order by id", I4, ["10"], [0], [], "same"),
     ("select case when id = 1 then $1 else n end, nullif(n, $1), coalesce(n, $1) from pc order by id", I8, ["30"], [0], [], "same"),
     ("select coalesce($1, d) from pc", I4, ["1"], [0], [], "code"),
-    # no type: what the statement makes of it (described `text`, open), and a simple CASE's operand of no type made a text before it compares
+    # no type: described as PostgreSQL infers it (6ey), and a simple CASE's operand of no type made a text before it compares; PostgreSQL's errors at Parse
+    # where it cannot type one (42P18) or types it twice (42P08), its message too
     ("select coalesce($1, 'z'), coalesce($2, $3), nullif($4, 'x'), greatest($5, $6)", [0] * 6, ["x", None, "y", "x", "a", "b"], [0], [], "same"),
     *[("select coalesce($1, n), coalesce(n, $2), greatest($3, b), nullif($4, n), nullif(n, $5), case when id = 1 then $6 else n end from pc order by id", [0] * 6,
-       [v] * 6, [0], [], "untyped") for v in ("10", None)],
-    ("select nullif($1, $2)", [0, 23], ["5", "6"], [0], [], "untyped"),
-    ("select coalesce($1, $2), greatest($3, $4)", [0, 1043, 0, 1043], ["x", None, None, "y"], [0], [], "untyped"),
-    ("select id from pc where coalesce(n, $1) > 15 order by id", U1, ["20"], [0], [], "untyped"),
-    ("update pc set n = coalesce($1, n) where id = 2", U1, ["33"], [0], [], "untyped"),
+       [v] * 6, [0], [], "same") for v in ("10", None)],
+    ("select nullif($1, $2)", [0, 23], ["5", "6"], [0], [], "same"),
+    ("select coalesce($1, $2), greatest($3, $4)", [0, 1043, 0, 1043], ["x", None, None, "y"], [0], [], "same"),
+    ("select id from pc where coalesce(n, $1) > 15 order by id", U1, ["20"], [0], [], "same"),
+    ("update pc set n = coalesce($1, n) where id = 2", U1, ["33"], [0], [], "same"),
     ("select case $1 when 'x' then 1 else 2 end, case $2 when d then 1 else 2 end from pc order by id", U2, ["x", "x"], [0], [], "same"),
     ("select nullif('a', d), nullif(null, n), nullif('5', n) from pc order by id", [], [], [0], [], "same"),
     ("select case $1 when n then 1 else 2 end from pc", U1, ["1"], [0], [], "code"),
     *[(sql, [], [], [0], [], "code") for sql in ("select case '1' when 1 then 'a' end", "select case null when 1 then 'a' else 'b' end")],
+    ("select $1 is null", U1, ["a"], [0], [], "error"),
+    ("select coalesce($1, n), nullif(n, $1) from pc order by id", U1, ["10"], [0], [], "same"),
+    ("select $1, coalesce($1, n) from pc", U1, ["10"], [0], [], "error"),
     ("select * from pc order by id", [], [], [0], [], "same"),
 ]
 # refused by the engine, with their tags, where PostgreSQL answers (or raises an error the engine does not compute)
@@ -419,9 +430,6 @@ COMMON_REFUSED = [
     ("select coalesce($1, d) from pc union all select d from pc", V1, ["m"], [0], "engine-unsupported"),
     ("select (select coalesce($1, d) from pc where id = 1)", V1, ["m"], [0], "subquery"),
     ("select coalesce($1, d)::varchar from pc", V1, ["m"], [0], "engine-unsupported"),
-    ("select $1 is null", U1, ["a"], [0], "engine-unsupported"),
-    # a parameter of no type in two places (as anywhere: 6dp 8)
-    ("select coalesce($1, n), nullif(n, $1) from pc", U1, ["10"], [0], "engine-unsupported"),
 ]
 
 
@@ -433,11 +441,97 @@ def common_beside(eng, pg):
         # (a table whose name is the cast the lowering writes a NULLIF's null under: its column is no NULLIF's null)
         c.query('create table "nullif" (id integer primary key, d text)')
         c.query("insert into \"nullif\" values (1, 'x'), (2, 'y')")
-    same, code, untyped = beside(eng, pg, COMMON, "(6ex) parameters in coalesce, nullif, greatest, least, CASE")
+    same, code = beside(eng, pg, COMMON, "(6ex) parameters in coalesce, nullif, greatest, least, CASE")
     refused(eng, COMMON_REFUSED, "(6ex) parameters in coalesce, nullif, greatest, least, CASE")
     check("(6ex) the server is alive after them", eng.query("select * from pc order by id")[4] == pg.query("select * from pc order by id")[4])
     print("engine_drivers: coalesce, nullif, greatest, least and CASE over parameters (6ex), %d statements answered as PostgreSQL 16 answers them, %d raising its "
-          "SQLSTATE, %d answered but for a parameter of no type described text, %d refused with their tags" % (same, code, untyped, len(COMMON_REFUSED)))
+          "SQLSTATE, %d refused with their tags" % (same, code, len(COMMON_REFUSED)))
+
+
+# (6ey) parameters of no type (pgJDBC's stringtype=unspecified, setNull, asyncpg): each described as PostgreSQL 16 infers it, its value read as that type,
+# PostgreSQL's error where it cannot type one. On the table `pu` (id, n integer, b bigint, s smallint, d text, f boolean, ts timestamp, tz timestamptz)
+U3 = [0, 0, 0]
+UNTYPED = [
+    ("select $1", U1, ["a"], [0], [], "same"),
+    ("select $1, $2 from pu order by id", U2, ["a", None], [0], [], "same"),
+    *[("select id from pu where %s order by id" % w, U1, [v], [0], [], "same") for w, v in (
+        ("id = $1", "2"), ("$1 = id", "2"), ("b = $1", "200"), ("s = $1", "3"), ("d = $1", "x"), ("f = $1", "t"), ("ts = $1", "2020-01-01"),
+        ("tz = $1", "2020-01-01 00:00+00"), ("d like $1", "x%"), ("id <> $1", " 1 "), ("n >= $1", "+11"), ("id in ($1, 3)", "1"), ("$1 in (1, 2)", "1"),
+        ("n in ($1, b)", "10"), ("n = $1 or $1 is null", None), ("$1::int is null or n = $1", "10"), ("$1 between 1 and n", "5"), ("f = $1 and $1", "true"),
+        ("upper(d) = upper($1)", "X"), ("length($1) = id", "ab"), ("$1 || d = 'ax'", "a"))],
+    ("select id from pu where id = $1", U1, [binary(23, 2)], [1], [1], "same"),
+    ("select id from pu where b = $1", U1, [binary(20, 200)], [1], [1], "same"),
+    ("select id from pu where f = $1 order by id", U1, [binary(16, False)], [1], [1], "same"),
+    ("select $1 + 1, n + $1, b * $1, n % $1, s - $1 from pu order by id", U1, ["3"], [0], [], "same"),
+    ("select coalesce($1, n), greatest($1, n, b), case when $2 then $1 end, not $2 from pu order by id", U2, ["7", "f"], [0], [], "same"),
+    ("select $1::int, $2::bigint, cast($3 as smallint)", U3, ["1", "2", "3"], [0], [], "same"),
+    ("select $1::text, $1", U1, ["a"], [0], [], "same"),
+    ("select n, $1 from pu group by n order by n", U1, ["a"], [0], [], "same"),
+    ("select id from pu order by id limit $1 offset $2", U2, ["2", "1"], [0], [], "same"),
+    ("select $1::int from (select 1) x", U1, ["4"], [0], [], "same"),
+    # (a client's cast next to its parameter in a statement the server does not follow: typed by it, the item named `int4`)
+    ("select $1::int from pu where id in (select id from pu where n = $1::int)", U1, ["10"], [0], [], "same"),
+    ("select id from pu where n = $1::int union select id from pu where b = $2::bigint order by id", U2, ["10", "200"], [0], [], "same"),
+    ("insert into pu (id, n, d) values ($1, $2, $3)", U3, ["10", "11", "k"], [0], [], "same"),
+    ("insert into pu values ($1, $2, $3, $4, $5, $6, $7, $8)", [0] * 8, ["11", "1", "2", "3", "q", "yes", "2021-02-03 04:05:06", None], [0], [], "same"),
+    ("insert into pu (id, n) values ($1, $1)", U1, ["12"], [0], [], "same"),
+    ("update pu set d = $1, b = $2 where id = $3", U3, ["w", "7", "10"], [0], [], "same"),
+    ("update pu set d = $1 where n = $1", U1, ["11"], [0], [], "same"),
+    ("delete from pu where id = $1", U1, ["12"], [0], [], "same"),
+    # binary result formats for a statement that answers no rows, as asyncpg binds every statement (6ey)
+    ("insert into pu (id, n) values ($1, $2)", U2, [binary(23, 13), binary(23, 1)], [1], [1], "same"),
+    ("delete from pu where id = $1", U1, [binary(23, 13)], [1], [1], "same"),
+    # PostgreSQL's errors at Parse: no type (42P18), two types or one left unknown (42P08)
+    *[(sql, U2 if "$2" in sql else U1, ["1", "1"] if "$2" in sql else ["1"], [0], [], "error") for sql in (
+        "select $1 is not null", "select $2::int", "select $1 from pu where n = $1", "select id from pu where $1 is null or n = $1",
+        "select $1 from pu limit $1", "update pu set n = $1, b = $1", "insert into pu (id, d) values ($1, $1)", "select $1 is null, $1 = 1")],
+    # PostgreSQL's errors at Bind: a value its type does not read (22P02) or out of its range (22003)
+    *[("select id from pu where %s = $1" % c, U1, [v], [0], [], "error") for c, v in (
+        ("id", "x"), ("id", "1.5"), ("id", "2147483648"), ("s", "40000"), ("b", "9223372036854775808"), ("f", "maybe"), ("id", ""), ("id", "1__0"))],
+]
+# a parameter of no type that the engine does not type (a statement in parts, an operator over it alone, a type it does not name): its Describe refused
+UNTYPED_DESCRIBE = [
+    "select id from pu where n in (select n from pu where d = $1)",
+    "select $1 from (select 1) x",
+    "select id from pu where n = $1 union select id from pu where b = $2",
+    "select -$1",
+    "select $1::timestamp with time zone",
+    "select $1::int[]",
+    # (one PostgreSQL's Parse raises 42883 for, lower(integer), before it would find the parameter of no type: neither error is the engine's to say)
+    "select id from pu where lower(n) = 'a' or $1 is null",
+]
+# refused by the engine where PostgreSQL reads the value
+UNTYPED_REFUSED = [
+    ("select id from pu where id = $1", U1, ["0x1f"], [0], "engine-unsupported"),
+    ("select id from pu where ts = $1", U1, ["garbage"], [0], "engine-unsupported"),
+    # (a timestamp before an integer: the Bind reads no value past one of a type it is not followed in, as PostgreSQL may raise that one's error first)
+    ("select id from pu where ts = $1 and id = $2", U2, ["garbage", "x"], [0], "engine-unsupported"),
+]
+
+
+def untyped_beside(eng, pg):
+    """6ey: parameters of no type beside PostgreSQL; then the Describes refused untyped-parameter and the values refused."""
+    for c in (eng, pg):
+        c.query("create table pu (id integer primary key, n integer, b bigint, s smallint, d text, f boolean, ts timestamp, tz timestamptz)")
+        c.query("insert into pu values (1, 10, 100, 1, 'x', true, '2020-01-01', '2020-01-01 00:00+00'), (2, null, 200, 2, null, false, null, null), "
+                "(3, 30, null, 3, 'z', null, null, null)")
+    same, code = beside(eng, pg, UNTYPED, "(6ey) parameters of no type")
+    for sql in UNTYPED_DESCRIBE:
+        a = run(eng, [parse(b"", sql, [0] * sql.count("$")), STMT])
+        check("(6ey) parameters of no type: the Describe of %r refused untyped-parameter" % sql, a[:2] == ("0A000", "cancho-db: refused untyped-parameter"), a[:2])
+    refused(eng, UNTYPED_REFUSED, "(6ey) parameters of no type")
+    # (a client's cast after a blank, in a statement the server does not follow: its parameter described as the client's cast types it (6et 3), as
+    # PostgreSQL describes it; the columns are not, the statement refused as it runs (6dp 8))
+    sql = "select $1 ::integer, n from pu where n in (select n from pu where id = $1)"
+    got = []
+    for c in (eng, pg):
+        c.last_params = None
+        run(c, [parse(b"", sql, [0]), STMT])
+        got.append(c.last_params)
+    check("(6ey) parameters of no type: the parameters of %r described as PostgreSQL's" % sql, got[0] == got[1] == [23], got)
+    check("(6ey) the server is alive after them", eng.query("select * from pu order by id")[4] == pg.query("select * from pu order by id")[4])
+    print("engine_drivers: parameters of no type (6ey), %d statements answered as PostgreSQL 16 answers them, %d raising its SQLSTATE and message, %d "
+          "Describes refused untyped-parameter, %d values refused with their tags" % (same, code, len(UNTYPED_DESCRIBE), len(UNTYPED_REFUSED)))
 
 
 def described(eng, pg):
@@ -554,7 +648,20 @@ def asyncpg_():
     import asyncpg
     async def go():
         c = await asyncpg.connect(host="127.0.0.1", port=port, user="u", database="main", password="x", ssl=False)
-        return await c.fetch("select k from p2 where k = $1", 1)
+        await c.execute("create table pa (k bigint primary key, v text, n integer)")
+        await c.execute("insert into pa values ($1, $2, $3)", 1, "a", -5)
+        for k, v, n in [(2, "b", 7), (3, "it's", None), (4000000000, "", 2147483647)]:
+            await c.execute("insert into pa values ($1, $2, $3)", k, v, n)
+        try:
+            async with c.transaction():
+                await c.execute("insert into pa values ($1, $2, $3)", 5, "gone", 0)
+                raise KeyError("rolled back")
+        except KeyError:
+            pass
+        r = [tuple(x) for x in await c.fetch("select k, v, n from pa where k >= $1 order by k", 2)]
+        r.append(tuple((await c.fetch("select count(*) from pa"))[0]))
+        await c.close()
+        return r
     return asyncio.run(go())
 say("psycopg 3", psycopg3); say("psycopg2", psycopg2_); say("pg8000", pg8000_); say("asyncpg", asyncpg_)
 '''
@@ -575,8 +682,7 @@ def drivers(d):
     check("psycopg 3 against the engine alone: parameters, executemany, a commit and a rollback", lines.get("psycopg 3") == want, (lines.get("psycopg 3"), out.stderr[-300:]))
     check("psycopg2 against the engine alone, the same rows", lines.get("psycopg2") == want, lines.get("psycopg2"))
     check("pg8000 against the engine alone (6da), the same rows", lines.get("pg8000") == want, lines.get("pg8000"))
-    check("asyncpg is not yet served: it reads the parameters' types, which are text where PostgreSQL infers them (6cz's third piece)",
-          lines.get("asyncpg", "").startswith("error") and "expected str, got int" in lines.get("asyncpg", ""), lines.get("asyncpg"))
+    check("asyncpg against the engine alone (6ey: it reads the parameters' types PostgreSQL infers), the same rows", lines.get("asyncpg") == want, lines.get("asyncpg"))
     check("the server is alive after the drivers", srv.alive())
     srv.stop()
 

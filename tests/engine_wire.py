@@ -421,6 +421,9 @@ def differential(d, tls=None, between=None):
         if params is not None:
             # the order of the messages: PostgreSQL's for a statement that succeeds (6am)
             order = b"12EZ" if err else b"12T" + b"D" * len(rows) + b"CZ" if names is not None else b"12nCZ"
+            # (6ey: a value the Bind reads as its parameter's type, an error there; a parameter's type in conflict, or none, an error of the Parse)
+            if err in ("22P02", "22003") and seen == b"1EZ" or err in ("42P08", "42P18") and seen == b"EZ":
+                order = seen
             if seen != order:
                 got = (got, seen)
         if got != want:
@@ -566,8 +569,8 @@ def statements_wire(srv):
     nofrom = c.extended("select $1::bigint + 1, (select count(*) from sw2), exists (select 1 from sw2 where id = $1::bigint)", ["2"])
     derived = c.extended("select sw2.x from sw2, (select $1::bigint as k) p where sw2.id = p.k", ["1"])
     bare = c.extended("select $1", ["abc"])
-    check("a SELECT with no FROM of a parameter's cast, a subquery and an exists, one as a derived table, and a bare parameter refused (PostgreSQL types it text: 6dk 2), by the extended protocol",
-          (nofrom[0], nofrom[2], nofrom[4], derived[4]) == (None, [b"?column?", b"count", b"exists"], [[b"3", b"2", b"t"]], [[b"10"]]) and (bare[0], bare[1]) == ("0A000", "cancho-db: refused engine-unsupported"),
+    check("a SELECT with no FROM of a parameter's cast, a subquery and an exists, one as a derived table, and a bare parameter typed text, as PostgreSQL types it (6ey), by the extended protocol",
+          (nofrom[0], nofrom[2], nofrom[4], derived[4]) == (None, [b"?column?", b"count", b"exists"], [[b"3", b"2", b"t"]], [[b"10"]]) and (bare[0], bare[3], bare[4]) == (None, [25], [[b"abc"]]),
           (nofrom, derived, bare))
     wr = c.extended("with u as (update sw2 set x = x + $1::integer returning id) select count(*) from u", ["5"])
     after = c.query("select x from sw2 order by id")
@@ -622,7 +625,7 @@ def extended_protocol(srv):
     # what is refused, each with its tag
     refusals = [("describe-statement", parse(b"", "insert into ext values (9, $1) returning k") + M(b"D", b"S\0") + sync, b"1EZ"),
                 ("parameter-types", M(b"P", b"\0select $1 from ext\0" + struct.pack(">HI", 1, 17)) + sync, b"EZ"),   # a type the engine has not (6cz): bytea
-                ("binary-format", parse(b"", "select v from ext where k = $1") + M(b"B", b"\0\0" + struct.pack(">HHHi", 1, 1, 1, 4) + struct.pack(">i", 1) + struct.pack(">H", 0)) + execute + sync, b"1EZ"),
+                ("binary-format", parse(b"", "select v from ext where k = -$1") + M(b"B", b"\0\0" + struct.pack(">HHHi", 1, 1, 1, 4) + struct.pack(">i", 1) + struct.pack(">H", 0)) + execute + sync, b"1EZ"),
                 ("binary-format", parse(b"", "select v from ext") + M(b"B", b"\0\0" + struct.pack(">HHHH", 0, 0, 1, 2)) + execute + sync, b"1EZ"),   # a result format of 2
                 # (a column whose binary form the engine does not write, 6ei 4: refused when it would be described)
                 ("binary-format", parse(b"", "select v, interval '1 day' from ext") + M(b"B", b"\0\0" + struct.pack(">HHHH", 0, 0, 1, 1)) + execute + sync, b"12EZ"),

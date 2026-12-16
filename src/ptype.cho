@@ -89,7 +89,7 @@ pub fn any_in[&q, &s, &t](w: &q exec.Work, sql: &s [byte], toks: &t [int], n: in
 
 // The type of the `Col` at `at` of `e`, from its table's definition in the tree `root`: a type, 0 if there is none to say (no such table or column), or a
 // refusal.
-fn col_type[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], at: int) -> [file_read] int {
+pub fn col_type[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], at: int) -> [file_read] int {
     if at + 5 > len(e) {
         return exec.malformed();
     }
@@ -259,7 +259,7 @@ fn exprs[&z, &q, &x, &k](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x 
 }
 
 // The type of the column named at `name` (a `Name`) of the table whose `Name` is at `table`: as `col_type`.
-fn named_type[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], table: int, name: int) -> [file_read] int {
+pub fn named_type[&z, &q, &x](p: &!z pager.Pager, w: &!q exec.Work, root: int, e: &x [byte], table: int, name: int) -> [file_read] int {
     let tn = commit.be(e, table, 2);
     let cn = commit.be(e, name, 2);
     var ty = 0;

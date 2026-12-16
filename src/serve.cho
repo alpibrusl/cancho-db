@@ -36,6 +36,8 @@ import cdb.wipe;
 import cdb.shadowmode;
 import cdb.servein;
 import cdb.sessq;
+import cdb.pinfer;
+import cdb.jdbcmeta;
 import std.io;
 import tls;
 
@@ -1001,9 +1003,10 @@ fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap:
         }
         return wire.empty_query(out, p);
     }
-    // the result formats it was bound with (6ei 4): binary ones for a statement that only reads, which is refused before it runs if a column is not written so
+    // the result formats it was bound with (6ei 4): binary ones for a statement that only reads, which is refused before it runs if a column is not written so,
+    // or for one that answers no rows, which has none to write (asyncpg binds every statement so, 6ey)
     let fa = messages.formats_at();
-    if wire.any_binary(xi[fa..fa + 65]) && !drive.reads_only(sub, ar[sa..sa + sl]) {
+    if wire.any_binary(xi[fa..fa + 65]) && !drive.reads_only(sub, ar[sa..sa + sl]) && wire.rows_kind(ar[sa..sa + sl]) != 0 {
         return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "binary-format");
     }
     var fi = 0;
@@ -1018,6 +1021,40 @@ fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap:
         xi[3] = was;
         xi[4] = described;
         xi[5] = xi[5] - 1;
+    }
+    return p;
+}
+
+// Parse (6am): the statement kept, each parameter its Parse declared no type for written with the type PostgreSQL infers (src/pinfer.cho,
+// docs/m3-engine.md 6ey), read in the tree the session reads; or PostgreSQL's error at Parse when a parameter's type cannot be determined.
+fn parse_step[&z, &q, &b, &i, &a, &x, &o, &r, &t](pg: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, body: &i [byte], ar: &!a [byte], xi: &!x [int], out: &!o [byte], at: int, roots: &!r [int], st: &!t [int]) -> [file_read] int {
+    var p = at;
+    region pt {
+        let tys = alloc_slice[pt](len(body) + 4 * pinfer.most(), byte_of(0));
+        let got = alloc_slice[pt](2, 0);
+        var root = roots[st[28]];
+        if session.state(st[8..16]) != session.idle() {
+            root = session.tree(st[8..16]);
+        }
+        let m = pinfer.at_parse(pg, w, sub, body, root, session.state(st[8..16]) != session.failed(), tys, got);
+        if got[0] >= 2 {
+            let num = alloc_slice[pt](8, byte_of(0));
+            num[0] = byte_of('$');
+            let ne = wire.put_digits(got[1], num, 1);
+            if len(body) > 0 && int_of(body[0]) == 0 {
+                // (the unnamed statement before it is gone, as PostgreSQL drops it when a Parse begins)
+                xi[0] = 0 - 1;
+            }
+            if got[0] == 3 {
+                p = messages.fails(out, at, st, "42P08", "inconsistent types deduced for parameter ", num[0..ne]);
+            } else if got[0] == 4 {
+                p = messages.fails(out, at, st, "42P08", "could not determine data type of parameter ", num[0..ne]);
+            } else {
+                p = messages.fails(out, at, st, "42P18", "could not determine data type of parameter ", num[0..ne]);
+            }
+        } else {
+            p = messages.parse_message(body, tys, m, ar, xi, out, at, st);
+        }
     }
     return p;
 }
@@ -1056,6 +1093,11 @@ fn describe_statement[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](he
     let shown = sk >= 1 && sk <= sessq.shows();
     if np < 0 || kind == 2 || kind == 1 && !shown && (!drive.reads_only(sub, ar[sa..sa + sl]) && !quiet || drive.locks(sub, ar[sa..sa + sl])) {
         return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "describe-statement");
+    }
+    // (a parameter of no type that src/pinfer.cho could not type, 6ey; pgJDBC's metadata, whose parameters are described `text` as before 6ey, and a failed
+    // transaction, which answers 25P02, apart)
+    if session.state(st[8..16]) != session.failed() && wire.untyped(ar[sa..sa + sl], np, decl) && !jdbcmeta.recognized(ar[sa..sa + sl]) {
+        return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "untyped-parameter");
     }
     let p = wire.parameter_description(out, at, ar[sa..sa + sl], np, decl);
     if kind == 0 {
@@ -1240,7 +1282,7 @@ fn step[&h, &c, &g, &z, &q, &b, &i, &o, &r, &t, &a, &x, &n, &j](heap: &!h Heap, 
                 } else if t == 'P' || t == 'B' || t == 'D' || t == 'E' || t == 'C' || t == 'H' || t == 'F' {
                     if st[2] == 0 {
                         if t == 'P' {
-                            op = messages.parse_message(buf[5..n], ar, xi, out, op, st);
+                            op = parse_step(pg, w, sub, buf[5..n], ar, xi, out, op, roots, st);
                         } else if t == 'B' {
                             op = messages.bind_message(buf[5..n], ar, xi, out, op, st);
                         } else if t == 'D' && n > 5 && int_of(buf[5]) == 'S' {

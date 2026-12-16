@@ -89,13 +89,13 @@ def lists(P):
         ("select a.id, b.id from hta a join htb b on b.g = a.g where right(b.nm, -2) = 'c' or right(a.nm, -1) = 'b' order by 1, 2", "order"),
         ("select a.id from hta a left join htb b on b.id = a.id and left(b.nm, -3) = '' where a.g > -3 order by 1", "order"),
         ("select a.id, b.id from hta a join htb b on b.g = a.g where b.id > -1 and (a.id < - 3 or a.id > 2) order by 1, 2", "order"),
+        # 3a. a bare parameter where PostgreSQL's type is not text: refused until 6ey, which types it `boolean` as PostgreSQL does
+        (P("select id from hta where $1", "true"), "set"),
     ]
     unsup = [
         # 2b. `exists` over a SELECT the engine refuses: the tag of `in (select` and `(select`
         ("select id from hta where exists (select 1 from nosuch)", "42P01", "subquery"),
         ("select id from hta where exists (select row_number() over () from htb)", None, "subquery"),
-        # 3a. a bare parameter where PostgreSQL's type is not text
-        (P("select id from hta where $1", "true"), None, "engine-unsupported"),
         # 3c. past a bigint
         ("select 99999999999999999999", None, "engine-unsupported"),
         ("select -9223372036854775808", None, "engine-unsupported"),

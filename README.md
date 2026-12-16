@@ -100,7 +100,10 @@ transaction):
     column rounded as PostgreSQL rounds it (22003 past its range) or in a text column, added, subtracted and multiplied exactly, used as `limit` and
     `offset`, and answered in text or binary (6ew); and either, or an `int4`, `int8` or untyped one, given to `coalesce`, `nullif`, `greatest`,
     `least` or a CASE, typed by PostgreSQL's rule (`varchar` before `text` a `varchar`, integers among `numeric`s a `numeric`) and described,
-    answered and refused (42804, 42883) as PostgreSQL 16 does (6ex);
+    answered and refused (42804, 42883) as PostgreSQL 16 does (6ex); and a parameter a Parse declares no type for (pg8000, asyncpg, pgJDBC's
+    `stringtype=unspecified`), typed as PostgreSQL 16 infers it from where it stands, described so, its value read by that type at the Bind
+    (22P02, 22003), or PostgreSQL's 42P18 or 42P08 at the Parse; one in a statement it does not follow (a subquery, a UNION) has its Describe
+    refused `untyped-parameter` (6ey);
   - `check` constraints of any expression it computes, including `~`, `!~` and `length`;
   - references to another table's key, with `on delete cascade` and `set null`.
 - **History**: `AS OF` a commit, and an erase that removes a row and every past version of it from the file,
@@ -121,8 +124,8 @@ How it is held to that: a differential against PostgreSQL (random histories of 3
 thousand fixed statements, and a list of what is refused on purpose with PostgreSQL's answer beside it), the crash and
 fault tests, and over 3,000 mutants. Each mutant is a deliberate fault that some test must catch.
 
-**Drivers on the engine alone:** psql, psycopg2, psycopg 3 and pg8000; asyncpg not yet (it reads the types of a statement's parameters, which the
-engine does not infer). Through the proxy, all five.
+**Drivers on the engine alone:** psql, psycopg2, psycopg 3, pg8000 and asyncpg (which reads the types of a statement's parameters: the engine
+infers them as PostgreSQL does, 6ey). Through the proxy, all five.
 
 **Its clients.** [`cancho-hooks`](https://github.com/alpibrusl/cancho-hooks) runs on it: its own history test passes 43
 checks across its 11 scenarios (seven statements that make PostgreSQL roles cut from a copy of the test, nothing else
@@ -172,8 +175,8 @@ the engine. Its later checks are to be counted again.
   (`pg_index`, `pg_tables`), a relation's oid as PostgreSQL numbers it, every other view of `information_schema`, the views' `..._catalog`
   columns, PostgreSQL's own rows in them (a statement they could reach is refused `catalog-system`), a temporary table's rows (a view read
   while one is held is refused `catalog-temporary`), `column_default` where it depends on how a default was written, an identity's columns,
-  `generation_expression`, `coalesce` or a CASE of a view's column (6dt); a Describe gives `text` for an uncast parameter compared with a
-  view's column where PostgreSQL gives `name`;
+  `generation_expression`, `coalesce` or a CASE of a view's column (6dt); the Describe of a parameter of no type compared with a view's
+  column, which PostgreSQL types `name`, is refused;
 - a join whose nested loop passes a bound of work (refused after 2 to 9 seconds, measured: three derived tables of 303 rows or four views
   of 301 joined by a comma, two tables of 7,400 rows joined by an `on`) is refused `engine-too-big` where PostgreSQL's hash join answers:
   no join method but the nested loop, with two shortcuts: the first table filtered by its own conditions first (6dt 8, 6dw 2), and a later
@@ -189,7 +192,7 @@ the engine. Its later checks are to be counted again.
 - taking over a database PostgreSQL holds. The shadow run that will do it is built: the proxy copies every client's bytes
   (`shadow=PORT`, or `tee-only` to follow an application unchanged) to a comparator, `build/shadow`, which loads what PostgreSQL
   holds into an engine of its own, replays each transaction there and reports any answer or committed row that differs. Under the
-  eight end-to-end suites nothing differs but the engine's description of a parameter with no type, which is open. It has not
+  eight end-to-end suites nothing differs. It has not
   yet followed a real application for 24 hours.
 
 It is not a speed project: a commit costs about 2.1 to 2.4 ms with its log signed and recorded, 1.4 to 1.5 ms without, on the test

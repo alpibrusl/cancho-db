@@ -401,12 +401,14 @@ def catalog(d):
     check("6dt: what is refused through the server is refused with its tag (catalog-system, catalog-type, catalog-relation), where PostgreSQL answers",
           sorted(e[1] for e, _ in refused) == sorted(["cancho-db: refused catalog-system"] * 2 + ["cancho-db: refused catalog-type"] * 2 + ["cancho-db: refused catalog-relation"] * 2)
           and all(p[0] is None for _, p in refused), [(e[:2], p[:2]) for e, p in refused])
-    # the type of a parameter compared with `table_name`, as Describe says it: PostgreSQL's `name`; the engine's `text`, as for every parameter it is not told
-    # the type of (6dq 1: written down in docs/m3-engine.md 6dt as built, where the gate expected 19); the column's, PostgreSQL's
+    # the type of a parameter of no type compared with `table_name`: PostgreSQL's `name`, which src/pinfer.cho does not infer over a view of the catalogue, so
+    # the Describe is refused `untyped-parameter` (6ey); declared `text`, the columns' type as PostgreSQL's (19)
     desc = "select column_name from information_schema.columns where table_name = $1"
     pd = both(lambda x: (x.raw(_p(b"", desc) + ew.message(b"D", b"S\0") + _S), getattr(x, "last_params", None)))
-    check("6dt: Describe of a statement comparing a parameter with `table_name`: the columns' type as PostgreSQL's (19), the parameter's text (25; PostgreSQL 19)",
-          pd[0][0][0] is None and pd[0][1] == [25] and pd[1][1] == [19] and pd[0][0][3] == pd[1][0][3] == [19], (pd[0][0][:4], pd[0][1], pd[1][0][:4], pd[1][1]))
+    pt = both(lambda x: (x.raw(_p(b"", desc, [25]) + ew.message(b"D", b"S\0") + _S), getattr(x, "last_params", None)))
+    check("6dt: Describe of a statement comparing a parameter of no type with `table_name`: refused untyped-parameter (PostgreSQL 19); declared text, the "
+          "columns' type as PostgreSQL's (19)", pd[0][0][:2] == ("0A000", "cancho-db: refused untyped-parameter") and pd[1][1] == [19]
+          and pt[0][0][0] is None and pt[0][1] == pt[1][1] == [25] and pt[0][0][3] == pt[1][0][3] == [19], (pd[0][0][:4], pd[1][1], pt[0][0][:4], pt[0][1], pt[1][0][:4]))
     pc.close()
 
     def tried(f):

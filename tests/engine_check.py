@@ -887,47 +887,10 @@ def jselect(g, tables):
 VIA = [0]
 
 
-def as_parsed(sql):
-    """`sql` as the server's Parse keeps a statement that declares no type (`wire.typed`, docs/m3-engine.md 6et): a `::` written right after a `$k` outside a
-    string, a quoted name or a comment set apart by a blank, so that a cast next to its parameter is only ever a declared one. The test program has no Parse."""
-    out, i, n = [], 0, len(sql)
-    while i < n:
-        c, j = sql[i], i
-        if sql.startswith("--", i):
-            j = sql.find("\n", i)
-            j = n if j < 0 else j
-        elif sql.startswith("/*", i):
-            depth, j = 1, i + 2
-            while j < n and depth > 0:
-                if sql.startswith("*/", j):
-                    depth, j = depth - 1, j + 1
-                elif sql.startswith("/*", j):
-                    depth, j = depth + 1, j + 1
-                j += 1
-        elif c in "'\"":
-            k = sql.find(c, i + 1)
-            j = n if k < 0 else k + 1
-        elif c == "$" and i + 1 < n and "0" <= sql[i + 1] <= "9":
-            j = i + 1
-            while j < n and "0" <= sql[j] <= "9":
-                j += 1
-            out.append(sql[i:j] + (" " if sql.startswith("::", j) else ""))
-            i = j
-            continue
-        if j == i:
-            j = i + 1
-        out.append(sql[i:j])
-        i = j
-    return "".join(out)
-
-
-def fed(lines):
-    """The lines as the test program is fed them: a statement after a `!params` line as the server's Parse keeps it."""
-    return [as_parsed(l) if k > 0 and lines[k - 1].startswith("!params") else l for k, l in enumerate(lines)]
-
-
 def run_engine(path, lines):
-    lines = fed(list(lines))
+    # (a statement after a `!params` line is taken by the test program as the server's Parse and Bind take it: the types PostgreSQL infers written into it, a
+    # `::` the text writes right after a `$k` set apart by a blank, src/pinfer.cho and `wire.typed`, docs/m3-engine.md 6et, 6ey)
+    lines = list(lines)
     # Every run of the test program ends by holding each built index to its table's rows (docs/m3-engine.md 6bo): an index that has an entry too many or too few after
     # whatever the run did (statements that failed, transactions rolled back, a table dropped, a crash before it) ends the test.
     if os.environ.get("INDEX_EVERY"):
@@ -2696,10 +2659,6 @@ UNSUP = [
     ("select k from fz union select 'x'::text from fz", "42804"),
     ("select 1 union select 2", None),
     ("select k from fz except select n from fz", None),
-    # a parameter in a join whose value is wrong for the type it meets (6cs): PostgreSQL raises it when it binds, the engine refuses it, rows or none
-    (P("select fz.k from fz join fw on fw.wk = fz.k where fz.n = $1", "abc"), "22P02"),
-    (P("select fz.k from fz join fw on fw.wk = fz.k and fw.m = $1", "abc"), "22P02"),
-    (P("select fz.k from fz join fw on fw.wk = fz.k + 100 where fz.n = $1", "abc"), "22P02"),        # and no pair of rows to compute it at
     # a disjunction deeper down, inside a disjunct (6cr): not spread, and the disjunct that holds it does not lower
     # an EXISTS with two disjunctions among its conjuncts (6cr): the last is spread, and the other, which names the statement around, does not lower (answered since 6ds 1: UNSUPNOW)
     ("select split_part(s, ',') from ft", "42883"),                                     # beyond U+D7FF: PostgreSQL has it (in UTF8), the engine does not write it
@@ -2709,18 +2668,11 @@ UNSUP = [
     ("select nullif(k) from fz", "42601"),                   # one argument: PostgreSQL's grammar has two
     ("select k, nullif(n, 'x') from fz", "22P02"),           # 'x' read as an integer, before any row
     (P("insert into fz (k, n) select $1::integer, nullif($2::integer, -1)::smallint", "5", "70000"), "22003"),   # out of range for smallint
-    (P("select k from fz where n > $1 or k = $1 + 1", "1"), None),          # a use under an operator: no column gives it its type
-    (P("select k from fz where k = $1 or n = $1", "abc"), "22P02"),         # its text no number: PostgreSQL's error is at Bind, before any row
-    (P("select k from fz where k = $1 or $1 is null", "1"), None),          # a use that meets no type
-    (P("select $1 from fz where k = $1", "1"), "42P08"),                    # among the items
-    (P("select k from fz where k = $1 and $1 = 5", "1"), None),             # compared with a constant
     (P("select k from ft where k = $1 or s = $1", "1"), "42883"),           # two types: integer = text
-    (P("select k from ft where s = $1 or k = $1", "1"), "42883"),           # and the other way
     (P("select k from fz where k = $1 and length($1) > 0", "1"), "42883"),  # a function's argument
     (P("select k from fz where k = $1 and $1 like '1%'", "1"), "42883"),   # PostgreSQL reads the second as an integer, the evaluator as a text
     (P("select k from fz where $1 between k and n or $1 like '1%'", "1"), "42883"),   # BETWEEN's two typed uses beside one with none
     (P("select k from ft where $1 between k and s", "1"), "42883"),         # BETWEEN's two uses, of two types
-    (P("select k from fz where n > $1 or k = $1::integer", "1"), None),     # one use bare, one cast
     ("select k from fz where exists (select 1 / m from fw)", None),             # PostgreSQL computes no item of an EXISTS; the engine would (1 / 0 at a row), and refuses
     ("insert into fz values (1, 1) on conflict (n) do nothing", "42P10"),                       # no unique index on it
     ("insert into fz values (1, 1) on conflict (k) do update set k = excluded.k", None),           # the key, assigned
@@ -2921,12 +2873,6 @@ UNSUP = [
     ("alter table fz alter column n type bigint", None),                                              # a change of type
     ("create index fzp on fz (n) where n > 1", None),                                                 # a condition that is no boolean column
     ("create index fzp on fz (n) where n", "42804"),
-    # parameters (6w): PostgreSQL gives one the type of its first use, and refuses one that meets no type
-    (P("select $1::bigint, $1::text from fz", "1"), None),              # and with two casts
-    (P("select k from fz where $1 in (k, 1)", "2"), None),               # and so does IN
-    (P("select k from fz where n in ($1, k::bigint)", "2"), None),       # a parameter among integers of two widths
-    (P("select k from fz where $1 is null", "1"), "42P18"),
-    (P("select k from fz where k = $2", "1", "2"), "42P18"),             # a parameter the statement does not name
 ]
 # Refused on purpose by UNSUP until 6dp, which answers them (docs/m3-engine.md 6dp): a cast of a scalar subquery (5), two sort keys (4), a UNION ordered or cut as a
 # whole (1), and `||` quiet in a RETURNING (3: it raises nothing, so a RETURNING of it is answered as a column's). Each as PostgreSQL 16 answers it, over
@@ -2943,6 +2889,22 @@ UNSUPNOW = [
     ("select k from fz where exists (select 1 from fw where fw.wk = fz.k + 1) order by k", "order"),
     ("update fz set n = n returning k::text || 'z'", "write"),
     ("update fz set n = 1 returning k || 'x'", "write"),
+    # (and by 6ey: an untyped parameter typed as PostgreSQL infers it, its text read as that type at Bind, 22P02 there; 42P08 and 42P18 at Parse, as PostgreSQL)
+    (P("select fz.k from fz join fw on fw.wk = fz.k where fz.n = $1", "abc"), "set"),
+    (P("select fz.k from fz join fw on fw.wk = fz.k and fw.m = $1", "abc"), "set"),
+    (P("select fz.k from fz join fw on fw.wk = fz.k + 100 where fz.n = $1", "abc"), "set"),        # and no pair of rows to compute it at
+    (P("select k from fz where n > $1 or k = $1 + 1", "1"), "set"),          # a use under an operator: no column gives it its type
+    (P("select k from fz where k = $1 or n = $1", "abc"), "set"),         # its text no number: PostgreSQL's error is at Bind, before any row
+    (P("select k from fz where k = $1 or $1 is null", "1"), "set"),          # a use that meets no type
+    (P("select $1 from fz where k = $1", "1"), "set"),                    # among the items
+    (P("select k from fz where k = $1 and $1 = 5", "1"), "set"),             # compared with a constant
+    (P("select k from fz where n > $1 or k = $1::integer", "1"), "set"),     # one use bare, one cast
+    (P("select $1::bigint, $1::text from fz", "1"), "set"),              # and with two casts
+    (P("select k from fz where $1 in (k, 1)", "2"), "set"),               # and so does IN
+    (P("select k from fz where n in ($1, k::bigint)", "2"), "set"),       # a parameter among integers of two widths
+    (P("select k from fz where $1 is null", "1"), "set"),
+    (P("select k from fz where k = $2", "1", "2"), "set"),             # a parameter the statement does not name
+    (P("select k from ft where s = $1 or k = $1", "1"), "set"),           # typed text by its first use, then text = integer: PostgreSQL's 42883, the evaluator's
 ]
 
 
@@ -3951,6 +3913,8 @@ STMTFIXED = [
     ("select * from st2 order by id", "order"),
     # (refused until 6dn: a sequence that is not there, raised before anything is drawn)
     ("select nextval('st9')", "order"),
+    # (refused until 6ey: a parameter of no type used twice, which PostgreSQL types `text`)
+    (P("select coalesce($1, $1)", "a"), "order"),
 ]
 
 # Refused on purpose (docs/m3-engine.md 6dk), each beside PostgreSQL 16's answer.
@@ -3964,7 +3928,6 @@ STMTUNSUP = [
     ("with u as (update st2 set w = 5 where id = 1 returning id) update st0 set w = 1", None),
     ("with i as (insert into st0 select id, w from st2 returning id) select count(*) from i", "23505"),
     ("select $1", "42P02"),
-    (P("select coalesce($1, $1)", "a"), None),                                 # a parameter used twice with no cast, which no column types (6cg)
     ("select initcap('abc'), 1", None),
     ("select now()", None),
     ("select 1 / 0", "22012"),

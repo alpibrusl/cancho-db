@@ -1,0 +1,219 @@
+edition 9;
+module cdb.pgin;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// PostgreSQL 16's input functions of `smallint`, `integer`, `bigint` (`pg_strtoint16_safe`, `pg_strtoint32_safe`, `pg_strtoint64_safe` of
+// `src/backend/utils/adt/numutils.c`) and `boolean` (`boolin`, `parse_bool_with_len` of `bool.c`), as a Bind of a parameter of one of those types reads its
+// text (docs/m3-engine.md 6ey 4): whether the text is a value of the type, or which of PostgreSQL's two errors it raises. A text they take is answered by the
+// evaluator as before (which refuses the forms it does not read: a hexadecimal, octal or binary integer, `_` between digits).
+
+// The C locale's `isspace`.
+fn space(c: int) -> [] bool {
+    return c == ' ' || c == 9 || c == 10 || c == 11 || c == 12 || c == 13;
+}
+
+fn digit_of(c: int, base: int) -> [] int {
+    var d = 0 - 1;
+    if c >= '0' && c <= '9' {
+        d = c - '0';
+    } else if c >= 'a' && c <= 'f' {
+        d = c - 'a' + 10;
+    } else if c >= 'A' && c <= 'F' {
+        d = c - 'A' + 10;
+    }
+    if d >= base {
+        return 0 - 1;
+    }
+    return d;
+}
+
+// The largest magnitude of a positive value of a type of `size` bytes (2, 4 or 8).
+fn top_of(size: int) -> [] int {
+    if size == 2 {
+        return 32767;
+    }
+    if size == 4 {
+        return 2147483647;
+    }
+    return 9223372036854775807;
+}
+
+// The integer text `v` as `pg_strtointN_safe` reads it for a type of `size` bytes: 0 a value, 1 PostgreSQL's 22P02 (`invalid input syntax`), 2 its 22003
+// (`out of range`). The magnitude is gathered as an unsigned integer is there, each digit refused as out of range once the magnitude before it is over a
+// tenth (a sixteenth, an eighth, a half) of the least value's; past the digits only blanks may follow; the sign then bounds it.
+pub fn integer[&v](v: &v [byte], size: int) -> [] int {
+    let top = top_of(size);
+    var i = 0;
+    let n = len(v);
+    while i < n && space(int_of(v[i])) {
+        i = i + 1;
+    }
+    var neg = false;
+    if i < n && int_of(v[i]) == '-' {
+        neg = true;
+        i = i + 1;
+    } else if i < n && int_of(v[i]) == '+' {
+        i = i + 1;
+    }
+    var base = 10;
+    if i + 1 < n && int_of(v[i]) == '0' {
+        let c = int_of(v[i + 1]);
+        if c == 'x' || c == 'X' {
+            base = 16;
+        } else if c == 'o' || c == 'O' {
+            base = 8;
+        } else if c == 'b' || c == 'B' {
+            base = 2;
+        }
+        if base != 10 {
+            i = i + 2;
+        }
+    }
+    // (the least value's magnitude is `top + 1`; `limit` is its 1/base, as PostgreSQL's `-(PG_INTn_MIN / base)`)
+    let limit = top / base + (top % base + 1) / base;
+    let first = i;
+    // the magnitude, and how far past `top` it went on the last digit (it can go past by at most `base`)
+    var mag = 0;
+    var past = 0;
+    var going = true;
+    while going && i < n {
+        let c = int_of(v[i]);
+        let d = digit_of(c, base);
+        if d >= 0 {
+            if past > 0 || mag > limit {
+                return 2;
+            }
+            // mag * base + d, or `top` and what it passes `top` by
+            if mag > (top - d) / base {
+                let q = (top - d) / base;
+                let r = (top - d) % base;
+                past = (mag - q) * base - r;
+                mag = top;
+            } else {
+                mag = mag * base + d;
+            }
+            i = i + 1;
+        } else if c == '_' {
+            // between digits only: not first (of a decimal), and followed by one
+            if base == 10 && i == first {
+                return 1;
+            }
+            i = i + 1;
+            if i >= n || digit_of(int_of(v[i]), base) < 0 {
+                return 1;
+            }
+        } else {
+            going = false;
+        }
+    }
+    if i == first {
+        return 1;
+    }
+    while i < n && space(int_of(v[i])) {
+        i = i + 1;
+    }
+    if i < n {
+        return 1;
+    }
+    if neg && past <= 1 || !neg && past == 0 {
+        return 0;
+    }
+    return 2;
+}
+
+fn low(c: int) -> [] int {
+    if c >= 'A' && c <= 'Z' {
+        return c + 32;
+    }
+    return c;
+}
+
+// Whether the `l` bytes of `v` from `at` are the first letters of `word` (any case) and at least `least` of them.
+fn prefix[&v](v: &v [byte], at: int, l: int, word: &static [byte], least: int) -> [] bool {
+    if l < least || l > len(word) {
+        return false;
+    }
+    var i = 0;
+    while i < l {
+        if low(int_of(v[at + i])) != int_of(word[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// Whether the text `v` is a `boolean` to `boolin`: blanks around it dropped, a prefix of `true`, `false`, `yes`, `no`, at least two letters of `on` or
+// `off` (`of` among them), `1` or `0`, any case.
+pub fn boolean[&v](v: &v [byte]) -> [] bool {
+    var a = 0;
+    var z = len(v);
+    while a < z && space(int_of(v[a])) {
+        a = a + 1;
+    }
+    while z > a && space(int_of(v[z - 1])) {
+        z = z - 1;
+    }
+    let l = z - a;
+    if l < 1 {
+        return false;
+    }
+    let c = low(int_of(v[a]));
+    if c == 't' {
+        return prefix(v, a, l, "true", 1);
+    }
+    if c == 'f' {
+        return prefix(v, a, l, "false", 1);
+    }
+    if c == 'y' {
+        return prefix(v, a, l, "yes", 1);
+    }
+    if c == 'n' {
+        return prefix(v, a, l, "no", 1);
+    }
+    if c == 'o' {
+        return prefix(v, a, l, "on", 2) || prefix(v, a, l, "off", 2);
+    }
+    return l == 1 && (c == '1' || c == '0');
+}
+
+// PostgreSQL's name of the type `oid` in its input functions' errors, or "" for a type this file does not read.
+pub fn type_name(oid: int) -> [] &static [byte] {
+    if oid == 21 {
+        return "smallint";
+    }
+    if oid == 23 {
+        return "integer";
+    }
+    if oid == 20 {
+        return "bigint";
+    }
+    if oid == 16 {
+        return "boolean";
+    }
+    return "";
+}
+
+// Whether this file reads a value of the type `oid` as PostgreSQL's input function does, or the type takes every text (`text`, `varchar`; 0 no type
+// written): a Bind reads its values in order, so one of another type, which may raise an error of its own there, ends the reading (6ey 4).
+pub fn reads(oid: int) -> [] bool {
+    return oid == 0 || oid == 16 || oid == 20 || oid == 21 || oid == 23 || oid == 25 || oid == 1043;
+}
+
+// The text `v` as the input function of the type `oid` reads it: 0 a value (or a type this file does not read), 1 22P02, 2 22003.
+pub fn verdict[&v](v: &v [byte], oid: int) -> [] int {
+    if oid == 21 {
+        return integer(v, 2);
+    }
+    if oid == 23 {
+        return integer(v, 4);
+    }
+    if oid == 20 {
+        return integer(v, 8);
+    }
+    if oid == 16 && !boolean(v) {
+        return 1;
+    }
+    return 0;
+}

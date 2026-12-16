@@ -195,6 +195,16 @@ pub fn e_bad_encoding() -> [] int {
     return 32;
 }
 
+// A parameter of no type that PostgreSQL's Parse cannot type (42P18), or types twice or leaves a use of unknown (42P08) (docs/m3-engine.md 6ey): the test
+// program's, which takes the server's Parse (src/serve.cho writes PostgreSQL's message itself).
+pub fn e_param_undetermined() -> [] int {
+    return 33;
+}
+
+pub fn e_param_inconsistent() -> [] int {
+    return 34;
+}
+
 pub fn sqlstate(code: int) -> [] &static [byte] {
     if code == 1 {
         return "22012";
@@ -293,6 +303,12 @@ pub fn sqlstate(code: int) -> [] &static [byte] {
     }
     if code == e_bad_encoding() {
         return "22021";
+    }
+    if code == e_param_undetermined() {
+        return "42P18";
+    }
+    if code == e_param_inconsistent() {
+        return "42P08";
     }
     return "XX000";
 }
