@@ -66,6 +66,8 @@ transaction):
   - escape strings, `E'...'`: `\n`, `\'`, octal, hexadecimal, `\u` and `\U` escapes read as PostgreSQL 16 reads them, and each error its lexer
     raises for one (an escape cut short, a code point that is none, a lone surrogate, a value that is not UTF-8, a string not closed) answered
     with its SQLSTATE, message, hint and position; a text that is not UTF-8 answered with PostgreSQL's `22021` (6eu);
+  - a string in pieces across a newline, joined; `U&'...'` and `U&"..."`, with `UESCAPE`, and each error of one (an escape that is none, a
+    code point that is none, a surrogate pair broken, an escape character refused) answered as PostgreSQL's, with its position (6ev);
   - advisory locks by key, `pg_advisory_xact_lock` for a transaction and `pg_advisory_lock` and `pg_advisory_unlock` for a
     connection, with their waits and deadlocks;
   - `~`, `!~`, `~*` and `!~*` (a subset of PostgreSQL's regular expressions: no group, an alternation only at the top), `like` and `ilike`,
@@ -132,8 +134,8 @@ the engine. Its later checks are to be counted again.
   JSON operators (`->`, `->>`, `@>`) and the other JSON functions, `lower` and `upper` beyond ASCII, `nulls first` and `nulls last` in a
   statement's `order by` (6dm); a `json` column read by `insert ... select` or a temporary table, `in` or `union` of one (6ec);
 - `drop table if exists`;
-- a `U&'...'` string (`unicode-escape`), a string continued on the next line (`syntax`, an escape string's too), an escape string's error
-  where a statement before it is one the engine does not parse (`engine-ambiguous-error`: PostgreSQL may raise its syntax error first; 6eu);
+- `UESCAPE` before a token the engine does not read as PostgreSQL does, such as an operator or `1.5` (`unicode-escape`); a string constant's
+  error where a statement before it is one the engine does not parse (`engine-ambiguous-error`: PostgreSQL may raise its syntax error first; 6eu, 6ev);
 - an update of an identity column, `overriding user value`, `default` in some rows of a `values` and not others, `default values`, a
   value given to a `serial`, and identity options (`start with`) (6es);
 - `on conflict do update` by a unique index other than the key, or in an `insert ... select`;

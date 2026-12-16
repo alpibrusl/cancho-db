@@ -15,7 +15,9 @@ dollar quote does not cut it (the engine's lexer refuses dollar quotes: a statem
 Then escape strings, `E'...'` (docs/m3-engine.md 6eu): the errors PostgreSQL's lexer raises for one, and a text that is not UTF-8, each field of the error
 compared (its severity, SQLSTATE, message, hint and position), by a Query and by a Parse, alone, after another statement, in a transaction; and random strings
 (a seed, 1 unless a second argument is a number) of escapes, valid and not, quotes, backslashes and bytes past 0x7f, each sent to both and the answers
-compared byte for byte, value or error.
+compared byte for byte, value or error. Then the rest of PostgreSQL's string constants (docs/m3-engine.md 6ev): a string's pieces across a newline, a
+string right after a string (its grammar's error), `U&'...'` and `U&"..."` with and without UESCAPE, each error and where it is, the same way; and random
+constants of each kind in pieces, by a Query and by a Parse.
 
 Without a PostgreSQL the test fails: it has nothing to hold the server to. Its database is UTF8 (collation C), as the engine is.
 """
@@ -189,9 +191,57 @@ ESCAPES = [b"select E'\\u0000'", b"select 1; select E'\\u12' as v", b"select E'\
            b"select 'abc' like'a%' as v", b"select 1 as v -- \xc3", b"select E'\\ud83d", b"select '\xc3\xa9', E'\\u0000'",
            b"select E'\\U00110000', E'\\U0010ffff\\u00e9\\u0800\\u07ff\\b\\f\\n\\r\\t\\v'"]
 
-# (6eu) what only the engine answers: refused as the plain strings they are written as (two strings, one after the other on a line or across one, which
-# the engine does not join), a number's junk, an escape string in a dollar quote
-ENGINE_ONLY = [(b"select 'a'E'b'", "syntax"), (b"select E'a'\n'b'", "syntax"), (b"select 1.E'x'", "number-junk"), (b"select $$ E'\\u0000' $$", "dollar-quote")]
+# (6eu) what only the engine answers: refused, a number's junk, an escape string in a dollar quote
+ENGINE_ONLY = [(b"select 1.E'x'", "number-junk"), (b"select $$ E'\\u0000' $$", "dollar-quote")]
+
+# (6ev) a string's pieces across a newline, and two strings one right after the other, PostgreSQL's syntax error (at or near the second, its pieces and
+# its UESCAPE with it); U&'...' and U&"...": each escape, a pair, each error of them, where it is (the content's bytes before it, its doubled quotes and
+# pieces one: a count that ends inside a character is 22021), UESCAPE and each of its errors, the reading of the next token before the constant's
+UNICODES = [b"select (E'\\u12\\'')", b"select 'a'\n'b' as v", b"select 'a' -- c\n 'b' as v", b"select 'a'\x0c\n'b'", b"select 'a'\r\n'b'", b"select 'a'\n-- x\n'b'",
+            b"select 'a'\n'\\n'", b"select E'a'\n'\\n'", b"select E'a'\n'b'", b"select U&'a'\n'\\0041'", b"select U&'\\00'\n'41'",
+            b"select 'a' /* c */ 'b' as v", b"select 'a' 'b' as v", b"select 'a'  /* c */\n'b' as v", b"select 'a'\n'b' /* c */ 'c' as v",
+            b"select 'a' /* c */ 'b'\n'c' as v", b"select 'a'E'b'", b"select 'a' E'b'", b"select E'a' 'b'", b"select 'a'\nE'b'",
+            b"select 'a'\nU&'\\0041'", b"select U&'a' 'b'", b"select 1; select 'a' 'b'", b"select 'a' 'b' 'c'", b"select '\xc3\xa9' 'b'",
+            b"select 'a' E'\\u0000'", b"select 'a' 'b'; select E'\\u0000'", b"select E'\\u0000'; select 'a' 'b'", b"select 'a'\t'b'", b"select 'a'\n'b",
+            b"select 'a' 'b", b"select '", b"select 'abc", b"select 'a' U&'x' UESCAPE '!'", b"select 'a' E'b'\n'c'", b"select 'a' U&'x'\n'y'",
+            b"select U&'\\0041\\+01F600\\\\x' as v", b"select u&'d\\0061t\\+000061'", b"select U&'\\D83D\\DE00'", b"select U&'\\D83D\\+00DE00'",
+            b"select U&'\\+00D83D\\DE00'", b"select U&'\\D800\\DC00', U&'\\DBFF\\DFFF', U&'\\+10FFFF', U&'\\FFFF', U&'\\00e9'", b"select U&'\\D83D'",
+            b"select U&'\\D83Dx'", b"select U&'ab\\DE00'", b"select U&'\\DE00\\D83D'", b"select U&'\\D83D\\D83D'", b"select U&'\\D83D\\\\'",
+            b"select U&'\\D83D\\0041'", b"select U&'\\D83D\\00'", b"select U&'\\+00DE00'", b"select U&'\\0000'", b"select U&'\\+110000'",
+            b"select U&'\\+D83DDE'", b"select U&'\\00'", b"select U&'a\\x'", b"select U&'a\\'", b"select U&'\\0041\\'", b"select U&'a\\+0041'",
+            b"select U&'a''b\\00'", b"select U&'a''''b\\00'", b"select U&'a'\n'b\\00'", b"select U&'a'  \n  'b\\00'",
+            b"select 'x\xc3\xa9', U&'\xc3\xa9\xc3\xa9\\00'", b"select U&'\xc3\xa9''\xc3\xa9\\00'", b"select U&'\xe2\x82\xac''\xe2\x82\xac\\00'",
+            b"select U&'\xe2\x82\xac''''\xe2\x82\xac\\00'", b"select U&'\xf0\x9f\x98\x80''\xf0\x9f\x98\x80\\00'",
+            b"select U&'\xf0\x9f\x98\x80''''''\xf0\x9f\x98\x80\\00'", b"select U&'\xc3\xa9'\n'\xc3\xa9\\0000'", b"select U&'\xc3\xa9''\xc3\xa9\\D83D'",
+            b"select U&'a!0041' UESCAPE '!'", b"select U&'a!0041!!' uescape '!'", b"select U&'a\\0041' UESCAPE '!'", b"select U&'!!' UESCAPE '!'",
+            b"select U&'!0041!+01F600' UESCAPE '!'", b"select U&'a!' UESCAPE '!'", b"select U&'ab' UESCAPE '\\'", b"select U&'a!0000' UESCAPE '!'",
+            b"select U&'a!00' UESCAPE '!'", b"select U&'a' UESCAPE 'ab'", b"select U&'a' UESCAPE ''", b"select U&'a' UESCAPE 'a'",
+            b"select U&'aa' UESCAPE 'a'", b"select U&'a' UESCAPE 'F'", b"select U&'a' UESCAPE 'f'", b"select U&'a' UESCAPE 'G'",
+            b"select U&'a' UESCAPE '-'", b"select U&'a' UESCAPE '\x0b'", b"select U&'a' UESCAPE '+'", b"select U&'a' UESCAPE ''''",
+            b"select U&'a' UESCAPE '\"'", b"select U&'a' UESCAPE ' '", b"select U&'a' UESCAPE '\t'", b"select U&'a' UESCAPE '\n'",
+            b"select U&'a' UESCAPE '\r'", b"select U&'a' UESCAPE '\x0c'", b"select U&'a' UESCAPE '\xc3\xa9'", b"select U&'a' UESCAPE '!'\n'x'",
+            b"select U&'a' UESCAPE E'!'", b"select U&'a' UESCAPE E'\\x21'\n'' as v", b"select U&'a' UESCAPE x", b"select U&'a' UESCAPE \"x\"",
+            b"select U&'a' UESCAPE (", b"select U&'a' UESCAPE;", b"select U&'a' UESCAPE 1", b"select U&'a' UESCAPE", b"select U&'a' UESCAPE -- c",
+            b"select U&'a' UESCAPE U&'!'", b"select U&'a' /* c */ UESCAPE /* d */ '!' as v", b"select U&'a'\nUESCAPE '!' as v",
+            b"select U&'a'uescape'!'", b"select U&'a' UESCAPE '!' 'b'", b"select U&'a' UESCAPE '!' as v, 1", b"select U&'a' UESCAPE E'\\u0000'",
+            b"select U&'\\0000' E'\\u0000'", b"select U&'\\0000' UESCAPE E'\\u0000'", b"select U&'\\0000' UESCAPE '!' E'\\u0000'",
+            b"select U&'\\0000", b"select U&'\\0000' UESCAPE '!", b"select U&'x' 'b", b"select U&'x' E'\\u0000' 'b'", b"select U&'a' U&'\\0000'",
+            b"select U&'\\0000' U&'\\0000'", b"select U&'a' UESCAPE '!' as v; select U&'\\0000'", b"select U&'\\0000' as v; select E'\\u0000'",
+            b"select U&'\\0000'; selec 1", b"select 1; select U&'\\D83D' x", b"select U&'\\0041' x", b"select U&'a\\0000",
+            b"select U&\"a\\0041\" from (select 1 as \"aA\") s", b"select 1 as U&\"\\0000\"", b"select 1 as U&\"!0041\" UESCAPE '!'",
+            b"select 1 as U&\"\\0022x\"", b"select 1 as U&\"a\"\"\xc3\xa9\\00\"", b"select 1 as U&\"\\D83Dx\"", b"select U&'\\0041' as \"U&\"",
+            b"select 'a' U&\"b\"", b"select 'a' /* c */ -- d\n'b'", b"select 'a' || 'b' as v", b"select\x0c\nE'\\u0000'", b"select U&'\\+01F600\\00'",
+            b"select U&'a\\\\b\\00'", b"select U&'\\0400\\07FF\\0800'", b"select U&'it''s', 'a'\n'it''s'", b"select U&'a' UESCAPE xyz",
+            b"select 1 as U&\"\\0041\\+000042\"", b"insert into nosuch values (U&'\\0000', 1)"]
+
+# (6ev) and what only the engine answers: refused, each with its tag (PostgreSQL answers each: its grammar's error, or a value)
+UNICODE_REFUSED = [(b"select U&'a' UESCAPE 1.5", "unicode-escape"), (b"select U&'a' UESCAPE +", "unicode-escape"), (b"select U&'a' UESCAPE $$x$$", "unicode-escape"),
+                   (b"select U&'a' UESCAPE B'01'", "unicode-escape"), (b"select 1 as U&\"\\0000", "unicode-escape"), (b"select U&'+'/* c", "unicode-escape"),
+                   (b"select 1 as U&\"\"", "empty-identifier"), (b"select 1 as U&\"\\00e9\"", "non-ascii"), (b"select B'01' 'x'", "bit-string"),
+                   (b"selec 'a' 'b'", "engine-ambiguous-error"), (b"select U&'a' uescapex '!'", "syntax"), (b"select U&\"\\0064ate\" '2020-01-01'", "syntax"),
+                   (b"select 1 as U&\"a\"\n'b'", "syntax"), (b"select U&'a' UESCAPE \"\"", "unicode-escape"), (b"select U&'a' UESCAPE N'!'", "unicode-escape"),
+                   (b"select 1 as \"a\"U&\"b\"", "syntax")]
+
 
 
 def escape_piece(rd):
@@ -230,6 +280,80 @@ def escape_case(rd):
     return b"select E'" + body + b"' as v"
 
 
+def unicode_piece(rd, esc):
+    """A piece of a random U&'...' string's body, `esc` its escape character."""
+    r = rd.random()
+    if r < 0.3:
+        return rd.choice([b"a", b"Z", b" ", b";", b"\\", b"+", b"\xc3\xa9", b"\xe2\x82\xac", b"\xf0\x9f\x98\x80", b"''", b"0"])
+    if r < 0.55:
+        v = rd.choice([rd.randint(1, 0x7f), rd.randint(0x80, 0xffff), rd.randint(0xd800, 0xdfff), rd.choice([0, 0xd83d, 0xde00, 0xdbff, 0xdc00, 0xfffe, 0x41])])
+        return esc + ("%04x" % v if rd.random() < 0.5 else "%04X" % v).encode()
+    if r < 0.7:
+        v = rd.choice([rd.randint(0, 0x10ffff), rd.randint(0x110000, 0xffffff), rd.randint(0xd800, 0xdfff), 0x1f600, 0x10ffff, 0x110000, 0xde00])
+        return esc + b"+" + ("%06x" % v).encode()
+    if r < 0.78:
+        return esc + esc
+    if r < 0.9:
+        return esc + rd.choice([b"", b"0", b"00", b"004", b"x", b"+", b"+0041", b"+00004", b"g000"])
+    return rd.choice([b"x", b"yz", b"Q"])
+
+
+# what may stand between two pieces of a string: after a newline the same string, else two strings, one right after the other
+SEPARATORS = [b"\n", b" \n  ", b" -- c\n", b"\r\n", b"\x0c\n", b"\n-- c\n\t", b" ", b" /* c */ ", b"/* c */\n", b"\t"]
+
+
+def pieces(rd, atoms):
+    """A string's body of `atoms` (characters, escapes), cut between two into pieces, a separator between two pieces."""
+    out = b""
+    for i, x in enumerate(atoms):
+        if i > 0 and rd.random() < 0.2:
+            out += b"'" + rd.choice(SEPARATORS) + b"'"
+        out += x
+    return out
+
+
+# the strings after UESCAPE: an escape character, or none (two characters, a hexadecimal digit, `+`, a quote, a blank), or no plain string
+ESCAPE_CHARS = [b"'!'", b"'\\'", b"'-'", b"'G'", b"'a'", b"'+'", b"'ab'", b"''", b"' '", b"''''", b"E'!'", b"E'\\x21'", b"'!'\n'!'", b"'\"'", b"U&'!'"]
+
+
+def unicode_constant(rd, closed=True):
+    """A random string constant: a U&'...' with or without UESCAPE, a plain one or an escape one, in pieces; or one not closed."""
+    r = rd.random()
+    if r < 0.6:
+        uescape = closed and rd.random() < 0.3
+        clause = rd.choice(ESCAPE_CHARS) if uescape else b""
+        esc = b"!" if clause in (b"'!'", b"E'!'", b"E'\\x21'") else b"\\"
+        c = rd.choice([b"U&'", b"u&'"]) + pieces(rd, [unicode_piece(rd, esc) for _ in range(rd.randint(0, 5))])
+        return c + (b"'" if closed else b"") + (rd.choice([b" UESCAPE ", b" uescape ", b"/**/UESCAPE\n"]) + clause if uescape else b"")
+    if r < 0.8:
+        c = b"'" + pieces(rd, [rd.choice([b"a", b"\\", b"''", b"\xc3\xa9", b"b"]) for _ in range(rd.randint(0, 4))])
+    else:
+        c = b"E'" + pieces(rd, [escape_piece(rd) for _ in range(rd.randint(0, 3))])
+    return c + (b"'" if closed else b"")
+
+
+def unicode_case(rd):
+    """6ev: a statement of random string constants, one or two in a row, some not closed, some names U&"..."."""
+    c = unicode_constant(rd)
+    r = rd.random()
+    if r < 0.15:
+        c = c + rd.choice(SEPARATORS) + unicode_constant(rd)
+    elif r < 0.22:
+        return b"select " + unicode_constant(rd, False)
+    elif r < 0.3:
+        # a name: of escapes of ASCII characters or in error (the engine refuses another character in a name)
+        body = b"".join(rd.choice([b"\\%04x" % rd.randint(0x20, 0x7e), b"\\+%06x" % rd.randint(0x20, 0x7e), b"a", b"\\\\", b"\\0000", b"\\d83d", b"\\00", b"\\+110000", b"\"\xc3\xa9\\0"]) for _ in range(rd.randint(0, 3)))
+        return b"select 1 as U&\"" + body.replace(b'"', b'""') + b"x\""
+    if rd.random() < 0.2:
+        return b"select 1 as a; select " + c + b" as v"
+    return b"select " + c + rd.choice([b" as v", b", 1", b" || 'k'", b""])
+
+
+def parsed(sql):
+    """`sql` by a Parse, with a Bind, an Execute and a Sync."""
+    return message(b"P", b"\0" + sql + b"\0\0\0") + message(b"B", b"\0\0\0\0\0\0\0\0") + message(b"E", b"\0\0\0\0\0") + message(b"S", b"")
+
+
 MAJOR = []
 
 
@@ -247,17 +371,24 @@ def v_differs(sql):
     return major() != 16 and b"\\v" in sql
 
 
+def vt_differs(sql):
+    """6ev: PostgreSQL 18 takes a vertical tab (the byte 11) for a blank (scan.l's `space` and `non_newline_space`, scansup.c's `scanner_isspace`),
+    16 for no blank: between a string's pieces, and as a `UESCAPE` character, which 18 refuses. On a major other than 16, an answer to a text with
+    that byte that differs is printed, not judged; on 16 every answer is judged."""
+    return major() != 16 and b"\x0b" in sql
+
+
 def escapes(ours, theirs, seed):
-    """6eu: what only the engine answers; the fixed cases, by a Query and by a Parse; then random strings by a Query. Every answer compared byte for byte."""
-    for sql, tag in ENGINE_ONLY:
+    """6eu, 6ev: what only the engine answers; the fixed cases, by a Query and by a Parse; then random strings by a Query, and random constants by a Query
+    and by a Parse. Every answer compared byte for byte."""
+    for sql, tag in ENGINE_ONLY + UNICODE_REFUSED:
         a = ours.raw(message(b"Q", sql + b"\0"))
         check("refused %s: %r" % (tag, sql), [t for t, _ in a] == [b"E", b"Z"] and b"Mcancho-db: refused " + tag.encode() in a[0][1], a)
-    for sql in ESCAPES:
+    for sql in ESCAPES + UNICODES:
         a, b = ours.raw(message(b"Q", sql + b"\0")), theirs.raw(message(b"Q", sql + b"\0"))
-        check("an escape string answered as PostgreSQL answers it, every field of an error: %r" % sql, a == b or v_differs(sql), "\n    engine:   %s\n    postgres: %s" % (a, b))
-        ext = message(b"P", b"\0" + sql + b"\0\0\0") + message(b"B", b"\0\0\0\0\0\0\0\0") + message(b"E", b"\0\0\0\0\0") + message(b"S", b"")
-        a, b = ours.raw(ext), theirs.raw(ext)
-        check("   and by a Parse, what follows it skipped up to the Sync", a == b or v_differs(sql), "\n    engine:   %s\n    postgres: %s" % (a, b))
+        check("a string constant answered as PostgreSQL answers it, every field of an error: %r" % sql, a == b or v_differs(sql) or vt_differs(sql), "\n    engine:   %s\n    postgres: %s" % (a, b))
+        a, b = ours.raw(parsed(sql)), theirs.raw(parsed(sql))
+        check("   and by a Parse, what follows it skipped up to the Sync", a == b or v_differs(sql) or vt_differs(sql), "\n    engine:   %s\n    postgres: %s" % (a, b))
     # in a transaction: the error fails it, as PostgreSQL's does (the failed transaction's message is the server's own: its SQLSTATE is compared)
     def own(answer):
         return [(t, [f for f in body if not f.startswith(b"M")] if t == b"E" and b"C25P02" in body else body) for t, body in answer]
@@ -279,6 +410,22 @@ def escapes(ours, theirs, seed):
     if other:
         print("     PostgreSQL %d answers %d of them otherwise, each with a \\v (a vertical tab since 18, a v in 16, as the engine reads it): printed, not judged" % (major(), other))
     check("%d random escape strings (seed %d) answered as PostgreSQL answers them, %d of them its error" % (n, seed, errors), same + other == n)
+    n = same = errors = other = 0
+    for _ in range(600):
+        sql = unicode_case(rd)
+        # (a Parse of two statements is PostgreSQL's error, which the engine refuses: by a Query only)
+        for how in [message(b"Q", sql + b"\0")] + ([] if sql.startswith(b"select 1 as a; ") else [parsed(sql)]):
+            a, b = ours.raw(how), theirs.raw(how)
+            n += 1
+            same += a == b
+            errors += any(t == b"E" for t, _ in b)
+            if a != b and (v_differs(sql) or vt_differs(sql)):
+                other += 1
+            elif a != b:
+                check("a random string constant answered as PostgreSQL answers it: %r" % how, False, "\n    engine:   %s\n    postgres: %s" % (a, b))
+    if other:
+        print("     PostgreSQL %d answers %d of them otherwise, each with a \\v or a vertical tab (read as 18 reads them, not as 16): printed, not judged" % (major(), other))
+    check("%d random string constants (seed %d), by a Query and by a Parse, answered as PostgreSQL answers them, %d of them its error" % (n, seed, errors), same + other == n)
 
 
 

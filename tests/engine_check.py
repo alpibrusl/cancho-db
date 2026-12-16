@@ -5236,7 +5236,7 @@ def erasure():
             raise SystemExit("engine_check: with no seed the statements answered %s" % heads(out))
         # where a statement is refused is said by its tag: where it is read (the lexer's, the parser's), where it is lowered, or by the engine; and a parameter in a statement that
         # is no query is refused where the statement is lowered or made (docs/m3-engine.md 6ak)
-        out = run_engine(os.path.join(d, "tags.db"), ["create table q (k integer primary key, v integer)", "select 'abc", "select from where", "select nosuch from q", "select k from q where k in (select q2.k from q q2 where q2.v = q.k offset 1)",
+        out = run_engine(os.path.join(d, "tags.db"), ["create table q (k integer primary key, v integer)", "select \"abc", "select from where", "select nosuch from q", "select k from q where k in (select q2.k from q q2 where q2.v = q.k offset 1)",
                                                       "!params 35", "create table zz (k integer primary key, v integer default $1)", "!params 35", "alter table q add column c integer default $1",
                                                       "!params 35", "create index qi on q (v) where k = $1", "!params 35", "create sequence sq start $1", "select count(*) from q"])
         want = ["ok CREATE 0", "refused unterminated", "refused reserved-word", "refused unknown-column", "refused subquery", "refused unknown-construct", "refused unknown-construct", "refused engine-unsupported", "refused syntax", "ok SELECT 1"]
@@ -5253,12 +5253,14 @@ def erasure():
         heads = [b.split(b"\n")[0] for b in r.stdout.split(b"\n.\n")]
         if r.returncode != 0 or heads[1:5] != [b"refused engine-unsupported", b"refused engine-unsupported", b"ok INSERT 1", b"ok SELECT 1"]:
             raise SystemExit("engine_check: a parameter that is not UTF-8: %s" % heads)
-        # escape strings (docs/m3-engine.md 6eu): a value, each kind of error by its SQLSTATE, and one after what the engine does not parse refused
-        r = subprocess.run([EXE, path], input=b"select E'a\\\\b\\x41\\u00e9'\nselect E'\\u12'\nselect E'\\u0000'\nselect E'\\xff'\nselec E'\\u0000'\nselect E'a\n",
-                           capture_output=True)
+        # escape strings (docs/m3-engine.md 6eu): a value, each kind of error by its SQLSTATE, and one after what the engine does not parse refused; and
+        # (6ev) a U&'...' string, an error of one, a string right after a string, a string not closed, a UESCAPE before a token the engine does not read
+        r = subprocess.run([EXE, path], input=b"select E'a\\\\b\\x41\\u00e9'\nselect E'\\u12'\nselect E'\\u0000'\nselect E'\\xff'\nselec E'\\u0000'\nselect E'a\n"
+                           b"select u&'d\\0061t\\+000061'\nselect U&'\\D83D'\nselect 'a' 'b'\nselect '\nselect U&'a' UESCAPE 1.5\n", capture_output=True)
         heads = [b.split(b"\n")[0] for b in r.stdout.split(b"\n.\n")]
-        want = [b"ok SELECT 1", b"error 22025", b"error 42601", b"error 22021", b"refused engine-ambiguous-error", b"error 42601"]
-        if r.returncode != 0 or heads[:6] != want or b"R 615c6241c3a9" not in r.stdout:
+        want = [b"ok SELECT 1", b"error 22025", b"error 42601", b"error 22021", b"refused engine-ambiguous-error", b"error 42601", b"ok SELECT 1", b"error 42601",
+                b"error 42601", b"error 42601", b"refused unicode-escape"]
+        if r.returncode != 0 or heads[:11] != want or b"R 615c6241c3a9" not in r.stdout or b"R 64617461" not in r.stdout:
             raise SystemExit("engine_check: escape strings: %s" % heads)
 
 
