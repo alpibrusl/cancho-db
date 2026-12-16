@@ -6181,8 +6181,9 @@ argument, a column or `*`, or `distinct` of a column).
    - **9 refused with their tags**, **2 refused as they run, described as PostgreSQL describes them**, **5 Describes refused
      `untyped-parameter`** (the table above).
 2. `PG_E2E_PORT=5965 python3 tests/engine_check.py build/enginecheck 3000 S`, S 1 to 3: no disagreement; 6dw's `$1::bigint in (... union ...)`
-   answered as before (4); 6dp's UNIONs with a parameter in their LIMIT answered as before; two statements refused on purpose before answered now
-   with PostgreSQL's outcome (a 42P18, and rows).
+   answered as before (4); 6dp's UNIONs with a parameter in their LIMIT answered as before; nine statements refused on purpose before answered now
+   with PostgreSQL's outcome (`UNSUPNOW`, `STMTFIXED` and `tests/engine_shapes.py`: a 42P18 and a 42P08 at the Parse, a 42883, and rows), 6ey's
+   older mutants they reached killed by statements in doubt or with a DISTINCT part of a UNION, which no cast is written for (6ey's **Mutants**).
 3. `PG_E2E_PORT=5965 python3 tests/engine_wire.py build/engine build/enginecheck 1500 S`, S 1 to 3: the server answers as the test program.
 
 **Mutants.**
