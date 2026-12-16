@@ -6021,10 +6021,10 @@ inference to PostgreSQL. `tests/engine_check.py`'s `as_parsed`, which wrote a de
 - Tests: `tests/engine_drivers.py` (`UNTYPED`, `UNTYPED_DESCRIBE`, `UNTYPED_REFUSED`, `untyped_beside`; 6ex's statements of no type now beside
   PostgreSQL; asyncpg's), `tests/engine_check.py` and `tests/engine_shapes.py` (18 statements refused on purpose now answered with PostgreSQL's
   outcome, `UNSUPNOW`, whose disagreements fail the run, the rows `DEP_SETUP` wrote before it taken with the salts they are first said to have
-  (`compare`'s `outside`); 4 refused on purpose, `UNSUP`: one where a parameter of no type is cast two ways in two arms of a UNION (PostgreSQL
+  (`compare`'s `outside`); 5 refused on purpose, `UNSUP`: one where a parameter of no type is cast two ways in two arms of a UNION (PostgreSQL
   reads the second use as a value of the first's type, the evaluator would read the text sent; beside an aggregate, DISTINCT or GROUP BY 6ez types it,
   and those 3 are in `UNSUPNOW`), in a statement in doubt (a
-  string read as the column's type) a parameter that meets no type (42P18) and one tested by IN (42P08; beside an aggregate both are in `UNSUPNOW`), and a string among integers of two widths (22003); in `FIXED` a
+  string read as the column's type) a parameter that meets no type (42P18), one tested by IN (42P08; beside an aggregate both are in `UNSUPNOW`) and one the statement does not name (42P18), and a string among integers of two widths (22003); in `FIXED` a
   negative LIMIT written as a string and an UPDATE assigning a parameter compared with the column, beside a subquery and in doubt; in `VIAFIXED` a read
   by an index by a parameter in doubt, not cast; in `STMTUNSUP` `$1 = 1, $1 = 2` beside a string read as a number, a parameter in doubt used twice, refused where PostgreSQL answers (`coalesce($1, $1)`
   beside a subquery, which 6ez answers, in `STMTFIXED`); `as_parsed`
@@ -6086,7 +6086,7 @@ inference to PostgreSQL. `tests/engine_check.py`'s `as_parsed`, which wrote a de
   `params: a parameter used twice may have two casts` by the statement cast two ways in a UNION; `params: a negative LIMIT bound to a parameter is no error`
   by `limit '-1'`; `params: a parameter among integers of two widths is read at the widest` by `n in ('3000000000', k::bigint)`; `params: a parameter
   that met no type is let through` by `... where $1 is null and n = '10'`; `params: a parameter tested by IN is read as a literal` by `... where
-  $1 in (k, '1') and n = '10'` (`tests/engine_check.py`); `hard: a bare parameter item gives no type` by the item compared with a text column beside a subquery whose
+  $1 in (k, '1') and n = '10'`, and `params: a statement need not name every parameter bound` by `... where k = $2 and n = '10'` (`tests/engine_check.py`); `hard: a bare parameter item gives no type` by the item compared with a text column beside a subquery whose
   UNION has a DISTINCT part, which the Parse's typing does not follow, and `hard: a bare parameter item is refused` by the item alone there
   (`tests/engine_hard.py`); `statements: a parameter twice with no cast is answered`
   by `select $1 = 1, $1 = 2, 1 + '2'` (`STMTUNSUP`, a parameter in doubt and so not cast); `ptype: a value assigned meets no type` by an UPDATE in doubt (`FIXED`, `... where a = $1 and k = '1'`); `via: a

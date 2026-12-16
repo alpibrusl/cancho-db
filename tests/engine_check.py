@@ -2689,6 +2689,7 @@ UNSUP = [
     # 42P08, integer versus text); the evaluator would read each as a literal: the first not null, the second an integer
     (P("select k from fz where $1 is null and n = '10'", "1"), "42P18"),
     (P("select k from fz where $1 in (k, '1') and n = '10'", "1"), "42P08"),
+    (P("select k from fz where k = $2 and n = '10'", "1", "2"), "42P18"),     # and one the statement does not name (6ez raises the 42P18 at the Parse beside no doubt)
     ("select k from fz where exists (select 1 / m from fw)", None),             # PostgreSQL computes no item of an EXISTS; the engine would (1 / 0 at a row), and refuses
     ("insert into fz values (1, 1) on conflict (n) do nothing", "42P10"),                       # no unique index on it
     ("insert into fz values (1, 1) on conflict (k) do update set k = excluded.k", None),           # the key, assigned
