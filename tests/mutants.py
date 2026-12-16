@@ -3451,7 +3451,9 @@ ENGINE = [
     ('log: unique: a unique index and one that is not are one schema', 'src/tables.cho', 'if typed && i + 5 < nv && int_of(ent[i + 5]) / 2 % 2 == 1 {', 'if typed && i + 5 < nv && int_of(ent[i + 5]) / 2 % 2 == 9 {'),
     ('neg: a minus sign over anything is a negative number as written', 'src/eval.cho', '&& int_of(e[p + 1]) == 1 && int_of(e[p + 2]) == 1 && int_of(e[p + 3]) == 1 && row.int_at(e, p + 4) >= 0;', '&& int_of(e[p + 1]) == 1;'),
     ('neg: a negative number is not a constant an indexed column is compared with', 'src/eval.cho', '|| c == 2 && neg_const(e, at);', '|| c == 99 && neg_const(e, at);'),
-    ('neg: a negative number in the WHERE is taken for what can raise', 'src/via.cho', 'tag == 7 && (int_of(e[p + 1]) != 1 || eval.neg_const(e, p));', 'tag == 7 && int_of(e[p + 1]) != 1;'),
+    ('neg: a negative number in the WHERE is taken for what can raise', 'src/via.cho', 'tag == 7 && (int_of(e[p + 1]) != 1 || eval.neg_const(e, p)) ||', 'tag == 7 && int_of(e[p + 1]) != 1 ||'),
+    ('via: (6ey) a cast of a bound parameter is no constant to read an index by', 'src/via.cho', '    return eval.constant(e, at, c) || c == 2 && int_of(e[at]) == 10 && bound_param(', '    return eval.constant(e, at, c) || false && int_of(e[at]) == 10 && bound_param('),
+    ('via: (6ey) a cast of a bound parameter in the WHERE is taken for what can raise', 'src/via.cho', ' || cast_quiet(w, e, kinds, p);', ';'),
     ('constraint: UNIQUE on a column added later is read and nothing is made', 'src/execc.cho', '            if c0 != 0 || nu >= 8 {', '            if nu >= 8 {'),
     ('constraint: any number of unique columns is taken', 'src/execc.cho', '            if c0 != 0 || nu >= 8 {', '            if c0 != 0 {'),
     ('constraint: CREATE TABLE makes no index for a unique column', 'src/execc.cho', '    nw = uniq.constraints(p, w, nw, e[4..4 + nl], nc);\n', '    nw = nw + 0;\n'),
@@ -4922,7 +4924,8 @@ WIRE = [
     ('jdbc: a binary column is said to be text', 'src/wire.cho', '        p = be(out, be(out, p, 4294967295, 4), format_of(fm, c), 2);', '        p = be(out, be(out, p, 4294967295, 4), 0, 2);'),
     ('jdbc: a binary value is sent as text', 'src/wire.cho', '        if format_of(fm, c) == 1 {\n            n = binary_value(', '        if false {\n            n = binary_value('),
     ('jdbc: varchar parameters are not the metadata\'s', 'src/messages.cho', '    let meta = wire.some_varchar(body, se + 3, nt) && jdbcmeta.recognized(body[ne + 1..se]);', '    let meta = false;'),
-    ('jdbc: a write asked in binary runs', 'src/serve.cho', '    if wire.any_binary(xi[fa..fa + 65]) && !drive.reads_only(sub, ar[sa..sa + sl]) {', '    if false {'),
+    ('jdbc: a write asked in binary runs', 'src/serve.cho', '    if wire.any_binary(xi[fa..fa + 65]) && !drive.reads_only(sub, ar[sa..sa + sl]) && wire.rows_kind(ar[sa..sa + sl]) != 0 {', '    if false {'),
+    ('drivers: (6ey) a statement answering no rows is refused binary result formats', 'src/serve.cho', '    if wire.any_binary(xi[fa..fa + 65]) && !drive.reads_only(sub, ar[sa..sa + sl]) && wire.rows_kind(ar[sa..sa + sl]) != 0 {', '    if wire.any_binary(xi[fa..fa + 65]) && !drive.reads_only(sub, ar[sa..sa + sl]) {'),
     ('jdbc: the formats are not kept for the Execute', 'src/serve.cho', '        contents(sub.fm)[fi] = xi[fa + fi];', '        contents(sub.fm)[fi] = 0;'),
     ('jdbc: a column of no binary form is answered', 'src/serve.cho', '                    } else if said == 0 && drive.has_rows(m) && !wire.formats_fit(contents(sub.fm), w) {', '                    } else if false {'),
     # (6em) the rest of pgJDBC's metadata: privileges, a best row identifier, the whole texts, a type looked up, getUDTs, aclitem[]
@@ -5153,7 +5156,7 @@ WIRE = [
     ('drivers: nextval: a Describe raises 2200H', 'src/pass.cho', '(id < 0 || past && !draw.quiet(w))', '(id < 0 || past)'),
     ('drivers: a select that writes is run to be described', 'src/serve.cho', 'kind == 1 && !shown && (!drive.reads_only(sub, ar[sa..sa + sl]) && !quiet || drive.locks(', 'kind == 1 && !shown && (drive.locks('),
     ("drivers: an advisory lock's select is run to be described", 'src/serve.cho', ' || drive.locks(sub, ar[sa..sa + sl])) {', ') {'),
-    ('drivers: a parameter with no cast is described as unknown', 'src/wire.cho', '            oid = 25;', '            oid = 0;'),
+    ('jdbc: a parameter with no cast is described as unknown', 'src/wire.cho', '            oid = 25;', '            oid = 0;'),
     ('drivers: a statement by name is described as the unnamed one', 'src/serve.cho', '    if len(body) > 2 {\n        let k = messages.named(', '    if false {\n        let k = messages.named('),
     ('drivers: a parameter over 64 is described', 'src/wire.cho', '            if k > 64 {', '            if false {'),
     ('drivers: only a select may answer rows', 'src/wire.cho', ' || word_after(text, s, "with") >= 0 || word_after(text, s, "values") >= 0 || word_after(text, s, "table") >= 0 || word_after(text, s, "show") >= 0 {', ' {'),
@@ -5161,13 +5164,13 @@ WIRE = [
     # the text writes set apart from the declared one; a row limit for a statement that answers no rows
     ('drivers: varchar is no type of the engine\'s', 'src/wire.cho', '    if oid == 1043 {\n        return "varchar";', '    if oid == 1043 {\n        return "";'),
     ('drivers: a varchar value in binary is not read', 'src/wire.cho', '    if oid == 25 || oid == 1043 {\n        return put_span(', '    if oid == 25 {\n        return put_span('),
-    ('drivers: a cast after a blank is not the parameter\'s type', 'src/wire.cho', '                while c < len(text) && cut.blank(int_of(text[c])) {', '                while false {'),
-    ('drivers: a row limit refuses a statement that answers no rows', 'src/serve.cho', ' && wire.rows_kind(ar[sa..sa + sl]) != 0 {\n        return messages.fails(', ' {\n        return messages.fails('),
-    ('drivers: a row limit is taken where rows are answered', 'src/serve.cho', ' && wire.rows_kind(ar[sa..sa + sl]) != 0 {\n        return messages.fails(', ' && wire.rows_kind(ar[sa..sa + sl]) == 1 {\n        return messages.fails('),
+    ('drivers: a cast after a blank is not the parameter\'s type', 'src/wire.cho', '                while apart && c < len(text) && cut.blank(int_of(text[c])) {', '                while false {'),
+    ('drivers: a row limit refuses a statement that answers no rows', 'src/serve.cho', '    if commit.be(body, pe + 1, 4) != 0 && wire.rows_kind(ar[sa..sa + sl]) != 0 {', '    if commit.be(body, pe + 1, 4) != 0 {'),
+    ('drivers: a row limit is taken where rows are answered', 'src/serve.cho', '    if commit.be(body, pe + 1, 4) != 0 && wire.rows_kind(ar[sa..sa + sl]) != 0 {', '    if commit.be(body, pe + 1, 4) != 0 && wire.rows_kind(ar[sa..sa + sl]) == 1 {'),
     ('drivers: a declared cast names its item', 'src/colname.cho', '            if weak == 0 && !parse.declared_cast(sql, toks, nodes, kids, x) {', '            if weak == 0 {'),
     ('drivers: every cast of a parameter is the declared one', 'src/parse.cho', "    return e + 1 < len(sql) && int_of(sql[e]) == ':' && int_of(sql[e + 1]) == ':';", '    return true;'),
     ('drivers: a cast of what is no parameter is a declared one', 'src/parse.cho', '    if nodes[6 * y] != n_param() {\n        return false;', '    if false {\n        return false;'),
-    ('jdbc: a cast the text writes next to its parameter is the declared one', 'src/wire.cho', "            if j + 1 < len(src) && int_of(src[j]) == ':' && int_of(src[j + 1]) == ':' {", '            if false {'),
+    ('drivers: a cast the text writes next to its parameter is the declared one', 'src/wire.cho', "            if j + 1 < len(src) && int_of(src[j]) == ':' && int_of(src[j + 1]) == ':' {", '            if false {'),
     ('jdbc: the metadata\'s varchar is written as a cast', 'src/wire.cho', '                if len(name) > 1 && !(meta && oid == 1043) {', '                if len(name) > 1 {'),
     ('jdbc: no varchar is declared', 'src/wire.cho', '        if commit.be(body, at + 4 * i, 4) == 1043 {\n            return true;', '        if false {\n            return true;'),
     ('jdbc: every statement declaring varchar is metadata', 'src/messages.cho', ' && jdbcmeta.recognized(body[ne + 1..se]);', ';'),
@@ -5722,8 +5725,8 @@ WIRE = [
      '        if len(body) == 2 {\n            xi[3] = 0 - 2;\n            xi[4] = 0;\n        }',
      '        if len(body) == 2 {\n            xi[4] = 0;\n        }'),
     ('serve: a portal outlives the unnamed statement it was bound to', 'src/messages.cho',
-     '        xi[declared_at(0 - 1)] = nt;\n        if xi[3] == 0 - 1 {\n            xi[3] = 0 - 2;\n        }',
-     '        xi[declared_at(0 - 1)] = nt;'),
+     '        xi[declared_at(0 - 1)] = m;\n        if xi[3] == 0 - 1 {\n            xi[3] = 0 - 2;\n        }',
+     '        xi[declared_at(0 - 1)] = m;'),
     ('serve: a statement run by name is described', 'src/serve.cho',
      '                    if ext != 2 {',
      '                    if true {'),
@@ -5961,9 +5964,9 @@ WIRE = [
     ('bind: any count is bound', 'src/messages.cho', '    if need >= 0 && nv != need {', '    if false {'),
     ('bind: the declared types are not counted', 'src/messages.cho', '    if pc < 0 || pc >= nt {', '    if true {'),
     ("bind: an error leaves the transaction open", 'src/messages.cho', '    if st[8] == session.open_txn() {\n        st[8] = session.failed();', '    if st[8] == session.open_txn() {\n        st[8] = session.open_txn();'),
-    ("bind: a named statement's declared count is not kept", 'src/messages.cho', '        xi[declared_at(k)] = nt;', '        xi[declared_at(k)] = 0;'),
-    ("bind: the unnamed statement's declared count is not kept", 'src/messages.cho', '        xi[declared_at(0 - 1)] = nt;', '        xi[declared_at(0 - 1)] = 0;'),
-    ('bind: a declared type is not described', 'src/wire.cho', '            oid = described(commit.be(decl, 4 * (k - 1), 4));', '            oid = 0;'),
+    ("bind: a named statement's declared count is not kept", 'src/messages.cho', '        xi[declared_at(k)] = m;', '        xi[declared_at(k)] = 0;'),
+    ("bind: the unnamed statement's declared count is not kept", 'src/messages.cho', '        xi[declared_at(0 - 1)] = m;\n        if xi[3]', '        xi[declared_at(0 - 1)] = 0;\n        if xi[3]'),
+    ('bind: a declared type is not described', 'src/wire.cho', '            oid = described(commit.be(decl, 4 * (k - 1), 4));\n        }\n        if oid == 0 {\n            oid = 25;', '            oid = 0;\n        }\n        if oid == 0 {\n            oid = 25;'),
     ("bind: a Describe counts the text's parameters", 'src/serve.cho', '    let np = messages.required(xi, which, ar[sa..sa + sl]);', '    let np = wire.param_count(ar[sa..sa + sl]);'),
     ("bind: a parenthesis first answers no rows", 'src/wire.cho', "    while s < len(text) && (cut.blank(int_of(text[s])) || int_of(text[s]) == '(') {", '    while s < len(text) && cut.blank(int_of(text[s])) {'),
     ("bind: a parenthesis first does not only read", 'src/drive.cho', "    while f < n && subq.tok_is(sql, toks, f, n, '(') {", '    while false {'),
@@ -6041,6 +6044,22 @@ WIRE = [
     ('drivers: (6ex) a varchar item is no varchar', 'src/otype.cho', '    if at >= 0 && at < len(e) && strings(e, at) == 2 {', '    if at >= 0 && at < len(e) && strings(e, at) == 3 {'),
     ('drivers: (6ex) a simple CASE of no type is not made a text', 'src/lower.cho', '                if r >= 0 && (xk == parse.n_str() || xk == parse.n_param() || xk == parse.n_null()) {', '                if false {'),
     ("drivers: (6ex) NULLIF's null is not marked", 'src/lower.cho', '            r = w8(out, sc, 10);\n            if r >= 0 {\n                r = wname_lit(out, sc, "nullif");\n            }\n            if r >= 0 {\n                r = w8(out, sc, 1);\n            }', '            r = w8(out, sc, 1);'),
+    ('drivers: (6ey) no error at Parse for a parameter of no type', 'src/pinfer.cho', '            if s[0] >= 2 {\n                out[0] = s[0];', '            if false {\n                out[0] = s[0];'),
+    ('drivers: (6ey) a text in doubt is not written', 'src/pinfer.cho', '                        if s[10 + k] == 3 {\n                            flag = 0;', '                        if false {\n                            flag = 0;'),
+    ('drivers: (6ey) an inferred type is not written', 'src/pinfer.cho', '                        build.put_be(tys, 4 * (k - 1), oid_of(s[10 + k]) + flag, 4);', '                        build.put_be(tys, 4 * (k - 1), flag, 4);'),
+    ('drivers: (6ey) a comparison types its parameter text', 'src/pinfer.cho', '    } else if comparable(t) {\n        coerce(s, k, t);\n    } else {\n        give_up(s);\n    }\n    return 0;\n}', '    } else if comparable(t) {\n        coerce(s, k, 3);\n    } else {\n        give_up(s);\n    }\n    return 0;\n}'),
+    ('drivers: (6ey) a use left unknown is 42P18', 'src/pinfer.cho', '            s[0] = 4;', '            s[0] = 2;'),
+    ('drivers: (6ey) a parameter no use types is typed', 'src/pinfer.cho', '        if s[10 + k] == 0 {\n            s[0] = 2;', '        if false {\n            s[0] = 2;'),
+    ("drivers: (6ey) an error after one PostgreSQL's Parse may raise is said", 'src/pinfer.cho', '    if s[6] != 0 && s[0] >= 2 {\n        s[0] = 1;', '    if false {\n        s[0] = 1;'),
+    ('drivers: (6ey) a cast of more words is the type of its first', 'src/pinfer.cho', 'parse.kw(sql, toks, i + 3, nt, "with") || ', ''),
+    ('drivers: (6ey) the Bind reads no value', 'src/messages.cho', '            let v = pgin.verdict(ar[va..va + l], oid);', '            let v = 0;'),
+    ('drivers: (6ey) a value out of range is one of no syntax', 'src/messages.cho', '        if verdict == 1 {', '        if verdict != 0 {'),
+    ('drivers: (6ey) the Bind reads past a type it does not follow', 'src/messages.cho', '            if !pgin.reads(oid) {\n                k = nv;', '            if false {\n                k = nv;'),
+    ("drivers: (6ey) an integer's top is one more", 'src/pgin.cho', '        return 2147483647;', '        return 2147483648;'),
+    ('drivers: (6ey) any text is a boolean', 'src/pgin.cho', '    if oid == 16 && !boolean(v) {', '    if false {'),
+    ('drivers: (6ey) a parameter of no type is described text', 'src/serve.cho', ' && wire.untyped(ar[sa..sa + sl], np, decl) && ', ' && false && '),
+    ('drivers: (6ey) two types deduced is no type', 'src/serve.cho', '            if got[0] == 3 {', '            if got[0] == 0 {'),
+    ('drivers: (6ey) a type written in doubt is not described', 'src/wire.cho', '    if oid >= unread() {\n        oid = oid - unread();', '    if false {\n        oid = oid - unread();'),
     ('drivers: (6ew) a numeric is not concatenated', 'src/eval.cho', ' || ty == 16 || ty == 30;', ' || ty == 16;'),
     ('drivers: (6ew) an aggregate of a numeric is computed', 'src/execs.cho', '            } else if contents(w.ws)[b] == row.t_numeric() && (kind != 1 || apart) {', '            } else if false {'),
     ('drivers: (6ew) a numeric key of a select is taken', 'src/execs.cho', '    otype.keys(w, distinct, 0);\n    if otype.numeric_keys(w, distinct) < 0 {', '    otype.keys(w, distinct, 0);\n    if false {'),
@@ -6510,7 +6529,7 @@ def run_wire(cancho):
     srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
-    served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
+    served = ("pinfer.cho", "pgin.cho", "messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -6579,7 +6598,7 @@ SHADOW_ENGINE_TEEONLY = [
 ENGINE_SRCS = ("lex", "estr", "parse", "stmt", "lower", "colname", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "calls", "numeric", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "bounds", "aggd", "oagg", "checks", "refs", "gencol",
                "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "pgpat", "pgsys", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "pglists", "sessq", "jdbcrows", "pgtypes", "jdbcmore", "jdbcmeta", "pgcat",
-               "front", "temp", "wipe", "drive", "everdict", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
+               "front", "temp", "wipe", "drive", "everdict", "facts", "session", "wire", "cut", "pinfer", "pgin", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
                "merge", "tlsio", "tlsid")
 
 
@@ -6917,7 +6936,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "ir.cho")
+    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "pinfer.cho", "pgin.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant

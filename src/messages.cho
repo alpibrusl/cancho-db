@@ -7,6 +7,7 @@ import cdb.wire;
 import cdb.cut;
 import cdb.session;
 import cdb.jdbcmeta;
+import cdb.pgin;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -108,8 +109,9 @@ pub fn broken[&o, &t](out: &!o [byte], at: int, st: &!t [int]) -> [] int {
     return wire.error(out, at, true, wire.violation_state(), "cancho-db: a message that is not whole", "");
 }
 
-// Parse: the statement's text is kept under its name, and not read (6am).
-pub fn parse_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &!a [byte], xi: &!x [int], out: &!o [byte], at: int, st: &!t [int]) -> [] int {
+// Parse: the statement's text is kept under its name, and not read (6am), each of its first `m` parameters cast to its type in `tys` (4 bytes each): the
+// one its Parse declared, or the one PostgreSQL infers (src/pinfer.cho, docs/m3-engine.md 6ey), or none (0).
+pub fn parse_message[&b, &y, &a, &x, &o, &t](body: &b [byte], tys: &y [byte], m: int, ar: &!a [byte], xi: &!x [int], out: &!o [byte], at: int, st: &!t [int]) -> [] int {
     let ne = wire.string_end(body, 0);
     let se = wire.string_end(body, ne + 1);
     if ne < 0 || se < 0 {
@@ -129,14 +131,14 @@ pub fn parse_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &!a [byte], xi: &!
     // (a statement is shorter than its message, which is at most a connection's buffer: it fits the place of the unnamed statement)
     if ne == 0 {
         // the unnamed statement: the one before it is gone, and the portal with it
-        xi[0] = wire.typed(body[ne + 1..ne + 1 + sl], body, se + 3, nt, meta, ar, 0, named_at());
-        if xi[0] < 0 || xi[0] + 4 * nt > named_at() {
+        xi[0] = wire.typed(body[ne + 1..ne + 1 + sl], tys, 0, m, meta, ar, 0, named_at());
+        if xi[0] < 0 || xi[0] + 4 * m > named_at() {
             xi[0] = 0 - 1;
             return fails(out, at, st, "54000", "cancho-db: refused ", "statement-size");
         }
-        // the types declared, after the text (6dq 1)
-        exec.copy(body, se + 3, 4 * nt, ar, xi[0]);
-        xi[declared_at(0 - 1)] = nt;
+        // the types declared, and those inferred, after the text (6dq 1, 6ey)
+        exec.copy(tys, 0, 4 * m, ar, xi[0]);
+        xi[declared_at(0 - 1)] = m;
         if xi[3] == 0 - 1 {
             xi[3] = 0 - 2;
         }
@@ -156,15 +158,15 @@ pub fn parse_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &!a [byte], xi: &!
         xi[e] = xi[2];
         xi[e + 1] = ne;
         xi[e + 2] = exec.copy(body, 0, ne, ar, xi[2]);
-        xi[2] = wire.typed(body[ne + 1..ne + 1 + sl], body, se + 3, nt, meta, ar, xi[e + 2], values_at());
-        if xi[2] < 0 || xi[2] + 4 * nt > values_at() {
+        xi[2] = wire.typed(body[ne + 1..ne + 1 + sl], tys, 0, m, meta, ar, xi[e + 2], values_at());
+        if xi[2] < 0 || xi[2] + 4 * m > values_at() {
             xi[2] = xi[e];
             return fails(out, at, st, "54000", "cancho-db: refused ", "statement-size");
         }
         xi[e + 3] = xi[2] - xi[e + 2];
-        // the types declared, after the text (6dq 1)
-        xi[2] = exec.copy(body, se + 3, 4 * nt, ar, xi[2]);
-        xi[declared_at(k)] = nt;
+        // the types declared, and those inferred, after the text (6dq 1, 6ey)
+        xi[2] = exec.copy(tys, 0, 4 * m, ar, xi[2]);
+        xi[declared_at(k)] = m;
         if k == xi[1] {
             xi[1] = xi[1] + 1;
         }
@@ -243,17 +245,59 @@ pub fn bind_message[&b, &a, &x, &o, &t](body: &b [byte], ar: &!a [byte], xi: &!x
     region bv {
         let fm = alloc_slice[bv](64, 0);
         let oids = alloc_slice[bv](64, 0);
-        if wire.bind_types(body, se + 3, nf, nv, ar[sa..sa + sl], fm, oids) == 0 {
+        if wire.bind_types(body, se + 3, nf, nv, ar[sa..sa + sl], ar[sa + sl..sa + sl + 4 * xi[declared_at(which)]], fm, oids) == 0 {
             vend = wire.bind_text(body, fe, fm, oids, ar, values_at(), values_limit());
         }
     }
     if vend < 0 {
         return fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "binary-format");
     }
+    // each value read by its type's input function, as PostgreSQL reads it at the Bind (docs/m3-engine.md 6ey 4): an integer or a boolean that is none is
+    // its 22P02 or 22003 here, until a value of a type it does not read (PostgreSQL may raise that one's error first); not in a failed transaction, where PostgreSQL's Bind raises 25P02 before it reads a value
+    var va = values_at();
+    var k = 1;
+    while k <= nv && va + 4 <= vend && session.state(st[8..16]) != session.failed() {
+        let l = commit.be(ar, va, 4);
+        va = va + 4;
+        if l != 4294967295 {
+            let oid = wire.written_oid(ar[sa..sa + sl], k);
+            let v = pgin.verdict(ar[va..va + l], oid);
+            if v != 0 {
+                return bad_value(out, at, st, ar[va..va + l], oid, v);
+            }
+            va = va + l;
+            if !pgin.reads(oid) {
+                k = nv;
+            }
+        }
+        k = k + 1;
+    }
     xi[6] = nv;
     xi[7] = vend - values_at();
     xi[3] = which;
     return wire.bare(out, at, '2');
+}
+
+// PostgreSQL's error for the value `v` of the type `oid` its input function does not take (`verdict` 1 22P02, 2 22003), as its message says it.
+fn bad_value[&o, &t, &v](out: &!o [byte], at: int, st: &!t [int], v: &v [byte], oid: int, verdict: int) -> [] int {
+    var r = 0;
+    region m {
+        let say = alloc_slice[m](len(v) + 64, byte_of(0));
+        var p = 0;
+        if verdict == 1 {
+            p = put_word(say, p, pgin.type_name(oid));
+            p = put_word(say, p, ": \"");
+            p = exec.copy(v, 0, len(v), say, p);
+            p = put_word(say, p, "\"");
+            r = fails(out, at, st, "22P02", "invalid input syntax for type ", say[0..p]);
+        } else {
+            p = exec.copy(v, 0, len(v), say, p);
+            p = put_word(say, p, "\" is out of range for type ");
+            p = put_word(say, p, pgin.type_name(oid));
+            r = fails(out, at, st, "22003", "value \"", say[0..p]);
+        }
+    }
+    return r;
 }
 
 // Describe and Close: a letter (`S` a statement, `P` a portal) and a name.

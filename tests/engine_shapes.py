@@ -185,6 +185,8 @@ def lists(P):
         (P("select x.id as k, x.nm as n, (select count(*) from shb f where f.p = x.id) as c1, (select count(*) from shc c where c.g = x.g) as c2 from (select distinct on (a.id) a.id, a.nm, a.g, b.nm as bn from sha a left join shb b on b.id = a.p where ($1 = '' or strpos(lower(a.nm), lower($1)) > 0 or b.nm = upper($1)) and a.id between $2 and $3 order by a.id, b.nm) x order by n, k", None, "1", "8"), "order"),
         # (refused here as "an expression that may raise is no key" until docs/m3-engine.md 6ds 1: its correlation computed for every pair first, none raising)
         ("select count(*) from sha o where exists (select 1 from shb l where l.p = o.p + 0)", "set"),
+        # (refused here until 6ey, which types the parameter text by its first use: chr(text) is PostgreSQL's 42883 and the evaluator's)
+        (P("select id from sha where $1 = '' or chr($1) = 'a'", "1"), "set"),
     ]
     unsup = [
         # 1: the ORDER BY forms PostgreSQL refuses or the engine does not take, a UNION ordered inside a derived table or a subquery
@@ -240,7 +242,8 @@ def lists(P):
         ("select strpos(id, 'a') from sha", "42883", "engine-unsupported"),
         (P("select id from sha where id = $1 or lower($1) = 'x'", "1"), "42883", "engine-unsupported"),
         (P("select id from sha where $1 = true or lower($1) = 'a'", "t"), "42883", "engine-unsupported"),
-        (P("select id from sha where $1 = '' or chr($1) = 'a'", "1"), "42883", "engine-unsupported"),
+        # (a subquery: 6ey does not follow the statement and writes no cast, so chr's argument is the parameter of no type it was before 6ey)
+        (P("select id from sha where ($1 = '' or chr($1) = 'a') and id in (select id from shb)", "1"), "42883", "engine-unsupported"),
         # 9 (found after the build): calls that may raise at a row, in the WHERE of a join (6do: refused)
         ("select a.id from sha a left join shb b on b.id = a.p where left(b.nm, a.g) = 'x'", None, "engine-unsupported"),
         ("select a.id from sha a left join shb b on b.id = a.p where split_part(b.nm, '.', a.g - 1) = 'x'", "22023", "engine-unsupported"),

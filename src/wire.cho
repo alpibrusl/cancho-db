@@ -489,6 +489,30 @@ pub fn declared(oid: int) -> [] &static [byte] {
     return "";
 }
 
+// Added to a type `typed` is given (by src/pinfer.cho, docs/m3-engine.md 6ey): the type is not written into the text, and is kept with the types the
+// Parse declared, which a Describe reads (`parameter_description`) and a Bind does not (`written_oid`): the value is read when the statement runs, as one of
+// no type is.
+pub fn unread() -> [] int {
+    return 1073741824;
+}
+
+// Another name of the type `oid` (`int4`, `int8`, `int2`, `bool`), which a Describe reads in a cast the text writes (`param_oid`).
+fn other_name(oid: int) -> [] &static [byte] {
+    if oid == 16 {
+        return "bool";
+    }
+    if oid == 20 {
+        return "int8";
+    }
+    if oid == 21 {
+        return "int2";
+    }
+    if oid == 23 {
+        return "int4";
+    }
+    return declared(oid);
+}
+
 // Whether one of the `n` types declared from `at` of `body` is `varchar` (1043).
 pub fn some_varchar[&b](body: &b [byte], at: int, n: int) -> [] bool {
     var i = 0;
@@ -574,6 +598,16 @@ fn put_span[&s, &o](src: &s [byte], a: int, z: int, out: &!o [byte], at: int, li
 
 // PostgreSQL's type of `$num` by the cast after its first use in `text` (`$num::name`, as `typed` writes it, 6cz), or 0 if it has none.
 pub fn param_oid[&s](text: &s [byte], num: int) -> [] int {
+    return oid_at(text, num, true);
+}
+
+// The type of `$num` that a Parse wrote into `text` (`typed`: one its Parse declared, or src/pinfer.cho inferred, 6ey): a cast right after its first use,
+// not one the text wrote (set apart by a blank); 0 if it has none. A Bind reads a value of that type as PostgreSQL's does (src/messages.cho).
+pub fn written_oid[&s](text: &s [byte], num: int) -> [] int {
+    return oid_at(text, num, false);
+}
+
+fn oid_at[&s](text: &s [byte], num: int, apart: bool) -> [] int {
     var i = 0;
     while i < len(text) {
         let j = cut.skip(text, i, len(text));
@@ -589,10 +623,10 @@ pub fn param_oid[&s](text: &s [byte], num: int) -> [] int {
             if e > i + 1 && k == num {
                 // (past the blank `typed` writes before a cast the text wrote, 6et)
                 var c = e;
-                while c < len(text) && cut.blank(int_of(text[c])) {
+                while apart && c < len(text) && cut.blank(int_of(text[c])) {
                     c = c + 1;
                 }
-                return cast_oid(text, c);
+                return cast_oid(text, c, apart);
             }
             i = e;
         } else {
@@ -603,7 +637,11 @@ pub fn param_oid[&s](text: &s [byte], num: int) -> [] int {
 }
 
 // The oid a declared type is described by: the first that `declared` gives its name, as `cast_oid` reads a cast; 0 for none (6dq 1).
-fn described(oid: int) -> [] int {
+fn described(given: int) -> [] int {
+    var oid = given;
+    if oid >= unread() {
+        oid = oid - unread();
+    }
     let name = declared(oid);
     if len(name) <= 1 {
         return 0;
@@ -619,7 +657,7 @@ fn described(oid: int) -> [] int {
 }
 
 // The type named by `::name` at `at` of `text`, if it is one `declared` names: its oid, else 0.
-fn cast_oid[&s](text: &s [byte], at: int) -> [] int {
+fn cast_oid[&s](text: &s [byte], at: int, others: bool) -> [] int {
     if at + 2 > len(text) || int_of(text[at]) != ':' || int_of(text[at + 1]) != ':' {
         return 0;
     }
@@ -627,11 +665,28 @@ fn cast_oid[&s](text: &s [byte], at: int) -> [] int {
     while e < len(text) && name_char(int_of(text[e])) {
         e = e + 1;
     }
+    // (a name of more words is another type: `timestamp with time zone`, `character varying`, `double precision`, 6ey)
+    var f = e;
+    while f < len(text) && cut.blank(int_of(text[f])) {
+        f = f + 1;
+    }
+    var g = f;
+    while g < len(text) && name_char(int_of(text[g])) {
+        g = g + 1;
+    }
+    if g - f == 4 && same_word(text, f, "with") || g - f == 7 && same_word(text, f, "varying") || g - f == 9 && same_word(text, f, "precision") {
+        return 0;
+    }
     // the oids `declared` names, in order
     var oid = 0;
     while oid < 1800 {
         let name = declared(oid);
         if len(name) > 1 && e - at - 2 == len(name) && same_word(text, at + 2, name) {
+            return oid;
+        }
+        // (and, for a Describe, the names `typed` writes a type by with `unread`)
+        let other = other_name(oid);
+        if others && len(other) > 1 && e - at - 2 == len(other) && same_word(text, at + 2, other) {
             return oid;
         }
         oid = oid + 1;
@@ -789,7 +844,7 @@ pub fn put_digits[&o](v: int, out: &!o [byte], at: int) -> [] int {
 
 // The format of each of `nv` values of a Bind (`nf` codes from `fat` of `body`: none, one for them all, or one each) into `fm`, and the type of each binary one
 // by the statement's `text` into `oids` (6cz): 0; -1 if there are not 0, 1 or `nv` codes, or one is neither 0 nor 1.
-pub fn bind_types[&b, &s, &f, &t](body: &b [byte], fat: int, nf: int, nv: int, text: &s [byte], fm: &!f [int], oids: &!t [int]) -> [] int {
+pub fn bind_types[&b, &s, &d, &f, &t](body: &b [byte], fat: int, nf: int, nv: int, text: &s [byte], decl: &d [byte], fm: &!f [int], oids: &!t [int]) -> [] int {
     if nf != 0 && nf != 1 && nf != nv {
         return 0 - 1;
     }
@@ -807,6 +862,10 @@ pub fn bind_types[&b, &s, &f, &t](body: &b [byte], fat: int, nf: int, nv: int, t
         oids[i] = 0;
         if fm[i] == 1 {
             oids[i] = param_oid(text, i + 1);
+            // (else the type its Describe says: one declared that the text does not name, or one src/pinfer.cho infers and does not write, 6ey)
+            if oids[i] == 0 && 4 * (i + 1) <= len(decl) {
+                oids[i] = described(commit.be(decl, 4 * i, 4));
+            }
         }
         i = i + 1;
     }
@@ -893,6 +952,23 @@ pub fn parameter_description[&o, &s, &d](out: &!o [byte], at: int, text: &s [byt
         k = k + 1;
     }
     return shut(out, at, p);
+}
+
+// Whether one of the `n` parameters of `text` has no type to describe: no cast (`typed` writes the one its Parse declared or PostgreSQL infers, 6ey), and
+// none declared for one the text does not name. Such a parameter's Describe is refused (`untyped-parameter`).
+pub fn untyped[&s, &d](text: &s [byte], n: int, decl: &d [byte]) -> [] bool {
+    var k = 1;
+    while k <= n {
+        var oid = param_oid(text, k);
+        if oid == 0 && 4 * k <= len(decl) {
+            oid = described(commit.be(decl, 4 * (k - 1), 4));
+        }
+        if oid == 0 {
+            return true;
+        }
+        k = k + 1;
+    }
+    return false;
 }
 
 // What a Describe of the statement `text` can say without running it (6da): 0 that it answers no rows (NoData), 1 that it may (it is to be run to say

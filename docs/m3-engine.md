@@ -353,10 +353,9 @@ non-index is refused by the lowering. Indexes, unique ones too, are built and us
   rows. *Gate 5:* a workload long enough to matter with no disagreement, measured by how much the engine answered.
 - **J6. Serving**: the engine's server (6al on), `AS OF` (6be), `cancho_erase` (6bf, 6du), `cancho_fork`, `cancho_merge` (6dc, 6dd). *Gate:* the
   proxy's end-to-end suites with the engine in PostgreSQL's place.
-- **J7. What clients ask beside statements**: psql, psycopg 3, psycopg2 and pg8000 run on the engine alone (6cz, 6da); `information_schema.tables` and
-  `columns` are answered (6dt), and of `pg_catalog` what psql's `\d`, `\dt`, `\dn`, `\l` (6ee) and `\d TABLE` (6ef, 6eg) read, no more; asyncpg
-  stops at a parameter's
-  type (6da).
+- **J7. What clients ask beside statements**: psql, psycopg 3, psycopg2, pg8000 and asyncpg run on the engine alone (6cz, 6da, 6ey);
+  `information_schema.tables` and `columns` are answered (6dt), and of `pg_catalog` what psql's `\d`, `\dt`, `\dn`, `\l` (6ee) and `\d TABLE`
+  (6ef, 6eg) read, no more.
 
 M3's exit is met for the engine and its server, a failing `fsync` included (6bm). M4's ("one cancho product runs on it in daily use") cannot be met
 from inside this repository.
@@ -382,7 +381,8 @@ parser.
 source of truth; it is a product somebody runs. Its needs set the order of 6w to 6ar.
 
 **Parameters.** A parameter is, to PostgreSQL, nearly a string literal: untyped until it meets a type (a comparison, a cast, a column), then read as
-that type. So the evaluator gives a `Param` its bound text as an untyped literal, or null. Where it differs, the engine refuses: (1) *a parameter has
+that type. So the evaluator gives a `Param` its bound text as an untyped literal, or null (since 6ey a Parse that declares no type has the type
+PostgreSQL infers written as a cast, and what follows holds where it does not). Where it differs, the engine refuses: (1) *a parameter has
 one type per statement* (its first use's: `n > $1 or s = $1` errs where literals would not), so the engine answers one used once, one cast the same
 at every use, or one whose bare uses all meet one column type (6cg); `between` and `in` are several uses; (2) *one that meets no type is `42P18`*
 (`$1 is null`), and the engine refuses more than PostgreSQL here (`$1 = $2`); (3) *the statement must name every bound parameter and no other*
@@ -1064,7 +1064,8 @@ and 396 MiB with three.
 `<=`, one or two, `between`) on the first column of a built index; every row read is still judged by the whole `where`. Not when a condition can
 raise (a row not read is an error not found, 6b); not when the key bounds the scan (by its first column, 6cu: the key's run is preferred); not under
 a join, for the past, for a partial index, a null constant, or a boolean or bytea column. The constant is a number, a string, or a parameter or
-string read as the column's type; a minus sign directly over an integer literal is a constant (it cannot overflow), over anything else not. An
+string read as the column's type, or a parameter the client bound under a cast that reads its value with no error (`$1::integer`, as a Parse writes
+the type declared or inferred: 6cz, 6ey); a minus sign directly over an integer literal is a constant (it cannot overflow), over anything else not. An
 equality is preferred to a range. A range's bounds are wide (`>` read as `>=`, a text cut to 24 bytes), and a null is in no range. **A range is read
 by the index only if it is a quarter of the index or less**: the engine has no statistics and counts (`via.worth`): the range's entries, then the
 index's others until there are three times as many. The first index by name with a bound on its first column is the one asked. An equality is not
@@ -1435,7 +1436,9 @@ k = $1` is `42P08`, `where k = $1 and $1 = 'x'` is `22P02`, `where $1 = 'x' and 
 the column of an inserted or assigned value, and (`text`) a string literal on the other side of a comparison or an argument of `lower`, `upper`,
 `strpos` (6dp 8). Any other use refuses the statement. The check is a pass over the lowered statement and its tables before anything runs
 (`src/ptype.cho`, `params_fit`), over the statement, the driver's subqueries and a `returning` together: a marked parameter meets one type, no use
-without one, and as many typed uses as the text names (`between` makes two). `text` and `varchar` are one type.
+without one, and as many typed uses as the text names (`between` makes two). `text` and `varchar` are one type. Where a Parse declares no type, the
+server writes the type PostgreSQL infers as a cast at every use (6ey), so the order is PostgreSQL's (these five are its answers, the `22P02` at the
+Bind); the rule holds for a statement the server does not type (6ey 2).
 
 **Measured.** `tests/engine_check.py`: 17 fixed statements against PostgreSQL 16.15 and 13 refused on purpose; seeds 1 to 3 (654 to 673 of 3,000
 statements with parameters, 323 to 353 answered). **10 mutants, all killed.**
@@ -1757,7 +1760,7 @@ What each Python driver sends (seen at a relay in front of PostgreSQL 16) and wh
 | psycopg2 | text it has filled in itself: simple queries | answered |
 | psycopg 3 | `Parse` declaring each parameter's type; `Bind` with an integer in binary | answered (this section) |
 | pg8000 | `Parse` with no types, `Describe` of the statement, text values | answered (6da) |
-| asyncpg | `Parse` with no types, `Describe` of the statement, binary values and binary results | refused: it reads the parameters' types (6da); binary results are written for the types of 6ei 4 alone |
+| asyncpg | `Parse` with no types, `Describe` of the statement, binary values and binary results | answered (6ey: the parameters' types PostgreSQL infers); binary results are written for the types of 6ei 4 alone |
 
 **Declared types are casts.** PostgreSQL gives a parameter whose type `Parse` declares that type, exactly as `$n::type` would. So the server writes the
 declaration into the statement's text when it keeps it: each `$n` outside a string, a quoted name or a comment, whose declared type is one of the engine's
@@ -1769,7 +1772,7 @@ name is not looked for apart: the engine's lexer refuses a name with a `$` in it
 **Binary values are turned into text.** A value `Bind` sends in binary is read by its parameter's declared type and written in the form the engine reads
 text in: `int2`, `int4`, `int8` as big-endian two's complement, `bool` one byte, `text` the bytes, `timestamp` and `timestamptz` microseconds since
 2000-01-01 as an `int8` (written with no zone, read through the declared type's cast; a time with none is UTC to the engine). A binary value of a parameter
-with no declared type, of a length its type does not have, or of a time out of the engine's range, is refused `binary-format`. Results are text, or binary for the types 6ei 4 names.
+with no type declared or inferred (6ey), of a length its type does not have, or of a time out of the engine's range, is refused `binary-format`. Results are text, or binary for the types 6ei 4 names.
 
 **Also:** `deallocate [prepare] all` in a Query alone forgets the connection's named statements (psycopg 3 sends it after every rollback); in a failed
 transaction it is `25P02`. `deallocate` of one name is refused. A `timestamp` and a `timestamptz` column are described with size 8, as PostgreSQL does.
@@ -1795,8 +1798,8 @@ pg8000 sends, for every statement, `Parse` (unnamed, no types) and `Sync`; `Desc
 - for any other statement (an INSERT, UPDATE or DELETE without `returning`, a definition, BEGIN, COMMIT, ROLLBACK): `NoData`, without running it.
 
 **The parameters' types.** `ParameterDescription` gives each `$n` (up to the highest the text names) the type its cast or its declaration (6cz) gives it,
-and `text` (25) to one with neither. *A difference, stated:* PostgreSQL infers a type from where the parameter stands (`k = $1` is the column's type); the
-engine does not. In a failed transaction the run is refused as any statement there is (`25P02`).
+or, declared none, the type PostgreSQL infers from where it stands (`k = $1` is the column's type: 6ey); a Describe of one the server does not type is
+refused `untyped-parameter` (6ey 2). In a failed transaction the run is refused as any statement there is (`25P02`).
 
 **Code.** The extended protocol's messages (Parse, Bind, a portal's Describe, Close, and the layout of what a connection keeps) are in `src/messages.cho`;
 `param_count`, `parameter_description`, `rows_kind` (`src/wire.cho`); `describe_statement` (`src/serve.cho`), which runs a read through `answer` in mode 4
@@ -1804,7 +1807,8 @@ engine does not. In a failed transaction the run is refused as any statement the
 
 **Measured.** `tests/engine_drivers.py`: a Describe of ten statements beside PostgreSQL 16.15, the same messages and columns; one by name, `26000`,
 `25P02`; the parameters' types as above; the tables the same after them; the refusals above. **pg8000 against the engine alone**: a table, a parametrised
-insert, a rollback, a select by parameter, its rows those of psycopg 3 and psycopg2. asyncpg stops at the parameters' types. 10 mutants, all killed.
+insert, a rollback, a select by parameter, its rows those of psycopg 3 and psycopg2. asyncpg, which reads the parameters' types, is served by 6ey.
+10 mutants, all killed.
 
 ## 6db. A commit's signing key, derived once
 
@@ -2667,7 +2671,7 @@ stays `reserved-word`.
 **3. The histories' refusals.** `ENGINE_CHECK_REFUSED=<file>` (`tests/engine_check.py`) writes a line for each statement PostgreSQL answers and the
 engine refuses, with its tag and stream. Built:
 - *3a.* A parameter that is a whole item, an ORDER BY or a GROUP BY key is a `text` (PostgreSQL resolves an `unknown` output to `text`); another use
-  of another type is refused (PostgreSQL `42P08`); a bare parameter as a WHERE is refused.
+  of another type is PostgreSQL's `42P08` at the Parse, and a bare parameter as a WHERE a `boolean`, as PostgreSQL types them (6ey).
 - *3b.* `min` and `max` of a literal alone are `text`; `sum` and `avg` of one stay refused.
 - *3c.* An integer literal of 19 digits that fits a `bigint` is one; `9223372036854775808` and `-9223372036854775808` stay refused.
 
@@ -2907,8 +2911,8 @@ where (<usable conjuncts>)` over PostgreSQL's rows, must be 0; else, with no usa
 type, through a derived or temporary table. `coalesce`, `nullif`, `greatest`, `least` of one, and a CASE one of whose results is one, are
 `catalog-type`. An `in`'s list of one is
 answered, compared as texts; a scalar subquery of one is `subquery`, `insert ... select` `engine-unsupported`, a UNION with a text `cannot-lower`. A
-parameter compared with such a column is described as `text` (25), where PostgreSQL says `name` (19), as for every parameter the statement does not
-type (6dq 1).
+parameter of no type compared with such a column, which PostgreSQL types `name` (19), is not typed by the server: its Describe is refused
+`untyped-parameter` (6ey); one declared `text` or `varchar` is described as declared.
 
 **4, 5. Refused.** `catalog-temporary`: a view read while the connection holds a temporary table (PostgreSQL lists it under its backend's schema).
 `catalog-relation`: any other relation of `information_schema`, and any of `pg_catalog` but the four 6ee computes and 6ef's `pg_attribute`, qualified or by one of its 140
@@ -2938,7 +2942,7 @@ Mutants: 62 `cat:`, 6 `regex:`, 1 `catw:`, all killed.
 
 **Open.** The `..._catalog` columns, `current_database()`, `current_schema()`, `pg_typeof`; `column_default` where it depends on how a default was
 written; an identity's columns; `generation_expression`; a temporary table's rows; PostgreSQL's own rows; every other view and relation of the
-catalogue; the type of an uncast parameter compared with a view's column; a join method but the nested loop and 6dx's search by key.
+catalogue; the type of a parameter of no type compared with a view's column (its Describe refused, 6ey); a join method but the nested loop and 6dx's search by key.
 
 ## 6du. Erasure a client can rely on: a server whose DELETEs and UPDATEs erase
 
@@ -3604,29 +3608,29 @@ columns): not compared, counted `call`. A fork is not given to the engine; an er
 first use of one is a `Bind` or `Describe` is not given, counted `unseen`, and if it wrote ends the run `shadow-unseen-write`.
 
 **The gate.** Part `suites`: each suite passes as without a comparator; every comparator ends 0, or 3 with `shadow-tee` alone (a proxy the suite starts
-to see it refused); no divergence but the open one below. Part `calls` holds the calls, the load giving way, the snapshot's ids, the unnamed statement.
+to see it refused); no divergence but a parameter's description (6da), which the part counts: since 6ey there is none. Part `calls` holds the calls, the load giving way, the snapshot's ids, the unnamed statement.
 
 **Measured: gate 5's first run** (`PG_E2E_PORT=5604 E2E_DB=cdb_j5f_g python3 tests/shadow_e2e.py build/proxy build/shadow build/engine
-build/enginecheck suites`, at 4a91b1f, summed per suite; *without*: the suite alone on its own database; one run each, on a shared machine):
+build/enginecheck suites`, at 4a91b1f, summed per suite; *without*: the suite alone on its own database; one run each, on a shared machine; the rows
+of `ext_e2e` and `drivers_e2e` by `scripts/check.sh checks` at 6ey, *with* alone):
 
 | suite | comparators | units (crossed) | statements | compared | agreed | divergent | refused by the engine | `call` | runs / loads / unloadable | ends | with / without |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `proxy_e2e` | 31 (7 `shadow-tee`) | 15 (0) | 88 | 8 | 8 | 0 | 6 (`unknown-table` 6) | 0 | 15 / 193 / 178 | `load-lock` 168, `pg-error` 10 (not started); `shadow-overflow` 7 | 104.4 / 87.0 s |
-| `ext_e2e` | 1 | 66 (0) | 41 | 7 | 4 | 3 | 10 (`unknown-table` 9, `row-limit` 1) | 0 | 4 / 124 / 120 | `engine-unsupported` 120 (not started); `engine-divergence` 3, `shadow-overflow` 1 | 15.7 / 14.7 s |
+| `ext_e2e` | 1 | 70 (0) | 45 | 4 | 4 | 0 | 17 (`unknown-table` 10, `untyped-parameter` 3, `binary-format` 3, `row-limit` 1) | 0 | 1 / 118 / 117 | `engine-unsupported` 117 (not started); `shadow-overflow` 1 | 15.1 s |
 | `erase_e2e` | 1 | 16 (0) | 18 | 4 | 4 | 0 | 0 | 3 | 1 / 1 / 0 | none | 2.2 / 2.2 s |
 | `fork_e2e` | 14 | 28 (2) | 30 | 11 | 11 | 0 | 0 | 3 | 8 / 8 / 0 | `shadow-overflow` 4 | 31.1 / 21.3 s |
 | `merge_e2e` | 16 | 43 (3) | 45 | 20 | 20 | 0 | 0 | 13 | 15 / 15 / 0 | `shadow-merge` 3, `shadow-overflow` 4 | 28.5 / 28.5 s |
 | `asof_e2e` | 2 | 281 (0) | 281 | 70 | 70 | 0 | 0 | 1 | 2 / 2 / 0 | none | 31.3 / 28.6 s |
 | `l3a_e2e` | 2 | 10 (0) | 10 | 8 | 8 | 0 | 0 | 2 | 3 / 3 / 0 | `shadow-merge` 1 | 4.7 / 5.0 s |
-| `drivers_e2e` | 1 | 21 (0) | 11 | 12 | 3 | 9 | 5 (`unknown-table` 5) | 0 | 10 / 18 / 8 | `engine-unsupported` 8 (not started); `engine-divergence` 9 | 3.1 / 1.2 s |
+| `drivers_e2e` | 1 | 25 (0) | 17 | 3 | 3 | 0 | 18 (`unknown-table` 9, `untyped-parameter` 9) | 0 | 1 / 9 / 8 | `engine-unsupported` 7, `load-lock` 1 (not started) | 2.2 s |
 
 Every suite passed with its comparators; every commit's images that were compared agreed (`erase_e2e` 2 and 1 gone, `fork_e2e` 13, `merge_e2e` 26,
 `asof_e2e` 70, `l3a_e2e` 8).
 
-- *`divergent=0` in six suites; every divergence of `ext_e2e` and `drivers_e2e` is `reason=description msg=t`* (fingerprints `5f8d772cf52baa94`,
-  `6b05a8e1f9389add`, `7dab201c719ee9d3`): for a parameter with no type the engine says `text` where PostgreSQL infers the type from where it stands
-  (6da's stated difference; `create table zq (a integer primary key, b text)`, `Parse("", "select b from zq where a = $1")`, `Describe`, `Sync`:
-  PostgreSQL `[23]`, the engine `[25]`).
+- *`divergent=0` in the eight suites.* The divergences `ext_e2e` and `drivers_e2e` had, `reason=description msg=t` (a parameter of no type the
+  engine described `text` where PostgreSQL infers its type), are gone with 6ey: the engine infers it, and where its statement reads a table the engine
+  does not have (made with `psql` after the load) it refuses the Describe, `untyped-parameter` (3 and 9), a refusal and no divergence.
 - *Little of the suites is compared*: most statements are the proxy's own answers, `AS OF`, a branch's, or made while no run went on (a table the engine
   refuses in the database; a load giving way while `proxy_e2e`'s proxies install their capture). `unknown-table` is a table made with `psql` after the
   load. `shadow-overflow` here is a proxy stopped while a client was paired.
@@ -3640,7 +3644,6 @@ load-lock`; a proxy with a fresh log on a database whose `cdb.mark` holds anothe
 
 **Open.**
 
-- *The description of a parameter with no type*: 12 divergences, the engine's (J3's "rule of its own", not a small change).
 - *cancho-hooks' own test through the proxy* is not run: against PostgreSQL directly its `tests/history_test.py` passes 42 checks; through the normal
   proxy the service does not start, as the proxy refuses 10 of the 16 statements it prepares (`on-conflict` 2, `subquery` 3, `returning` 3,
   `reserved-word` 1, `unsupported-statement` 1) and its administration. That is the proxy's (M1's statement classes).
@@ -4064,8 +4067,8 @@ letters); `src/codes.cho` (`catalog-function`, `catalog-oid`).
 `branches:` (`src/serve.cho`, judged by `tests/engine_branches.py`: `MUTANT_ONLY='branches: pg_database' python3 tests/mutants.py wire $(which cancho)`),
 both killed; and 6dt's 2 `cat:` mutants this slice moved, both killed.
 
-**Open.** Roles other than PostgreSQL's own (6ek 3, 6en 3). The type of an uncast parameter compared
-with a column of these (`text`, as 6dt 3).
+**Open.** Roles other than PostgreSQL's own (6ek 3, 6en 3). The type of a parameter of no type compared
+with a column of these (its Describe refused, as 6dt 3).
 
 ## 6ef. psql's `\d TABLE`, its first three statements: the lookup, the table's row of `pg_class`, its columns in `pg_attribute`
 
@@ -4461,7 +4464,8 @@ big-endian two's complement, `bool` one byte, `timestamp` and `timestamptz` an `
 `real` 0 (the only `real` is 1's `CARDINALITY`), and `bytea`, `text`, `name`, `varchar`, `"char"` and `json` their bytes.
 A `numeric` is written as `numeric_send` writes it (6ew). A binary column of any other type (`interval`) is refused `binary-format` before the RowDescription (the engine answers no
 `real` but 0); a statement that
-writes is refused so before it runs, whatever its columns.
+writes and answers rows (a `returning`) is refused so before it runs, whatever its columns; one that answers none (an `insert`, `update` or `delete`
+without `returning`) has no column to write, and its formats are taken (6ey 5: asyncpg asks binary results of every statement).
 
 **Out of scope here.** `getTypeInfo` and a `serial`'s or identity's `getColumns` (6ej), `getCrossReference` (6el), the privileges, the
 best row identifier and `getUDTs` (6em); pgJDBC's simple-protocol mode (`preferQueryMode=simple`), which writes the values into the
@@ -4484,7 +4488,7 @@ the room only), `src/codes.cho` (`catalog-pattern`), `src/layout.cho` (the index
      a schema `p_bli%`, `PUBLIC` for `=`, no filter, no type, every type), a `select` of the integers, booleans, times and `json` of `bins` in
      binary, all and column by column, null values, and a Describe of each call's statement. On 16 the live answers must equal the recording;
      on another major (CI's 18.7) the differences are printed beside 16's, not judged.
-   - **48 refused with their tags** (6eq's 11 among them), each answered by PostgreSQL (the escape's `c%\` by 22025; 6em's oids by its own errors); 12 more while the connection holds a temporary
+   - **47 refused with their tags** (6eq's 11 among them), each answered by PostgreSQL (the escape's `c%\` by 22025; 6em's oids by its own errors); 12 more while the connection holds a temporary
      table (6ej's two, 6el's three and 6em's four among them); 6ej's 4 with a table whose array PostgreSQL names otherwise; 6et's 8; an `interval` and a write asked in binary `binary-format`, the write not done.
    - **pgJDBC 42.7.15 itself** (`tests/clients/JdbcMeta.java`, the jar held to its SHA-1): `getSchemas`, `getTables` three ways, then for each
      table `getColumns`, `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`, `getExportedKeys`, then (6el) `getCrossReference`, `getProcedures`,
@@ -4809,8 +4813,9 @@ reading when it is that statement (`drive.reads_only`, `jdbcmore.is_udts`), and 
   name or oid (its types are in its schema); `getUDTs` asking composite types with a schema filter that `pg_temp_...` may pass.
 - `engine-order-dependent` where one `ORDER BY` column ties rows of two tables: `getColumnPrivileges` of a column name, `getBestRowIdentifier` of a
   column number, in two tables (no table named): PostgreSQL's order among them is its plan's.
-- `catalog-pattern` for a LIKE ending in its escape (6ei 3), `getUDTs`' literals too; `catalog-oid` for an oid that is no integer or no oid (`x`,
-  `-1`, `4294967296`: PostgreSQL's 22P02 and 22003); `engine-too-big` for a filter over 256 bytes.
+- `catalog-pattern` for a LIKE ending in its escape (6ei 3), `getUDTs`' literals too; `catalog-oid` for an oid that is no oid (`-1`,
+  `4294967296`: PostgreSQL's 22003); one that is no `int8` (`x`, `2 3`) is PostgreSQL's 22P02 at the Bind, its message too (6ey 4);
+  `engine-too-big` for a filter over 256 bytes.
 
 **Out of scope here.** `getProcedureColumns`, `getFunctionColumns` (6eq); `getCatalogs` lists the branch alone (6ee); a schema other than
 `public`; privileges granted (the engine grants nothing: `GRANT` is refused `unsupported-statement`).
@@ -4828,7 +4833,7 @@ reading when it is that statement (`drive.reads_only`, `jdbcmore.is_udts`), and 
      `getBestRowIdentifier` of seven tables (`pair`'s key in the other order), of no schema, and with a backslash and a `_`; 16 types by name (`line`'s not visible) and 11 by oid (` 23 `, `+23`,
      `-0`, `00025`, null, in binary); `getUDTs` with each kind, no kind, a quoted name, a schema pattern, 649 `when`s, as pgJDBC sent it, over lines, and a
      domain's base named twice (the first counts) and none named (`OTHER`, 1111); a Describe of each.
-   - **19 more refused**, each answered by PostgreSQL or by its own error (a `getUDTs` text with more after it is another statement, `catalog-relation`); 4 more with a temporary table, 5 answered as without one.
+   - **17 more refused** (and 2 oids that are no `int8` answered with PostgreSQL's 22P02 since 6ey), each answered by PostgreSQL or by its own error (a `getUDTs` text with more after it is another statement, `catalog-relation`); 4 more with a temporary table, 5 answered as without one.
    - **pgJDBC 42.7.15 itself** (`tests/clients/JdbcMeta.java`): `getTablePrivileges`, then for four tables `getColumnPrivileges`,
      `getBestRowIdentifier` and `getVersionColumns`, four `getUDTs` before `getTypeInfo` and one after, the three values: **1216 lines (6eq's, 6er's, 6es's and 6et's calls among them),
      identical** against the server and against PostgreSQL 16.15 (`tests/clients/jdbcmeta16.txt`).
@@ -5395,9 +5400,8 @@ answered as `varchar` (1043), on a table or with no `FROM` (`execd.constant_row`
 `greatest`, `least`) or its results' (`CASE`) with a `varchar` parameter among them is typed by PostgreSQL's rule (6ex 3). Any other item is typed as before (an operator, a function of a fixed type, a comparison). A cast written by the
 client after the parameter names its column by its type (`$3::text` is `text`); the declared one does not (`$1` stays `?column?`): `wire.typed`
 writes a blank between `$k` and a `::` the client wrote, so a cast right after `$k` is always the declared one (`parse.declared_cast`, read by
-`lower.write_output_name`), and `param_oid` skips the blank. The test program (`build/enginecheck`) has no Parse: `tests/engine_check.py` feeds it a
-statement with parameters as the server's Parse keeps one that declares no type (`as_parsed`), so that its `$1::int` is named `int4` as PostgreSQL
-names it.
+`lower.write_output_name`), and `param_oid` skips the blank. The test program (`build/enginecheck`) makes a Parse of a statement with parameters as
+the server's does (`parsed`, 6ey), so that its `$1::int` is named `int4` as PostgreSQL names it.
 
 **4. A row limit on a statement that answers no rows (choice; measured).** `Execute` with a row limit is refused `row-limit` when the statement
 answers rows (6am); one that answers none (`wire.rows_kind` 0: an `insert`, `update` or `delete` without `returning`) is run whole, as PostgreSQL
@@ -5419,7 +5423,7 @@ subquery's item, a `union` of a parameter, `group by` an item that is one, `like
 **Where.** `src/wire.cho` (`declared`, `some_varchar`, `typed`: the blank and the metadata's parameters, `param_oid`, `binary_text`),
 `src/messages.cho` (`meta`), `src/row.cho` (`varchar_param`), `src/eval.cho` (the cast), `src/otype.cho` (`varchar_item`, `any_varchar`,
 `results_have`), `src/execd.cho` (an item with no `FROM`), `src/codes.cho` (`param_type`), `src/parse.cho` (`declared_cast`), `src/lower.cho`
-(`write_output_name`), `src/serve.cho` (the row limit), `tests/engine_check.py` (`as_parsed`), `tests/clients/JdbcMeta.java` (MODE `unspecified`, the prepared statements in every mode,
+(`write_output_name`), `src/serve.cho` (the row limit), `proxy/enginecheck.cho` (`parsed`), `tests/clients/JdbcMeta.java` (MODE `unspecified`, the prepared statements in every mode,
 two more and an error), `tools/RecordJdbc.java` (a prepared statement by `setString`), `tests/clients/jdbcunspec16.txt` (new).
 
 **Measured.**
@@ -5447,8 +5451,8 @@ two more and an error), `tools/RecordJdbc.java` (a prepared statement by `setStr
    `select name, weight from gadget where id = $1 and name = $2 and weight = $3` with `setLong`, `setString` (`it's`) and `setInt`. Through the test
    program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5921 python3 tests/engine_check.py build/enginecheck`): pgJDBC's 69, **all answered** (the prepared
    statement with a backslash by 6eu); psql's 94, answered as in 6ep 2.
-4. `PG_E2E_PORT=5921 python3 tests/engine_check.py build/enginecheck 3000 S`, S 1 to 3, each statement with parameters fed as the server's Parse keeps
-   it: no disagreement (without `as_parsed`, seed 1 gives 7: a client's `$1::int` named `?column?`).
+4. `PG_E2E_PORT=5921 python3 tests/engine_check.py build/enginecheck 3000 S`, S 1 to 3, each statement with parameters parsed by the test program as
+   the server parses it: no disagreement.
 
 **Mutants.** `PG_E2E_PORT=5921 MUTANT_ONLY='jdbc: ' MUTANT_FILES=src/codes.cho,src/eval.cho,src/execd.cho,src/lower.cho,src/messages.cho,src/otype.cho,src/parse.cho,src/row.cho,src/serve.cho,src/wire.cho
 python3 tests/mutants.py wire $(which cancho)`, and `MUTANT_ONLY` `drivers: `, `bind: ` and three `serve:`: this slice's 25, all killed: 16 `jdbc:`
@@ -5460,8 +5464,8 @@ taken where rows are answered, a declared cast naming its item, every cast of a 
 earlier ones rewritten for the code they break (`jdbc:` the metadata's `varchar`, `drivers:` a declared type not written, `serve:` an Execute
 with no portal, a row limit ignored, the declared types ignored).
 
-**Open.** PostgreSQL's errors at `Parse` (the engine's at `Execute`, its `Describe` of such a statement answered); a parameter the statement does not type,
-described 25 (PostgreSQL may say 23), and `cast($1 as varchar)` declared 0 described 25 (PostgreSQL 1043); `varchar(n)`; a `varchar` cast of a
+**Open.** PostgreSQL's errors at `Parse` (the engine's at `Execute`, its `Describe` of such a statement answered), but 42P18 and 42P08 (6ey); a
+parameter declared no type that the server does not type has its Describe refused (6ey 2); `varchar(n)`; a `varchar` cast of a
 column; 1's statements refused for `text` too; PostgreSQL 18's answers (CI's run prints them).
 
 ## 6eu. Escape string constants, `E'...'`
@@ -5879,8 +5883,6 @@ then 'a' end` was answered `a` where PostgreSQL raises 42883.
 | an error PostgreSQL raises as it plans, from constants (`coalesce($1, 'z')` of an `int4` or `numeric`, `nullif('q', n)`) | `engine-unsupported` | 22P02 |
 | a `union` of one, a scalar subquery of one | `engine-unsupported`, `subquery` (as for `text`) | its rows |
 | a cast to `varchar` of one (`coalesce($1, d)::varchar`) | `engine-unsupported` (as 6et) | 1043 |
-| `select $1` and `select $1 is null` of no type | `engine-unsupported` | 25; 42P18 |
-| a parameter of no type in two places (`coalesce($1, n), nullif(n, $1)`), as anywhere (6dp 8) | `engine-unsupported` | its type and rows |
 
 **Where.**
 - New file: `src/colname.cho` (7).
@@ -5898,12 +5900,13 @@ then 'a' end` was answered `a` where PostgreSQL raises 42883.
 1. `PG_E2E_PORT=5985 python3 tests/engine_drivers.py build/engine build/enginecheck`, run by `scripts/check.sh`. Beside PostgreSQL 16.15, message
    by message (the statement's Describe, the parameters it describes, the portal's Describe, the rows and the tag), on a table `pc` of an `integer`,
    a `bigint`, a `text` and a `boolean`:
-   - **47 statements are answered as PostgreSQL answers them**, each of 2's shapes among them: `varchar` parameters (by text, and in binary),
+   - **54 statements are answered as PostgreSQL answers them**, each of 2's shapes among them: `varchar` parameters (by text, and in binary),
      `numeric`, `int4` and `int8` ones, in items, nested calls, `upper`, `||`, `length`, a derived table, `group by`, `distinct`, `where`, `order by`,
-     `in`, `insert` and `update`; a CASE written as a NULLIF, and one whose THEN is a column of a table named `"nullif"`.
-   - **19 raise PostgreSQL's SQLSTATE** at Execute: 42804 (13), 42883 (5), 22003 (1).
-   - **6 are answered but for a parameter of no type, described `text`** (open), their items' types and rows PostgreSQL's.
-   - **10 are refused** with the table's tags (9 `engine-unsupported`, one `subquery`). The server is alive after them. 6ew's statements are
+     `in`, `insert` and `update`; a CASE written as a NULLIF, and one whose THEN is a column of a table named `"nullif"`; 7 with a parameter of no
+     type, described as PostgreSQL infers it (6ey), `coalesce($1, n), nullif(n, $1)` among them.
+   - **21 raise PostgreSQL's SQLSTATE**: 42804 (13), 42883 (5), 22003 (1) at Execute; `select $1 is null` (42P18) and `select $1, coalesce($1, n)`
+     (42P08) at Parse, with PostgreSQL's message (6ey).
+   - **8 are refused** with the table's tags (7 `engine-unsupported`, one `subquery`). The server is alive after them. 6ew's statements are
      answered as before (91, 15, and 31 refused: `coalesce($1, 0)` is now this slice's).
 2. `PG_E2E_PORT=5985 JDBC_JAR=postgresql-42.7.15.jar python3 tests/engine_jdbcmeta.py build/engine build/enginecheck`:
    - **520 answers equal to PostgreSQL 16.15's recorded ones** (511 before): the 9 added are the 3 statements by `setString` of `coalesce`,
@@ -5933,10 +5936,165 @@ then 'a' end` was answered `a` where PostgreSQL raises 42883.
   with `engine`, `wire` and `lower`: 170, 42 (this slice's among them) and 44, all killed.
 
 **Open.**
-- PostgreSQL's errors at Parse are raised at Execute, with the engine's message and no place (6cz, 6et, 6ew).
-- A parameter of no type is described `text` (25), where PostgreSQL describes the type it is given (23 for `coalesce($1, n)`); its value is
-  answered as PostgreSQL answers it.
+- PostgreSQL's errors at Parse are raised at Execute, with the engine's message and no place (6cz, 6et, 6ew), but 42P18 and 42P08 (6ey).
 - PostgreSQL 18's answers: the functions read are the same; CI runs the same test against 18.
+
+## 6ey. A parameter of no type, typed as PostgreSQL infers it
+
+**What.** A Parse may declare a parameter no type (0, or 705 `unknown`): pg8000 and asyncpg declare none, pgJDBC none for `setString` with
+`stringtype=unspecified`. PostgreSQL then gives the parameter the type its place in the statement gives it (`n = $1` is `n`'s type, `limit $1`
+`bigint`), describes it so, reads its value by that type's input function at the Bind, and raises 42P18 or 42P08 at the Parse where it cannot
+type it. Before this slice the engine described such a parameter `text` (25), refused `select $1` and `select $1 is null`, and refused a parameter of
+no type used in two places unless every use met one column type (6cg, 6dp 8). Now the server types it as PostgreSQL 16.15 does where it can follow
+the statement, and refuses the Describe of one it cannot type with a tag, `untyped-parameter`.
+
+**1. PostgreSQL's rule (measured: the statements of Measured 1 and 3 below, beside PostgreSQL 16.15).** A parameter of no type is `unknown` where it stands until something
+coerces it: an operator to its other operand's type (a string or another `unknown` beside it: `text`), `coalesce`, `greatest`, `least` and a CASE's
+results to the type they take together (6ex 1), a column it is assigned or inserted into to the column's type, LIMIT and OFFSET to `bigint`, a cast to
+its type, AND, OR, NOT and a condition to `boolean`, `lower`, `upper`, `length`, `char_length` and `strpos` to `text`, an item left `unknown` at the
+end to `text`. The first coercion gives the parameter its type, and every later use is a value of it. The order is PostgreSQL's analysis: a SELECT's
+FROM, items, WHERE, HAVING, ORDER BY, GROUP BY, DISTINCT, OFFSET and LIMIT; an UPDATE's WHERE and RETURNING, then its SET; each expression from its
+operands up. A second coercion to another type is 42P08 `inconsistent types deduced for parameter $k` (`select $1 from t where n = $1`: the item is
+`text` first), a use left `unknown` beside a typed one 42P08 `could not determine data type of parameter $k` (`select $1, coalesce($1, n)`), and one
+that has no type at the end 42P18 (`select $1 is null`). These are raised at the Parse, before its ParseComplete. At the Bind each text value is read
+by its type's input function: `x`, `1.5` and an empty text for an integer, `maybe` for a `boolean`, are 22P02 `invalid input syntax for type integer:
+"x"`; `2147483648` for an `integer` is 22003 `value "2147483648" is out of range for type integer`.
+
+**2. Inference at the Parse (choice).** `src/pinfer.cho` follows that over the statement's IR, lowered when the Parse arrives in the tree the session
+reads (`pinfer.at_parse`, called by `serve.parse_step`): the uses of each parameter in the order above, its type when first coerced, the uses left
+`unknown`, and a verdict: typed, 42P18 or 42P08 (raised there, with PostgreSQL's message), or not followed. Each type it gives is written into the
+kept text as a declared type is (`$1::integer`, 6cz), so the statement runs with the parameter of PostgreSQL's type, and kept as the statement's
+declaration, so the Describe gives it and a binary value is read by it. Not followed, and the statement is as before 6ey (each use meets its place
+when it runs), its Describe refused `untyped-parameter`:
+- a statement in parts or that does not lower: a subquery, a derived table, a UNION, a WITH, `insert ... select`, `on conflict`, a call that is not
+  deterministic;
+- an operator over a parameter alone (`-$1`: PostgreSQL's 42725), a comparison or an arithmetic with no exact rule for the two types, a function
+  other than the eight above with a parameter of no type among its arguments, a type the engine has no name for;
+- a cast written by the client to a type of more words, a length or an array (`$1::timestamp with time zone`, `$1::int[]`).
+A parameter whose every use is a cast to one type the engine names (`$1::int`, `$1::bigint`, ...) has that type even in such a statement
+(`pinfer.cast_everywhere`): PostgreSQL gives it that type in whatever order it reads them.
+
+**3. Doubt (choice).** PostgreSQL's Parse raises its own error for many shapes the evaluator reads otherwise (42883 for `chr($1)` of a `text`, 42804
+for a string read as a `boolean`, 42803 for an aggregate out of place). Where the statement holds something it may raise for (an operator or a cast
+with no exact rule, a string read as a number, a function or an aggregate it does not follow, DISTINCT, GROUP BY, HAVING, a key of a literal), the
+types stand for the Describe and for binary values, but are not written into the text (a `text` is: it takes every value) and no value is read at the
+Bind (`wire.unread`, a flag over the oid): the statement runs as before 6ey, and the evaluator raises what it raises. A 42P18 or 42P08 found in such a
+statement is not raised: PostgreSQL's own error would come first.
+
+**4. Values at the Bind (choice; measured).** `src/pgin.cho` is PostgreSQL 16's `pg_strtoint16_safe`, `pg_strtoint32_safe`, `pg_strtoint64_safe`
+(blanks around, a sign, `0x`, `0o`, `0b`, `_` between digits, out of range past the type's) and `boolin`, read from `numutils.c` and `bool.c` of
+`REL_16_STABLE`. `messages.bind_message` reads each value of a parameter whose type Parse wrote (`wire.written_oid`) in order and answers PostgreSQL's
+22P02 or 22003 with its message; at the first value of another type (a `numeric`, a time) it stops, as PostgreSQL may raise that one's error first;
+a null is no value read; in a failed transaction none is read (PostgreSQL's 25P02 comes first). A text it takes in a form the evaluator does not read
+(`0x1f`, `1_000`) is refused `engine-unsupported` when it runs, as before.
+
+**5. asyncpg (choice; measured).** asyncpg describes every statement, sends its values by the types described (binary for integers), and binds
+binary results to every statement. A statement that answers no rows (an `insert`, `update` or `delete` without `returning`) has no column to write,
+so its result formats are taken (`serve.execute_message`; 6ei 4). `executemany` is a pipeline (refused `pipeline`, 6am) and `fetchrow` a row limit
+(`row-limit`): an application calls `execute` and `fetch`.
+
+**6. An index read by a cast parameter (choice).** A parameter the Parse typed is a `Cast` of it in the IR, where it was a bare `Param`: a WHERE
+that compares a key or an indexed column with one is still read by the key's run or the index (`via.fixed`), and the cast is quiet (`via.cast_quiet`:
+the cast of the bound value is computed once, and must raise nothing).
+
+**7. The test program (choice).** `build/enginecheck` has no Parse of its own; a statement with parameters (`!params`) is parsed as the server
+parses it (`enginecheck.parsed`: `pinfer.at_parse`, `wire.typed`, each value read as at the Bind), so `tests/engine_check.py`'s histories hold the
+inference to PostgreSQL. `tests/engine_check.py`'s `as_parsed`, which wrote a declaration-less Parse's text, is removed.
+
+**Refused, each answered by PostgreSQL 16.15:**
+
+| What | Tag | PostgreSQL |
+|---|---|---|
+| a Describe of a parameter not typed (2): a subquery, a derived table, a UNION of parameters of no type, `-$1`, a cast to `timestamp with time zone` or an array; one compared with a view's column (PostgreSQL's `name`) | `untyped-parameter` | its type; 42725 for `-$1` |
+| a statement in doubt (3) the evaluator does not run untyped: an aggregate beside a parameter (`sum(n) + $1`, `count(*) > $1`, `having count(*) > $1`), `$1 > now()`, `$1 + 2.5` | `engine-unsupported` (as before) | its rows |
+| an integer in a form the evaluator does not read (`0x1f`), a time PostgreSQL does not read (`garbage`) | `engine-unsupported` (as before) | its rows; 22007 |
+| PostgreSQL's other errors at Parse (42883, 42804, 42725, 42703, 42702) | the evaluator's at Execute, or the Describe refused | at Parse |
+
+**Where.**
+- New files: `src/pinfer.cho` (2, 3), `src/pgin.cho` (4).
+- Changed: `src/serve.cho` (`parse_step`: the inference and its errors; `describe_statement`: `untyped-parameter`; `execute_message`: binary results of
+  a statement that answers no rows), `src/messages.cho` (`parse_message` keeps the types written; `bind_message` reads the values), `src/wire.cho`
+  (`untyped`, `written_oid`, `unread`, `cast_oid`: a type of more words, `int4`, `int8`, `int2` and `bool` read in a cast; `bind_types` and
+  `described` read a declaration's flag), `src/via.cho` (6), `src/ptype.cho` (`col_type`, `named_type` public), `src/codes.cho` (42P18, 42P08 for the
+  test program), `proxy/enginecheck.cho` (7); every build line holds the two new files (`scripts/check.sh`, `tests/authority.sh`, `tests/mutants.py`).
+- Tests: `tests/engine_drivers.py` (`UNTYPED`, `UNTYPED_DESCRIBE`, `UNTYPED_REFUSED`, `untyped_beside`; 6ex's statements of no type now beside
+  PostgreSQL; asyncpg's), `tests/engine_check.py` and `tests/engine_shapes.py` (18 statements refused on purpose now answered with PostgreSQL's
+  outcome, `UNSUPNOW`, whose disagreements fail the run, the rows `DEP_SETUP` wrote before it taken with the salts they are first said to have
+  (`compare`'s `outside`); 7 refused on purpose, `UNSUP`: 4 where a parameter of no type is cast two ways and 6ey writes no cast or does not follow
+  the statement (PostgreSQL reads the second use as a value of the first's type, the evaluator would read the text sent), in a statement with an
+  aggregate a parameter that meets no type (42P18) and one tested by IN (42P08), and a string among integers of two widths (22003); in `FIXED` a
+  negative LIMIT written as a string and an UPDATE beside a subquery assigning a parameter compared with the column; in `VIAFIXED` a `count(*)` read
+  by an index by a parameter 6ey does not cast; in `STMTUNSUP` `coalesce($1, $1)` beside a subquery, refused where PostgreSQL answers; `as_parsed`
+  gone; in `tests/engine_shapes.py`, `chr` of a parameter compared with a string, beside a subquery, refused
+  with PostgreSQL's 42883 beside it), `tests/engine_hard.py` (a parameter that is an item, alone and compared with a text column, in a statement
+  with a subquery, which 6ey does not cast), `tests/engine_wire.py` (a Bind's error answered `1EZ`, a Parse's `EZ`; `select $1`
+  typed `text`; a binary value of a parameter that is not typed `binary-format`), `tests/engine_jdbcmeta.py` (an oid that is no `int8`, 22P02 at
+  the Bind; one the Bind takes in a form the oid's reading does not, `0x14`, refused `catalog-oid`, PostgreSQL answering `int8`'s row), `tests/engine_corr.py` (6dt's Describe of a parameter beside a view's column).
+
+**Measured.**
+1. `PG_E2E_PORT=5977 python3 tests/engine_drivers.py build/engine build/enginecheck`, run by `scripts/check.sh`. Beside PostgreSQL 16.15, message
+   by message, on a table of every type the engine has, each parameter declared 0:
+   - **43 statements answered as PostgreSQL answers them**: the parameters described, the columns, the rows and the tag; comparisons with a column
+     and with a typed expression, arithmetic, `coalesce`, `nullif`, `greatest`, `least`, CASE, `like`, `in`, `between`, `lower`, `length`, `limit`
+     and `offset`, a bare WHERE, `select $1`, inserts into every column, `update ... set`, `delete`, a parameter in two places of one type, a value in
+     binary by the type described, a client's cast in a statement the server does not follow, and binary result formats for an `insert` and a
+     `delete`.
+   - **16 raising PostgreSQL's SQLSTATE and message**: 42P18 and 42P08 at the Parse (8), 22P02 and 22003 at the Bind (8).
+   - **7 Describes refused `untyped-parameter`**, and **3 values refused** `engine-unsupported`.
+   - 6ex's statements: **54 answered as PostgreSQL** (7 of them with a parameter of no type), **21 with its SQLSTATE**, **8 refused**; 6ew's 91, 15
+     and 31 as before.
+   - **asyncpg** against the engine alone: a table made, rows inserted by parameters, a transaction rolled back, a select by parameter; the rows
+     those of psycopg 3, psycopg2 and pg8000.
+2. `PG_E2E_PORT=5977 JDBC_JAR=postgresql-42.7.15.jar python3 tests/engine_jdbcmeta.py build/engine build/enginecheck`: **520 answers equal to
+   PostgreSQL 16.15's recorded ones**, as before (pgJDBC's metadata statements keep their parameters `text`, 6ei 2); an oid that is no `int8` (`x`,
+   `2 3`) answered PostgreSQL's 22P02 and message at the Bind; a metadata statement whose parameters are declared no type described `text`, as
+   6ei 2 reads them; pgJDBC 42.7.15 itself: **1276 lines identical** in `extended` and
+   `extendedForPrepared`, **1279** in `simple` and in `unspecified`, whose `setString` declares no type.
+3. `PG_E2E_PORT=PORT python3 tests/engine_check.py build/enginecheck 3000 S`, S 1 to 3 (run by `scripts/check.sh`): **no disagreement**, the histories'
+   statements with parameters (three in ten) parsed as the server parses them; 18 statements of the lists refused on purpose before (6cs, 6w, 6dp 8, 6dk, 6dq) answered
+   now with PostgreSQL's outcome, rows or its 22P02, 42P08, 42P18 or 42883.
+4. `PG_E2E_PORT=PORT python3 tests/engine_wire.py build/engine build/enginecheck 1500 S ...`, S 1 to 3: the server answers as the test program,
+   statement by statement, a Bind's error as PostgreSQL orders its messages (`1EZ`).
+
+**Mutants.**
+- **This slice's 19, all killed.** 17 `drivers: (6ey)`, each a server held to `tests/engine_drivers.py`
+  (`PG_E2E_PORT=5979 MUTANT_ONLY='(6ey)' python3 tests/mutants.py wire $(which cancho)`): no error at the Parse; a `text` in doubt not written; an
+  inferred type not written; a comparison typing its parameter `text`; a use left `unknown` taken for 42P18; a parameter no use types taken as typed;
+  an error after one PostgreSQL's Parse may raise said; a cast of more words read as its first; the Bind reading no value; a value out of range read
+  as one of no syntax; the Bind reading past a type it does not follow; an integer's top one more; any text a `boolean`; a parameter of no type
+  described `text`; two types deduced taken for none; a type written in doubt not described; binary results of a statement that answers no rows
+  refused. 2 `via: (6ey)` (`engine`, each a test program held to three seeds of `tests/engine_check.py`): a cast of a bound parameter no constant to
+  read an index by, and taken for what can raise.
+- **9 earlier mutants rewritten** for the code they guard, all killed: `neg:` (`via.cho`'s quiet conditions), `jdbc:` a write asked in binary,
+  `drivers:` a cast after a blank and the two of a row limit, `serve:` a portal outliving its statement, `bind:` the two declared counts and a
+  declared type not described.
+- The older mutants of the changed files, run again: `PG_E2E_PORT=5979 MUTANT_FILES=src/messages.cho,src/wire.cho python3 tests/mutants.py wire
+  $(which cancho)`, 84 (4 of this slice's among them), 81 killed. The 3 that survived are held now, each then killed: `jdbc: a parameter with no
+  cast is described as unknown`, by a Describe of a metadata statement declared no type (`tests/engine_jdbcmeta.py`); `drivers: a cast after a blank
+  is not the parameter's type`, by the Describe of a statement the server does not follow whose parameter a client's cast after a blank types; and `a
+  cast the text writes next to its parameter is the declared one`, moved from `jdbc:` to `drivers:`, by the name of a client's cast's item in such a
+  statement (`tests/engine_drivers.py`). Of `src/serve.cho`'s 196, the 9 whose code is within three lines of this slice's changes, all killed; of
+  `src/via.cho`'s, the 2 of the conditions this slice changed (`neg:`, `via: a parameter in the WHERE is taken for what can raise`), killed.
+  `src/ptype.cho` and `src/codes.cho` change no code a mutant reads (two functions made public, two codes added).
+- **12 older mutants whose tests this slice left unreached**, each held again by a statement that reaches its code (a literal, or a parameter in a
+  statement 6ey writes no cast into), all killed (`PG_E2E_PORT=PORT MUTANT_ONLY='LABEL' python3 tests/mutants.py engine $(which cancho)`, `wire` for
+  `jdbc:`): their tests sent a parameter of no type where 6ey now writes a cast or reads the value at the Bind, so the code met a typed value.
+  `params: a parameter used twice may have two casts` by the 4 statements cast two ways; `params: a negative LIMIT bound to a parameter is no error`
+  by `limit '-1'`; `params: a parameter among integers of two widths is read at the widest` by `n in ('3000000000', k::bigint)`; `params: a parameter
+  that met no type is let through` by `count(*) ... where $1 is null`; `params: a parameter tested by IN is read as a literal` by `count(*) ... where
+  $1 in (k, '1')` (`tests/engine_check.py`); `hard: a bare parameter item gives no type` by the item compared with a text column beside a subquery and
+  `hard: a bare parameter item is refused` by the item alone there (`tests/engine_hard.py`); `statements: a parameter twice with no cast is answered`
+  by `select coalesce($1, $1), (select 1)` (`STMTUNSUP`); `ptype: a value assigned meets no type` by the UPDATE beside a subquery (`FIXED`); `via: a
+  parameter is not a constant` by the `count(*)` read by an index (`VIAFIXED`); `shape: any call's argument is a text` by `chr($1)` beside a subquery
+  (`tests/engine_shapes.py`); `jdbc: an oid with text after it is answered` by the oid `0x14` (`tests/engine_jdbcmeta.py`; `... wire`), which the Bind
+  now reads as an `int8` before the oid's reading sees it, so that `2 3` no longer reaches it.
+
+**Open.**
+- PostgreSQL's errors at Parse other than 42P18 and 42P08 are the evaluator's at Execute, with its message, or a Describe refused (6cz).
+- A statement in doubt (3) is run untyped as before, and one the server does not follow (2) has its Describe refused: a subquery's parameter, a
+  UNION's, a derived table's, and a parameter beside an aggregate are the common ones.
+- A value of a type `src/pgin.cho` does not read (a `numeric`, a time) is read when the statement runs, its error the evaluator's.
+- PostgreSQL 18.7's answers: CI runs the same tests against it; not run here.
 
 ## 7. Taking over, safely
 
@@ -5951,8 +6109,7 @@ The risk table of `design.md` says the largest risk is losing data, and the miti
   PostgreSQL's answer is always the one served. Only transactions with no other open beside them are held against the engine. A difference is a line of
   the comparator's report, `engine-divergence` with a reason, never in the commit log, and the run then waits for its operator (6dy Q1).
   `shadow.counts` gives gate 5's measure: how much of the workload the engine answered, and answered right.
-* **Where it stands.** The eight end-to-end suites pass under the comparator with `divergent=0` but for the engine's description of a parameter with no
-  type (open, 6dy J5f). No real application has been shadowed: a sibling's workload for 24 hours (6dy Q9) has not been run.
+* **Where it stands.** The eight end-to-end suites pass under the comparator with `divergent=0` (6dy J5f, 6ey). No real application has been shadowed: a sibling's workload for 24 hours (6dy Q9) has not been run.
 * **Serving from the engine** is an owner's decision on that measure (6dy Q9). No commit says which engine made it: the proxy and the engine both leave
   the commit's `code` field empty (`src/commitpath.cho` `conclude`, `src/facts.cho` `seal`); open, 6dy Q8.
 

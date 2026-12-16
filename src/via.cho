@@ -94,10 +94,10 @@ pub fn choose[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int]) -> []
                     let (c2, end) = eval.scan(e, mid, contents(w.ws));
                     var cat = 0 - 1;
                     var vat = 0 - 1;
-                    if c1 == 1 && int_of(e[a + 2]) == 0 && eval.constant(e, mid, c2) {
+                    if c1 == 1 && int_of(e[a + 2]) == 0 && fixed(w, e, mid, c2) {
                         cat = a + 2;
                         vat = mid;
-                    } else if c2 == 1 && int_of(e[mid]) == 0 && eval.constant(e, a + 2, c1) {
+                    } else if c2 == 1 && int_of(e[mid]) == 0 && fixed(w, e, a + 2, c1) {
                         cat = mid;
                         vat = a + 2;
                         // constant < column is column > constant
@@ -385,9 +385,26 @@ pub fn next[&q, &z](p: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_re
     return nv;
 }
 
+// Whether the `c` nodes at `at` of `e` are a constant (`eval.constant`), or a parameter the client bound cast to a type (as a Parse writes the type it was
+// declared or PostgreSQL infers, docs/m3-engine.md 6cz, 6ey).
+fn fixed[&q, &x](w: &q exec.Work, e: &x [byte], at: int, c: int) -> [] bool {
+    return eval.constant(e, at, c) || c == 2 && int_of(e[at]) == 10 && bound_param(w, e, at + 3 + commit.be(e, at + 1, 2));
+}
+
+// Whether the node at `p` of `e` is a parameter the client bound (not one of the engine's own, for a subquery's value: 6ac).
+fn bound_param[&q, &x](w: &q exec.Work, e: &x [byte], p: int) -> [] bool {
+    return int_of(e[p]) == 2 && (contents(w.cx)[eval.inner_at()] == 0 || commit.be(e, p + 1, 4) < contents(w.cx)[eval.inner_at()]);
+}
+
+// Whether the node at `p` of `e` is a cast of a parameter the client bound that its value is read as with no error: the same for every row, so a row not
+// read is no error not found.
+fn cast_quiet[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], p: int) -> [] bool {
+    return int_of(e[p]) == 10 && bound_param(w, e, p + 3 + commit.be(e, p + 1, 2)) && exec.ev_open(w, e, p, kinds, 0) >= 0 && contents(w.ws)[eval.max_nodes() + 1] == 0;
+}
+
 // The part of the table a scan has to read, from the WHERE's conditions (listed by `where_static`): if the key's first column is of integers or text and a condition compares it with a constant, the rows
 // before (`lo`) or after (`hi`) what that condition allows are not read. That may only be done when no condition can raise an error, because a row that is not read is a row whose error is not found (6g):
-// so every condition must be made of columns, constants, comparisons, AND, OR, NOT, IS NULL and IN and nothing else. The bounds leave out no row the WHERE is true for, and every row read is still judged
+// so every condition must be made of columns, constants (a cast of a bound parameter whose value it reads with no error among them, 6ey), comparisons, AND, OR, NOT, IS NULL and IN and nothing else. The bounds leave out no row the WHERE is true for, and every row read is still judged
 // by the whole WHERE. 0, or a refusal.
 pub fn bounds[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int]) -> [] int {
     let dl = w.dlen;
@@ -407,7 +424,7 @@ pub fn bounds[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int]) -> []
             let p = contents(w.ws)[i];
             let tag = int_of(e[p]);
             // (a parameter the client bound is a constant: what it cannot be read as was refused before any row)
-            let quiet = tag == 0 || tag == 1 || tag == 2 && (contents(w.cx)[eval.inner_at()] == 0 || commit.be(e, p + 1, 4) < contents(w.cx)[eval.inner_at()]) || tag == 8 || tag == 5 && int_of(e[p + 1]) <= 7 || tag == 7 && (int_of(e[p + 1]) != 1 || eval.neg_const(e, p));
+            let quiet = tag == 0 || tag == 1 || tag == 2 && (contents(w.cx)[eval.inner_at()] == 0 || commit.be(e, p + 1, 4) < contents(w.cx)[eval.inner_at()]) || tag == 8 || tag == 5 && int_of(e[p + 1]) <= 7 || tag == 7 && (int_of(e[p + 1]) != 1 || eval.neg_const(e, p)) || cast_quiet(w, e, kinds, p);
             if !quiet {
                 return 0;
             }
@@ -440,9 +457,9 @@ pub fn bounds[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int]) -> []
             let (c1, mid) = eval.scan(e, a + 2, contents(w.ws));
             let (c2, end) = eval.scan(e, mid, contents(w.ws));
             var vat = 0 - 1;
-            if c1 == 1 && int_of(e[a + 2]) == 0 && eval.constant(e, mid, c2) && exec.is_col(w, e, a + 2, kc) {
+            if c1 == 1 && int_of(e[a + 2]) == 0 && fixed(w, e, mid, c2) && exec.is_col(w, e, a + 2, kc) {
                 vat = mid;
-            } else if c2 == 1 && int_of(e[mid]) == 0 && eval.constant(e, a + 2, c1) && exec.is_col(w, e, mid, kc) {
+            } else if c2 == 1 && int_of(e[mid]) == 0 && fixed(w, e, a + 2, c1) && exec.is_col(w, e, mid, kc) {
                 vat = a + 2;
                 // constant < key is key > constant
                 if op == 2 || op == 3 {
