@@ -5500,31 +5500,27 @@ holding a backslash as `(E'...')` (6er), psql writes `E'\n'` in `\l`, `\dn+`, `\
 `pg_verify_mbstr`), then reads each escape string (`string_at`) and writes it in place as the plain string of its value, each quote doubled, the
 text shifted back over the bytes that saves and blanks put at its end. The text is read as `src/lex.cho` reads it: comments (nested), plain strings
 and quoted names are passed over, and a dollar quote ends the reading (the lexer refuses it). Two passes: the first only reads, and finds the first
-error; the second writes, so a text with an error is left as it was. A string's pieces are written as they were, plain strings across a newline: the
-engine does not join plain strings so (`'a'` newline `'b'` is refused `syntax`), and so not these. A plain string right before keeps apart from it by
-a blank (`'a'E'b'` is `'a' 'b'`, refused `syntax` where PostgreSQL's is 42601). Everything after reads plain strings only: the lexer (which still
-refuses `E'...'`, for the proxy's guard, `escape-string`), `src/cut.cho`'s cut at `;`, and psql's and pgJDBC's texts recognised whole (6ee 3,
+error; the second writes, so a text with an error is left as it was. A string's pieces are joined into one (6ev), and a string right after a
+string is PostgreSQL's 42601 at the second (`'a'E'b'`, 6ev). Everything after reads plain strings only: the lexer (which still refuses `E'...'`,
+for the proxy's guard, `escape-string`), `src/cut.cho`'s cut at `;`, and psql's and pgJDBC's texts recognised whole (6ee 3,
 6en 1, 6ep, 6er 2), which hold psql's `E'\n'` as a plain string of a newline.
 
 **3. An error (choice).** A byte that is not UTF-8 is PostgreSQL's 22021 for the whole message. An escape string's error is PostgreSQL's
 (`wire.error_at`: severity, SQLSTATE, message, hint, position; `estr.message`, `estr.hint`) when it is the one PostgreSQL raises first: when every
-statement of the text up to and with the one that holds the string parses in the engine, each such string written `''` (`estr.placeholders`,
-`drive.escape_verdict`). Otherwise it is refused `engine-ambiguous-error` (the engine cannot tell which error PostgreSQL gives first). Nothing of the
+statement of the text before the string parses in the engine, or every statement up to and with the one that holds the string does, each such
+string written `''` (`estr.placeholders`, `drive.escape_verdict`; 6ev 3 has the rules whole). Otherwise it is refused `engine-ambiguous-error` (the engine cannot tell which error PostgreSQL gives first). Nothing of the
 message is run; an open transaction fails; after a Parse what follows is skipped up to the Sync, as after any error of the extended protocol.
 
-**4. `U&'...'` (choice).** Kept refused, `unicode-escape` (the lexer's). No client the engine is measured with writes one, and its reading is
-another: `UESCAPE`, its own errors and positions. A slice of its own when a client needs it.
+**4. `U&'...'`.** Read in 6ev, with a string's pieces.
 
 **Refused, each answered by PostgreSQL 16.15:**
 
 | What | Tag | PostgreSQL |
 |---|---|---|
-| a string's pieces across a newline, `E'a'` newline `'b'` | `syntax` (as for plain strings) | `ab` |
-| an escape string's error where a statement up to it does not parse in the engine | `engine-ambiguous-error` | its syntax error, or the string's |
-| `U&'...'`, `u&'...'` | `unicode-escape` | its value |
+| an escape string's error where a statement before it does not parse in the engine | `engine-ambiguous-error` | its syntax error, or the string's |
 
-**Out of scope here.** `standard_conforming_strings` off; a string's pieces joined; `U&'...'`; an escape string in a dollar quote's body (the
-lexer refuses the dollar quote, `dollar-quote`).
+**Out of scope here.** `standard_conforming_strings` off; an escape string in a dollar quote's body (the lexer refuses the dollar quote,
+`dollar-quote`).
 
 **Where.** `src/estr.cho` (new); `src/servein.cho` (`unescaped`, `escape_error`), `src/serve.cho` (`step`), `src/drive.cho` (`escape_verdict`),
 `src/wire.cho` (`error_at`), `src/codes.cho` (`e_lex_syntax`, `e_bad_encoding`), `proxy/enginecheck.cho`; what read `E'...'` before, now plain
@@ -5544,7 +5540,8 @@ strings: `src/pgcat.cho` (`calls`: `array_to_string`'s newline), `src/pgpat.cho`
    - **6 messages of the 42** compared by tag, SQLSTATE and the tables read back: a quote and a `;` in one; an error ending a message before its
      first statement runs; one in a transaction, which fails it. And `begin`, an error, `select 1` (25P02) and `rollback`, every field but the
      failed transaction's message, the engine's own.
-   - **4 refused** with their tags: `'a'E'b'` and `E'a'` newline `'b'` `syntax`, `1.E'x'` `number-junk`, `$$ E'\u0000' $$` `dollar-quote`.
+   - **2 refused** with their tags: `1.E'x'` `number-junk`, `$$ E'\u0000' $$` `dollar-quote` (`'a'E'b'` and `E'a'` newline `'b'` are answered
+     as PostgreSQL answers them, among 6ev's texts).
    - **Random strings** (`escape_case`: 0 to 6 pieces of characters, `é` and `😀`, quotes, `\'`, `\\`, a `\` before any of 18 bytes, octal and
      hexadecimal escapes of every length, `\u` and `\U` of every kind and cut short, bytes past 0x7f not UTF-8; some not closed, some after
      another statement, some with `|| 'k'`), 600 a seed: seeds 1 to 6, **3,600 answered as PostgreSQL answers them, byte for byte, 2,054 of them its
@@ -5569,8 +5566,110 @@ let through (`delete ... using pg_catalog.pg_index`, `tests/engine_catalog.py`; 
 removed with the code they guarded (6ee 3's marks, `pgpat.plain_strings`, `jdbcmeta`'s `(E'`, and `src/isch.cho`'s reading of a bare name of
 `pg_catalog`'s, which only a statement with a `'#nl'` reached past 6ee's).
 
-**Open.** `U&'...'`; a string's pieces joined; an error PostgreSQL's grammar reaches though the engine does not parse the statement around it
-(refused); PostgreSQL 18's answers are judged by CI's run but for a `\v`, which is printed.
+**Open.** An error PostgreSQL's grammar reaches though the engine does not parse the statements before it (refused); PostgreSQL 18's reading
+of `\v` (CI's run judges its other answers, and prints those that differ to a text with a `\v`).
+
+## 6ev. String constants in pieces, and `U&'...'`
+
+**What.** The rest of PostgreSQL 16.15's string constants, beside 6eu's escape strings: a string written in pieces across a newline, joined as
+PostgreSQL joins them; a string right after a string where no newline is between, PostgreSQL's syntax error; and `U&'...'`, the string of Unicode
+escapes, with `UESCAPE`, each answered by its value or by PostgreSQL's error, its SQLSTATE, message, hint and position. `U&"..."`, the name of
+Unicode escapes, is read too. No client the engine is measured with writes these; a hand-written statement may.
+
+**1. PostgreSQL 16.15's reading (measured: `tests/engine_multi.py`'s fixed texts `UNICODES`, each sent by a Query and by a Parse beside PostgreSQL;
+the rules read from `src/backend/parser/scan.l` (`quotecontinue`, `xus`, `xui`), `parser.c` (`base_yylex`, `check_uescapechar`, `str_udeescape`)).**
+- **Pieces.** A string goes on in a next piece after blanks (space, tab, form feed; not a vertical tab), `--` comments and at least one newline: `'a'`
+  newline `'b'` is `ab`, `'a' -- c` newline `'b'` too. Not after a `/* */` comment, nor with no newline: the second piece is then another token, and
+  PostgreSQL's grammar takes no string after a string: `select 'a' /* c */ 'b'` is 42601 `syntax error at or near "'b'"`, position 20, the second
+  token named whole (its own pieces and its `UESCAPE` clause with it). Only the first piece carries the `E` or the `U&`: `E'a'` newline `'\n'` reads
+  the second piece as an escape string too, `U&'a'` newline `'\0041'` the second as Unicode escapes. A piece not closed is 42601 `unterminated
+  quoted string at or near` the text from the first piece to the end (`'a'` newline `'b` at 8). An error of the second token (not closed, a Unicode
+  escape's) comes before the grammar's.
+- **`U&'...'`** (and `u&'...'`; the `&` right after the `U`, the `U` not ending a word or a number): `\XXXX` (4 hexadecimal digits) and `\+XXXXXX`
+  (6) are a character, written in UTF-8; a first UTF-16 surrogate then a second, by either form, one character (`\D83D\DE00` is U+1F600); `\\` a
+  backslash; `''` a quote; any other byte itself. The escape character is `\` unless `UESCAPE 'c'` follows, after blanks and comments (even `/* */`
+  ones and on the next line): `U&'!0041' UESCAPE '!'` is `A`. Its errors, all 42601 with no `at or near`, at the escape's character counted from the
+  `U` (the content counted as joined, a doubled quote one character): `\` before what is none of these, `invalid Unicode escape`, hint `Unicode
+  escapes must be \XXXX or \+XXXXXX.` (`U&'\12'` at 11); a code point 0 or past U+10FFFF, `invalid Unicode escape value` (`\+110000`; `\110000`
+  is U+1100 and `00`); a second surrogate with no first, a first that no second follows (another character, the escape character doubled, the end),
+  `invalid Unicode surrogate pair`, at what comes instead (`U&'\D83D'` at 16, one past the content).
+- **`UESCAPE`.** PostgreSQL lexes the token after a `U&` string before it decodes it; that token's own error comes first (`U&'\0000' 'b` is
+  `'b` not closed). After `UESCAPE` (any case) must come a string, plain or escape, in pieces or not: else 42601 `UESCAPE must be followed by a
+  simple string literal at or near "x"` (or `at end of input`), at that token. The string must be one byte that is no hexadecimal digit, `+`, quote,
+  double quote, space, tab, newline, carriage return or form feed (a vertical tab is allowed): else 42601 `invalid Unicode escape character at or
+  near "'ab'"`, at the string, named as written.
+- **A position that falls inside a character.** PostgreSQL 16.15 counts a position's characters with the error's byte offset, which the content's
+  doubled quotes have shifted: where it lands inside a character of more than one byte, the error is 22021 `invalid byte sequence for encoding
+  "UTF8": 0xc3` (the bytes of that character up to it) with no position (`U&'é''é\00'`; `U&'€''€\00'` gives `0xe2 0x82`).
+- **PostgreSQL 18** (CI's; read, not measured: `scan.l`, `parser.c`, `scansup.c` and `mbutils.c` of `REL_16_STABLE` and `REL_18_STABLE` compared).
+  In this slice's reading one thing differs: 18 takes a vertical tab (the byte 11) for a blank (`space` and `non_newline_space` in `scan.l`,
+  `scanner_isspace` in `scansup.c`), so pieces go on across one, and `UESCAPE` refuses it as the escape character (`check_uescapechar`), which 16
+  allows. `str_udeescape`, `base_yylex`'s reading after a `U&` constant and `pg_mbstrlen_with_len` are the same. With 6eu's `\v`, the test prints,
+  does not judge, an answer that differs to a text holding a `\v` or a vertical tab on a major other than 16 (`v_differs`, `vt_differs`); on 16 every
+  answer is judged.
+- **`U&"..."`**, a name of Unicode escapes, read the same way: `U&"\0061"` is the column `a` (42703 where there is none). Empty (`U&""`) is 42601
+  `zero-length delimited identifier`.
+
+**2. Written (choice).** `src/estr.cho` reads these as it reads 6eu's escape strings, and writes each in place for the lexer: a string's pieces as
+one plain string of the value joined (an escape string's and a `U&` string's decoded, the `UESCAPE` clause with it), each quote doubled; `U&"..."` as
+the quoted name of its value. Before a constant it reads the next token as PostgreSQL's lexer would (`lexed`: a string, a quoted name, a word, a
+number, `( ) [ ] , ;`) to find a `UESCAPE` clause and that token's error. A string right after a string is 42601 at the second, as PostgreSQL's
+grammar, unless an error of that second token's comes first. A name's value that is not ASCII is refused by the lexer (`non-ascii`), an empty one
+`empty-identifier`. What the engine cannot lex as PostgreSQL does is left as written, and the lexer refuses it `unicode-escape`: a `U&` string or
+name not closed, or after which `UESCAPE` stands before a token `lexed` does not read (an operator, `1.5`, a dollar quote, `$1`, `B'01'`, `N'..'`,
+`""`), or a comment not closed. A bit string (`B'...'`, `X'...'`) is left for the lexer (`bit-string`). The lexer itself still refuses `E'...'` and
+`U&'...'`, for the proxy's guard, which does not run `src/estr.cho`.
+
+**3. An error (choice).** PostgreSQL raises a constant's error, or the syntax error of a string right after one, when its grammar asks for that token.
+It is answered as PostgreSQL's (`drive.escape_verdict`) when the engine can tell the grammar got there without an error of its own: every statement
+of the text before the constant parses in the engine (`before_parses`; the last one whole, as `select 1;` before `select E'\u0000'`), or does with
+the constant written `''` (a name `"u"`) as its last token (`select U&'\D83D'`), or 6eu's rule: every statement up to the one that holds the
+string parses with each such string written `''`. This rests on the engine's grammar taking no statement PostgreSQL's refuses. Otherwise it is
+refused `engine-ambiguous-error`: `selec 'a' 'b'` (PostgreSQL's is `syntax error at or near "selec"`).
+
+**Refused, each answered by PostgreSQL 16.15:**
+
+| What | Tag | PostgreSQL |
+|---|---|---|
+| `UESCAPE` before an operator, a number with a point, a dollar quote, `$1`, `B'...'`, `N'...'`, `""`; a `U&` string or name not closed | `unicode-escape` (the lexer's) | its error, or its value |
+| `U&"..."` whose value is not ASCII, or empty | `non-ascii`, `empty-identifier` (the lexer's) | its name; 42601 |
+| a string right after `B'...'` | `bit-string` (the lexer's) | 42601 |
+| an error where a statement before it does not parse in the engine | `engine-ambiguous-error` | its syntax error, or the constant's |
+| a `U&"..."` name before a string, a typed constant (`U&"\0064ate" '2020-01-01'`, `U&"a"` newline `'b'`); a word after a `U&` string that begins `uescape` (`uescapex`, an alias); a name right after a quoted name (`1 as "a"U&"b"`) | `syntax` (the engine's parser) | its value, 42704 or 42601 |
+
+**Out of scope here.** `standard_conforming_strings` off; a constant in a dollar quote's body (the lexer refuses the dollar quote, `dollar-quote`).
+
+**Where.** `src/estr.cho` (`continues`, `constant`, `plain_at`, `uni_at`, `lexed`, `token_end`, `short_value`, `escape_after`, `ufail`, `scan`,
+`message`, `hint`); `src/drive.cho` (`escape_verdict`, `before_parses`); `tests/engine_multi.py` (`UNICODES`, `UNICODE_REFUSED`, `unicode_case`),
+`tests/engine_check.py`, `tests/mutants.py`.
+
+**Measured.**
+
+1. `PG_E2E_PORT=5962 python3 tests/engine_multi.py build/engine SEED` (run by `scripts/check.sh` with seed 1), beside PostgreSQL 16.15 in a UTF8
+   database:
+   - **148 texts answered as PostgreSQL answers them, by a Query and by a Parse**, byte for byte, every field of an error: pieces after blanks, a
+     tab, a form feed, a carriage return, `--` comments, `/* */` comments, a vertical tab; plain, escape and `U&` pieces; strings right after strings
+     and a typed constant; each `U&` escape and error, at the start, middle and end, after doubled quotes and characters of 2 to 4 bytes; surrogate
+     pairs by either form; `UESCAPE` with each escape character refused and allowed, in pieces, after comments, before each token that is not a
+     string, at the end; `U&"..."` names; the 22021 of a position inside a character.
+   - **16 refused** with their tags, as in the table: 8 `unicode-escape`, 4 `syntax`, one each `non-ascii`, `empty-identifier`, `bit-string` and
+     `engine-ambiguous-error`.
+   - **Random string constants** (`unicode_case`: one or two plain, `E` and `U&` strings in a row, or a `U&` name, each in pieces cut between
+     characters and escapes, separated by each kind of blank and comment; Unicode escapes of every length, value and surrogate, the escape character doubled,
+     `UESCAPE` with an escape character drawn from 15; some not closed, some after another statement), 600 a seed, by a Query and by a Parse:
+     seeds 1 to 6, **6,612 answered as PostgreSQL answers them, byte for byte, 3,937 of them its error**; with 6eu's 3,600 random escape strings,
+     2,054 of them its error. No input stops the server: besides, 40,000 random texts of these pieces by a Query and by a Parse and 4,000 of 300
+     bytes (a scratch fuzzer beside the test, seeds 1 to 3), each answered or refused.
+2. `tests/engine_check.py build/enginecheck 3000 1` (its fixed cases): through the test program, `u&'d\0061t\+000061'` is `data`, `U&'\D83D'`,
+   `'a' 'b'` and `'` are `error` 42601, and `U&'a' UESCAPE 1.5` `refused unicode-escape`.
+
+**Mutants.** `PG_E2E_PORT=5961 MUTANT_ONLY='multi: ' MUTANT_FILES=src/estr.cho,src/drive.cho python3 tests/mutants.py wire $(which cancho)`, judged by
+`tests/engine_multi.py`: this slice's 61 (pieces and where they continue, each kind of constant and the byte before it, the next token's
+reading, `UESCAPE` and its character, each Unicode escape and error, positions and the 22021 inside a character, the writing of names and values,
+the verdict's rules), with 10 of 6eu's rewritten for the code they guard and the other 70 `multi:`; all killed.
+
+**Open.** A text whose `U&` constant stands before a token the engine does not lex as PostgreSQL does (refused, above); PostgreSQL 18's vertical
+tab (CI's run judges its other answers, and prints those that differ to a text with a `\v` or a vertical tab).
 
 ## 7. Taking over, safely
 

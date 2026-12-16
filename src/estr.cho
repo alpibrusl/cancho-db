@@ -3,19 +3,23 @@ module cdb.estr;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
-// PostgreSQL's escape string constants, `E'...'` and `e'...'` (docs/m3-engine.md 6eu), read as PostgreSQL 16's lexer reads them (src/backend/parser/scan.l,
-// `standard_conforming_strings` on, the server's encoding UTF8): `\\`, `\'`, `\b \f \n \r \t`, octal `\o \oo \ooo` (its value modulo 256), hexadecimal
-// `\xh \xhh`, `\uXXXX` and `\UXXXXXXXX` (a pair of UTF-16 surrogates is one character), `\` before any other byte that byte, `''` a quote; and a string's next
-// piece after a newline (`quotecontinue`) read as the same string. Sans-io: a text in, the same text with each such string written as the plain string of its
-// value (each quote doubled) out, in place, before the lexer (src/lex.cho, which takes no escape string) sees it. Or the error PostgreSQL's lexer raises
-// first, with what its message says: where, and at or near what.
+// PostgreSQL 16's string constants (docs/m3-engine.md 6eu, 6ev), read as its lexer and its parser's filter read them (src/backend/parser/scan.l and
+// parser.c, `standard_conforming_strings` on, the server's encoding UTF8). Escape strings, `E'...'` and `e'...'`: `\\`, `\'`, `\b \f \n \r \t`, octal
+// `\o \oo \ooo` (its value modulo 256), hexadecimal `\xh \xhh`, `\uXXXX` and `\UXXXXXXXX` (a pair of UTF-16 surrogates is one character), `\` before any
+// other byte that byte, `''` a quote. Unicode strings, `U&'...'`, and names, `U&"..."`: `\XXXX` and `\+XXXXXX` (a pair one character), `\\` a backslash,
+// or another escape character named by `UESCAPE 'c'`. A string's next piece after a newline (`quotecontinue`) is the same string, the plain string's too.
+// Sans-io: a text in, the same text with each such constant written as the plain string (or quoted name) of its value out, its pieces one, each quote
+// doubled, in place, before the lexer (src/lex.cho, which takes no escape or Unicode string) sees it. Or the error PostgreSQL raises first, with what its
+// message says: where, and at or near what; a string right after a string is its grammar's syntax error.
 //
-// The text is read as the lexer of src/lex.cho reads it: a comment, a quoted name and a plain string are passed over as they are; a `$` that is no parameter
-// and in no name begins a dollar quote, which that lexer refuses: what follows it is left as it is.
+// The text is read as the lexer of src/lex.cho reads it: a comment and a quoted name are passed over as they are; a `$` that is no parameter and in no name
+// begins a dollar quote, which that lexer refuses: what follows it is left as it is, and so is what follows a `U&` constant this file cannot say
+// PostgreSQL's answer for (a name not closed, a `UESCAPE` before a token it does not read), which that lexer refuses (`unicode-escape`).
 //
-// `er`, what an error is (12 ints at least): er[0] its kind (`k_...`), er[1] where its string begins (the `E`), er[2] its position as PostgreSQL's message
-// says it (characters from the text's start, 1 the first; 0 for none), er[3] and er[4] where the text it is `at or near` begins and ends (er[4] -1: `at end
-// of input`), er[5] how many bytes an invalid sequence has and er[6 ..] they. `placeholders` puts in er[11] where the first string it wrote `''` begins.
+// `er`, what an error is (12 ints at least): er[0] its kind (`k_...`), er[1] where its constant begins, er[2] its position as PostgreSQL's message says it
+// (characters from the text's start, 1 the first; 0 for none), er[3] and er[4] where the text it is `at or near` begins and ends (er[4] -1: `at end of
+// input`; er[3] -1: neither), er[5] how many bytes an invalid sequence has and er[6 ..] they. `placeholders` puts in er[11] where the constant of the
+// first error is written (or would be, `''`, where there is no room), and in er[12] its quote.
 
 pub fn k_unterminated() -> [] int {
     return 1;
@@ -45,6 +49,26 @@ pub fn k_encoding() -> [] int {
 // server's), before its lexer reads anything
 pub fn k_bytes() -> [] int {
     return 6;
+}
+
+// a string constant right after one, blanks and comments between: PostgreSQL's grammar takes none there (42601 `syntax error`, 6ev)
+pub fn k_syntax() -> [] int {
+    return 7;
+}
+
+// in a `U&` constant, its escape character before what is no escape (`\00`, `\x`), 42601
+pub fn k_uinvalid() -> [] int {
+    return 8;
+}
+
+// `UESCAPE` before a string that is no one character, or a character that cannot be one (a hexadecimal digit, `+`, a quote, a blank)
+pub fn k_uchar() -> [] int {
+    return 9;
+}
+
+// `UESCAPE` before what is no plain or escape string
+pub fn k_ufollow() -> [] int {
+    return 10;
 }
 
 // The SQLSTATE of an error of kind `k`.
@@ -321,17 +345,12 @@ fn low(v: int) -> [] bool {
     return v >= 56320 && v <= 57343;
 }
 
-// The escape string at `s` (its `E`), read from `t[s..z]`; its value written as a plain string at `w` when `write`. `(where it ends, the new w, 0)`, or
-// `(where it ends, w, 1)` for an error (in `er`, with `a` where the text begins; the string read past it only for its quotes, from where it is: what is
-// written is behind it).
+// The escape string at `s` (its `E`), read from `t[s..z]`; its value written as a plain string at `w` when `write`, its pieces one. `(where it ends, the new
+// w, 0)`, or `(where it ends, w, 1)` for an error (in `er`, with `a` where the text begins; the string read past it only for its quotes, from where it is:
+// what is written is behind it).
 fn string_at[&b, &e](t: &!b [byte], a: int, s: int, z: int, w: int, write: bool, er: &!e [int]) -> [] (int, int, int) {
     var o = w;
     if write {
-        if o > a && at(t, o - 1) == '\'' {
-            // (a plain string just before: two strings, not one with a quote in it)
-            t[o] = byte_of(' ');
-            o = o + 1;
-        }
         t[o] = byte_of('\'');
         o = o + 1;
     }
@@ -433,21 +452,15 @@ fn string_at[&b, &e](t: &!b [byte], a: int, s: int, z: int, w: int, write: bool,
                 o = emit(t, o, write, u, er, '\'');
                 p = p + 2;
             } else if at(t, p) == '\'' {
-                // a piece ends; the string goes on after a newline
-                if write {
-                    t[o] = byte_of('\'');
-                    o = o + 1;
-                }
+                // a piece ends; the string goes on in the next after a newline, the two written as one
                 let q = continues(t, p + 1, z);
                 if q < 0 {
+                    if write {
+                        t[o] = byte_of('\'');
+                        o = o + 1;
+                    }
                     end = p + 1;
                 } else {
-                    var g2 = p + 1;
-                    while write && g2 <= q {
-                        t[o] = t[g2];
-                        o = o + 1;
-                        g2 = g2 + 1;
-                    }
                     p = q + 1;
                 }
             } else {
@@ -474,19 +487,567 @@ fn string_at[&b, &e](t: &!b [byte], a: int, s: int, z: int, w: int, write: bool,
     return (end, o, 0);
 }
 
-// Reads `t[a..z]`; `write`: each escape string written as its plain string, the text shifted back over what that saves (the place it leaves at the end is
-// `fill`'s). A string PostgreSQL's lexer raises an error for is written `''` when `write` (`er[11]`: where the first is), and is the end of it when not.
-// `write`: where the text now ends; else how many escape strings there are, or -1 for an error (in `er`).
+// ---- plain strings, Unicode strings and names, and the order PostgreSQL reads them in (docs/m3-engine.md 6ev)
+
+// The kinds of constant `constant` finds.
+fn c_plain() -> [] int {
+    return 1;
+}
+
+fn c_escape() -> [] int {
+    return 2;
+}
+
+fn c_unicode() -> [] int {
+    return 3;
+}
+
+// `U&"..."`, a name
+fn c_uname() -> [] int {
+    return 4;
+}
+
+// `B'...'` or `X'...'`, a bit string, which src/lex.cho refuses (`bit-string`)
+fn c_bits() -> [] int {
+    return 5;
+}
+
+// The kind of constant that begins at `r`, as PostgreSQL's lexer reads one there, or 0: a quote, a plain string; `E` or `e` and a quote, an escape string;
+// `U&` or `u&` and a quote, a Unicode string, and a double quote, a name; `B`, `b`, `X` or `x` and a quote, a bit string. A letter that ends a name or a
+// number (`xE'a'`, `1.E'x'`, `1.U&'a'`) begins none.
+fn constant[&s](t: &s [byte], a: int, r: int, z: int) -> [] int {
+    let c = at(t, r);
+    if c == '\'' {
+        return c_plain();
+    }
+    if r > a && (ident_byte(at(t, r - 1)) || at(t, r - 1) == '.' && r - 2 >= a && at(t, r - 2) >= '0' && at(t, r - 2) <= '9') {
+        return 0;
+    }
+    if (c == 'E' || c == 'e') && r + 1 < z && at(t, r + 1) == '\'' {
+        return c_escape();
+    }
+    if (c == 'U' || c == 'u') && r + 2 < z && at(t, r + 1) == '&' && at(t, r + 2) == '\'' {
+        return c_unicode();
+    }
+    if (c == 'U' || c == 'u') && r + 2 < z && at(t, r + 1) == '&' && at(t, r + 2) == '"' {
+        return c_uname();
+    }
+    if (c == 'B' || c == 'b' || c == 'X' || c == 'x') && r + 1 < z && at(t, r + 1) == '\'' {
+        return c_bits();
+    }
+    return 0;
+}
+
+// The byte of a plain string's or a `U&` constant's content at `p`, its quote `q`: `(the byte, where the next is)`, a doubled quote one quote, and a
+// string's next piece after a newline read on (a name has none); `(-1, where it ends, past its quote)`; `(-2, z)` if it is not closed.
+fn raw_next[&s](t: &s [byte], p: int, z: int, q: int) -> [] (int, int) {
+    var i = p;
+    while i < z && at(t, i) == q && !(i + 1 < z && at(t, i + 1) == q) {
+        var n = 0 - 1;
+        if q == '\'' {
+            n = continues(t, i + 1, z);
+        }
+        if n < 0 {
+            return (0 - 1, i + 1);
+        }
+        i = n + 1;
+    }
+    if i >= z {
+        return (0 - 2, z);
+    }
+    if at(t, i) == q {
+        return (q, i + 2);
+    }
+    return (at(t, i), i + 1);
+}
+
+// Where the content of a plain string or `U&` constant read from `p` ends (past its last quote), or -1 if it is not closed.
+fn content_end[&s](t: &s [byte], p: int, z: int, q: int) -> [] int {
+    var i = p;
+    var c = 0;
+    while c >= 0 {
+        let (d, n) = raw_next(t, i, z, q);
+        c = d;
+        i = n;
+    }
+    if c == 0 - 2 {
+        return 0 - 1;
+    }
+    return i;
+}
+
+// The plain string at `s` (its quote), written at `w` when `write`, its pieces one: `(where it ends, the new w, 0)`, or `(z, w, 1)` if it is not closed.
+fn plain_at[&b, &e](t: &!b [byte], a: int, s: int, z: int, w: int, write: bool, er: &!e [int]) -> [] (int, int, int) {
+    let e = content_end(t, s + 1, z, '\'');
+    if e < 0 {
+        fail(t, a, er, k_unterminated(), s, s, s, z);
+        return (z, w, 1);
+    }
+    if !write {
+        return (e, w, 0);
+    }
+    var o = w;
+    t[o] = byte_of('\'');
+    o = o + 1;
+    var p = s + 1;
+    var going = true;
+    while going {
+        let (c, n) = raw_next(t, p, z, '\'');
+        if c < 0 {
+            going = false;
+        } else {
+            o = put_q(t, o, '\'', c);
+        }
+        p = n;
+    }
+    t[o] = byte_of('\'');
+    return (e, o + 1, 0);
+}
+
+// A byte of a value written at `o`, doubled if it is the quote `q`: the new `o`.
+fn put_q[&b](t: &!b [byte], o: int, q: int, c: int) -> [] int {
+    t[o] = byte_of(c);
+    if c == q {
+        t[o + 1] = byte_of(c);
+        return o + 2;
+    }
+    return o + 1;
+}
+
+// A code point's UTF-8 bytes written at `o` when `write`, a quote `q` doubled.
+fn put_code[&b](t: &!b [byte], o: int, write: bool, q: int, v: int) -> [] int {
+    if !write {
+        return o;
+    }
+    if v < 128 {
+        return put_q(t, o, q, v);
+    }
+    if v < 2048 {
+        t[o] = byte_of(192 + v / 64);
+        t[o + 1] = byte_of(128 + v % 64);
+        return o + 2;
+    }
+    if v < 65536 {
+        t[o] = byte_of(224 + v / 4096);
+        t[o + 1] = byte_of(128 + v / 64 % 64);
+        t[o + 2] = byte_of(128 + v % 64);
+        return o + 3;
+    }
+    t[o] = byte_of(240 + v / 262144);
+    t[o + 1] = byte_of(128 + v / 4096 % 64);
+    t[o + 2] = byte_of(128 + v / 64 % 64);
+    t[o + 3] = byte_of(128 + v % 64);
+    return o + 4;
+}
+
+// Where the blanks and comments from `p` end, as PostgreSQL's lexer passes them over between two tokens; -1 at a comment not closed.
+fn blanks[&s](t: &s [byte], p: int, z: int) -> [] int {
+    var i = p;
+    var going = true;
+    while going && i < z {
+        let c = at(t, i);
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 12 {
+            i = i + 1;
+        } else if dashes(t, i, z) {
+            i = line_end(t, i, z);
+        } else if c == '/' && i + 1 < z && at(t, i + 1) == '*' {
+            var depth = 1;
+            i = i + 2;
+            while i < z && depth > 0 {
+                if at(t, i) == '*' && i + 1 < z && at(t, i + 1) == '/' {
+                    depth = depth - 1;
+                    i = i + 2;
+                } else if at(t, i) == '/' && i + 1 < z && at(t, i + 1) == '*' {
+                    depth = depth + 1;
+                    i = i + 2;
+                } else {
+                    i = i + 1;
+                }
+            }
+            if depth > 0 {
+                return 0 - 1;
+            }
+        } else {
+            going = false;
+        }
+    }
+    return i;
+}
+
+// Whether the word `uescape` (any case) is at `m`, a token of its own.
+fn uescape_at[&s](t: &s [byte], m: int, z: int) -> [] bool {
+    let k = "uescape";
+    if m + 7 > z || m + 7 < z && ident_byte(at(t, m + 7)) {
+        return false;
+    }
+    var i = 0;
+    while i < 7 {
+        var c = at(t, m + i);
+        if c >= 'A' && c <= 'Z' {
+            c = c + 32;
+        }
+        if c != int_of(k[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The constant of kind `k` at `m`, read as PostgreSQL's lexer reads it before its parser asks for it (`base_yylex`'s look ahead): `(where it ends, 0)`,
+// `(_, 1)` for an error of its reading (in `er`), `(_, 2)` for a bit string or a name not closed (src/lex.cho refuses them). A `U&` constant's escapes
+// are not read here.
+fn lexed[&b, &e](t: &!b [byte], a: int, m: int, z: int, k: int, er: &!e [int]) -> [] (int, int) {
+    if k == c_plain() {
+        let (e, o, bad) = plain_at(t, a, m, z, 0, false, er);
+        return (e, bad);
+    }
+    if k == c_escape() {
+        let (e, o, bad) = string_at(t, a, m, z, 0, false, er);
+        return (e, bad);
+    }
+    if k == c_bits() {
+        return (z, 2);
+    }
+    let e = content_end(t, m + 3, z, at(t, m + 2));
+    if e >= 0 {
+        return (e, 0);
+    }
+    if k == c_uname() {
+        return (z, 2);
+    }
+    fail(t, a, er, k_unterminated(), m, m, m, z);
+    return (z, 1);
+}
+
+// Where a token that is no constant, at `m`, ends, when it is one whose text PostgreSQL's message would name and this file reads: a name or a keyword, a
+// quoted name, digits, one of `( ) [ ] , ;`. Else -1.
+fn token_end[&s](t: &s [byte], m: int, z: int) -> [] int {
+    let c = at(t, m);
+    var j = m + 1;
+    if c == '"' {
+        var going = true;
+        while going {
+            if j >= z {
+                return 0 - 1;
+            }
+            if at(t, j) == '"' && j + 1 < z && at(t, j + 1) == '"' {
+                j = j + 2;
+            } else if at(t, j) == '"' {
+                going = false;
+            } else {
+                j = j + 1;
+            }
+        }
+        if j == m + 1 {
+            // (a name of no character, PostgreSQL's lexer's error)
+            return 0 - 1;
+        }
+        return j + 1;
+    }
+    if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c >= 128 {
+        while j < z && ident_byte(at(t, j)) {
+            j = j + 1;
+        }
+        if j == m + 1 && j < z && at(t, j) == '\'' {
+            // (`N'a'`, a national string)
+            return 0 - 1;
+        }
+        return j;
+    }
+    if c >= '0' && c <= '9' {
+        while j < z && at(t, j) >= '0' && at(t, j) <= '9' {
+            j = j + 1;
+        }
+        if j < z && (ident_byte(at(t, j)) || at(t, j) == '.') {
+            return 0 - 1;
+        }
+        return j;
+    }
+    if c == '(' || c == ')' || c == '[' || c == ']' || c == ',' || c == ';' {
+        return j;
+    }
+    return 0 - 1;
+}
+
+// Whether `c` can be an escape character (`check_uescapechar`): no hexadecimal digit, `+`, quote or blank.
+fn escape_char_ok(c: int) -> [] bool {
+    return hex(c) < 0 && c != '+' && c != '\'' && c != '"' && c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != 12;
+}
+
+// The value of the plain or escape string at `m` (read, with no error): how many bytes it is written as between its quotes (a quote doubled, which is no
+// escape character whichever it counts as), and its first byte.
+fn short_value[&s](t: &s [byte], m: int, e: int, k: int) -> [] (int, int) {
+    var n = 0;
+    var first = 0 - 1;
+    region g {
+        let sc = alloc_slice[g](e - m + 4, byte_of(0));
+        let er = alloc_slice[g](16, 0);
+        var i = 0;
+        while i < e - m {
+            sc[i] = t[m + i];
+            i = i + 1;
+        }
+        // written as a plain string, its quotes at 0 and at o - 1
+        var o = 0;
+        if k == c_plain() {
+            let (x, o1, bad) = plain_at(sc, 0, 0, e - m, 0, true, er);
+            o = o1;
+        } else {
+            let (x, o1, bad) = string_at(sc, 0, 0, e - m, 0, true, er);
+            o = o1;
+        }
+        n = o - 2;
+        first = int_of(sc[1]);
+    }
+    return (n, first);
+}
+
+// After `UESCAPE` (the `U&` constant at `s`), from `p`: PostgreSQL reads the token there as the escape character's string. `(the character, where the
+// string ends, 0)`; `(_, where to read on, 1)` for an error (in `er`): the string's own, or `UESCAPE` before what is no plain or escape string, or a
+// string that is no escape character; `(_, _, 2)` for what this file cannot say PostgreSQL's answer for.
+fn escape_after[&b, &e](t: &!b [byte], a: int, s: int, p: int, z: int, er: &!e [int]) -> [] (int, int, int) {
+    let m = blanks(t, p, z);
+    if m < 0 {
+        return (0, z, 2);
+    }
+    if m >= z {
+        fail(t, a, er, k_ufollow(), s, z, z, 0 - 1);
+        return (0, p, 1);
+    }
+    let k = constant(t, a, m, z);
+    if k != 0 {
+        let (e, bad) = lexed(t, a, m, z, k, er);
+        if bad != 0 {
+            return (0, p, bad);
+        }
+        if k == c_unicode() || k == c_uname() {
+            fail(t, a, er, k_ufollow(), s, m, m, e);
+            return (0, p, 1);
+        }
+        let (n, c) = short_value(t, m, e, k);
+        if n != 1 || !escape_char_ok(c) {
+            fail(t, a, er, k_uchar(), s, m, m, e);
+            return (0, e, 1);
+        }
+        return (c, e, 0);
+    }
+    let e = token_end(t, m, z);
+    if e < 0 {
+        return (0, z, 2);
+    }
+    fail(t, a, er, k_ufollow(), s, m, m, e);
+    return (0, p, 1);
+}
+
+// The error of kind `k` of the `U&` constant at `s` (`er`, as `fail`), where PostgreSQL's parser says it is: past the `U&` and quote, as many bytes as the
+// constant's content (its doubled quotes one byte, its pieces one) has before what is in error, `off`, counted from `a` in characters. A count that ends
+// inside a character is PostgreSQL's 22021 for that character's bytes up to there instead (`pg_mbstrlen_with_len`).
+fn ufail[&s, &e](t: &s [byte], a: int, er: &!e [int], k: int, s: int, off: int) -> [] bool {
+    if er[0] != 0 {
+        return true;
+    }
+    let loc = s + 3 + off;
+    var i = a;
+    var n = 0;
+    while i < loc {
+        let l = mblen(at(t, i));
+        if i + l > loc {
+            er[0] = k_encoding();
+            er[1] = s;
+            er[2] = 0;
+            er[5] = loc - i;
+            var j = 0;
+            while j < loc - i {
+                er[6 + j] = at(t, i + j);
+                j = j + 1;
+            }
+            return true;
+        }
+        i = i + l;
+        n = n + 1;
+    }
+    er[0] = k;
+    er[1] = s;
+    er[2] = n + 1;
+    er[3] = 0 - 1;
+    er[4] = 0;
+    return true;
+}
+
+// How many hexadecimal digits of at most `k` the content of a `U&` constant has from `p`, their value, and where what follows them is.
+fn uhex[&s](t: &s [byte], p: int, z: int, q: int, k: int) -> [] (int, int, int) {
+    var n = 0;
+    var v = 0;
+    var i = p;
+    var going = true;
+    while going && n < k {
+        let (c, j) = raw_next(t, i, z, q);
+        if hex(c) >= 0 {
+            v = v * 16 + hex(c);
+            n = n + 1;
+            i = j;
+        } else {
+            going = false;
+        }
+    }
+    return (n, v, i);
+}
+
+// The `U&` constant at `s`, a string (`U&'...'`) or a name (`U&"..."`), read as PostgreSQL 16 reads it (`base_yylex` and `str_udeescape`, src/backend/
+// parser/parser.c): its content, then the next token (`UESCAPE` and the string after it, or another token, whose reading's error comes first), then its
+// escapes; written at `w` as the plain string or quoted name of its value when `write`. `(where it ends, the new w, 0)`; `(where to read on, w, 1)` for an
+// error (in `er`); `(z, w, 2)` for one this file cannot say PostgreSQL's answer for, which is left as it is (src/lex.cho refuses it).
+fn uni_at[&b, &e](t: &!b [byte], a: int, s: int, z: int, w: int, write: bool, er: &!e [int]) -> [] (int, int, int) {
+    let q = at(t, s + 2);
+    let e = content_end(t, s + 3, z, q);
+    if e < 0 {
+        if q == '"' {
+            return (z, w, 2);
+        }
+        fail(t, a, er, k_unterminated(), s, s, s, z);
+        return (z, w, 1);
+    }
+    var esc = '\\';
+    var end = e;
+    let m = blanks(t, e, z);
+    if m < 0 {
+        return (z, w, 2);
+    }
+    if uescape_at(t, m, z) {
+        let (c, e3, bad) = escape_after(t, a, s, m + 7, z, er);
+        if bad == 2 {
+            return (z, w, 2);
+        }
+        if bad != 0 {
+            return (e3, w, 1);
+        }
+        esc = c;
+        end = e3;
+    } else if m < z && constant(t, a, m, z) != 0 {
+        // (its error, if any, is in `er` before this string's own; `scan` reads that token again after this one)
+        let (x, bad) = lexed(t, a, m, z, constant(t, a, m, z), er);
+        if bad == 2 {
+            return (z, w, 2);
+        }
+    }
+    var o = w;
+    if write {
+        t[o] = byte_of(q);
+        o = o + 1;
+    }
+    var p = s + 3;
+    var off = 0;
+    var hi = 0;
+    var bad = false;
+    var going = true;
+    while going && !bad {
+        let (c, n) = raw_next(t, p, z, q);
+        if c < 0 {
+            going = false;
+        } else if c == esc {
+            let (c1, n1) = raw_next(t, n, z, q);
+            let (k4, v4, n4) = uhex(t, n, z, q, 4);
+            var k = k4;
+            var v = v4;
+            var nx = n4;
+            var adv = 5;
+            if k < 4 && c1 == '+' {
+                let (k6, v6, n6) = uhex(t, n1, z, q, 6);
+                if k6 == 6 {
+                    k = 4;
+                    v = v6;
+                    nx = n6;
+                    adv = 8;
+                }
+            }
+            if c1 == esc {
+                if hi != 0 {
+                    bad = ufail(t, a, er, k_surrogate(), s, off);
+                } else {
+                    if write {
+                        o = put_q(t, o, q, esc);
+                    }
+                    p = n1;
+                    off = off + 2;
+                }
+            } else if k < 4 {
+                bad = ufail(t, a, er, k_uinvalid(), s, off);
+            } else if v == 0 || v > 1114111 {
+                bad = ufail(t, a, er, k_value(), s, off);
+            } else if hi != 0 && low(v) {
+                o = put_code(t, o, write, q, 65536 + (hi - 55296) * 1024 + v - 56320);
+                hi = 0;
+                p = nx;
+                off = off + adv;
+            } else if hi != 0 || low(v) {
+                bad = ufail(t, a, er, k_surrogate(), s, off);
+            } else {
+                if high(v) {
+                    hi = v;
+                } else {
+                    o = put_code(t, o, write, q, v);
+                }
+                p = nx;
+                off = off + adv;
+            }
+        } else if hi != 0 {
+            bad = ufail(t, a, er, k_surrogate(), s, off);
+        } else {
+            if write {
+                // (a byte of the text as it is)
+                o = put_q(t, o, q, c);
+            }
+            p = n;
+            off = off + 1;
+        }
+    }
+    if !bad && hi != 0 {
+        bad = ufail(t, a, er, k_surrogate(), s, off);
+    }
+    if bad {
+        return (end, w, 1);
+    }
+    if write {
+        t[o] = byte_of(q);
+        o = o + 1;
+    }
+    return (end, o, 0);
+}
+
+// The constant of kind `k` at `r` (`string_at`'s answer).
+fn constant_at[&b, &e](t: &!b [byte], a: int, r: int, z: int, w: int, write: bool, er: &!e [int], k: int) -> [] (int, int, int) {
+    if k == c_plain() {
+        return plain_at(t, a, r, z, w, write, er);
+    }
+    if k == c_escape() {
+        return string_at(t, a, r, z, w, write, er);
+    }
+    if k == c_bits() {
+        return (z, w, 2);
+    }
+    return uni_at(t, a, r, z, w, write, er);
+}
+
+// Reads `t[a..z]`; `write`: each constant written as its plain string or quoted name, the text shifted back over what that saves (the place it leaves at the
+// end is `fill`'s). A constant PostgreSQL raises an error for is written `''` (a name `"u"`) when `write`, and a string right after a string as it is
+// (`er[11]`: where the first error's is), and is the end of it when not. `write`: where the text now ends; else how many constants there are, or -1 for an
+// error (in `er`).
 fn scan[&b, &e](t: &!b [byte], a: int, z: int, er: &!e [int], write: bool) -> [] int {
     var r = a;
     var w = a;
     var count = 0;
+    // (the last token read a string, with only blanks and comments after it)
+    var after = false;
     while r < z {
         let c = at(t, r);
         var e = r + 1;
         var stop = false;
+        var blank = c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 12;
+        let kind = constant(t, a, r, z);
         if dashes(t, r, z) {
             e = line_end(t, r, z);
+            blank = true;
         } else if c == '/' && r + 1 < z && at(t, r + 1) == '*' {
             // a comment, nested as PostgreSQL's are; one not closed is left as it is
             var depth = 1;
@@ -502,8 +1063,73 @@ fn scan[&b, &e](t: &!b [byte], a: int, z: int, er: &!e [int], write: bool) -> []
                     e = e + 1;
                 }
             }
-        } else if c == '\'' || c == '"' {
-            // a plain string or a quoted name: a doubled quote is read as two of them, one after the other
+            blank = true;
+        } else if kind != 0 {
+            var q = '\'';
+            if kind == c_uname() {
+                q = '"';
+            }
+            var sp = 0;
+            if write && w > a && at(t, w - 1) == q {
+                // (a constant just before, `'a'E'b'`: two, not one with a quote in it)
+                sp = 1;
+            }
+            let (end, o, bad) = constant_at(t, a, r, z, w + sp, write, er, kind);
+            if bad == 2 {
+                // (one src/lex.cho refuses: the rest as it is)
+                e = z;
+            } else {
+                var b = bad;
+                if b == 0 && after && kind != c_uname() {
+                    fail(t, a, er, k_syntax(), r, r, r, end);
+                    b = 3;
+                }
+                if b != 0 && !write {
+                    return 0 - 1;
+                }
+                count = count + 1;
+                if b == 1 {
+                    // (`write` of a constant that raises an error: `''`, for the statement to be parsed without it, where there is room)
+                    var need = 2;
+                    if kind == c_uname() {
+                        need = 3;
+                    }
+                    if er[11] < 0 {
+                        er[12] = q;
+                    }
+                    if w + sp + need <= end {
+                        if sp == 1 {
+                            t[w] = byte_of(' ');
+                        }
+                        w = w + sp;
+                        if er[11] < 0 {
+                            er[11] = w;
+                        }
+                        t[w] = byte_of(q);
+                        t[w + need - 1] = byte_of(q);
+                        if need == 3 {
+                            t[w + 1] = byte_of('u');
+                        }
+                        w = w + need;
+                    } else if er[11] < 0 {
+                        er[11] = w;
+                    }
+                } else {
+                    if sp == 1 {
+                        t[w] = byte_of(' ');
+                    }
+                    if b != 0 && er[11] < 0 {
+                        // (the blank before it, if any, the verdict passes over)
+                        er[11] = w;
+                    }
+                    w = o;
+                }
+                r = end;
+                stop = true;
+                after = kind != c_uname();
+            }
+        } else if c == '"' {
+            // a quoted name: a doubled quote is read as two of them, one after the other
             e = r + 1;
             while e < z && at(t, e) != c {
                 e = e + 1;
@@ -514,33 +1140,11 @@ fn scan[&b, &e](t: &!b [byte], a: int, z: int, er: &!e [int], write: bool) -> []
         } else if c == '$' && (r == a || !ident_byte(at(t, r - 1))) && !(r + 1 < z && at(t, r + 1) >= '0' && at(t, r + 1) <= '9') {
             // a dollar quote, which src/lex.cho refuses: the rest as it is
             e = z;
-        } else if (c == 'E' || c == 'e') && r + 1 < z && at(t, r + 1) == '\'' && (r == a || !ident_byte(at(t, r - 1)) && !(at(t, r - 1) == '.' && r - 2 >= a && at(t, r - 2) >= '0' && at(t, r - 2) <= '9')) {
-            // (an `E` that ends a name or a number, `1.E`, is no escape string's)
-            let (end, o, bad) = string_at(t, a, r, z, w, write, er);
-            if bad != 0 && !write {
-                return 0 - 1;
-            }
-            count = count + 1;
-            if bad != 0 {
-                // (`write` of a string that raises an error: `''`, for the statement to be parsed without it)
-                var p = w;
-                if p > a && at(t, p - 1) == '\'' {
-                    t[p] = byte_of(' ');
-                    p = p + 1;
-                }
-                if er[11] < 0 {
-                    er[11] = p;
-                }
-                t[p] = byte_of('\'');
-                t[p + 1] = byte_of('\'');
-                w = p + 2;
-            } else {
-                w = o;
-            }
-            r = end;
-            stop = true;
         }
         if !stop {
+            if !blank {
+                after = false;
+            }
             while r < e {
                 if write {
                     t[w] = t[r];
@@ -613,9 +1217,9 @@ fn utf8[&s, &e](t: &s [byte], a: int, z: int, er: &!e [int]) -> [] bool {
     return true;
 }
 
-// Each escape string of `t[a..z]` written in place as the plain string of its value, the text shifted back over the bytes that saves and blanks after it: where
-// the text now ends (`z` if it has none). -1 if the text is not UTF-8 (`k_bytes`) or PostgreSQL's lexer raises an error for one: then the text is as it was,
-// and `er` says which error (`er` holds 16 ints).
+// Each string constant of `t[a..z]` written in place as the plain string of its value (a `U&` name as its quoted name), its pieces one, the text shifted back
+// over the bytes that saves and blanks after it: where the text now ends (`z` if it has none). -1 if the text is not UTF-8 (`k_bytes`) or PostgreSQL raises
+// an error for a constant (or a string right after one): then the text is as it was, and `er` says which error (`er` holds 16 ints).
 pub fn plain[&b, &e](t: &!b [byte], a: int, z: int, er: &!e [int]) -> [] int {
     clear(er);
     if !utf8(t, a, z, er) {
@@ -633,8 +1237,8 @@ pub fn plain[&b, &e](t: &!b [byte], a: int, z: int, er: &!e [int]) -> [] int {
     return w;
 }
 
-// After `plain` answered -1: the text written as `plain` writes it, each escape string PostgreSQL raises an error for written `''`; where it now ends, and
-// where the first `''` is in `er[11]`.
+// After `plain` answered -1: the text written as `plain` writes it, each constant PostgreSQL raises an error for written `''`; where it now ends, and where
+// the first error's constant is in `er[11]`.
 pub fn placeholders[&b, &e](t: &!b [byte], a: int, z: int, er: &!e [int]) -> [] int {
     er[11] = 0 - 1;
     let w = scan(t, a, z, er, true);
@@ -687,8 +1291,20 @@ pub fn message[&s, &e, &o](t: &s [byte], a: int, z: int, er: &e [int], out: &!o 
         p = put_s(out, p, "unterminated quoted string");
     } else if k == k_value() {
         p = put_s(out, p, "invalid Unicode escape value");
-    } else {
+    } else if k == k_surrogate() {
         p = put_s(out, p, "invalid Unicode surrogate pair");
+    } else if k == k_uinvalid() {
+        p = put_s(out, p, "invalid Unicode escape");
+    } else if k == k_syntax() {
+        p = put_s(out, p, "syntax error");
+    } else if k == k_uchar() {
+        p = put_s(out, p, "invalid Unicode escape character");
+    } else {
+        p = put_s(out, p, "UESCAPE must be followed by a simple string literal");
+    }
+    if er[3] < 0 {
+        // (a `U&` constant's escape: its position alone)
+        return p;
     }
     if er[4] < 0 {
         return put_s(out, p, " at end of input");
@@ -707,6 +1323,9 @@ pub fn message[&s, &e, &o](t: &s [byte], a: int, z: int, er: &e [int], out: &!o 
 pub fn hint(k: int) -> [] &static [byte] {
     if k == k_unicode() {
         return "Unicode escapes must be \\uXXXX or \\UXXXXXXXX.";
+    }
+    if k == k_uinvalid() {
+        return "Unicode escapes must be \\XXXX or \\+XXXXXX.";
     }
     return "";
 }

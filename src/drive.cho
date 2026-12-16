@@ -173,11 +173,13 @@ pub fn lock_key[&z, &q, &b, &s, &y](pg: &!z pager.Pager, w: &!q exec.Work, b: &!
     return r;
 }
 
-// An escape string of `t[a..z]` that PostgreSQL's lexer raises an error for, or a byte of it that is not UTF-8 (docs/m3-engine.md 6eu; `estr.plain`
-// answered -1 and left the error in `er`): that error's code when it is the one PostgreSQL raises first, else `exec.ambiguous()` (its grammar may raise
-// one before). A byte that is not UTF-8 always is; a string's error is when every statement of the text up to the one that holds the string is one the
-// engine parses with each such string written `''` (`estr.placeholders`, which changes the text): PostgreSQL's grammar has then read every token before
-// the string without an error.
+// A string constant of `t[a..z]` that PostgreSQL raises an error for (or a string right after one), or a byte of it that is not UTF-8 (docs/m3-engine.md
+// 6eu, 6ev; `estr.plain` answered -1 and left the error in `er`): that error's code when it is the one PostgreSQL raises first, else `exec.ambiguous()`
+// (its grammar may raise one before). A byte that is not UTF-8 always is. A constant's error is when every statement of the text before the constant is
+// one the engine parses (`before_parses`; the constants before written as their values by `estr.placeholders`, which changes the text): PostgreSQL's
+// grammar has then read every token before it without an error, and asks for it. Or else when the text up to the constant and with it parses so, or
+// every statement up to the one that holds the string parses, whole, with each such string written `''` (neither does for a string right after one:
+// the engine's grammar takes none there either).
 pub fn escape_verdict[&b, &t, &e](b: &!b subq.Sub, t: &!t [byte], a: int, z: int, er: &!e [int]) -> [] int {
     var code = codes.e_lex_syntax();
     if er[0] == estr.k_bytes() {
@@ -193,6 +195,34 @@ pub fn escape_verdict[&b, &t, &e](b: &!b subq.Sub, t: &!t [byte], a: int, z: int
     let s = er[11] - a + 1;
     if er[11] < 0 || 4 * (l - a + 4) > len(contents(b.tb)) {
         return exec.ambiguous();
+    }
+    // (the blanks before it are no token: a form feed among them, which src/lex.cho refuses, is PostgreSQL's blank)
+    var e = er[11];
+    while e > a && (int_of(t[e - 1]) == ' ' || int_of(t[e - 1]) == '\t' || int_of(t[e - 1]) == '\n' || int_of(t[e - 1]) == '\r' || int_of(t[e - 1]) == 12) {
+        e = e - 1;
+    }
+    if before_parses(b, t[a..e]) {
+        return code;
+    }
+    // or with the constant, written `''` (a name `"u"`), its statement's last token
+    var ok = false;
+    region g {
+        let sc = alloc_slice[g](e - a + 4, byte_of(' '));
+        var i = a;
+        while i < e {
+            sc[i - a] = t[i];
+            i = i + 1;
+        }
+        sc[e - a + 1] = byte_of(er[12]);
+        sc[e - a + 2] = byte_of(er[12]);
+        if er[12] == '"' {
+            sc[e - a + 2] = byte_of('u');
+            sc[e - a + 3] = byte_of(er[12]);
+        }
+        ok = before_parses(b, sc);
+    }
+    if ok {
+        return code;
     }
     let n = lex.tokenize(t[a..l], contents(b.tb));
     if n < 1 {
@@ -223,6 +253,28 @@ pub fn escape_verdict[&b, &t, &e](b: &!b subq.Sub, t: &!t [byte], a: int, z: int
         }
     }
     return r;
+}
+
+// Whether each statement of `sql`, the text before a constant PostgreSQL raises an error for, is one the engine parses (none, or its last one a whole
+// statement the constant would go on; docs/m3-engine.md 6ev).
+fn before_parses[&b, &s](b: &!b subq.Sub, sql: &s [byte]) -> [] bool {
+    let n = lex.tokenize(sql, contents(b.tb));
+    if n < 0 {
+        return false;
+    }
+    var ok = true;
+    region g {
+        let cuts = alloc_slice[g](2 * n + 2, 0);
+        let ns = lex.statements(contents(b.tb), n, cuts);
+        var i = 0;
+        while ok && i < ns {
+            parse.reset(contents(b.st));
+            let q = stmt.statement(sql, contents(b.tb), cuts[2 * i], cuts[2 * i + 1], contents(b.nb), contents(b.kb), contents(b.vb), contents(b.ob), contents(b.gb), contents(b.cb), contents(b.st));
+            ok = q >= 0 && contents(b.st)[12] == 0;
+            i = i + 1;
+        }
+    }
+    return ok;
 }
 
 // Whether `sql` calls an advisory lock's function (6cp, 6cw, 6cx): the server takes or gives up its key before it runs.
