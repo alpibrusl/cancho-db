@@ -5242,11 +5242,24 @@ def erasure():
         want = ["ok CREATE 0", "refused unterminated", "refused reserved-word", "refused unknown-column", "refused subquery", "refused unknown-construct", "refused unknown-construct", "refused engine-unsupported", "refused syntax", "ok SELECT 1"]
         if [h for h in heads(out) if h and not h.startswith("params")] != want:
             raise SystemExit("engine_check: the tags of refusals are %s" % heads(out))
-        # text that is not UTF-8 is refused (PostgreSQL would not take it either), and the engine goes on
+        # text that is not UTF-8 is PostgreSQL's error 22021, which it raises as the message arrives (docs/m3-engine.md 6eu), and the engine goes on
         r = subprocess.run([EXE, path], input=b"create table u8 (k integer primary key, s text)\ninsert into u8 values (1, '\xff\xfe')\ninsert into u8 values (2, 'a\xc3')\ninsert into u8 values (3, '\xc3\xb1')\nselect k from u8\n", capture_output=True)
         heads = [b.split(b"\n")[0] for b in r.stdout.split(b"\n.\n")]
-        if r.returncode != 0 or not heads[1].startswith(b"refused") or not heads[2].startswith(b"refused") or heads[3] != b"ok INSERT 1" or heads[4] != b"ok SELECT 1":
+        if r.returncode != 0 or heads[1] != b"error 22021" or heads[2] != b"error 22021" or heads[3] != b"ok INSERT 1" or heads[4] != b"ok SELECT 1":
             raise SystemExit("engine_check: text that is not UTF-8: %s" % heads)
+        # (and a parameter's value that is not UTF-8, which src/estr.cho does not see: a byte no character begins with, a character cut short)
+        r = subprocess.run([EXE, path], input=b"create table u9 (k integer primary key, s text)\n!params ff\ninsert into u9 values (1, $1)\n!params 61c3\n"
+                           b"insert into u9 values (2, $1)\n!params c3b1\ninsert into u9 values (3, $1)\nselect k from u9\n", capture_output=True)
+        heads = [b.split(b"\n")[0] for b in r.stdout.split(b"\n.\n")]
+        if r.returncode != 0 or heads[1:5] != [b"refused engine-unsupported", b"refused engine-unsupported", b"ok INSERT 1", b"ok SELECT 1"]:
+            raise SystemExit("engine_check: a parameter that is not UTF-8: %s" % heads)
+        # escape strings (docs/m3-engine.md 6eu): a value, each kind of error by its SQLSTATE, and one after what the engine does not parse refused
+        r = subprocess.run([EXE, path], input=b"select E'a\\\\b\\x41\\u00e9'\nselect E'\\u12'\nselect E'\\u0000'\nselect E'\\xff'\nselec E'\\u0000'\nselect E'a\n",
+                           capture_output=True)
+        heads = [b.split(b"\n")[0] for b in r.stdout.split(b"\n.\n")]
+        want = [b"ok SELECT 1", b"error 22025", b"error 42601", b"error 22021", b"refused engine-ambiguous-error", b"error 42601"]
+        if r.returncode != 0 or heads[:6] != want or b"R 615c6241c3a9" not in r.stdout:
+            raise SystemExit("engine_check: escape strings: %s" % heads)
 
 
 def derive(rd, sql, how, name):

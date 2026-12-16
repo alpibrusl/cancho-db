@@ -158,15 +158,7 @@ pub fn rewrite[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
     }
     let n = lex.tokenize(sql, contents(b.fk));
     if n < 1 {
-        // a string `E'\n'`, which psql's `\l` gives `array_to_string` (docs/m3-engine.md 6ee 3): the statement read with it written as the lexer takes it
-        let m = pgcat.escaped(sql, contents(b.fb), contents(b.fk));
-        if m < 1 {
-            return 0 - 1;
-        }
-        if isch.writes(contents(b.fb)[0..len(sql)], contents(b.fk), m) {
-            return derived.refuse(b, codes.cat_write());
-        }
-        return body(pg, w, b, sql, false, root);
+        return 0 - 1;
     }
     if isch.writes(sql, contents(b.fk), n) {
         // a write to the catalogue (docs/m3-engine.md 6dt 5)

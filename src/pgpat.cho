@@ -11,8 +11,8 @@ import cdb.codes;
 // expression `^(X)$` (src/fe_utils/string_utils.c `patternToSQLRegex`): `*` as `.*`, `?` as `.`, a quoted name's characters and `$` after a `\`, and sends it
 // as a string, `E'...'` with each `\` doubled where it has one. What psql writes from `*`, `?`, quoted names and `schema.name` is read here; every other
 // regular expression in that place (an unquoted `|`, `+`, `[`, `(` ... that psql passes on as it is) is refused `catalog-pattern`. Also: psql's whole texts
-// compared with their blanks squashed and their strings kept (`squash`), a form of psql's compared token by token (`form_at`), and an `E'...'` whose only
-// escapes are `\\` read as the plain string it is (`plain_strings`).
+// compared with their blanks squashed and their strings kept (`squash`), and a form of psql's compared token by token (`form_at`). psql's `E'...'` is a
+// plain string by the time it is read here (src/estr.cho, docs/m3-engine.md 6eu).
 
 fn special(c: int) -> [] bool {
     return c == '|' || c == '*' || c == '+' || c == '?' || c == '(' || c == ')' || c == '[' || c == ']' || c == '{' || c == '}' || c == '.' || c == '^' || c == '$' || c == '\\';
@@ -20,10 +20,6 @@ fn special(c: int) -> [] bool {
 
 fn blank(c: int) -> [] bool {
     return c == ' ' || c == 9 || c == 10 || c == 13;
-}
-
-fn ident_byte(c: int) -> [] bool {
-    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$' || c >= 128;
 }
 
 // The pattern psql wrote, the value `v` of its string (`^(X)$`), read: (1, its length) for a name (X with no `.`: the name is written into `out`, each `\c`
@@ -149,24 +145,14 @@ pub fn put_quoted[&o, &v](out: &!o [byte], at: int, v: &v [byte]) -> [] int {
     return o + 1;
 }
 
-// Where the string that begins at `at` of `s` ends (past its last quote): `'...'` with `''` for a quote, or `E'...'` with `''` and `\` before a character;
-// -1 if none begins there or it does not end.
+// Where the string that begins at `at` of `s` ends (past its last quote): `'...'` with `''` for a quote; -1 if none begins there or it does not end.
 pub fn string_end[&s](s: &s [byte], at: int) -> [] int {
-    var i = at;
-    var e = false;
-    if i + 1 < len(s) && (int_of(s[i]) == 'E' || int_of(s[i]) == 'e') {
-        e = true;
-        i = i + 1;
-    }
-    if i >= len(s) || int_of(s[i]) != '\'' {
+    if at < 0 || at >= len(s) || int_of(s[at]) != '\'' {
         return 0 - 1;
     }
-    i = i + 1;
+    var i = at + 1;
     while i < len(s) {
-        let c = int_of(s[i]);
-        if e && c == '\\' {
-            i = i + 2;
-        } else if c == '\'' {
+        if int_of(s[i]) == '\'' {
             if i + 1 < len(s) && int_of(s[i + 1]) == '\'' {
                 i = i + 2;
             } else {
@@ -179,26 +165,15 @@ pub fn string_end[&s](s: &s [byte], at: int) -> [] int {
     return 0 - 1;
 }
 
-// The value of the string `s[a..z]` (as `string_end` reads it) into `out`: its length; `codes.cat_pattern()` for an `E'...'` with an escape other than `\\`
-// (psql writes none in a pattern), or -1 if `out` is too small.
+// The value of the string `s[a..z]` (as `string_end` reads it) into `out`: its length, or -1 if `out` is too small.
 pub fn value_of[&s, &o](s: &s [byte], a: int, z: int, out: &!o [byte]) -> [] int {
     var i = a + 1;
-    let e = int_of(s[a]) != '\'';
-    if e {
-        i = i + 1;
-    }
     var o = 0;
     while i < z - 1 {
         if o >= len(out) {
             return 0 - 1;
         }
-        let c = int_of(s[i]);
-        if e && c == '\\' {
-            if i + 1 >= z - 1 || int_of(s[i + 1]) != '\\' {
-                return codes.cat_pattern();
-            }
-            i = i + 1;
-        } else if c == '\'' {
+        if int_of(s[i]) == '\'' {
             i = i + 1;
         }
         out[o] = s[i];
@@ -220,7 +195,7 @@ pub fn squash[&s, &o](sql: &s [byte], out: &!o [byte]) -> [] int {
             i = i + 1;
         } else {
             var e = i + 1;
-            if c == '\'' || (c == 'E' || c == 'e') && i + 1 < len(sql) && int_of(sql[i + 1]) == '\'' && (i == 0 || !ident_byte(int_of(sql[i - 1]))) {
+            if c == '\'' {
                 e = string_end(sql, i);
                 if e < 0 {
                     e = len(sql);
@@ -263,88 +238,6 @@ pub fn starts[&s](s: &s [byte], at: int, t: &static [byte]) -> [] bool {
             return false;
         }
         i = i + 1;
-    }
-    return true;
-}
-
-// Each `E'...'` of `b[0..l]` whose only escapes are `\\` (and `''`), outside a string, a quoted name and a comment, written in place as the plain string of
-// the same value and blanks after it (`standard_conforming_strings` is on: a `\` in a plain string is itself): how many. psql sends its patterns so where
-// they hold a `\` (docs/m3-engine.md 6en 1); the lexer takes no escape string.
-pub fn plain_strings[&b](b: &!b [byte], l: int) -> [] int {
-    var count = 0;
-    var i = 0;
-    while i < l {
-        let c = int_of(b[i]);
-        let next = i + 1 < l;
-        if c == '-' && next && int_of(b[i + 1]) == '-' {
-            while i < l && int_of(b[i]) != 10 {
-                i = i + 1;
-            }
-        } else if c == '/' && next && int_of(b[i + 1]) == '*' {
-            var depth = 1;
-            i = i + 2;
-            while i < l && depth > 0 {
-                if int_of(b[i]) == '*' && i + 1 < l && int_of(b[i + 1]) == '/' {
-                    depth = depth - 1;
-                    i = i + 2;
-                } else if int_of(b[i]) == '/' && i + 1 < l && int_of(b[i + 1]) == '*' {
-                    depth = depth + 1;
-                    i = i + 2;
-                } else {
-                    i = i + 1;
-                }
-            }
-        } else if c == '"' {
-            i = i + 1;
-            while i < l && int_of(b[i]) != '"' {
-                i = i + 1;
-            }
-            i = i + 1;
-        } else if c == '\'' || (c == 'E' || c == 'e') && next && int_of(b[i + 1]) == '\'' && (i == 0 || !ident_byte(int_of(b[i - 1]))) {
-            let z = string_end(b[0..l], i);
-            if z < 0 {
-                return count;
-            }
-            if c != '\'' && only_doubled(b, i + 2, z - 1) {
-                var o = i + 1;
-                b[i] = byte_of('\'');
-                var k = i + 2;
-                while k < z - 1 {
-                    if int_of(b[k]) == '\\' {
-                        k = k + 1;
-                    }
-                    b[o] = b[k];
-                    o = o + 1;
-                    k = k + 1;
-                }
-                b[o] = byte_of('\'');
-                o = o + 1;
-                while o < z {
-                    b[o] = byte_of(' ');
-                    o = o + 1;
-                }
-                count = count + 1;
-            }
-            i = z;
-        } else {
-            i = i + 1;
-        }
-    }
-    return count;
-}
-
-// Whether every `\` of `b[a..z]` is one of a pair `\\`.
-fn only_doubled[&b](b: &b [byte], a: int, z: int) -> [] bool {
-    var i = a;
-    while i < z {
-        if int_of(b[i]) == '\\' {
-            if i + 1 >= z || int_of(b[i + 1]) != '\\' {
-                return false;
-            }
-            i = i + 2;
-        } else {
-            i = i + 1;
-        }
     }
     return true;
 }

@@ -4237,7 +4237,6 @@ ENGINE = [
     ('cat: no write is looked at', 'src/front.cho', '    if isch.writes(sql, contents(b.fk), n) {', '    if false {'),
     ("cat: another view of information_schema is read as one of the two", 'src/isch.cho', '            if k == 0 || !place(sql, toks, i, n) ||', '            if !place(sql, toks, i, n) ||'),
     ("cat: pg_catalog's relations are read", 'src/isch.cho', '        } else if name_is(sql, toks, i, n, "pg_catalog") && is(sql, toks, i + 1, n, \'.\')', '        } else if name_is(sql, toks, i, n, "pg_catalogue") && is(sql, toks, i + 1, n, \'.\')'),
-    ("cat: a bare name of pg_catalog's is read as a table", 'src/isch.cho', ' && place(sql, toks, i, n) && in_pg_catalog(sql, toks, i, n) {\n            return codes.cat_relation();', ' && place(sql, toks, i, n) && false {\n            return codes.cat_relation();'),
     ("cat: the names of pg_catalog's are not found", 'src/isch.cho', '            if same2(t[s..e], nm) {', '            if same2(t[a..e], nm) {'),
     ('cat: the views are not computed', 'src/isch.cho', '        } else if nv > 0 {\n            var flags = 0;', '        } else if false {\n            var flags = 0;'),
     ("cat: the catalogue's refusal is lost", 'src/front.cho', '    } else if ci != 0 - 1 {\n        return told(b, ci);', '    } else if false {\n        return told(b, ci);'),
@@ -4323,9 +4322,10 @@ ENGINE = [
     ('pgcat: a "char" is sent as a text', 'src/answer.cho', '        // `pg_catalog`\'s `"char"` and `oid` (docs/m3-engine.md 6ee 3)\n        return 18;', '        return 25;'),
     ('pgcat: the owner is read from another column', 'src/pgcat.cho', 'kind == 5 && isch.name_is(sql, toks, c, n, "relowner")', 'kind == 5 && isch.name_is(sql, toks, c, n, "relname")'),
     ('pgcat: pg_table_is_visible is another function', 'src/pgcat.cho', '    if isch.name_is(sql, toks, f, n, "pg_table_is_visible") {', '    if isch.name_is(sql, toks, f, n, "pg_table_is_visibl") {'),
+    # (6eu) `array_to_string`'s second argument: a string of one byte, a newline (psql's `E'\\n'`, a plain string by the time it is read)
+    ("pgcat: array_to_string takes a string that begins with a newline", 'src/pgcat.cho', "toks[4 * (i + 6) + 2] == 1 && int_of(sql[toks[4 * (i + 6) + 1]]) == 10", "toks[4 * (i + 6) + 2] >= 1 && int_of(sql[toks[4 * (i + 6) + 1]]) == 10"),
+    ("pgcat: array_to_string takes a string of any one byte", 'src/pgcat.cho', "toks[4 * (i + 6) + 2] == 1 && int_of(sql[toks[4 * (i + 6) + 1]]) == 10", "toks[4 * (i + 6) + 2] == 1 && int_of(sql[toks[4 * (i + 6) + 1]]) >= 0"),
     ('pgcat: an unaliased call is named by its column', 'src/pgcat.cho', '    if !(e + 1 >= n || is(sql, toks, e + 1, n, \',\') || kw(sql, toks, e + 1, n, "from")', '    if true || !(e + 1 >= n || is(sql, toks, e + 1, n, \',\') || kw(sql, toks, e + 1, n, "from")'),
-    ("pgcat: an E'\\n' is marked where it is not", 'src/pgcat.cho', '            marks[nm] = a - 1;', '            marks[nm] = a;'),
-    ('pgcat: a statement the lexer refuses is not read again', 'src/front.cho', '        let m = pgcat.escaped(sql, contents(b.fb), contents(b.fk));\n        if m < 1 {', '        let m = pgcat.escaped(sql, contents(b.fb), contents(b.fk));\n        if true {'),
     ("pgcat: the branch's encoding is SQL_ASCII", 'src/pgcat.cho', '                o = isch.text_s(one, o, "UTF8");', '                o = isch.text_s(one, o, "SQL_ASCII");'),
     ('pgcat: a branch allows no connection', 'src/pgcat.cho', '                o = bool_v(one, o, false);\n                o = bool_v(one, o, true);', '                o = bool_v(one, o, false);\n                o = bool_v(one, o, false);'),
     ('pgcat: public is owned by postgres', 'src/pgcat.cho', 'ns(w, one, 2200, "public", 6171, "pg_database_owner")', 'ns(w, one, 2200, "public", 10, "postgres")'),
@@ -4390,7 +4390,6 @@ ENGINE = [
     ('pgcat: a text has no collation', 'src/pgdesc.cho', '    if ty == 25 {\n        o = isch.int_v(one, o, 100);', '    if ty == 25 {\n        o = isch.int_v(one, o, 0);'),
     ('pgcat: format_type writes timestamptz', 'src/pgdesc.cho', '        return "timestamp with time zone";', '        return "timestamptz";'),
     ('pgcat: format_type of a sum is read', 'src/pgcat.cho', '            if fk == 5 && !is(sql, toks, i + 5, n, \',\') {', '            if false {'),
-    ('pgcat: an E\'\\n\' is not found again', 'src/pgcat.cho', '            marks[nm] = a - 1;', '            marks[nm] = a;'),
     ('pgcat: the test program lists no database', 'src/drive.cho', '        subq.main_only(b);', '        subq.main_only(b);\n        contents(b.dbs)[0] = byte_of(0);'),
     ('pgcat: catalog-function is engine-unsupported', 'src/codes.cho', '        return "catalog-function";', '        return "engine-unsupported";'),
     ('pgcat: catalog-oid is engine-unsupported', 'src/codes.cho', '        return "catalog-oid";', '        return "engine-unsupported";'),
@@ -4490,7 +4489,6 @@ ENGINE = [
     ('pgcat: a pattern is probed as its negation', 'src/pgcat.cho', '                p = isch.put_s(text, p, ".relname ~ \'");', '                p = isch.put_s(text, p, ".relname !~ \'");'),
     ('pgcat: a pattern reaches no TOAST table', 'src/pgcat.cho', '                if pgpat.may_begin(2, sql[fa..fz], "pg_toast_") {', '                if false {'),
     ("pgcat: pg_catalog's tables have no name", 'src/pgcat.cho', 'named_rows(w, one, "r", 11, true, "pg_catalog", pgsys.rel_names(\'r\'))', 'pr(w, one, "r", 11, true, "pg_catalog", false)'),
-    ('pgcat: an E string of doubled backslashes is left as it is', 'src/pgcat.cho', '    pgpat.plain_strings(out, len(sql));', '    0;'),
     ("pgcat: a schema's privileges are another's", 'src/pgcat.cho', '        o = isch.text_s(one, o, "pg_database_owner=UC/pg_database_owner\\n=U/pg_database_owner");', '        o = isch.text_s(one, o, "postgres=UC/postgres\\n=U/postgres");'),
     ('pgcat: public has no comment', 'src/pgcat.cho', '        return isch.text_s(one, o, "standard public schema");', '        return isch.null_v(one, o);'),
     ('pgcat: obj_description is not read', 'src/pgcat.cho', '    if isch.name_is(sql, toks, f, n, "obj_description") {', '    if isch.name_is(sql, toks, f, n, "obj_descriptionx") {'),
@@ -4509,10 +4507,7 @@ ENGINE = [
     ("pgcat: a backslash before any character is psql's", 'src/pgpat.cho', '            if i + 1 >= n - 2 || !special(int_of(v[i + 1])) {', '            if false {'),
     ('pgcat: a name passes another of its length', 'src/pgpat.cho', '            if int_of(p[i]) != int_of(s[i]) {\n                return 0;', '            if false {\n                return 0;'),
     ('pgcat: a pattern passes nothing', 'src/pgpat.cho', '    if m > 0 {\n        return 1;', '    if m > 5 {\n        return 1;'),
-    ('pgcat: an escape of an E string is a character', 'src/pgpat.cho', "            if i + 1 >= z - 1 || int_of(s[i + 1]) != '\\\\' {\n                return codes.cat_pattern();", '            if false {\n                return codes.cat_pattern();'),
     ('pgcat: blanks are not squashed', 'src/pgpat.cho', '            gap = o > 0;', '            gap = false;'),
-    ('pgcat: an E string of other escapes is made plain', 'src/pgpat.cho', "            if i + 1 >= z || int_of(b[i + 1]) != '\\\\' {\n                return false;", '            if false {\n                return false;'),
-    ('pgcat: no E string is made plain', 'src/pgpat.cho', "            if c != '\\'' && only_doubled(b, i + 2, z - 1) {", '            if false {'),
     ("pgcat: a pattern's . may not begin a name", 'src/pgpat.cho', "        if kind == 2 && c == '.' {\n            return true;", "        if kind == 2 && c == '.' {\n            return false;"),
     ('pgcat: a pattern may begin any name', 'src/pgpat.cho', '        if c != int_of(pre[j]) {\n            return false;', '        if false {\n            return false;'),
     ("pgcat: a list's name pattern is not read", 'src/pglists.cho', '    if f[0] > 0 {\n        let r = pgpat.passes(f[0], pb[f[1]..f[2]], name);', '    if false {\n        let r = pgpat.passes(f[0], pb[f[1]..f[2]], name);'),
@@ -5052,13 +5047,10 @@ WIRE = [
     ("jdbc: a parameter is read as a value written into the text", 'src/jdbcmeta.cho', '    var at = 0 - 1;', '    var at = 0;'),
     ("jdbc: a value written is read a byte late", 'src/jdbcmeta.cho', '        l = written_value(s, ps[9 + k] - 1, out);', '        l = written_value(s, ps[9 + k], out);'),
     ("jdbc: a value written is read as none", 'src/jdbcmeta.cho', '    if ps[9 + k] > 0 {', '    if false {'),
-    ("jdbc: an E'...' value is not read", 'src/jdbcmeta.cho', "    let e = j < 0;\n    if e {\n        j = lit(s, i, \"(E'\");\n    }\n    while j >= 0", "    let e = j < 0;\n    if false {\n        j = lit(s, i, \"(E'\");\n    }\n    while j >= 0"),
     ("jdbc: a value is not looked for before its start", 'src/jdbcmeta.cho', '    while j >= 0 && j < len(s) {', '    while j < len(s) {'),
     ("jdbc: a doubled quote ends a value", 'src/jdbcmeta.cho', "        if c == '\\'' && lit(s, j, \"''\") < 0 {", "        if c == '\\'' {"),
-    ("jdbc: a lone backslash of an E'...' value is taken", 'src/jdbcmeta.cho', "        if e && c == '\\\\' && lit(s, j, \"\\\\\\\\\") < 0 {", "        if false {"),
-    ("jdbc: a doubled backslash is passed over as one", 'src/jdbcmeta.cho', "        if c == '\\'' || e && c == '\\\\' {\n            j = j + 1;", "        if c == '\\'' {\n            j = j + 1;"),
-    ("jdbc: a value written is read with its quotes doubled", 'src/jdbcmeta.cho', "        if int_of(s[j]) == '\\'' || e && int_of(s[j]) == '\\\\' {", "        if e && int_of(s[j]) == '\\\\' {"),
-    ("jdbc: a backslash is read doubled out of E'...'", 'src/jdbcmeta.cho', "        if int_of(s[j]) == '\\'' || e && int_of(s[j]) == '\\\\' {", "        if int_of(s[j]) == '\\'' || int_of(s[j]) == '\\\\' {"),
+    ("jdbc: a doubled quote is passed over as one", 'src/jdbcmeta.cho', "        if c == '\\'' {\n            j = j + 1;\n        }\n        j = j + 1;\n    }\n    return 0 - 1;", "        if false {\n            j = j + 1;\n        }\n        j = j + 1;\n    }\n    return 0 - 1;"),
+    ("jdbc: a value written is read with its quotes doubled", 'src/jdbcmeta.cho', "        if int_of(s[j]) == '\\'' {\n            j = j + 1;", "        if false {\n            j = j + 1;"),
     ("jdbc: a value written is read past its room", 'src/jdbcmeta.cho', '        if o >= len(out) {\n            return 0 - 2;', '        if o > len(out) + 1000 {\n            return 0 - 2;'),
     ("jdbc: an oid written into the text has no cast", 'src/jdbcmeta.cho', '                return lit(s, j + 1, "::int8)");', '                return lit(s, j + 1, ")");'),
     ("jdbc: a type's oid is written as a text", 'src/jdbcmeta.cho', '    var j = take_as(s, i, " pg_type.oid OPERATOR(pg_catalog.=) ", ps, 2, true);', '    var j = take(s, i, " pg_type.oid OPERATOR(pg_catalog.=) ", ps, 2);'),
@@ -5216,6 +5208,67 @@ WIRE = [
     ('multi: a comment alone is a statement', 'src/cut.cho', "        } else if (c == '-' || c == '/') && skip(body, i, b) != i {", '        } else if false {'),
     ('multi: START TRANSACTION is no BEGIN', 'src/drive.cho', ' || parse.kw(sql, toks, 0, n, "start") && parse.kw(sql, toks, 1, n, "transaction");', ';'),
     ('multi: BEGIN is no BEGIN', 'src/drive.cho', '    return parse.kw(sql, toks, 0, n, "begin") || parse.kw(sql, toks, 0, n, "start")', '    return false || parse.kw(sql, toks, 0, n, "start")'),
+    # (6eu) escape strings, E'...' (src/estr.cho, docs/m3-engine.md 6eu) and text that is not UTF-8: held to tests/engine_multi.py, against PostgreSQL
+    ("multi: a byte that is not UTF-8 is a string's error", 'src/estr.cho', 'if k == k_encoding() || k == k_bytes() {\n        return "22021";', 'if k == k_encoding() {\n        return "22021";'),
+    ('multi: a Unicode escape cut short is a syntax error', 'src/estr.cho', '        return "22025";', '        return "42601";'),
+    ('multi: a hexadecimal f is no digit', 'src/estr.cho', "    if c >= 'a' && c <= 'f' {", "    if c >= 'a' && c <= 'e' {"),
+    ('multi: a hexadecimal capital is another digit', 'src/estr.cho', "        return c - 'A' + 10;", "        return c - 'A' + 11;"),
+    ('multi: a position counts bytes', 'src/estr.cho', '        if at(t, i) < 128 || at(t, i) >= 192 {', '        if at(t, i) < 256 {'),
+    ('multi: a carriage return ends no piece', 'src/estr.cho', "    if i >= z || at(t, i) != '\\n' && at(t, i) != '\\r' {", "    if i >= z || at(t, i) != '\\n' {"),
+    ('multi: a comment before the newline ends the string', 'src/estr.cho', '        } else if dashes(t, i, z) {\n            i = line_end(t, i, z);\n        } else {', '        } else if false {\n            i = line_end(t, i, z);\n        } else {'),
+    ("multi: a string's next piece is not read", 'src/estr.cho', "    if i < z && at(t, i) == '\\'' {\n        return i;", '    if false {\n        return i;'),
+    ("multi: a backslash's quote ends the string past an error", 'src/estr.cho', "        if c == '\\\\' {\n            i = i + 2;", "        if c == '\\\\' {\n            i = i + 1;"),
+    ('multi: a position is one more', 'src/estr.cho', '            er[2] = chars(t, a, pos) + 1;', '            er[2] = chars(t, a, pos) + 2;'),
+    ('multi: a character of two bytes is of three', 'src/estr.cho', '    if c >= 192 && c < 224 {\n        return 2;', '    if c >= 192 && c < 224 {\n        return 3;'),
+    ('multi: an overlong C0 is UTF-8', 'src/estr.cho', '    if first >= 128 && first < 194 || first > 244 {', '    if first >= 128 && first < 192 || first > 244 {'),
+    ('multi: an overlong E0 is UTF-8', 'src/estr.cho', '            lo = 160;', '            lo = 128;'),
+    ("multi: a surrogate's ED is UTF-8", 'src/estr.cho', '            hi = 159;', '            hi = 191;'),
+    ('multi: an overlong F0 is UTF-8', 'src/estr.cho', '            lo = 144;', '            lo = 128;'),
+    ('multi: past U+10FFFF is UTF-8', 'src/estr.cho', '            hi = 143;', '            hi = 191;'),
+    ('multi: an invalid sequence is said in one byte', 'src/estr.cho', '        er[5] = u[1];', '        er[5] = 1;'),
+    ('multi: a zero byte is UTF-8', 'src/estr.cho', '        if c == 0 {\n            u[2] = 0;', '        if false {\n            u[2] = 0;'),
+    ('multi: a quote of a value is not doubled', 'src/estr.cho', "    if c == '\\'' {\n        t[w + 1] = byte_of(c);\n        return w + 2;\n    }", '    if false {\n        t[w + 1] = byte_of(c);\n        return w + 2;\n    }'),
+    ('multi: U+0400 is of three bytes', 'src/estr.cho', '    if v < 2048 {', '    if v < 1024 {'),
+    ('multi: a character of four bytes is another', 'src/estr.cho', '    let w1 = emit(t, w, write, u, er, 240 + v / 262144);', '    let w1 = emit(t, w, write, u, er, 241 + v / 262144);'),
+    ('multi: U+DC00 is a first surrogate', 'src/estr.cho', '    return v >= 55296 && v <= 56319;', '    return v >= 55296 && v <= 56320;'),
+    ('multi: U+DC00 is no second surrogate', 'src/estr.cho', '    return v >= 56320 && v <= 57343;', '    return v >= 56321 && v <= 57343;'),
+    ('multi: a first surrogate at the end is a string not closed', 'src/estr.cho', '                    fail(t, a, er, k_surrogate(), s, z, z, 0 - 1);', '                    fail(t, a, er, k_unterminated(), s, s, s, z);'),
+    ('multi: a second surrogate by \\\\U is not read', 'src/estr.cho', "                } else if c == '\\\\' && p + 1 < z && at(t, p + 1) == 'U' {\n                    k = 8;", '                } else if false {\n                    k = 8;'),
+    ('multi: U+110000 is a character', 'src/estr.cho', '                    } else if v == 0 || v > 1114111 {', '                    } else if v == 0 || v > 1114112 {'),
+    ('multi: an octal escape is of two digits', 'src/estr.cho', "                    while q < p + 4 && q < z && at(t, q) >= '0'", "                    while q < p + 3 && q < z && at(t, q) >= '0'"),
+    ('multi: an octal escape is modulo 128', 'src/estr.cho', '                    o = emit(t, o, write, u, er, v % 256);', '                    o = emit(t, o, write, u, er, v % 128);'),
+    ('multi: \\\\x with no digit is a zero', 'src/estr.cho', "                } else if d == 'x' && p + 2 < z && hex(at(t, p + 2)) >= 0 {", "                } else if d == 'x' && p + 2 < z {"),
+    ('multi: \\\\r is a newline', 'src/estr.cho', '                        v = 13;', '                        v = 10;'),
+    ('multi: a doubled quote in an escape string is not read', 'src/estr.cho', "            } else if at(t, p) == '\\'' && p + 1 < z && at(t, p + 1) == '\\'' {\n                o = emit(t, o, write, u, er, '\\'');", "            } else if false {\n                o = emit(t, o, write, u, er, '\\'');"),
+    ('multi: the newline between pieces is lost', 'src/estr.cho', '                    while write && g2 <= q {', '                    while write && g2 < q {'),
+    ("multi: a value that ends in a character's middle is UTF-8", 'src/estr.cho', '        if !err && u[0] != 0 {', '        if false && u[0] != 0 {'),
+    ("multi: a line comment's escape string is read", 'src/estr.cho', '        if dashes(t, r, z) {\n            e = line_end(t, r, z);', '        if false {\n            e = line_end(t, r, z);'),
+    ("multi: a block comment's escape string is read", 'src/estr.cho', "        } else if c == '/' && r + 1 < z && at(t, r + 1) == '*' {", '        } else if false {'),
+    ('multi: comments are not nested for escape strings', 'src/estr.cho', '                    depth = depth + 1;', '                    depth = depth + 0;'),
+    ("multi: a plain string's escape string is read", 'src/estr.cho', '        } else if c == \'\\\'\' || c == \'"\' {\n            // a plain string or a quoted name', '        } else if c == \'"\' {\n            // a plain string or a quoted name'),
+    ("multi: a quoted name's escape string is read", 'src/estr.cho', '        } else if c == \'\\\'\' || c == \'"\' {\n            // a plain string or a quoted name', "        } else if c == '\\'' {\n            // a plain string or a quoted name"),
+    ("multi: a dollar quote's escape string is read", 'src/estr.cho', '            // a dollar quote, which src/lex.cho refuses: the rest as it is\n            e = z;', '            // a dollar quote, which src/lex.cho refuses: the rest as it is\n            e = r + 1;'),
+    ('multi: a parameter is a dollar quote', 'src/estr.cho', "!(r + 1 < z && at(t, r + 1) >= '0' && at(t, r + 1) <= '9')", 'true'),
+    ("multi: e'...' is no escape string", 'src/estr.cho', "        } else if (c == 'E' || c == 'e') && r + 1 < z", "        } else if c == 'E' && r + 1 < z"),
+    ('multi: an e that ends a word begins an escape string', 'src/estr.cho', "(r == a || !ident_byte(at(t, r - 1)) && !(at(t, r - 1) == '.'", "(r == a || !(at(t, r - 1) == '.'"),
+    ('multi: 1.E begins an escape string', 'src/estr.cho', " && !(at(t, r - 1) == '.' && r - 2 >= a && at(t, r - 2) >= '0' && at(t, r - 2) <= '9')) {", ') {'),
+    ("multi: an escape string's error is not seen", 'src/estr.cho', '            if bad != 0 && !write {\n                return 0 - 1;', '            if false {\n                return 0 - 1;'),
+    ('multi: a string before an escape string is one with it', 'src/estr.cho', "        if o > a && at(t, o - 1) == '\\'' {\n            // (a plain string just before", '        if false {\n            // (a plain string just before'),
+    ('multi: what an escape string saves is left as it was', 'src/estr.cho', "        t[i] = byte_of(' ');\n        i = i + 1;\n    }\n    return 0;", "        t[i] = byte_of('x');\n        i = i + 1;\n    }\n    return 0;"),
+    ('multi: bytes at the end are said as many as the first says', 'src/estr.cho', '                    if l > z - i {\n                        u[1] = z - i;', '                    if false {\n                        u[1] = z - i;'),
+    ('multi: a character of the text is read a byte at a time', 'src/estr.cho', '                i = i + l;\n            }', '                i = i + 1;\n            }'),
+    ('multi: text that is not UTF-8 is taken', 'src/estr.cho', '    if !utf8(t, a, z, er) {\n        return 0 - 1;', '    if false {\n        return 0 - 1;'),
+    ('multi: the bytes of an invalid sequence are not apart', 'src/estr.cho', '                p = put_s(out, p, " ");', '                p = put_s(out, p, "");'),
+    ('multi: the end of input is not said', 'src/estr.cho', '        return put_s(out, p, " at end of input");', '        return put_s(out, p, " at end");'),
+    ('multi: no hint for a Unicode escape', 'src/estr.cho', '        return "Unicode escapes must be \\\\uXXXX or \\\\UXXXXXXXX.";', '        return "";'),
+    ("multi: a Parse's escape string is not read", 'src/serve.cho', "            } else if (t == 'Q' || t == 'P' && st[2] == 0) && !servein.unescaped(buf, n, t) {", "            } else if t == 'Q' && !servein.unescaped(buf, n, t) {"),
+    ("multi: an escape string's error leaves a transaction open", 'src/servein.cho', "    if st[8] == session.open_txn() {\n        st[8] = session.failed();\n    }\n    if t == 'P' {", "    if false {\n        st[8] = session.failed();\n    }\n    if t == 'P' {"),
+    ("multi: after a Parse's escape string what follows is run", 'src/servein.cho', "    if t == 'P' {\n        st[2] = 1;\n    }", '    if false {\n        st[2] = 1;\n    }'),
+    ("multi: an escape string's error is always refused", 'src/servein.cho', '        if v > 0 {\n            p = wire.error_at(', '        if v > 1000 {\n            p = wire.error_at('),
+    ("multi: an error's position is not said", 'src/wire.cho', '    if pos > 0 && p >= 0 && p + 24 <= len(out) {', '    if false && p + 24 <= len(out) {'),
+    ("multi: an error's hint is not said", 'src/wire.cho', "    if len(hint) > 0 {\n        p = zero(out, text(out, be(out, p, 'H', 1), hint));", "    if false {\n        p = zero(out, text(out, be(out, p, 'H', 1), hint));"),
+    ('multi: a byte that is not UTF-8 waits for the statements to parse', 'src/drive.cho', '    if er[0] == estr.k_bytes() {\n        // (raised', '    if false {\n        // (raised'),
+    ('multi: the string of an error is never found', 'src/drive.cho', 'contents(b.tb)[4 * j + 1] == s {', 'contents(b.tb)[4 * j + 1] == s + 1 {'),
     ('side: a reference stored is put on a branch that moved', 'src/merge.cho', '                        if cur != base {\n                            out = conflict();\n                        }\n', ''),
     ('side: one that stores a reference is held to the rule of its level', 'src/refs.cho', '    return alone(p, w);\n}', '    if false {\n        return alone(p, w);\n    }\n    return 0;\n}'),
     ('side: one that takes a row that may be referenced is held to the rule of its level', 'src/refs.cho', '    var status = alone(p, w);', '    var status = 0;\n    if false {\n        status = alone(p, w);\n    }'),
@@ -6261,7 +6314,7 @@ def run_export(cancho):
     """Each mutant is an export tool of its own, held against what the test assembles from the test program's output (build/enginecheck, not mutated here)."""
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in EXPORT if not only or only in m[0]]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "codes.cho", "otype.cho", "aggd.cho", "oagg.cho",
+    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "codes.cho", "otype.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "facts.cho", "ir.cho")
     survivors = []
     for label, rel, old, new in table:
@@ -6320,7 +6373,7 @@ def run_wire(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
+    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
@@ -6389,7 +6442,7 @@ SHADOW_ENGINE_TEEONLY = [
 ]
 
 # What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
-ENGINE_SRCS = ("lex", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
+ENGINE_SRCS = ("lex", "estr", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "aggd", "oagg", "checks", "refs", "gencol",
                "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "pgpat", "pgsys", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "pglists", "sessq", "jdbcrows", "pgtypes", "jdbcmore", "jdbcmeta", "pgcat",
                "front", "temp", "wipe", "drive", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
@@ -6730,7 +6783,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
+    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "facts.cho", "session.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant

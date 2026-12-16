@@ -78,6 +78,8 @@ def answered():
         ("\\dx+ of the oid 0", [edit("\\dx+", (REC_OID, "'0'"), at=1)]),
         ("\\dx+ of the oid 2^32 - 1", [edit("\\dx+", (REC_OID, "'4294967295'"), at=1)]),
         ("\\dx+ of the oid 1", [edit("\\dx+", (REC_OID, "'1'"), at=1)]),
+        # (the oid in an escape string, written as a plain one before it is read: 6eu)
+        ("\\dx+ of the oid in an E string", [edit("\\dx+", (REC_OID, "E'{oid}'"), at=1)]),
     ]
 
 
@@ -114,7 +116,6 @@ def refused():
         ("\\dx+ of a blank and the oid", edit("\\dx+", (REC_OID, "' {oid}'"), at=1), "catalog-oid", "ok"),
         ("\\dx+ of the oid in hex", edit("\\dx+", (REC_OID, "'{hex}'"), at=1), "catalog-oid", "ok"),
         ("\\dx+ of the oid 010", edit("\\dx+", (REC_OID, "'010'"), at=1), "catalog-oid", "ok"),
-        ("\\dx+ of the oid in an E string", edit("\\dx+", (REC_OID, "E'{oid}'"), at=1), "catalog-oid", "ok"),
         ("\\dx+ of no oid", edit("\\dx+", (REC_OID, "'abc'"), at=1), "catalog-oid", "22P02"),
         ("\\dx+ of the oid 2^32", edit("\\dx+", (REC_OID, "'4294967296'"), at=1), "catalog-oid", "22003"),
         ("\\dx+ of the oid ''", edit("\\dx+", (REC_OID, "''"), at=1), "catalog-oid", "22P02"),
@@ -317,6 +318,13 @@ RECORDED = {'\\dT "information_schema.yes_or_no" 0': ('ok', ['Schema', 'Name', '
  '\\dx+ of the oid 0 0': ('ok', ['Object description'], [25], []),
  '\\dx+ of the oid 1 0': ('ok', ['Object description'], [25], []),
  '\\dx+ of the oid 2^32 - 1 0': ('ok', ['Object description'], [25], []),
+ '\\dx+ of the oid in an E string 0': ('ok',
+                                      ['Object description'],
+                                      [25],
+                                      [['function plpgsql_call_handler()'],
+                                       ['function plpgsql_inline_handler(internal)'],
+                                       ['function plpgsql_validator(oid)'],
+                                       ['language plpgsql']]),
  '\\dx+ plpgsql 0': ('ok', ['extname', 'oid'], [19, 26], [['plpgsql', 'OID:plpgsql']]),
  '\\dx+ plpgsql 1': ('ok',
                      ['Object description'],

@@ -420,6 +420,22 @@ pub fn error[&o, &r](out: &!o [byte], at: int, fatal: bool, state: &static [byte
     return shut(out, at, zero(out, p));
 }
 
+// ErrorResponse as PostgreSQL's lexer sends one (docs/m3-engine.md 6eu): ERROR, `state`, the message `msg`, the hint `hint` if there is one, and the position
+// `pos` (characters from 1) if it is not 0.
+pub fn error_at[&o, &m](out: &!o [byte], at: int, state: &static [byte], msg: &m [byte], hint: &static [byte], pos: int) -> [] int {
+    var p = zero(out, text(out, be(out, open(out, at, 'E'), 'S', 1), "ERROR"));
+    p = zero(out, text(out, be(out, p, 'V', 1), "ERROR"));
+    p = zero(out, text(out, be(out, p, 'C', 1), state));
+    p = zero(out, build.put_bytes(out, be(out, p, 'M', 1), msg));
+    if len(hint) > 0 {
+        p = zero(out, text(out, be(out, p, 'H', 1), hint));
+    }
+    if pos > 0 && p >= 0 && p + 24 <= len(out) {
+        p = zero(out, put_digits(pos, out, be(out, p, 'P', 1)));
+    }
+    return shut(out, at, zero(out, p));
+}
+
 // NoticeResponse: NOTICE, 01000, the message `lead` and `rest` (the images a shadow run's commit changed, docs/m3-engine.md 6dy J5c).
 pub fn notice[&o, &r](out: &!o [byte], at: int, lead: &static [byte], rest: &r [byte]) -> [] int {
     var p = zero(out, text(out, be(out, open(out, at, 'N'), 'S', 1), "NOTICE"));

@@ -1515,12 +1515,13 @@ name, a line comment or a (nested) comment.
 runs the pieces in order (`serve.queries`), the first failure ending the message. A statement other than a BEGIN (or `start transaction`) in no
 transaction first begins an implicit one quietly (`serve.quiet`: answered only if it fails), committed after the last statement or rolled back after
 a failure. A BEGIN with a level there is refused `level-after-statement`. A COMMIT or ROLLBACK with no transaction is run in one begun for it (the
-engine sends no warning). The cut ignores dollar quotes and escape strings because the lexer refuses both, so nothing after them runs (*a choice*:
-when the lexer takes them, the cut must, and the test's two checks fail first). A message of several waits (6bs). One between an extended protocol
+engine sends no warning). The cut ignores dollar quotes because the lexer refuses them, so nothing after one runs (*a choice*: when the lexer takes
+them, the cut must, and the test's two checks fail first). An escape string is a plain string by the time the cut reads the text (6eu), so a `;` in
+one cuts nothing. A message of several waits (6bs). One between an extended protocol
 error and its Sync is answered, and what follows stays skipped.
 
-**Measured.** `tests/engine_multi.py`: 36 messages to the engine's server and to PostgreSQL 16.15, tables read back after each: tags, SQLSTATEs,
-names, rows and transaction states the same (notices not compared); then the engine's own refusals. **20 mutants, all killed.** The sibling's
+**Measured.** `tests/engine_multi.py`: 36 messages to the engine's server and to PostgreSQL 16.15 (42 with 6eu's), tables read back after each: tags,
+SQLSTATEs, names, rows and transaction states the same (notices not compared); then the engine's own refusals. **20 mutants, all killed.** The sibling's
 migration tool applies its 17 migrations to the engine's server.
 
 ## 6cn. A SELECT with no FROM, of constants
@@ -3955,8 +3956,8 @@ connecting and browsing: `SET application_name` and `SHOW TRANSACTION ISOLATION 
 `getExportedKeys`; `getTypeInfo`, `getProcedures`, `getFunctions`; `getTablePrivileges`, `getColumnPrivileges`, `getBestRowIdentifier`,
 `getSQLKeywords`, `getDefaultTransactionIsolation`, `getMaxTableNameLength`; then, in a second connection, `getVersionColumns` and `getUDTs`
 (6em), `getProcedureColumns` and `getFunctionColumns` (6eq). Before this section the engine answered none of the 65 the two recordings then held (the recordings through
-`origin/main`'s `build/enginecheck`: 49 `catalog-relation`, 11 `unsupported-statement`, 3 `reserved-word`, 1 `engine-unsupported`, 1
-`escape-string`).
+`origin/main`'s `build/enginecheck`: 49 `catalog-relation`, 11 `unsupported-statement`, 3 `reserved-word`, 1 `engine-unsupported`, 1 for its
+`E'...'` string, which 6eu reads).
 
 **1. What they need, by slice (measured from the recordings, `tests/engine_pgcat.py` `recorded`).**
 
@@ -4001,9 +4002,10 @@ of its results is a column of the catalogue (6dt 3's rule was any column in it);
 The functions psql calls are written as hidden columns of the room's (`src/pgcat.cho` `calls`): `pg_get_userbyid(A.relowner)` (or `nspowner`,
 `datdba`) as `A."#u"`, the owner's name; `pg_table_is_visible(A.oid)` as `A."#v"`; `pg_encoding_to_char(A.encoding)` as `A."#e"`;
 `array_to_string(A.datacl, E'\n')` as `A."#a"` (null: a branch has no ACL). An item that is such a call with no alias is named as PostgreSQL names it.
-The lexer takes no escape string, so a statement it refuses is read again with each `E'\n'` written `'#nl'` (`pgcat.escaped`, `front.rewrite`); a
-mark not consumed as `array_to_string`'s argument leaves the statement as it was, refused `escape-string`.
-- *Refused `catalog-function`*: one of these four functions on another column, or bare (`pg_table_is_visible(oid)`: psql writes `c.oid`), and any
+psql's `E'\n'` is a plain string of a newline by the time the statement is read (6eu); `array_to_string`'s second argument must be that string,
+its one byte.
+- *Refused `catalog-function`*: one of these four functions on another column, or bare (`pg_table_is_visible(oid)`: psql writes `c.oid`),
+  `array_to_string` with another separator, and any
   other `pg_catalog.f(` in a statement that reads these relations.
 
 **4. `pg_database` lists the branches (choice).** A branch is the database name a client logs in to (6dc), so each is a row: `datname` the branch's
@@ -4040,18 +4042,19 @@ letters); `src/codes.cho` (`catalog-function`, `catalog-oid`).
 **Measured.**
 
 1. `ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5653 python3 tests/engine_check.py build/enginecheck` (`tests/engine_pgcat.py`, run by `scripts/check.sh`):
-   scenes `main` 63, `hidden` 3, `taken` 4, `long` 2, `empty` 3. psql's recorded `\d`, `\dt`, `\dn` each answered as PostgreSQL 16.15 answers them, rows,
-   names and types, with a `bigserial`, a sequence, an identity and an index in the branch, and with none; 20 more statements answered (`pg_class` joined
+   scenes `main` 65, `hidden` 3, `taken` 4, `long` 2, `empty` 3. psql's recorded `\d`, `\dt`, `\dn` each answered as PostgreSQL 16.15 answers them, rows,
+   names and types, with a `bigserial`, a sequence, an identity and an index in the branch, and with none; 21 more statements answered (`pg_class` joined
    to `pg_namespace` by an ON and by a WHERE, a LEFT JOIN to `pg_am`, a parameter, `c.oid = d.oid`, a table joined, `pg_table_is_visible`, a table
-   dropped); **38 refused on purpose**, each beside PostgreSQL's answer: 17 `catalog-system`, 5 `catalog-column`, 4 `catalog-function`, 3 `catalog-oid`,
-   2 `catalog-type`, 3 `catalog-relation`, 2 `catalog-write`, 1 `catalog-temporary`, 1 `escape-string`. psql's recorded `\l`: the branch's row is PostgreSQL's row of its
+   dropped, a string `E'\n'` compared); **39 refused on purpose**, each beside PostgreSQL's answer: 17 `catalog-system`, 5 `catalog-column`, 6
+   `catalog-function` (`array_to_string` with `E'\n,'` and with `E'\t'` among them), 3 `catalog-oid`, 2 `catalog-type`, 3 `catalog-relation`, 2
+   `catalog-write`, 1 `catalog-temporary`. psql's recorded `\l`: the branch's row is PostgreSQL's row of its
    own database made as above (9 columns, their names and types). Where a later major changes the answer, PostgreSQL 16's is recorded beside the
    statement (`PG16`, `L16` in `tests/engine_pgcat.py`): on 16 the live answer must equal it, on another major (CI's PostgreSQL is 18.7) the engine is
    held to it. Two statements: `select oid, nspname from pg_namespace order by oid` (18 gives `information_schema` the oid 13330) and `\l` (17 renamed
    `daticulocale`, so psql 16's statement is 42703 there).
 2. The recordings through the test program (the same command): psql's 94, **4 answered** by this slice (`\d`, `\dt`, `\dn`, `\l`), 6 more by
    6ef, 18 by 6eg, 3 by 6ek, 43 by 6en and 12 by 6ep, 8 refused on purpose (6en 2, 6ep 1); pgJDBC's 69, **1 answered** by this slice (`getCatalogs`), 19 more by 6eh, 16 by 6ei, 3 by 6ej, 9 by
-   6em, 2 by 6eq, 17 by 6er and 1 by 6et: 68, the other refused `escape-string` (6er 3).
+   6em, 2 by 6eq, 17 by 6er, 1 by 6et and 1 by 6eu: all 69.
 3. psql 16 against the server (`tests/engine_wire.py`, `with_psql`): `\d`, `\dt` and `\dn` print what they print against PostgreSQL, with a table and a
    `bigserial` table. `tests/engine_branches.py`: `pg_database` lists the five branches, from `main` and from a branch.
 4. `ENGINE_CHECK_ONLY=catalog`: 6dt's scenes as before, its `pg_class` refusal now `pg_index`'s.
@@ -4487,7 +4490,7 @@ the room only), `src/codes.cho` (`catalog-pattern`), `src/layout.cho` (the index
      `getFunctions`, (6eq) `getProcedureColumns` and `getFunctionColumns`, (6em) the privileges, best row identifiers, version columns, `getUDTs` and three values, and (6ej) `getTypeInfo`, its ResultSets printed, column names and types too: **1216 lines, identical** against the server and against PostgreSQL 16.15
      (`tests/clients/jdbcmeta16.txt`), the database's name aside, 6et's prepared statements among them; in the simple-protocol mode and with `stringtype=unspecified`, 1217 (6er, 6et).
 2. The recordings through the test program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5679 python3 tests/engine_check.py build/enginecheck`): pgJDBC's
-   69, 36 answered with this slice (20 before it), three more (statement 20's identity column, `getTypeInfo`'s two) by 6ej's, nine by 6em's, two by 6eq's, 17 by 6er's and 1 by 6et's; psql's,
+   69, 36 answered with this slice (20 before it), three more (statement 20's identity column, `getTypeInfo`'s two) by 6ej's, nine by 6em's, two by 6eq's, 17 by 6er's, 1 by 6et's and 1 by 6eu's; psql's,
    answered as in 6ee 2.
 
 **Mutants.** `PG_E2E_PORT=5679 JDBC_JAR=postgresql-42.7.15.jar MUTANT_ONLY='jdbc: ' python3 tests/mutants.py wire $(which cancho)`, each a server
@@ -4568,7 +4571,7 @@ sequence (`Owned by`).
    with a table `_under` and with one of 63 bytes, which PostgreSQL answers. pgJDBC 42.7.15's `getColumns` of the four tables and `getTypeInfo`
    (`tests/clients/JdbcMeta.java`): its 1216 lines (6el's, 6em's, 6eq's, 6er's, 6es's and 6et's calls among them) identical against the server and PostgreSQL 16.15.
 2. `ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5681 python3 tests/engine_check.py build/enginecheck`:
-   - pgJDBC's 68 recorded statements: **39 answered** with this slice (36 before it; 48 with 6em's, 50 with 6eq's, 67 with 6er's; 68 of 69 with 6et's); psql's, answered as in 6ee 2.
+   - pgJDBC's 68 recorded statements: **39 answered** with this slice (36 before it; 48 with 6em's, 50 with 6eq's, 67 with 6er's; 68 of 69 with 6et's, 69 with 6eu's); psql's, answered as in 6ee 2.
    - `tests/engine_pgdesc.py`: S3 to S5 of the identity table `tally`, the `serial` table `spool` and `"Spindle"`, and their `attidentity`, `atthasdef` and
      `attnotnull`, answered as PostgreSQL 16.15 answers them (6ef 3's count); and a file made by 6ei's `build/enginecheck` (9760a42) with an
      identity and a `serial` table (`tests/fixtures/pre6ej.db`): each column's `attidentity`, `atthasdef` and default refused `catalog-column`, its
@@ -4659,7 +4662,7 @@ than PostgreSQL's own (the engine logs in no other, 6eh). Functions (`\df`'s ans
    - PostgreSQL 16's answers are recorded in the test (`RECORDED`). On 16 the live answers must equal them (for `\du`, the live row of `postgres`:
      the cluster the gate runs on may hold the roles of other tests); on another major (CI's 18.7) the engine is held to them.
 2. The recordings through the test program (the same command): the 31 statements of psql's first ten commands (6ee 0), **31 answered** (28 before
-   this slice), 6en 2 the others; pgJDBC's 69, 68 answered (6em's nine, 6eq's two, 6er's 17 and 6et's 1 among them).
+   this slice), 6en 2 the others; pgJDBC's 69, all answered (6em's nine, 6eq's two, 6er's 17, 6et's 1 and 6eu's 1 among them).
 3. psql 16.15 against the server and against PostgreSQL 16.15, the same tables: `\di` and `\df` print the same bytes (`tests/engine_wire.py`
    `with_psql`, run by `scripts/check.sh` where `psql` is 16). By hand, `psql -X -c '\di' -c '\du' -c '\df'` against `build/engine` and a throwaway
    16.15 (`scripts/pg_throwaway.sh`), with the tables of 1's first scene and with none: `diff` empty (23 and 11 lines).
@@ -4829,7 +4832,7 @@ reading when it is that statement (`drive.reads_only`, `jdbcmore.is_udts`), and 
      `getBestRowIdentifier` and `getVersionColumns`, four `getUDTs` before `getTypeInfo` and one after, the three values: **1216 lines (6eq's, 6er's, 6es's and 6et's calls among them),
      identical** against the server and against PostgreSQL 16.15 (`tests/clients/jdbcmeta16.txt`).
 2. The recordings through the test program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5760 python3 tests/engine_check.py build/enginecheck`): pgJDBC's
-   69, **68 answered** (9 by this slice, 2 by 6eq's, 17 by 6er's, 1 by 6et's); psql's, answered as in 6ee 2.
+   69, **all answered** (9 by this slice, 2 by 6eq's, 17 by 6er's, 1 by 6et's, 1 by 6eu's); psql's, answered as in 6ee 2.
 
 **Mutants.** `PG_E2E_PORT=5760 MUTANT_ONLY='jdbc: ' python3 tests/mutants.py wire $(which cancho)`: this slice's 86 `jdbc:` (each text not
 recognized, each filter not read or not applied, each refusal, each column's type and order, each kind of `getUDTs`, the domains' bases, the
@@ -4858,10 +4861,9 @@ pg_catalog.default`: `*` as `.*`, `?` as `.`, a quoted name's characters as they
 `E'...'` with each `\` doubled where X holds one. A part that is `*` is written not at all. With a pattern psql leaves out its condition on the
 system schemas, and with a schema part it writes the schema's condition in place of `pg_table_is_visible` (or `pg_function_is_visible`). The engine
 reads X (`src/pgpat.cho` `pattern`): with no `.` it is a name, compared with `=` (each `\c` the character c); otherwise a regular expression `^X$`
-of `src/regex.cho`'s subset (`.`, `.*`, `\` before a character that is not a letter or digit). An `E'...'` whose only escapes are `\\` is read as the
-plain string of its value (`pgpat.plain_strings`, before 6ee 3's `escaped`). Everything else psql passes on unchanged where a pattern is (`|`, `+`,
-`[`, `(`, `{`, `^`, a `\` before a letter: psql's `\dt gad|wid` writes `'^(gad|wid)$'`) is refused `catalog-pattern`; an `E'...'` of another escape is
-refused `escape-string` where a statement reads `pg_class` (6ee 3) and `catalog-pattern` in the lists of 2.
+of `src/regex.cho`'s subset (`.`, `.*`, `\` before a character that is not a letter or digit). psql's `E'...'` is the plain string of its value by
+the time it is read (6eu: `E'^(x\\.y)$'` is `'^(x\.y)$'`, and psql's `\df a\n` a name holding a newline). Everything else psql passes on unchanged where
+a pattern is (`|`, `+`, `[`, `(`, `{`, `^`, a `\` before a letter: psql's `\dt gad|wid` writes `'^(gad|wid)$'`) is refused `catalog-pattern`.
 
 **2. Where each is answered (choice).**
 - `\dt`, `\d`, `\dn` and `\l` with a pattern, and `\d+ TABLE` (S3 to S14, as `\d TABLE`'s, 6ef and 6eg), read 6ee's rooms: their pattern is
@@ -4909,7 +4911,7 @@ c.relnamespace where n.nspname = 'pg_catalog' group by 1"` and the like; the nam
 **Out of scope here.** Sizes (refused). psql 18's text. The other commands and patterns of them (`\dv`, `\ds`, `\dT` and `\dx` are 6ep's).
 Roles other than PostgreSQL's 15 (the engine makes none). A function (there are none to list).
 
-**Where.** `src/pgpat.cho` (new: the patterns, `squash`, `form_at`, `plain_strings`), `src/pgsys.cho` (new: `pg_catalog`'s relations and
+**Where.** `src/pgpat.cho` (new: the patterns, `squash`, `form_at`), `src/pgsys.cho` (new: `pg_catalog`'s relations and
 functions, made from 16.15), `src/pglists.cho` (the six statements, their conditions, `own_rows`, `role_rows`), `src/pgcat.cho` (the probe's rows
 by name, `sized`, `pg_namespace`'s `#a` and `#o`, `obj_description`), `src/pgdesc.cho` (`prepass`: patterns and `\d+`'s forms; `pg_attribute`'s
 four columns), `src/codes.cho` (`catalog-size`), `tools/record_clients.sh`.
@@ -4918,24 +4920,25 @@ four columns), `src/codes.cho` (`catalog-size`), `tools/record_clients.sh`.
 
 1. `ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5780 python3 tests/engine_check.py build/enginecheck` (`tests/engine_pgplus.py`, run by
    `tests/engine_pgcat.py` and `scripts/check.sh`), over the recording's tables and one more:
-   - **77 statements of 39 commands answered as PostgreSQL 16.15 answers them**, names, types and rows, each table's oid as the table it names:
-     19 commands in psql's recorded text (`\d+ gadget`, `\dn+`, `\du+`, `\dg`, `\dg+`, `\df+`, and the patterns) and 20 whose pattern is written
+   - **79 statements of 41 commands answered as PostgreSQL 16.15 answers them**, names, types and rows, each table's oid as the table it names:
+     19 commands in psql's recorded text (`\d+ gadget`, `\dn+`, `\du+`, `\dg`, `\dg+`, `\df+`, and the patterns) and 22 whose pattern is written
      as psql writes it otherwise (`\d+ widget_part`, `\dt g*`, `\dt ga?ge`, `\dt *.gauge`, `\dt public.*`, `\dt pub?ic.g*`,
      `\dt information_schema.c*`, `\dt "x.y"`, `\dt a$b`, `\di widget*`, `\di *.gadget*`, `\di information_schema.*`, `\df public.f?o`,
-     `\df _pg_expandarray`, `\du pg_read*`, `\dn nothing`, `\dn *`, `\dn+ *`, `\l nothing`, `\dt nothing*`). A list of roles is read for
+     `\df _pg_expandarray`, `\du pg_read*`, `\dn nothing`, `\dn *`, `\dn+ *`, `\l nothing`, `\dt nothing*`, and `\df a\n` and `\dt a\n`, a
+     newline in an `E'...'`, 6eu). A list of roles is read for
      PostgreSQL's 15 alone (the gate's cluster may hold the roles of other tests); `\l`'s pattern names PostgreSQL's database as the branch.
-   - **24 refused on purpose**, each answered by PostgreSQL: `catalog-system` 10, `catalog-pattern` 6 (`|`, `[`, `+`, `(`, `\b`, an `E'\n'` in
-     `\df`), `catalog-size` 5, `escape-string` 1, `catalog-function` 1 (`obj_description` of a schema named in another catalogue),
+   - **22 refused on purpose**, each answered by PostgreSQL: `catalog-system` 10, `catalog-pattern` 5 (`|`, `[`, `+`, `(`, `\b`), `catalog-size`
+     5, `catalog-function` 1 (`obj_description` of a schema named in another catalogue),
      `catalog-relation` 1 (`\di *_pkey` with `COLLATE pg_catalog."POSIX"`: not psql's text).
    - On 16 the live answers must equal the recorded ones (`RECORDED`, written by `PGPLUS_DUMP=FILE`); on another major the engine is held to them.
 2. The recordings (the same command): of psql's 49 statements of these commands, **43 answered**, 5 refused `catalog-size` (`\dt+`, `\di+`, `\d+`,
-   `\l+`, `\dt+ gad*`) and 1 `catalog-system` (`\dt *`), as `tests/engine_pgcat.py` `PSQL_REFUSED` requires; pgJDBC's 69, 68 answered (6et 3).
+   `\l+`, `\dt+ gad*`) and 1 `catalog-system` (`\dt *`), as `tests/engine_pgcat.py` `PSQL_REFUSED` requires; pgJDBC's 69, all answered (6eu 2).
 3. psql 16.15 against the server and against PostgreSQL 16.15, the same tables (`tests/engine_wire.py` `with_psql`): `\d+ depot`, `\d+ crate`,
    `\dn+`, `\dt dep*`, `\dt public.c*`, `\dt "Dep"*`, `\d dep?t`, `\di *_pkey`, `\di public.*`, `\df foo`, `\df public.*`, `\dn pub*` and
    `\dn+ pub*` print the same bytes (43 statements, 237 lines).
 
-**Mutants.** `PG_E2E_PORT=5780 MUTANT_ONLY='pgcat: ' python3 tests/mutants.py engine $(which cancho)`, judged by `pgcat`: this slice's 48 (the
-pattern read, a name, a regular expression, the subset, `\` and `E'...'`; each list's conditions, visibility and PostgreSQL's own rows; the probe's
+**Mutants.** `PG_E2E_PORT=5780 MUTANT_ONLY='pgcat: ' python3 tests/mutants.py engine $(which cancho)`, judged by `pgcat`: this slice's 44 (the
+pattern read, a name, a regular expression, the subset, `\`; each list's conditions, visibility and PostgreSQL's own rows; the probe's
 rows by name and its pattern; the roles; `\dn+`'s and `\d+`'s columns; the sizes) and 17 earlier ones rewritten for the code they guard, all
 killed; 234 `pgcat:` in all.
 
@@ -5064,22 +5067,22 @@ expression psql passes on, 6en 1) as above; any text but psql 16's goes on as an
 
 1. `ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5842 python3 tests/engine_check.py build/enginecheck` (`tests/engine_pgmore.py`, run by
    `tests/engine_pgcat.py` and `scripts/check.sh`), over 6ee's tables (two tables, a `bigserial`, an identity, a sequence, an index):
-   - **35 statements answered as PostgreSQL 16.15 answers them**, names, types and rows: 12 in psql's recorded text of the 11 commands it answers
-     (`\dv`, `\ds`, `\dT`, `\dT+`, `\dx`, `\dx+`, `\dv gad*`, `\ds gad*`, `\dT gad*`, `\dT+ gad*`, `\dx plpgsql`); 18 written as psql writes
+   - **36 statements answered as PostgreSQL 16.15 answers them**, names, types and rows: 12 in psql's recorded text of the 11 commands it answers
+     (`\dv`, `\ds`, `\dT`, `\dT+`, `\dx`, `\dx+`, `\dv gad*`, `\ds gad*`, `\dT gad*`, `\dT+ gad*`, `\dx plpgsql`); 19 written as psql writes
      other patterns (`\ds part*`, `\ds *_seq`, `\ds public.*`, `\dv nothing`, `\dT public.*`, `\dT public.gad*`, `\dT *.gad*`,
      `\dT information_schema.x*`, `\dT "information_schema.yes_or_no"` (not visible, so no row), `\dT+ public.gad*`, `\dx pl*`, `\dx nothing`,
-     `\dx+ plpgsql` (2), `\dx+ nothing`) or naming another oid (`'0'`, `'1'`, `'4294967295'`: no row); and `\dT`, `\dT gad*`, `\dx`, `\dx+` (5)
+     `\dx+ plpgsql` (2), `\dx+ nothing`) or naming another oid (`'0'`, `'1'`, `'4294967295'`: no row; `E'13608'`, 6eu); and `\dT`, `\dT gad*`, `\dx`, `\dx+` (5)
      while a temporary table is held.
-   - **32 refused on purpose**, each beside PostgreSQL's answer: `catalog-system` 11 (`\dv *`, `\dv pg_stat*`, `\dv *.tables`, `\dT int*`,
+   - **31 refused on purpose**, each beside PostgreSQL's answer: `catalog-system` 11 (`\dv *`, `\dv pg_stat*`, `\dv *.tables`, `\dT int*`,
      `\dT+ int*`, `\dT *`, `\dT pg_catalog.*`, `\dT "timestamp with time zone"`, `\dT *.card*`, `\dT information_schema.s*`,
-     `\dT *."information_schema.yes_or_no"`), `catalog-oid` 8 (`' 13608'`, `'0x3528'`, `'010'`, `E'13608'`, which PostgreSQL answers; `'abc'`,
+     `\dT *."information_schema.yes_or_no"`), `catalog-oid` 7 (`' 13608'`, `'0x3528'`, `'010'`, which PostgreSQL answers; `'abc'`,
      `''`, `'4294967296'`, `'18446744073709565224'`, which it refuses), `catalog-relation` 6 (psql's text otherwise: `\dT`'s two strings unlike,
      its second comparison of `format_type(t.oid, (-1))` or in `COLLATE pg_catalog."POSIX"`, `\dx` with a schema's condition, a visibility, or
      `LIMIT 1`), `catalog-temporary` 3 (`\dv`, `\ds`, `\ds gad*`), `catalog-size` 2 (`\dv+`, `\ds+`), `catalog-pattern` 2 (`\dT gad|wid`,
      `\dx pl+`).
    - On 16 the live answers must equal the recorded ones (`RECORDED`, written by `PGMORE_DUMP=FILE`); on another major the engine is held to them.
 2. The recordings (the same command): psql's 94, **86 answered**, 8 refused as `tests/engine_pgcat.py` `PSQL_REFUSED` requires (6en's 6, and
-   `\dv+` and `\ds+` `catalog-size`); pgJDBC's 69, 68 answered (6et 3).
+   `\dv+` and `\ds+` `catalog-size`); pgJDBC's 69, all answered (6eu 2).
 3. psql 16.15 against the server and against PostgreSQL 16.15, the same tables (`tests/engine_wire.py` `with_psql`): `\dv`, `\ds`, `\ds bin*`,
    `\dT`, `\dT+`, `\dT dep*`, `\dx`, `\dx+` and `\dx plpgsql` print the same bytes, with a `serial` and a `create sequence` beside 6en's tables
    (55 statements, 291 lines in all).
@@ -5154,7 +5157,7 @@ no row. No new tag; a temporary table held changes nothing (its schema holds no 
      `getFunctionColumns(public, %, %)`, `(PUBLIC, null, c)`, each printing its columns and no row: **1216 lines (1140 before; 6er's three calls, 6es's one and 6et's prepared statements among them), identical** against
      the server and against PostgreSQL 16.15 (`tests/clients/jdbcmeta16.txt`).
 2. The recordings through the test program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5861 python3 tests/engine_check.py build/enginecheck`):
-   pgJDBC's 69, **68 answered** (6et 3); with 6ep's `build/enginecheck` (605af0f), 46 and 47 refused `catalog-relation`. psql's 94,
+   pgJDBC's 69, **all answered** (6eu 2); with 6ep's `build/enginecheck` (605af0f), 46 and 47 refused `catalog-relation`. psql's 94,
    answered as in 6ep 2.
 
 **Mutants.** `PG_E2E_PORT=5861 MUTANT_ONLY='jdbc: ' MUTANT_FILES=src/jdbcmeta.cho,src/jdbcmore.cho,src/isch.cho,src/answer.cho,src/row.cho,src/wire.cho
@@ -5192,21 +5195,23 @@ precision`, `::real`, `::numeric`; `setBytes` `'\x0102'::bytea`. The recording (
 `tools/RecordJdbc.java`) gains a third connection in the simple mode: `tests/clients/pgjdbc.sql` holds **68** statements (47 before; 69 with 6et's), 48 to 68 its
 `SET`, 15 calls (a pattern with a backslash and one with a quote among them) and two prepared statements, one with a backslash.
 
-**2. Recognised (choice; measured).** Each filter of 6ei to 6eq is `$n` or a value written as above (`jdbcmeta.written`); a written one is read
+**2. Recognised (choice; measured).** Each filter of 6ei to 6eq is `$n` or a value written as above (`jdbcmeta.written`; an `(E'...')` reaches it
+as the plain `('...')` of its value, 6eu); a written one is read
 from the text (`written_value`) where a bound one is read from the Bind, and is then what 6ei 2 says of a parameter. The text is squashed with the
 bytes between quotes kept (`pgfoot.squash_kept`), so that a value's blanks are its own. Statement 44's oid is taken as `('...'::int8)`. A text that
 is not what pgJDBC writes for a value is none of these statements and goes on as any statement does: a null, `(NULL)` (pgJDBC writes none for its
-metadata), a value with no parentheses or an oid with no cast (`catalog-relation`), a lone backslash in `E'...'` (`escape-string`, by the lexer).
+metadata), a value with no parentheses or an oid with no cast (`catalog-relation`); a lone backslash in `E'...'` is what PostgreSQL makes of it
+(`(E'bay\_a')` is `('bay_a')`, 6eu).
 
 **3. A statement an application prepares (choice; measured).** `int2`, `int4` and `int8`, PostgreSQL's names of `smallint`, `integer` and
 `bigint`, are taken as those types wherever a type is named (`lex.type_code`: a cast, a column of `create table`); a cast's column is named by
-them as PostgreSQL names it. So the integers, a boolean, a text and a null are answered. Refused as any Query's: a value with a backslash,
-`escape-string` (the engine reads no `E'...'` string); `::double precision` and `::bytea`, `unknown-type`; `::real`, `::numeric` and `::date`,
+them as PostgreSQL names it. So the integers, a boolean, a text and a null are answered, and a text with a backslash, `(E'...')` (6eu). Refused as
+any Query's: `::double precision` and `::bytea`, `unknown-type`; `::real`, `::numeric` and `::date`,
 `engine-unsupported` (`::bytea`, `::real` and `::date` measured by hand, `psql -c` against the server and the throwaway, each answered by
 PostgreSQL). By the extended protocol (the default mode, and `extendedForPrepared`) pgJDBC declares a text `varchar`, which the engine
 reads as `text` (6et).
 
-**Out of scope here.** An `E'...'` string in an ordinary statement; the `float4`, `float8`, `numeric`, `date` and `bytea` values; a `varchar`
+**Out of scope here.** The `float4`, `float8`, `numeric`, `date` and `bytea` values; a `varchar`
 parameter of an ordinary statement by the extended protocol (6et).
 
 **Where.** `src/jdbcmeta.cho` (`written`, `written_value`, `take_as`, `value_of`, family 19's cast), `src/pgfoot.cho` (`squash_kept`), `src/lex.cho`
@@ -5223,9 +5228,8 @@ simple mode), `tests/clients/jdbcsimple16.txt` (new), `tests/engine_jdbcmeta.py`
    - **195 statements in the simple mode** (196 with 6es's), each case of 6ei to 6eq with a parameter, its values written into the text as pgJDBC writes them (and 7
      oids as `('...'::int8)`, and `('s\_e%')`, a backslash with no `E`, itself): each answer is the extended protocol's in text, recorded; on
      PostgreSQL 16 too.
-   - **46 refused in the simple mode**, each answered by PostgreSQL (a pattern ending in its escape by 22025 or its plan): the 38 refusals of 6ei to
-     6eq with their tags; `(NULL)`, a value with no parentheses, an oid with no cast `catalog-relation`; `(E'bay\_a')` and an ordinary statement with
-     `(E'a\\b')` `escape-string`; a value of `%` and 300 blanks `engine-too-big` (kept as it is); `('2.5'::double precision)` `unknown-type`;
+   - **44 refused in the simple mode**, each answered by PostgreSQL (a pattern ending in its escape by 22025 or its plan): the 38 refusals of 6ei to
+     6eq with their tags; `(NULL)`, a value with no parentheses, an oid with no cast `catalog-relation`; a value of `%` and 300 blanks `engine-too-big` (kept as it is); `('2.5'::double precision)` `unknown-type`;
      `('1.5'::numeric)` `engine-unsupported`. A value whose quote is not closed: refused, PostgreSQL's 42601.
    - **pgJDBC 42.7.15 itself** (`tests/clients/JdbcMeta.java`, three calls more: `getTables(public, bay\_a)`, `getColumns(public, bay\_%, %)`,
      `getTables(public, it's)`), in each mode against the server and against PostgreSQL 16.15: `extended` and `extendedForPrepared` **1157 lines
@@ -5233,14 +5237,14 @@ simple mode), `tests/clients/jdbcsimple16.txt` (new), `tests/engine_jdbcmeta.py`
      `CARDINALITY` printed `0` where pgJDBC reads it in text and not `0.0`, then two inserts, an update, a select and a delete prepared with `setLong`,
      `setInt`, `setShort`, `setString`, `setBoolean` and `setNull`).
 2. The recordings through the test program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5882 python3 tests/engine_check.py build/enginecheck`): pgJDBC's
-   68, **67 answered** (69 and 68 with 6et's), the prepared statement with a backslash refused `escape-string`; with 6eq's `build/enginecheck` (34324c5), 50 answered,
-   15 refused `catalog-relation`, 1 `catalog-function`, 1 `unknown-type`, 1 `escape-string`. psql's 94, answered as in 6ep 2.
+   68 (69 with 6et's), **all answered** with 6eu's (the prepared statement with a backslash); with 6eq's `build/enginecheck` (34324c5), 50 answered,
+   15 refused `catalog-relation`, 1 `catalog-function`, 1 `unknown-type`, 1 for its `E'...'` string. psql's 94, answered as in 6ep 2.
 
 **Mutants.** `PG_E2E_PORT=5881 MUTANT_ONLY='jdbc: ' MUTANT_FILES=src/jdbcmeta.cho,src/pgfoot.cho,src/lex.cho python3 tests/mutants.py wire
-$(which cancho)`: this slice's 21 (a quoted value's blanks squashed, the text squashed as any, a written value not read, read as a parameter or a
-parameter as one, read a byte late or as none, `E'...'` not read, a value looked for before its start, a doubled quote ending it, a lone backslash
-taken, a doubled one passed over as one or read so out of `E'...'`, quotes read doubled, read past its room, the oid's cast not required or required
-of every filter, and each of the three names), all killed, with the earlier `jdbc:` mutants of `src/jdbcmeta.cho` (72 of that file in all). 236 `jdbc:` in all. 1 of
+$(which cancho)`: this slice's 18 (a quoted value's blanks squashed, the text squashed as any, a written value not read, read as a parameter or a
+parameter as one, read a byte late or as none, a value looked for before its start, a doubled quote ending it or passed over as one, quotes read
+doubled, read past its room, the oid's cast not required or required of every filter, and each of the three names), all killed, with the earlier
+`jdbc:` mutants of `src/jdbcmeta.cho` (69 of that file in all). 236 `jdbc:` in all. 1 of
 6ee's rewritten for the function beside the one it breaks (`pgcat: psql's white space is kept`, `MUTANT_ONLY='pgcat: psql' python3 tests/mutants.py
 engine $(which cancho)`), killed.
 
@@ -5442,8 +5446,8 @@ two more and an error), `tools/RecordJdbc.java` (a prepared statement by `setStr
    limit of a `select` and of an `insert ... returning`, `row-limit`; `numeric` and `bytea`, `parameter-types`.
 3. The recording (`JDBC_JAR=postgresql-42.7.15.jar sh tools/record_clients.sh PORT`): `tests/clients/pgjdbc.sql` holds **69** statements, the 69th
    `select name, weight from gadget where id = $1 and name = $2 and weight = $3` with `setLong`, `setString` (`it's`) and `setInt`. Through the test
-   program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5921 python3 tests/engine_check.py build/enginecheck`): pgJDBC's 69, **68 answered**, the prepared
-   statement with a backslash refused `escape-string`; psql's 94, answered as in 6ep 2.
+   program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5921 python3 tests/engine_check.py build/enginecheck`): pgJDBC's 69, **all answered** (the prepared
+   statement with a backslash by 6eu); psql's 94, answered as in 6ep 2.
 4. `PG_E2E_PORT=5921 python3 tests/engine_check.py build/enginecheck 3000 S`, S 1 to 3, each statement with parameters fed as the server's Parse keeps
    it: no disagreement (without `as_parsed`, seed 1 gives 7: a client's `$1::int` named `?column?`).
 
@@ -5461,6 +5465,112 @@ with no portal, a row limit ignored, the declared types ignored).
 PostgreSQL's errors at `Parse` (the engine's at `Execute`, its `Describe` of such a statement answered); a parameter the statement does not type,
 described 25 (PostgreSQL may say 23), and `cast($1 as varchar)` declared 0 described 25 (PostgreSQL 1043); `varchar(n)`; a `varchar` cast of a
 column; 1's statements refused for `text` too; PostgreSQL 18's answers (CI's run prints them).
+
+## 6eu. Escape string constants, `E'...'`
+
+**What.** PostgreSQL's escape string constants, `E'...'` and `e'...'`, read as PostgreSQL 16.15 reads them with `standard_conforming_strings` on
+(the engine's, which `SET` cannot change: `session-setting`) and the server's encoding UTF8: each answered by its value, and each error PostgreSQL's
+lexer raises for one answered as PostgreSQL's, its SQLSTATE, message, hint and position. Clients write them: pgJDBC's simple-protocol mode writes a value
+holding a backslash as `(E'...')` (6er), psql writes `E'\n'` in `\l`, `\dn+`, `\df+` and `\dT+` (6ee 3, 6en 4, 6ep) and a pattern holding a `\` as
+`E'...'` (6en 1). A text that is not UTF-8 is answered as PostgreSQL answers it too, since the same reading finds it.
+
+**1. PostgreSQL 16.15's reading (measured: `tests/engine_multi.py`, below; the rules read from `src/backend/parser/scan.l`).**
+- An `E` or `e` right before a quote begins one, unless it ends a word (`'abc' like'a%'` is `like` and a plain string) or a number (`1.E'x'`,
+  42601 `trailing junk`). In it, `\b \f \n \r \t` are the bytes 8, 12, 10, 13, 9; `\` and 1 to 3 octal digits a byte, the value modulo 256 (`\400`
+  is 0); `\x` and 1 or 2 hexadecimal digits a byte (`\xg` is `xg`); `\uXXXX` and `\UXXXXXXXX` a character, written in UTF-8, and a first UTF-16
+  surrogate then a second, by either form, one character (`\ud83d\U0000de00` is U+1F600); `\` before any other byte that byte (`\v` is `v`, `\'` a
+  quote, `\\` a backslash; PostgreSQL 18 reads `\v` as a vertical tab, 11, and on a major other than 16 the test prints, does not judge, an answer
+  to a text with a `\v` that differs); `''` a quote. A piece ends at a quote; the string goes on in a next piece after blanks (space, tab, form feed; a vertical
+  tab is none in 16), `--` comments and at least one newline (`\n` or `\r`), not after a `/* */` comment.
+- Its errors, the first in the text: a string not closed, 42601 `unterminated quoted string at or near "E'..."` (the text from its `E` to the end),
+  position its `E`; `\u` or `\U` with fewer digits, 22025 `invalid Unicode escape`, hint `Unicode escapes must be \uXXXX or \UXXXXXXXX.`, position
+  its `\`; a code point 0 or past U+10FFFF, 42601 `invalid Unicode escape value at or near "\u0000"`; a second surrogate with no first, or a first
+  that no second follows, 42601 `invalid Unicode surrogate pair at or near "X"`, X the escape or the one byte after the first (a quote, a newline,
+  the first byte of `é`), or `at end of input` where the text ends (its position one past the last character); a value that is not UTF-8 (a byte
+  made by `\x` or an octal escape, `\0`, a character cut short), 22021 `invalid byte sequence for encoding "UTF8": 0xc3 0x28`, as many bytes as the
+  first says or as the value has left, no position. A position counts characters, not bytes.
+- A byte of the text itself that is not UTF-8 is 22021 before anything is read (`pg_client_to_server`, the client's encoding being the server's), its
+  bytes counted to the end of the text: `select E'a\xc3'` (the byte 0xc3 itself) gives `0xc3 0x27`.
+- The lexer runs as the grammar asks it for a token: a syntax error before the string is PostgreSQL's answer instead (`selec 1; select E'\u0000'`
+  is 42601 `syntax error at or near "selec"`). A message is parsed whole before any statement of it runs: an error in its second statement leaves the
+  first unrun, and fails a transaction that is open.
+
+**2. Written as plain strings (choice).** `src/estr.cho`, sans-io, reads the text of a Query or a Parse before anything else does
+(`servein.unescaped`, called by `serve.step`), and the test program's line (`proxy/enginecheck.cho`). It checks the text is UTF-8 (`utf8`, as
+`pg_verify_mbstr`), then reads each escape string (`string_at`) and writes it in place as the plain string of its value, each quote doubled, the
+text shifted back over the bytes that saves and blanks put at its end. The text is read as `src/lex.cho` reads it: comments (nested), plain strings
+and quoted names are passed over, and a dollar quote ends the reading (the lexer refuses it). Two passes: the first only reads, and finds the first
+error; the second writes, so a text with an error is left as it was. A string's pieces are written as they were, plain strings across a newline: the
+engine does not join plain strings so (`'a'` newline `'b'` is refused `syntax`), and so not these. A plain string right before keeps apart from it by
+a blank (`'a'E'b'` is `'a' 'b'`, refused `syntax` where PostgreSQL's is 42601). Everything after reads plain strings only: the lexer (which still
+refuses `E'...'`, for the proxy's guard, `escape-string`), `src/cut.cho`'s cut at `;`, and psql's and pgJDBC's texts recognised whole (6ee 3,
+6en 1, 6ep, 6er 2), which hold psql's `E'\n'` as a plain string of a newline.
+
+**3. An error (choice).** A byte that is not UTF-8 is PostgreSQL's 22021 for the whole message. An escape string's error is PostgreSQL's
+(`wire.error_at`: severity, SQLSTATE, message, hint, position; `estr.message`, `estr.hint`) when it is the one PostgreSQL raises first: when every
+statement of the text up to and with the one that holds the string parses in the engine, each such string written `''` (`estr.placeholders`,
+`drive.escape_verdict`). Otherwise it is refused `engine-ambiguous-error` (the engine cannot tell which error PostgreSQL gives first). Nothing of the
+message is run; an open transaction fails; after a Parse what follows is skipped up to the Sync, as after any error of the extended protocol.
+
+**4. `U&'...'` (choice).** Kept refused, `unicode-escape` (the lexer's). No client the engine is measured with writes one, and its reading is
+another: `UESCAPE`, its own errors and positions. A slice of its own when a client needs it.
+
+**Refused, each answered by PostgreSQL 16.15:**
+
+| What | Tag | PostgreSQL |
+|---|---|---|
+| a string's pieces across a newline, `E'a'` newline `'b'` | `syntax` (as for plain strings) | `ab` |
+| an escape string's error where a statement up to it does not parse in the engine | `engine-ambiguous-error` | its syntax error, or the string's |
+| `U&'...'`, `u&'...'` | `unicode-escape` | its value |
+
+**Out of scope here.** `standard_conforming_strings` off; a string's pieces joined; `U&'...'`; an escape string in a dollar quote's body (the
+lexer refuses the dollar quote, `dollar-quote`).
+
+**Where.** `src/estr.cho` (new); `src/servein.cho` (`unescaped`, `escape_error`), `src/serve.cho` (`step`), `src/drive.cho` (`escape_verdict`),
+`src/wire.cho` (`error_at`), `src/codes.cho` (`e_lex_syntax`, `e_bad_encoding`), `proxy/enginecheck.cho`; what read `E'...'` before, now plain
+strings: `src/pgcat.cho` (`calls`: `array_to_string`'s newline), `src/pgpat.cho`, `src/front.cho` (`rewrite`), `src/jdbcmeta.cho` (`written`,
+`written_value`), `src/pglists.cho` (psql's `\df+` and `\dT+`); `scripts/check.sh` and `tests/authority.sh` (the builds); `tests/engine_multi.py`,
+`tests/engine_pgcat.py`, `tests/engine_pgplus.py`, `tests/engine_pgmore.py`, `tests/engine_jdbcmeta.py`, `tests/engine_check.py`.
+
+**Measured.**
+
+1. `PG_E2E_PORT=5945 python3 tests/engine_multi.py build/engine SEED` (run by `scripts/check.sh` with seed 1), beside PostgreSQL 16.15 in a database
+   `encoding 'UTF8' lc_collate 'C' lc_ctype 'C' template template0`:
+   - **34 texts answered as PostgreSQL answers them, by a Query and by a Parse** (with a Bind, an Execute and a Sync), byte for byte, every field of an
+     error (severity, SQLSTATE, message, hint, position): an error of each kind and where it is; pieces across a newline, after a comment and a
+     carriage return; an error after another statement, and after a string left open by `\'`; overlong UTF-8 (C0, E0, F0), a surrogate's bytes (ED
+     A0), past U+10FFFF (F4 90), `\0`, a value cut inside a character; pairs by `\u` and `\U`; comments, nested ones, a plain string and a quoted
+     name holding `E'\u0000'`, which is none; `$1` before one; `like'a%'`; text that is not UTF-8, whole and cut short at the end.
+   - **6 messages of the 42** compared by tag, SQLSTATE and the tables read back: a quote and a `;` in one; an error ending a message before its
+     first statement runs; one in a transaction, which fails it. And `begin`, an error, `select 1` (25P02) and `rollback`, every field but the
+     failed transaction's message, the engine's own.
+   - **4 refused** with their tags: `'a'E'b'` and `E'a'` newline `'b'` `syntax`, `1.E'x'` `number-junk`, `$$ E'\u0000' $$` `dollar-quote`.
+   - **Random strings** (`escape_case`: 0 to 6 pieces of characters, `é` and `😀`, quotes, `\'`, `\\`, a `\` before any of 18 bytes, octal and
+     hexadecimal escapes of every length, `\u` and `\U` of every kind and cut short, bytes past 0x7f not UTF-8; some not closed, some after
+     another statement, some with `|| 'k'`), 600 a seed: seeds 1 to 6, **3,600 answered as PostgreSQL answers them, byte for byte, 2,054 of them its
+     error**. No input stops the server.
+2. `ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5945 python3 tests/engine_check.py build/enginecheck`: 6ee's `nspname <> E'\n'` answered (it was refused),
+   `array_to_string(d.datacl, E'\n,')` and `E'\t'` refused `catalog-function`; 6en's `\df a\n` and `\dt a\n` answered (no row, as PostgreSQL); 6ep's
+   `\dx+` of the oid in an `E'...'` answered; the recordings: psql's 94 as in 6ep 2, **pgJDBC's 69 all answered** (the prepared statement with a
+   backslash, 6er 3, among them).
+3. `PG_E2E_PORT=5945 python3 tests/engine_jdbcmeta.py build/engine build/enginecheck`: in the simple-protocol mode, **3 more answered as
+   PostgreSQL answers them** (`(E'bay\_a')`, a lone backslash pgJDBC does not write; `(E'a\\b')` and `(E'a''\\b')` in an ordinary statement),
+   44 refused (46 before).
+4. `tests/engine_check.py build/enginecheck 3000 1` (its fixed cases): through the test program, a statement whose text is not UTF-8 is `error
+   22021` and the next one runs; `E'a\\b\x41\u00e9'` is `a\bAé`, and `\u12`, `\u0000`, `\xff`, a string not closed are `error` 22025, 42601, 22021,
+   42601, and `selec E'\u0000'` `refused engine-ambiguous-error`.
+
+**Mutants.** `PG_E2E_PORT=5941 MUTANT_ONLY='multi: ' python3 tests/mutants.py wire $(which cancho)`, judged by `tests/engine_multi.py`: this
+slice's 60 (`src/estr.cho`'s readings, errors, UTF-8 rules, positions, messages and passing over; the server's Parse, transaction and skip;
+`wire.error_at`'s hint and position; `drive.escape_verdict`), with the 20 earlier `multi:`; `MUTANT_ONLY='pgcat: array_to_string' ... engine`:
+2 (`array_to_string`'s string of one byte, a newline); `MUTANT_ONLY` `jdbc: a doubled quote` and `jdbc: a value` (`MUTANT_FILES=src/jdbcmeta.cho`,
+`wire`): 2 rewritten for the code they guard; `MUTANT_ONLY` `cat: ` and `text: ` (`engine`): judged by two cases that took the place of what 6ee 3's marks
+let through (`delete ... using pg_catalog.pg_index`, `tests/engine_catalog.py`; a parameter that is not UTF-8, `tests/engine_check.py`); all killed. 11
+removed with the code they guarded (6ee 3's marks, `pgpat.plain_strings`, `jdbcmeta`'s `(E'`, and `src/isch.cho`'s reading of a bare name of
+`pg_catalog`'s, which only a statement with a `'#nl'` reached past 6ee's).
+
+**Open.** `U&'...'`; a string's pieces joined; an error PostgreSQL's grammar reaches though the engine does not parse the statement around it
+(refused); PostgreSQL 18's answers are judged by CI's run but for a `\v`, which is printed.
 
 ## 7. Taking over, safely
 

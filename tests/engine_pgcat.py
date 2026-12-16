@@ -128,8 +128,11 @@ MAIN = TABLES + [(s, "order") for s in psql("\\d") + psql("\\dt") + psql("\\dn")
     ("select count(*) from pg_index i join pg_class c on c.oid = i.indrelid where c.relkind = 'r' and c.relnamespace = 2200", "set", ("catalog-relation", None)),
     ("delete from pg_namespace where false", "write", ("catalog-write", None)),
     ("update pg_class set relname = 'x' where false", "write", ("catalog-write", None)),
-    # a string `E'\n'` that is not `array_to_string`'s second argument: the lexer's refusal, as before
-    ("select nspname from pg_namespace where nspname <> E'\\n'", "set", ("escape-string", None)),
+    # a string `E'\n'` that is not `array_to_string`'s second argument: a plain string holding a newline by the time it is read (6eu)
+    ("select nspname from pg_namespace where nspname <> E'\\n'", "set"),
+    # `array_to_string` of the privileges with another separator, a newline and more or another byte: not what psql writes (6eu)
+    ("select pg_catalog.array_to_string(d.datacl, E'\\n,') from pg_database d", "set", ("catalog-function", None)),
+    ("select pg_catalog.array_to_string(d.datacl, E'\\t') from pg_database d", "set", ("catalog-function", None)),
     # the connection's temporary tables, which PostgreSQL lists in a schema of the backend's
     ("create temp table held as select 1 as a", "ddl"),
     ("select relname from pg_class where relkind = 'r' and relnamespace = 2200", "set", ("catalog-temporary", None)),

@@ -308,11 +308,10 @@ fn bare_item[&s, &t](sql: &s [byte], toks: &t [int], s0: int, e: int, n: int) ->
     return false;
 }
 
-// The text with each call of the four functions on a column of a relation of `occ` written as that relation's column (`c."#u"`), into `out`: its length,
-// -1 if an `E'\n'` is left; `codes.cat_function()` for a call of one of them on anything else, or of any other function of `pg_catalog`'s. `marks`: where `E'\n'` was written
-// `'#nl'` (`escapes`), the only second argument `array_to_string` takes.
-fn calls[&s, &t, &o, &m, &x](sql: &s [byte], toks: &t [int], n: int, occ: &o [int], no: int, marks: &m [int], nm: int, out: &!x [byte]) -> [] int {
-    var used = 0;
+// The text with each call of the four functions on a column of a relation of `occ` written as that relation's column (`c."#u"`), into `out`: its length;
+// `codes.cat_function()` for a call of one of them on anything else, or of any other function of `pg_catalog`'s. `array_to_string`'s second argument is a
+// newline, the string psql writes `E'\n'` (src/estr.cho writes it as a plain string before the lexer reads it, docs/m3-engine.md 6eu).
+fn calls[&s, &t, &o, &x](sql: &s [byte], toks: &t [int], n: int, occ: &o [int], no: int, out: &!x [byte]) -> [] int {
     var o = 0;
     var last = 0;
     var i = 0;
@@ -322,7 +321,7 @@ fn calls[&s, &t, &o, &m, &x](sql: &s [byte], toks: &t [int], n: int, occ: &o [in
             return codes.cat_function();
         }
         if fk > 0 {
-            // `F ( A . col )`, or `array_to_string ( A . datacl , '#nl' )`
+            // `F ( A . col )`, or `array_to_string ( A . datacl , E'\n' )`
             let r = whose(sql, toks, n, occ, no, i + 2);
             var e = i + 5;
             if fk == 4 || fk == 6 {
@@ -336,14 +335,11 @@ fn calls[&s, &t, &o, &m, &x](sql: &s [byte], toks: &t [int], n: int, occ: &o [in
             if fk == 5 && !is(sql, toks, i + 5, n, ',') {
                 return codes.cat_function();
             }
-            if fk == 4 && !(is(sql, toks, i + 5, n, ',') && toks[4 * (i + 6)] == lex.t_string() && marked(toks, i + 6, marks, nm)) {
+            if fk == 4 && !(is(sql, toks, i + 5, n, ',') && toks[4 * (i + 6)] == lex.t_string() && toks[4 * (i + 6) + 2] == 1 && int_of(sql[toks[4 * (i + 6) + 1]]) == 10) {
                 return codes.cat_function();
             }
             if fk == 6 && !(is(sql, toks, i + 5, n, ',') && toks[4 * (i + 6)] == lex.t_string() && toks[4 * (i + 6) + 2] == 12 && isch.same(sql[toks[4 * (i + 6) + 1]..toks[4 * (i + 6) + 1] + 12], "pg_namespace")) {
                 return codes.cat_function();
-            }
-            if fk == 4 {
-                used = used + 1;
             }
             var s0 = i;
             if is(sql, toks, i - 1, n, '.') {
@@ -368,76 +364,7 @@ fn calls[&s, &t, &o, &m, &x](sql: &s [byte], toks: &t [int], n: int, occ: &o [in
     if o < 0 {
         return exec.too_big();
     }
-    if used < nm {
-        // (an `E'\n'` elsewhere: the statement is read as before, and the lexer refuses it)
-        return 0 - 1;
-    }
     return o;
-}
-
-fn marked[&t, &m](toks: &t [int], j: int, marks: &m [int], nm: int) -> [] bool {
-    var k = 0;
-    while k < nm {
-        if marks[k] == toks[4 * j + 1] - 1 {
-            return true;
-        }
-        k = k + 1;
-    }
-    return false;
-}
-
-// `sql` into `out` with each `E'\n'` written `'#nl'` (the lexer takes no escape string, docs/m3-engine.md 6ee 3): how many, or -1 past 16 of them or a
-// `'#nl'` written in the statement. Where each is, `remarked` finds in the text that is read.
-fn escapes[&s, &o](sql: &s [byte], out: &!o [byte]) -> [] int {
-    var nm = 0;
-    var i = 0;
-    while i < len(sql) {
-        out[i] = sql[i];
-        i = i + 1;
-    }
-    i = 0;
-    while i + 5 <= len(sql) {
-        let c = int_of(sql[i]);
-        if (c == 'E' || c == 'e') && int_of(sql[i + 1]) == '\'' && int_of(sql[i + 2]) == '\\' && int_of(sql[i + 3]) == 'n' && int_of(sql[i + 4]) == '\'' && (i == 0 || !ident_byte(int_of(sql[i - 1]))) {
-            if nm >= 16 {
-                return 0 - 1;
-            }
-            out[i] = byte_of('\'');
-            out[i + 1] = byte_of('#');
-            out[i + 2] = byte_of('n');
-            out[i + 3] = byte_of('l');
-            nm = nm + 1;
-            i = i + 5;
-        } else if c == '\'' && int_of(sql[i + 1]) == '#' && int_of(sql[i + 2]) == 'n' && int_of(sql[i + 3]) == 'l' && int_of(sql[i + 4]) == '\'' {
-            return 0 - 1;
-        } else {
-            i = i + 1;
-        }
-    }
-    // (and each `E'...'` whose only escapes are `\\`, as psql sends a pattern that holds a `\`: docs/m3-engine.md 6en 1)
-    pgpat.plain_strings(out, len(sql));
-    return nm;
-}
-
-// The tokens of `sql` with each `E'\n'` written `'#nl'` (into `out` and `toks`), for a statement the lexer refuses: their number, or -1 if it has no such
-// string or is refused still.
-pub fn escaped[&s, &o, &t](sql: &s [byte], out: &!o [byte], toks: &!t [int]) -> [] int {
-    if len(sql) > len(out) {
-        return 0 - 1;
-    }
-    let nm = escapes(sql, out);
-    if nm < 0 || nm == 0 && exec.same(out, 0, len(sql), sql, 0, len(sql)) {
-        return 0 - 1;
-    }
-    let n = lex.tokenize(out[0..len(sql)], toks);
-    if n < 1 {
-        return 0 - 1;
-    }
-    return n;
-}
-
-fn ident_byte(c: int) -> [] bool {
-    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$' || c >= 128;
 }
 
 // Whether the statement calls one of PostgreSQL's functions of a size on disk: `pg_table_size`, `pg_relation_size`, `pg_total_relation_size`,
@@ -1475,14 +1402,9 @@ pub fn rewrite[&z, &q, &b](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Su
     }
     var rc = 0 - 1;
     region r {
-        let marks = alloc_slice[r](16, 0);
         let occ = alloc_slice[r](4 * vtab.max_tables(), 0);
-        // `E'\n'` as a string the lexer takes, in `b.fb`
-        var nm = escapes(contents(b.fa)[0..l], contents(b.fb));
-        var n = 0 - 1;
-        if nm >= 0 {
-            n = lex.tokenize(contents(b.fb)[0..l], contents(b.fk));
-        }
+        exec.copy(contents(b.fa), 0, l, contents(b.fb), 0);
+        var n = lex.tokenize(contents(b.fb)[0..l], contents(b.fk));
         var no = 0;
         if n > 0 {
             no = scan(contents(b.fb)[0..l], contents(b.fk), n, occ);
@@ -1499,7 +1421,7 @@ pub fn rewrite[&z, &q, &b](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Su
         let cw = alloc_slice[r](size, byte_of(0));
         let first = no;
         if no != 0 {
-            // psql's forms written as the engine reads them (src/pgdesc.cho `prepass`), into `b.fb`, and its strings `'#nl'` found again; the relations read
+            // psql's forms written as the engine reads them (src/pgdesc.cho `prepass`), into `b.fb`; the relations read
             // again (a subquery `prepass` writes as a column reads relations that are not built)
             l2 = pgdesc.prepass(contents(b.fb)[0..l], contents(b.fk), n, cw);
             if l2 < 0 - 1 {
@@ -1514,7 +1436,6 @@ pub fn rewrite[&z, &q, &b](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Su
                     no = exec.unsupported();
                 } else {
                     no = scan(contents(b.fb)[0..l2], contents(b.fk), n, occ);
-                    nm = remarked(contents(b.fb)[0..l2], contents(b.fk), n, marks);
                 }
             }
         }
@@ -1532,7 +1453,7 @@ pub fn rewrite[&z, &q, &b](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Su
             rc = codes.cat_column();
         } else if no > 0 {
             // the calls written as columns, into `b.fa`; then the relations read again from it
-            rc = calls(contents(b.fb)[0..l2], contents(b.fk), n, occ, no, marks, nm, cw);
+            rc = calls(contents(b.fb)[0..l2], contents(b.fk), n, occ, no, cw);
             let m = rc;
             if m >= 0 {
                 exec.copy(cw, 0, m, contents(b.fa), 0);
@@ -1550,21 +1471,6 @@ pub fn rewrite[&z, &q, &b](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b subq.Su
         }
     }
     return rc;
-}
-
-// Where each string `'#nl'` of the statement is (`escapes` wrote them; the statement had none of its own), into `marks`: how many.
-fn remarked[&s, &t, &m](sql: &s [byte], toks: &t [int], n: int, marks: &!m [int]) -> [] int {
-    var nm = 0;
-    var j = 0;
-    while j < n && nm < len(marks) {
-        let a = toks[4 * j + 1];
-        if toks[4 * j] == lex.t_string() && toks[4 * j + 2] == 3 && int_of(sql[a]) == '#' && int_of(sql[a + 1]) == 'n' && int_of(sql[a + 2]) == 'l' {
-            marks[nm] = a - 1;
-            nm = nm + 1;
-        }
-        j = j + 1;
-    }
-    return nm;
 }
 
 // Each relation of `occ` computed into a table of the room, each of `pg_class` after its probe; then the text written into `b.fa`: its length, or a refusal.

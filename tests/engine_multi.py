@@ -10,11 +10,17 @@ COMMIT outside a transaction, and of a BEGIN inside one). After each message a S
 is not there, what it committed is.
 
 Then what only the engine answers: a statement the engine refuses is refused with its own tag when it is one of several, the same as when it is alone, and a `;` inside a
-dollar quote does not cut it (the engine's lexer refuses dollar quotes: a statement cut in two would be refused for another reason), and an escape string is refused.
+dollar quote does not cut it (the engine's lexer refuses dollar quotes: a statement cut in two would be refused for another reason).
 
-Without a PostgreSQL the test fails: it has nothing to hold the server to.
+Then escape strings, `E'...'` (docs/m3-engine.md 6eu): the errors PostgreSQL's lexer raises for one, and a text that is not UTF-8, each field of the error
+compared (its severity, SQLSTATE, message, hint and position), by a Query and by a Parse, alone, after another statement, in a transaction; and random strings
+(a seed, 1 unless a second argument is a number) of escapes, valid and not, quotes, backslashes and bytes past 0x7f, each sent to both and the answers
+compared byte for byte, value or error.
+
+Without a PostgreSQL the test fails: it has nothing to hold the server to. Its database is UTF8 (collation C), as the engine is.
 """
 import os
+import random
 import shutil
 import socket
 import struct
@@ -93,6 +99,20 @@ class Client:
         self.s.sendall(message(b"Q", sql.encode() + b"\0"))
         return self.ready()
 
+    def raw(self, payload):
+        """The answer to the messages `payload`, up to the ReadyForQuery, each message's bytes as they are, an error's fields but where in the server's
+        source it was raised (F, L, R); notices and parameters left out."""
+        self.s.sendall(payload)
+        out = []
+        while True:
+            t, body = self.msg()
+            if t == b"E":
+                out.append((t, sorted(f for f in body.split(b"\0") if f and f[:1] in b"SVCMHP")))
+            elif t not in (b"N", b"S"):
+                out.append((t, body))
+            if t == b"Z":
+                return out
+
 
 def compared(answer):
     """An error's message is the server's own: its SQLSTATE is what is compared."""
@@ -147,7 +167,119 @@ CASES = [
     ";  ; -- nothing\n",
     "  select k from mq where k = 2 ;  ",
     "select k from mq where k = 1; /* nothing after */",
+    # escape strings (6eu): a quote and a semicolon in one; an error of one, after a statement and before one, ends the message before anything is run
+    "insert into mq values (28, E'x\\';y'); insert into mq values (29, 'z')",
+    "insert into mq values (30, 'a'); insert into mq values (31, E'\\u0000'); insert into mq values (32, 'b')",
+    "insert into mq values (33, E'\\xe9')",
+    "begin; insert into mq values (34, 'a')",
+    "insert into mq values (35, E'\\U00110000')",
+    "rollback",
 ]
+
+# (6eu) escape strings and text that is not UTF-8, each error's every field compared: errors of each kind, where they are, at or near what; a string's
+# next piece after a newline (a comment, a carriage return before it); what is passed over as no escape string (comments, nested ones, a plain string and
+# a quoted name that hold one, an `e` that ends a word); bytes that are not UTF-8, whole or cut short, made by escapes or written as they are
+ESCAPES = [b"select E'\\u0000'", b"select 1; select E'\\u12' as v", b"select E'\\ud83d\\u0041'", b"select E'\\ud83d'", b"select E'ab",
+           b"select E'\\U0000D83D\\uDE00x\\400'", b"select E'\\xc3\\x28'", b"select E'\\303\\251', E'\\ude00'", b"select '\xff', E'\\u0000'",
+           b"select E'a\xc3'", b"select k from mq where v = E'\\Uffffffff'", b"select E'a'\n'\\u0000'", b"select E'a' -- c\n  '\\u0000'",
+           b"select E'a'\r'\\u0000'", b"select E'\\u0000\\'', 1", b"select E'\\300\\200'", b"select E'\\340\\200\\200'",
+           b"select E'\\355\\240\\200'", b"select E'\\364\\220\\200\\200'", b"select E'\\360\\200\\200\\200'", b"select E'\\0'",
+           b"select E'\\ud83d\\udc00', E'\\ud83d\\U0000de00'", b"select E'\\xg\\303'", b"select 1 -- E'\\u0000'\n", b"select 1 /* E'\\u0000' */",
+           b"select 1 /* /* */ E'\\u0000' */", b"select ' E''\\u0000'", b"select 1 as \" E'\\u0000\"", b"select $1::int, E'\\u0000'",
+           b"select 'abc' like'a%' as v", b"select 1 as v -- \xc3", b"select E'\\ud83d", b"select '\xc3\xa9', E'\\u0000'",
+           b"select E'\\U00110000', E'\\U0010ffff\\u00e9\\u0800\\u07ff\\b\\f\\n\\r\\t\\v'"]
+
+# (6eu) what only the engine answers: refused as the plain strings they are written as (two strings, one after the other on a line or across one, which
+# the engine does not join), a number's junk, an escape string in a dollar quote
+ENGINE_ONLY = [(b"select 'a'E'b'", "syntax"), (b"select E'a'\n'b'", "syntax"), (b"select 1.E'x'", "number-junk"), (b"select $$ E'\\u0000' $$", "dollar-quote")]
+
+
+def escape_piece(rd):
+    """A piece of a random escape string's body."""
+    r = rd.random()
+    if r < 0.12:
+        return rd.choice([b"a", b"Z", b" ", b";", b"%", b"\xc3\xa9", b"\xf0\x9f\x98\x80", b"''", b"\\'", b"\\\\"])
+    if r < 0.2:
+        return b"\\" + rd.choice(b"bfnrtvaz0'\"xXuU8\n").to_bytes(1, "big")
+    if r < 0.32:
+        return b"\\" + "".join(rd.choice("01234567") for _ in range(rd.randint(1, 3))).encode()
+    if r < 0.44:
+        return b"\\x" + "".join(rd.choice("0123456789abcdefABCDEF") for _ in range(rd.randint(1, 2))).encode()
+    if r < 0.6:
+        v = rd.choice([rd.randint(0, 0x7f), rd.randint(0x80, 0xffff), rd.randint(0xd800, 0xdfff), rd.choice([0, 0xd83d, 0xde00, 0xdbff, 0xdc00, 0xfffe])])
+        d = "%04x" % v if rd.random() < 0.85 else "%x" % (v & 0xfff)
+        return b"\\u" + d.encode()
+    if r < 0.72:
+        v = rd.choice([rd.randint(0, 0x10ffff), rd.randint(0x110000, 0xffffffff), rd.randint(0xd800, 0xdfff), 0x1f600, 0x10ffff, 0x110000])
+        d = "%08x" % v if rd.random() < 0.85 else "%x" % (v & 0xfffff)
+        return b"\\U" + d.encode()
+    if r < 0.76:
+        return rd.choice([b"\xff", b"\xc3", b"\x80", b"\xe2\x82", b"\xed\xa0\x80"])
+    return rd.choice([b"x", b"yz", b"0", b"Q"])
+
+
+def escape_case(rd):
+    body = b"".join(escape_piece(rd) for _ in range(rd.randint(0, 6)))
+    r = rd.random()
+    if r < 0.06:
+        return b"select E'" + body
+    if r < 0.15:
+        return b"select 1 as a; select e'" + body + b"' as v"
+    if r < 0.22:
+        return b"select E'" + body + b"' || 'k'"
+    return b"select E'" + body + b"' as v"
+
+
+MAJOR = []
+
+
+def major():
+    """The live PostgreSQL's major version."""
+    if not MAJOR:
+        q = ["psql", "-X", "-h", "127.0.0.1", "-p", str(PG), "-U", "postgres", "-d", "postgres", "-Atc", "show server_version_num"]
+        MAJOR.append(int(subprocess.run(q, capture_output=True, text=True).stdout.strip() or "0") // 10000)
+    return MAJOR[0]
+
+
+def v_differs(sql):
+    """The engine reads E'...' as 16 does; PostgreSQL 18 reads `\\v` as a vertical tab where 16 reads a v. On a major other than 16, an answer to a
+    text with a `\\v` that differs is printed, not judged (tests/engine_session.py's rule); on 16 every answer is judged."""
+    return major() != 16 and b"\\v" in sql
+
+
+def escapes(ours, theirs, seed):
+    """6eu: what only the engine answers; the fixed cases, by a Query and by a Parse; then random strings by a Query. Every answer compared byte for byte."""
+    for sql, tag in ENGINE_ONLY:
+        a = ours.raw(message(b"Q", sql + b"\0"))
+        check("refused %s: %r" % (tag, sql), [t for t, _ in a] == [b"E", b"Z"] and b"Mcancho-db: refused " + tag.encode() in a[0][1], a)
+    for sql in ESCAPES:
+        a, b = ours.raw(message(b"Q", sql + b"\0")), theirs.raw(message(b"Q", sql + b"\0"))
+        check("an escape string answered as PostgreSQL answers it, every field of an error: %r" % sql, a == b or v_differs(sql), "\n    engine:   %s\n    postgres: %s" % (a, b))
+        ext = message(b"P", b"\0" + sql + b"\0\0\0") + message(b"B", b"\0\0\0\0\0\0\0\0") + message(b"E", b"\0\0\0\0\0") + message(b"S", b"")
+        a, b = ours.raw(ext), theirs.raw(ext)
+        check("   and by a Parse, what follows it skipped up to the Sync", a == b or v_differs(sql), "\n    engine:   %s\n    postgres: %s" % (a, b))
+    # in a transaction: the error fails it, as PostgreSQL's does (the failed transaction's message is the server's own: its SQLSTATE is compared)
+    def own(answer):
+        return [(t, [f for f in body if not f.startswith(b"M")] if t == b"E" and b"C25P02" in body else body) for t, body in answer]
+    a = [own(ours.raw(message(b"Q", q + b"\0"))) for q in (b"begin", b"select E'\\u0000'", b"select 1", b"rollback")]
+    b = [own(theirs.raw(message(b"Q", q + b"\0"))) for q in (b"begin", b"select E'\\u0000'", b"select 1", b"rollback")]
+    check("an escape string's error in a transaction fails it", a == b, "\n    engine:   %s\n    postgres: %s" % (a, b))
+    rd = random.Random(seed)
+    n = same = errors = other = 0
+    for _ in range(600):
+        sql = escape_case(rd)
+        a, b = ours.raw(message(b"Q", sql + b"\0")), theirs.raw(message(b"Q", sql + b"\0"))
+        n += 1
+        same += a == b
+        errors += b[0][0] == b"E"
+        if a != b and v_differs(sql):
+            other += 1
+        elif a != b:
+            check("a random escape string answered as PostgreSQL answers it: %r" % sql, False, "\n    engine:   %s\n    postgres: %s" % (a, b))
+    if other:
+        print("     PostgreSQL %d answers %d of them otherwise, each with a \\v (a vertical tab since 18, a v in 16, as the engine reads it): printed, not judged" % (major(), other))
+    check("%d random escape strings (seed %d) answered as PostgreSQL answers them, %d of them its error" % (n, seed, errors), same + other == n)
+
 
 
 def pg(*args):
@@ -158,7 +290,7 @@ def main():
     if shutil.which("psql") is None or subprocess.run(["pg_isready", "-h", "127.0.0.1", "-p", str(PG)], capture_output=True).returncode != 0:
         print("FAIL no PostgreSQL on port %d: nothing to hold the server to" % PG)
         return 1
-    pg("drop database if exists %s" % DB, "create database %s" % DB)
+    pg("drop database if exists %s" % DB, "create database %s encoding 'UTF8' lc_collate 'C' lc_ctype 'C' template template0" % DB)
     with tempfile.TemporaryDirectory() as d:
         port = socket.socket()
         port.bind(("127.0.0.1", 0))
@@ -189,8 +321,6 @@ def main():
                   [x[0] for x in dollar] == ["E", "Z"] and "dollar" in dollar[0][2], dollar)
             tagged = ours.query("insert into mq values (52, $q$x;$q$); insert into mq values (53, 'z')")
             check("nor in a dollar quote with a tag", [x[0] for x in tagged] == ["E", "Z"] and "dollar" in tagged[0][2], tagged)
-            escaped = ours.query("insert into mq values (54, E'x\\';y'); insert into mq values (55, 'z')")
-            check("an escape string among others is refused as it is alone", [x[0] for x in escaped] == ["E", "Z"] and "escape" in escaped[0][2], escaped)
             # `start transaction` makes an implicit one the client's too (the engine's tag for it is BEGIN, PostgreSQL's START TRANSACTION: it is not compared above)
             started = ours.query("insert into mq values (56, 'a'); start transaction; insert into mq values (57, 'b')")
             check("a START TRANSACTION makes an implicit transaction the client's", [x[0] for x in started] == ["C", "C", "C", "Z"] and started[-1] == ("Z", "T"), started)
@@ -204,6 +334,7 @@ def main():
             ours.query("delete from mq where k >= 58")
             rest = ours.query("select k from mq where k >= 50 order by k")
             check("and nothing of either message is there", [x for x in rest if x[0] == "D"] == [], rest)
+            escapes(ours, theirs, int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].isdigit() else 1)
             ours.s.close()
             theirs.s.close()
         finally:

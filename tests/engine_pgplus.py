@@ -66,14 +66,16 @@ def answered():
         ("\\l nothing", edit("\\l main", ("'^(main)$'", "'^(nothing)$'"))),
         ("\\dn+ *", edit("\\dn+ pub*", (" WHERE n.nspname OPERATOR(pg_catalog.~) '^(pub.*)$' COLLATE pg_catalog.default", ""), ("= 'pub*'", "= '*'"))),
         ("\\di information_schema.*", edit("\\di public.*", ("'^(public)$'", "'^(information_schema)$'"))),
+        # (a pattern holding a newline, which psql writes in an escape string: a name of one, written as a plain string before it is read, 6eu)
+        ("\\df a\\n", edit("\\df foo", ("'^(foo)$'", "E'^(a\\n)$'"))),
+        ("\\dt a\\n", edit("\\dt gad*", ("'^(gad.*)$'", "E'^(a\\n)$'"))),
         # (a function of information_schema's, which is not visible)
         ("\\df _pg_expandarray", edit("\\df foo", ("'^(foo)$'", "'^(_pg_expandarray)$'"))),
     ]
 
 
 # (label, statement, tag): refused on purpose, PostgreSQL 16 answering each. A size (6en 4); a pattern that reaches PostgreSQL's own relations or
-# functions (6en 3); a pattern psql writes that is not of the subset the engine reads (6en 1), or in a string of an escape psql does not write there,
-# which the engine's lexer takes for no relation's (6ee 5).
+# functions (6en 3); a pattern psql writes that is not of the subset the engine reads (6en 1).
 def refused():
     return [
         ("\\dt+", engine_pgcat.psql("\\dt+")[0], "catalog-size"),
@@ -98,8 +100,6 @@ def refused():
         ("\\dt [gw]*", edit("\\dt gad*", ("'^(gad.*)$'", "'^([gw].*)$'"))[0], "catalog-pattern"),
         ("\\di gad+", edit("\\di *_pkey", ("'^(.*_pkey)$'", "'^(gad+)$'"))[0], "catalog-pattern"),
         ("\\du p(o)*", edit("\\du post*", ("'^(post.*)$'", "'^(p(o).*)$'"))[0], "catalog-pattern"),
-        ("\\df a\\n", edit("\\df foo", ("'^(foo)$'", "E'^(a\\n)$'"))[0], "catalog-pattern"),
-        ("\\dt a\\n", edit("\\dt gad*", ("'^(gad.*)$'", "E'^(a\\n)$'"))[0], "escape-string"),
         ("\\dt a\\\\b", edit("\\dt gad*", ("'^(gad.*)$'", "E'^(a\\\\b)$'"))[0], "catalog-pattern"),
         # (psql's text otherwise, as psql 16 does not send it: no such list, so `pg_index` is read)
         ("\\di *_pkey in another collation", edit("\\di *_pkey", (" COLLATE pg_catalog.default", " COLLATE pg_catalog.\"POSIX\""))[0],
@@ -482,6 +482,7 @@ RECORDED = {'\\d gad?et 0': ('ok', ['oid', 'nspname', 'relname'], [26, 19, 19], 
  '\\d+ widget_part 8': ('ok', ['pubname', '?column?', '?column?'], [19, 25, 25], []),
  '\\d+ widget_part 9': ('ok', ['tgname', 'pg_get_triggerdef', 'tgenabled', 'tgisinternal', 'parent'], [19, 25, 18, 16, 2205], []),
  '\\df _pg_expandarray 0': ('ok', ['Schema', 'Name', 'Result data type', 'Argument data types', 'Type'], [19, 19, 25, 25, 25], []),
+ '\\df a\\n 0': ('ok', ['Schema', 'Name', 'Result data type', 'Argument data types', 'Type'], [19, 19, 25, 25, 25], []),
  '\\df foo 0': ('ok', ['Schema', 'Name', 'Result data type', 'Argument data types', 'Type'], [19, 19, 25, 25, 25], []),
  '\\df public.* 0': ('ok', ['Schema', 'Name', 'Result data type', 'Argument data types', 'Type'], [19, 19, 25, 25, 25], []),
  '\\df public.f?o 0': ('ok', ['Schema', 'Name', 'Result data type', 'Argument data types', 'Type'], [19, 19, 25, 25, 25], []),
@@ -582,6 +583,7 @@ RECORDED = {'\\d gad?et 0': ('ok', ['oid', 'nspname', 'relname'], [26, 19, 19], 
  '\\dt "Gad"* 0': ('ok', ['Schema', 'Name', 'Type', 'Owner'], [19, 19, 25, 19], []),
  '\\dt *.gauge 0': ('ok', ['Schema', 'Name', 'Type', 'Owner'], [19, 19, 25, 19], [['public', 'gauge', 'table', 'postgres']]),
  '\\dt a$b 0': ('ok', ['Schema', 'Name', 'Type', 'Owner'], [19, 19, 25, 19], []),
+ '\\dt a\\n 0': ('ok', ['Schema', 'Name', 'Type', 'Owner'], [19, 19, 25, 19], []),
  '\\dt g* 0': ('ok',
                ['Schema', 'Name', 'Type', 'Owner'],
                [19, 19, 25, 19],

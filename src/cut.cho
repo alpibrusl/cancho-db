@@ -57,8 +57,8 @@ pub fn skip[&b](body: &b [byte], at: int, end: int) -> [] int {
         return i;
     }
     if c == '\'' || c == '"' {
-        // a quote doubled is one quote inside, and ends nothing; a backslash is no escape (the engine's lexer refuses PostgreSQL's escape strings, E'…', whatever
-        // they are cut into)
+        // a quote doubled is one quote inside, and ends nothing; a backslash is no escape (an escape string, E'…', is written as a plain one before the
+        // engine reads it: src/estr.cho)
         while i < end && int_of(body[i]) != c {
             i = i + 1;
         }

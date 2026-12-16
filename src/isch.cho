@@ -461,8 +461,6 @@ fn scan[&s, &t, &v](sql: &s [byte], toks: &t [int], n: int, vs: &!v [int], held:
             i = i + 3;
         } else if name_is(sql, toks, i, n, "pg_catalog") && is(sql, toks, i + 1, n, '.') && named(toks, i + 2, n) && !is(sql, toks, i + 3, n, '(') && !(i > 0 && toks[4 * (i - 1)] == lex.t_cast()) {
             return codes.cat_relation();
-        } else if !is(sql, toks, i - 1, n, '.') && !is(sql, toks, i + 1, n, '.') && !is(sql, toks, i + 1, n, '(') && place(sql, toks, i, n) && in_pg_catalog(sql, toks, i, n) {
-            return codes.cat_relation();
         } else {
             i = i + 1;
         }
