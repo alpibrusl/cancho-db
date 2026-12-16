@@ -516,6 +516,13 @@ pub fn constant_row[&q, &s, &t, &n, &k](w: &!q exec.Work, sql: &s [byte], toks: 
                 // an interval answered as its text (docs/m3-engine.md 6di)
                 return exec.unsupported();
             }
+            if contents(w.ws)[b] == row.t_numeric() {
+                // a `numeric` answered as its text (docs/m3-engine.md 6ew)
+                if nodes[6 * top + 1] != 0 {
+                    return exec.unsupported();
+                }
+                contents(w.ws)[b] = row.t_text();
+            }
             if row.is_json(contents(w.ws)[b]) {
                 // json and jsonb answered as their text, and never compared as a DISTINCT would (docs/m3-engine.md 6dm 1)
                 if nodes[6 * top + 1] != 0 {

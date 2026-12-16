@@ -7,7 +7,8 @@
 // printed whole (its columns' labels and type names, then every value as getString gives it). The same program against PostgreSQL 16.15 and the engine's
 // server prints the same text in each of pgJDBC's modes (MODE, its `preferQueryMode`: `extended`, the default, `extendedForPrepared`, or `simple`, 6er, which
 // writes each value into the text; or `unspecified`, the default mode with `stringtype=unspecified`, 6et, where a text is declared no type); then statements an
-// application prepares, with values of the integers, a text, a boolean and a null (a text declared `varchar` by the extended protocol, 6et).
+// application prepares, with values of the integers, a text, a boolean and a null (a text declared `varchar` by the extended protocol, 6et), and of numerics
+// (setBigDecimal, 6ew).
 // java -cp postgresql-42.7.15.jar JdbcMeta.java PORT DATABASE [ddl [MODE]]
 import java.sql.*;
 import java.util.Properties;
@@ -177,6 +178,27 @@ public class JdbcMeta {
                 print("select of depot by a text for its key", q.executeQuery());
             } catch (SQLException e) {
                 System.out.println("== select of depot by a text for its key\n" + e.getSQLState());
+            }
+            // (6ew) numeric parameters, as setBigDecimal sends them (binary values, and binary results once the statement is prepared on the server): compared
+            // with a bigint and an integer, multiplied, given back and a limit, seven times; an update rounded; a value out of an integer's range, 22003
+            try (PreparedStatement q = c.prepareStatement("select ? as v, id, qty * ? from depot where id = ? or qty < ? order by id limit ?")) {
+                for (int i = 0; i < 7; i++) {
+                    q.setBigDecimal(1, new java.math.BigDecimal(i % 2 == 0 ? "1.50" : "-12345678901234567890.0001"));
+                    q.setBigDecimal(2, new java.math.BigDecimal("-0.5"));
+                    q.setBigDecimal(3, new java.math.BigDecimal(i % 2 == 0 ? "7" : "7.0"));
+                    q.setBigDecimal(4, new java.math.BigDecimal("0.5"));
+                    q.setBigDecimal(5, new java.math.BigDecimal(i < 3 ? "1.4" : "1E+1"));
+                    print("select of depot by numerics " + i, q.executeQuery());
+                }
+            }
+            try (PreparedStatement q = c.prepareStatement("update depot set qty = ? where id = ?")) {
+                q.setBigDecimal(1, new java.math.BigDecimal("2.5E+1"));
+                q.setBigDecimal(2, new java.math.BigDecimal("7"));
+                System.out.println("== update depot by numerics\n" + q.executeUpdate());
+                q.setBigDecimal(1, new java.math.BigDecimal("2147483647.5"));
+                System.out.println(q.executeUpdate());
+            } catch (SQLException e) {
+                System.out.println(e.getSQLState());
             }
         }
     }

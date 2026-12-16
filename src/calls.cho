@@ -1,0 +1,121 @@
+edition 9;
+module cdb.calls;
+
+import cdb.commit;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// The calls the evaluator (src/eval.cho) computes, by their names: moved unchanged from there (docs/m3-engine.md 6ew), its answer `eval.scalar_fn`'s.
+
+fn low(c: int) -> [] int {
+    if c >= 'A' && c <= 'Z' {
+        return c + 32;
+    }
+    return c;
+}
+
+fn name_is[&x](e: &x [byte], at: int, n: int, word: &static [byte]) -> [] bool {
+    if n != len(word) {
+        return false;
+    }
+    var i = 0;
+    while i < n {
+        if low(int_of(e[at + i])) != int_of(word[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// Whether the call at `at` of `e` is one the evaluator computes: 1 COALESCE, 2 GREATEST, 3 LEAST; 0 any other (an aggregate, a function that is not built).
+pub fn scalar_fn[&x](e: &x [byte], at: int) -> [] int {
+    let nl = commit.be(e, at + 1, 2);
+    if name_is(e, at + 3, nl, "coalesce") {
+        return 1;
+    }
+    if name_is(e, at + 3, nl, "greatest") {
+        return 2;
+    }
+    if name_is(e, at + 3, nl, "least") {
+        return 3;
+    }
+    // the pattern operators and the lengths of a text (docs/m3-engine.md 6by)
+    if name_is(e, at + 3, nl, "textregexeq") {
+        return 4;
+    }
+    if name_is(e, at + 3, nl, "textregexne") {
+        return 5;
+    }
+    if name_is(e, at + 3, nl, "length") || name_is(e, at + 3, nl, "char_length") {
+        return 6;
+    }
+    if name_is(e, at + 3, nl, "octet_length") {
+        return 7;
+    }
+    // the functions of a generated column's expression (docs/m3-engine.md 6cc)
+    if name_is(e, at + 3, nl, "substr") || name_is(e, at + 3, nl, "substring") {
+        return 8;
+    }
+    if name_is(e, at + 3, nl, "encode") {
+        return 9;
+    }
+    if name_is(e, at + 3, nl, "decode") {
+        return 10;
+    }
+    if name_is(e, at + 3, nl, "sha256") {
+        return 11;
+    }
+    // chr (docs/m3-engine.md 6cj)
+    if name_is(e, at + 3, nl, "chr") {
+        return 12;
+    }
+    if name_is(e, at + 3, nl, "split_part") {
+        return 13;
+    }
+    // a time in a format, and in UTC (docs/m3-engine.md 6di: `at time zone` is lowered to `timezone`)
+    if name_is(e, at + 3, nl, "to_char") {
+        return 14;
+    }
+    if name_is(e, at + 3, nl, "timezone") {
+        return 15;
+    }
+    // docs/m3-engine.md 6dl 2 and 3
+    if name_is(e, at + 3, nl, "md5") {
+        return 16;
+    }
+    if name_is(e, at + 3, nl, "left") {
+        return 17;
+    }
+    if name_is(e, at + 3, nl, "right") {
+        return 18;
+    }
+    // docs/m3-engine.md 6dm
+    if name_is(e, at + 3, nl, "json_build_object") {
+        return 19;
+    }
+    if name_is(e, at + 3, nl, "jsonb_pretty") {
+        return 20;
+    }
+    if name_is(e, at + 3, nl, "lower") {
+        return 21;
+    }
+    if name_is(e, at + 3, nl, "upper") {
+        return 22;
+    }
+    // docs/m3-engine.md 6dp 8
+    if name_is(e, at + 3, nl, "strpos") {
+        return 23;
+    }
+    // `~*` and `!~*`, and repeat (6ds 3, 4)
+    if name_is(e, at + 3, nl, "texticregexeq") {
+        return 24;
+    }
+    if name_is(e, at + 3, nl, "texticregexne") {
+        return 25;
+    }
+    if name_is(e, at + 3, nl, "repeat") {
+        return 26;
+    }
+    return 0;
+}

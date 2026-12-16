@@ -916,7 +916,8 @@ pub fn enc[&o, &w, &a](out: &!o [byte], at: int, ws: &w [int], v: int, ar: &a [b
         out[at] = byte_of(0);
         return at + 1;
     }
-    if ty == row.t_interval() {
+    if ty == row.t_interval() || ty == row.t_numeric() {
+        // (a `numeric` is never stored either; an answer's is made text before it is written here, docs/m3-engine.md 6ew)
         return 0 - 2;
     }
     if ty == 1 || ty == 5 || ty == 6 || row.is_time(ty) {

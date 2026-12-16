@@ -53,8 +53,8 @@ durable together; there is no second file to order and no separate WAL. A commit
 cannot answer as PostgreSQL does is refused with a rule tag (`engine-unsupported`, `engine-order-dependent`, `engine-ambiguous-error`,
 `engine-too-big` and the rest of `src/codes.cho`) before anything runs.
 
-**D-M3-5. Types.** Columns are `bigint`, `integer`, `smallint`, `boolean`, `text`, `timestamp`, `timestamptz` (6bp) and `json` (6ec); an interval and
-`jsonb` are types of values only (6di, 6dm); `numeric`, `varchar` and `bytea` columns are refused (6cz). **Text compares as bytes** (`C` collation; the differential
+**D-M3-5. Types.** Columns are `bigint`, `integer`, `smallint`, `boolean`, `text`, `timestamp`, `timestamptz` (6bp) and `json` (6ec); an interval,
+`jsonb` and `numeric` are types of values only (6di, 6dm, 6ew); `numeric`, `varchar` and `bytea` columns are refused (6cz). **Text compares as bytes** (`C` collation; the differential
 database is made with `LC_COLLATE=C`; locale ordering is not claimed). NULL follows three-valued logic and sorts last ascending, first descending.
 
 **D-M3-6. The row image is the capture's**, `to_jsonb(row)::text`, reproduced byte for byte (6d) and equal to PostgreSQL's (C150). Each side salts
@@ -209,7 +209,7 @@ rolled back there; fixed statements the engine must answer, so that refusing mor
 
 **Answered:** `count(*)`, `count(x)`, `sum` of `smallint` and `integer` (a `bigint`), `min`, `max`; `group by` (an integer constant is an item's place);
 `having`; `order by`, `distinct`, `limit` over groups. Later: `string_agg` (6cj), `distinct` inside an aggregate (6dl), `json_agg` (6dm). **Refused**
-(`engine-unsupported`): `sum` of `bigint` and `avg` (a `numeric`, which the engine has not), an aggregate directly inside one, in a `where` or a `group by`.
+(`engine-unsupported`): `sum` of `bigint` and `avg` (a `numeric`, which the engine does not compute by an aggregate, 6ew), an aggregate directly inside one, in a `where` or a `group by`.
 
 **How.** Rows the `where` lets through give their group values and aggregate arguments; without `group by` they are accumulated as read, with one they
 are kept, sorted and accumulated by run (262,144 rows or 16 MiB, else `engine-too-big`). `having`, items and `order by` are computed once a group over
@@ -1762,7 +1762,7 @@ What each Python driver sends (seen at a relay in front of PostgreSQL 16) and wh
 declaration into the statement's text when it keeps it: each `$n` outside a string, a quoted name or a comment, whose declared type is one of the engine's
 (16 `boolean`, 20 `bigint`, 21 `smallint`, 23 `integer`, 25 `text`, 1114 `timestamp`, 1184 `timestamptz`), is followed by `::` and the type's name. A type
 of 0 (and 705, unknown) declares nothing. `varchar` (1043) is written `::varchar`, read as `text` (6et 2; 6ei's metadata
-statements keep theirs uncast, 6ei 2). Any other type (`numeric`, `bytea`, `json`, `interval`) is refused `parameter-types`. A `$` after a
+statements keep theirs uncast, 6ei 2); `numeric` (1700) is written `::numeric` (6ew). Any other type (`bytea`, `json`, `interval`) is refused `parameter-types`. A `$` after a
 name is not looked for apart: the engine's lexer refuses a name with a `$` in it.
 
 **Binary values are turned into text.** A value `Bind` sends in binary is read by its parameter's declared type and written in the form the engine reads
@@ -2671,7 +2671,7 @@ engine refuses, with its tag and stream. Built:
 - *3c.* An integer literal of 19 digits that fits a `bigint` is one; `9223372036854775808` and `-9223372036854775808` stay refused.
 
 Left, each with its reason: a text not in ISO 8601 read as a time (PostgreSQL's date reading is a design of its own); a `sum` of a `bigint` (a
-`numeric`, which the engine has not); a derived table or a writing CTE's RETURNING read by `*` with two columns of one name (6dj's rule: a column is
+`numeric`, which the engine does not compute by an aggregate, 6ew); a derived table or a writing CTE's RETURNING read by `*` with two columns of one name (6dj's rule: a column is
 read by its name, and a derived table's outer clauses name its columns); `nextval` twice in a row of a multi-row INSERT (`nondeterministic`: the
 plan's order); a parameter that met no type (`$1 || $2`, `$1 like ...`: 6cg's rule); a RETURNING item that is not quiet (6k); a GROUP BY by a
 functional dependency or of a CASE; `json_agg` of ties (`engine-order-dependent`); `alter column type`, an interval of months beside a timestamp,
@@ -4458,7 +4458,7 @@ are now kept with the portal (`messages.formats_at`, 65 ints of the index that w
 RowDescription, and a value of a binary column is written in PostgreSQL's binary form (`wire.binary_value`): `int2`, `int4`, `int8` and `oid`
 big-endian two's complement, `bool` one byte, `timestamp` and `timestamptz` an `int8` of microseconds from 2000-01-01 (as the engine keeps them),
 `real` 0 (the only `real` is 1's `CARDINALITY`), and `bytea`, `text`, `name`, `varchar`, `"char"` and `json` their bytes.
-A binary column of any other type (`interval`, `numeric`) is refused `binary-format` before the RowDescription (the engine answers no
+A `numeric` is written as `numeric_send` writes it (6ew). A binary column of any other type (`interval`) is refused `binary-format` before the RowDescription (the engine answers no
 `real` but 0); a statement that
 writes is refused so before it runs, whatever its columns.
 
@@ -4497,7 +4497,7 @@ the room only), `src/codes.cho` (`catalog-pattern`), `src/layout.cho` (the index
 held to `tests/engine_jdbcmeta.py`: 72, all killed.
 
 **Open.** The rest of `DatabaseMetaData` (6em's open); PostgreSQL 18's answers to these statements, recorded beside
-16's where they differ (CI's run prints them); binary results of `numeric`, `interval` and a `real` other than 0.
+16's where they differ (CI's run prints them); binary results of `interval` and a `real` other than 0.
 
 ## 6ej. `serial`, `bigserial` and identity columns as declared, and `getTypeInfo`
 
@@ -5206,12 +5206,12 @@ metadata), a value with no parentheses or an oid with no cast (`catalog-relation
 **3. A statement an application prepares (choice; measured).** `int2`, `int4` and `int8`, PostgreSQL's names of `smallint`, `integer` and
 `bigint`, are taken as those types wherever a type is named (`lex.type_code`: a cast, a column of `create table`); a cast's column is named by
 them as PostgreSQL names it. So the integers, a boolean, a text and a null are answered, and a text with a backslash, `(E'...')` (6eu). Refused as
-any Query's: `::double precision` and `::bytea`, `unknown-type`; `::real`, `::numeric` and `::date`,
+any Query's: `::double precision` and `::bytea`, `unknown-type`; `::real` and `::date`,
 `engine-unsupported` (`::bytea`, `::real` and `::date` measured by hand, `psql -c` against the server and the throwaway, each answered by
 PostgreSQL). By the extended protocol (the default mode, and `extendedForPrepared`) pgJDBC declares a text `varchar`, which the engine
-reads as `text` (6et).
+reads as `text` (6et). `::numeric` is answered as a value of 6ew.
 
-**Out of scope here.** The `float4`, `float8`, `numeric`, `date` and `bytea` values; a `varchar`
+**Out of scope here.** The `float4`, `float8`, `date` and `bytea` values (a `numeric`, 6ew); a `varchar`
 parameter of an ordinary statement by the extended protocol (6et).
 
 **Where.** `src/jdbcmeta.cho` (`written`, `written_value`, `take_as`, `value_of`, family 19's cast), `src/pgfoot.cho` (`squash_kept`), `src/lex.cho`
@@ -5230,7 +5230,7 @@ simple mode), `tests/clients/jdbcsimple16.txt` (new), `tests/engine_jdbcmeta.py`
      PostgreSQL 16 too.
    - **44 refused in the simple mode**, each answered by PostgreSQL (a pattern ending in its escape by 22025 or its plan): the 38 refusals of 6ei to
      6eq with their tags; `(NULL)`, a value with no parentheses, an oid with no cast `catalog-relation`; a value of `%` and 300 blanks `engine-too-big` (kept as it is); `('2.5'::double precision)` `unknown-type`;
-     `('1.5'::numeric)` `engine-unsupported`. A value whose quote is not closed: refused, PostgreSQL's 42601.
+     `('1.5'::numeric)` `engine-unsupported` (answered since 6ew: 43 refused). A value whose quote is not closed: refused, PostgreSQL's 42601.
    - **pgJDBC 42.7.15 itself** (`tests/clients/JdbcMeta.java`, three calls more: `getTables(public, bay\_a)`, `getColumns(public, bay\_%, %)`,
      `getTables(public, it's)`), in each mode against the server and against PostgreSQL 16.15: `extended` and `extendedForPrepared` **1157 lines
      identical** (1176 with 6es's, 1216 with 6et's, `tests/clients/jdbcmeta16.txt`); `simple` **1170 lines identical** (1189 with 6es's, 1217 with 6et's) (`tests/clients/jdbcsimple16.txt`: the same calls, `getIndexInfo`'s
@@ -5381,7 +5381,7 @@ and `Execute`, by a client written over `tests/engine_jdbcmeta.py`'s messages, o
 - **`stringtype=unspecified`.** pgJDBC declares each `setString` parameter 0 (unknown): the type is the one the statement gives it, as the
   simple mode's text would be. `JdbcMeta.java` in this mode prints the same 1217 lines as PostgreSQL 16.15, its prepared statements and every
   metadata call (6ei's texts with an untyped filter) among them.
-- `numeric` (1700): `select $1` is 1700, `k = $1` taken, `d = $1` 42883. Not taken by this slice (Open).
+- `numeric` (1700): `select $1` is 1700, `k = $1` taken, `d = $1` 42883. Taken by 6ew.
 
 **2. `varchar` is `text` in a statement (choice; measured).** The engine holds no `varchar` column type of its own: a catalogue's text (6ee) is
 answered as `varchar`, a table's text column as `text`. So `wire.typed` writes `::varchar` for a parameter declared 1043, as it writes any
@@ -5410,11 +5410,11 @@ runs it, the limit meaning nothing to it. pgJDBC's `executeUpdate` sends such a 
 |---|---|---|
 | `coalesce`, `nullif`, `greatest`, `least` or `CASE` with a `varchar` parameter as an argument or result | `parameter-types` | 1043 or 25 by its rules |
 | a cast to `varchar` of what is not a parameter (`d::varchar`) | `engine-unsupported` (as before) | `varchar` |
-| a `numeric` (1700), `bytea`, `json`, `interval` parameter | `parameter-types` (as before) | taken |
+| a `bytea`, `json`, `interval` parameter (a `numeric` is 6ew's) | `parameter-types` (as before) | taken |
 | a row limit on a statement that answers rows | `row-limit` (as before) | suspends the portal |
 | an error PostgreSQL gives at `Parse` (42883, 42804) | the same code, at `Execute` (as for `text`, 6cz) | at `Parse` |
 
-**Out of scope here.** `varchar(n)` casts and columns; `numeric` parameters; the statements refused for a `text` parameter as well (a scalar
+**Out of scope here.** `varchar(n)` casts and columns; `numeric` parameters (6ew); the statements refused for a `text` parameter as well (a scalar
 subquery's item, a `union` of a parameter, `group by` an item that is one, `like ... escape`, `position`, `concat`, `->>`, `string_agg`, `any(array[...])`,
 `on conflict do update`).
 
@@ -5443,7 +5443,7 @@ two more and an error), `tools/RecordJdbc.java` (a prepared statement by `setStr
 2. `PG_E2E_PORT=5923 python3 tests/engine_drivers.py build/engine build/enginecheck`: beside PostgreSQL 16.15, message by message, `select $1, $2,
    $3::text, $4 ::bigint, $7::integer, 1::text, t from tp where t = $5 or t = $6` declared 1043, 25, 25, 0, 1043, 1043, 1043, the sixth value in
    binary: the same names (`?column?`, `?column?`, `text`, `int8`, `int4`, `text`, `t`), types (1043, 25, 25, 20, 23, 25, 25) and rows; an `insert` with a row limit of 1, run. Refused: a row
-   limit of a `select` and of an `insert ... returning`, `row-limit`; `numeric` and `bytea`, `parameter-types`.
+   limit of a `select` and of an `insert ... returning`, `row-limit`; `bytea`, `parameter-types` (and `numeric` until 6ew).
 3. The recording (`JDBC_JAR=postgresql-42.7.15.jar sh tools/record_clients.sh PORT`): `tests/clients/pgjdbc.sql` holds **69** statements, the 69th
    `select name, weight from gadget where id = $1 and name = $2 and weight = $3` with `setLong`, `setString` (`it's`) and `setInt`. Through the test
    program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5921 python3 tests/engine_check.py build/enginecheck`): pgJDBC's 69, **all answered** (the prepared
@@ -5461,7 +5461,7 @@ taken where rows are answered, a declared cast naming its item, every cast of a 
 earlier ones rewritten for the code they break (`jdbc:` the metadata's `varchar`, `drivers:` a declared type not written, `serve:` an Execute
 with no portal, a row limit ignored, the declared types ignored).
 
-**Open.** `numeric` parameters (1700); the type rule of `coalesce`, `nullif`, `greatest`, `least` and `CASE` over a `varchar` parameter;
+**Open.** The type rule of `coalesce`, `nullif`, `greatest`, `least` and `CASE` over a `varchar` parameter;
 PostgreSQL's errors at `Parse` (the engine's at `Execute`, its `Describe` of such a statement answered); a parameter the statement does not type,
 described 25 (PostgreSQL may say 23), and `cast($1 as varchar)` declared 0 described 25 (PostgreSQL 1043); `varchar(n)`; a `varchar` cast of a
 column; 1's statements refused for `text` too; PostgreSQL 18's answers (CI's run prints them).
@@ -5522,7 +5522,7 @@ message is run; an open transaction fails; after a Parse what follows is skipped
 **Out of scope here.** `standard_conforming_strings` off; an escape string in a dollar quote's body (the lexer refuses the dollar quote,
 `dollar-quote`).
 
-**Where.** `src/estr.cho` (new); `src/servein.cho` (`unescaped`, `escape_error`), `src/serve.cho` (`step`), `src/drive.cho` (`escape_verdict`),
+**Where.** `src/estr.cho` (new); `src/servein.cho` (`unescaped`, `escape_error`), `src/serve.cho` (`step`), `src/everdict.cho` (`escape_verdict`),
 `src/wire.cho` (`error_at`), `src/codes.cho` (`e_lex_syntax`, `e_bad_encoding`), `proxy/enginecheck.cho`; what read `E'...'` before, now plain
 strings: `src/pgcat.cho` (`calls`: `array_to_string`'s newline), `src/pgpat.cho`, `src/front.cho` (`rewrite`), `src/jdbcmeta.cho` (`written`,
 `written_value`), `src/pglists.cho` (psql's `\df+` and `\dT+`); `scripts/check.sh` and `tests/authority.sh` (the builds); `tests/engine_multi.py`,
@@ -5640,7 +5640,7 @@ refused `engine-ambiguous-error`: `selec 'a' 'b'` (PostgreSQL's is `syntax error
 **Out of scope here.** `standard_conforming_strings` off; a constant in a dollar quote's body (the lexer refuses the dollar quote, `dollar-quote`).
 
 **Where.** `src/estr.cho` (`continues`, `constant`, `plain_at`, `uni_at`, `lexed`, `token_end`, `short_value`, `escape_after`, `ufail`, `scan`,
-`message`, `hint`); `src/drive.cho` (`escape_verdict`, `before_parses`); `tests/engine_multi.py` (`UNICODES`, `UNICODE_REFUSED`, `unicode_case`),
+`message`, `hint`); `src/everdict.cho` (`escape_verdict`, `before_parses`); `tests/engine_multi.py` (`UNICODES`, `UNICODE_REFUSED`, `unicode_case`),
 `tests/engine_check.py`, `tests/mutants.py`.
 
 **Measured.**
@@ -5663,13 +5663,152 @@ refused `engine-ambiguous-error`: `selec 'a' 'b'` (PostgreSQL's is `syntax error
 2. `tests/engine_check.py build/enginecheck 3000 1` (its fixed cases): through the test program, `u&'d\0061t\+000061'` is `data`, `U&'\D83D'`,
    `'a' 'b'` and `'` are `error` 42601, and `U&'a' UESCAPE 1.5` `refused unicode-escape`.
 
-**Mutants.** `PG_E2E_PORT=5961 MUTANT_ONLY='multi: ' MUTANT_FILES=src/estr.cho,src/drive.cho python3 tests/mutants.py wire $(which cancho)`, judged by
+**Mutants.** `PG_E2E_PORT=5961 MUTANT_ONLY='multi: ' MUTANT_FILES=src/estr.cho,src/everdict.cho python3 tests/mutants.py wire $(which cancho)`, judged by
 `tests/engine_multi.py`: this slice's 61 (pieces and where they continue, each kind of constant and the byte before it, the next token's
 reading, `UESCAPE` and its character, each Unicode escape and error, positions and the 22021 inside a character, the writing of names and values,
 the verdict's rules), with 10 of 6eu's rewritten for the code they guard and the other 70 `multi:`; all killed.
 
 **Open.** A text whose `U&` constant stands before a token the engine does not lex as PostgreSQL does (refused, above); PostgreSQL 18's vertical
 tab (CI's run judges its other answers, and prints those that differ to a text with a `\v` or a vertical tab).
+
+## 6ew. pgJDBC's `numeric` parameters: `setBigDecimal`
+
+**What.** pgJDBC's `setBigDecimal` declares its parameter `numeric` (1700) and, in its default mode, sends the value in binary. Before this slice
+the engine refused every such statement `parameter-types` (6cz). Now such a parameter is answered as PostgreSQL 16.15 answers it, in text and in
+binary, wherever the engine can answer exactly: compared with an integer column or another `numeric`, stored in an integer or text column, used in
+`limit` and `offset`, added, subtracted, multiplied and negated, cast, and described. Anything else with a `numeric` in it is refused with a tag.
+No column is of type `numeric`.
+
+**1. pgJDBC 42.7.15 (measured: `java -cp postgresql-42.7.15.jar` on a throwaway PostgreSQL 16.15, `log_statement = all`, the log read; a client
+over `tests/engine_wire.py`'s messages for the bytes).**
+- `setBigDecimal` declares 1700 in `Parse` and binds the value in binary (format code 1). After `prepareThreshold` (five runs) it asks for binary
+  results, so a `numeric` item must be sent as `numeric_send` writes it.
+- The log gives the value as text: `new BigDecimal("2.5E+1")` is `'25'` (`tests/clients/pgjdbc.sql`, statement 70).
+- In the simple mode it writes `('1.5'::numeric)`, and with `stringtype=unspecified` it still declares 1700.
+
+**2. `numeric_in` and `numeric_out` (measured: `select $1` declared 1700, by text values, beside PostgreSQL 16.15).**
+- Blanks around the value are dropped. A sign, digits, a point and an `e` exponent are read: ` 2 ` is `2`, `+2.` is `2`, `.5e1` is `5`, `1e3` is
+  `1000`, `1.5e-3` is `0.0015`, `1E+2` is `100`, `-0.0` is `0.0`, `001.500` is `1.500`.
+- The display scale is the digits after the point less the exponent, at least 0. A value is written with exactly that many digits after the point.
+- `NaN`, `Infinity` and `-Infinity` are values. `abc` and an empty text are 22P02, raised at `Bind`.
+- The binary form is a u16 count of base-10000 digits, an i16 weight, a u16 sign (0, `0x4000`, NaN `0xC000`), a u16 display scale, then the
+  digits, with no leading or trailing zero digit. `1.50` is `0002 0000 0000 0002 0001 1388`. A digit of 10000 is 22P03, and a short value is
+  08P01.
+
+**3. Types (measured, the same way).**
+- **Comparisons.** An integer compared with a `numeric` is made one (`id = $1` with `1.5` matches nothing; `2.0` matches 2).
+- **Errors at `Parse`.** A `text` or `boolean` compared with a `numeric` is 42883. A `numeric` stored in a `boolean` column is 42804. So are
+  `not $1` and `$1::boolean` (42804, 42846), and `$1 like '1%'` (42883).
+- **Stored in an integer column.** The value is rounded half away from zero (`4.5` to 5, `-5.5` to -6, `2147483647.4999` to 2147483647). Past the
+  column's type it is 22003 (`integer out of range`, `smallint ...`, `bigint ...`).
+- **Stored in a text column.** It is stored as its text (`001.50` is `1.50`).
+- **Arithmetic.** `+` and `-` keep the larger scale and `*` the sum of the scales (`1.25 * -0.75` is `-0.9375`). `/` and `%` have scales of their own
+  (`1 / 2` is `0.50000000000000000000`).
+- **`limit` and `offset`.** The value is rounded to a `bigint` (`1.5` is 2, `2.4` is 2, `-0.4` is 0). A negative one is 2201W or 2201X. Past a
+  `bigint` it is 22003, raised at `Bind`.
+- **Items.** A parameter, a sum, a product and a `CASE` of `numeric`s and integers are described 1700 (`?column?`). `$1::integer` is 23.
+- `$1::numeric`, with the parameter declared nothing, declares it 1700.
+
+**4. The value (choice).** A `numeric` is a value of the evaluator alone (type 30, `row.t_numeric`), never a column. It is held as its text as
+`numeric_out` writes it, in the arena where a text is held (`src/numeric.cho`):
+- `read` reads a text as `numeric_in` does; `recv` and `send` read and write the binary form.
+- `cmp` compares by value; `arith` and `neg` give `+`, `-`, `*` and the minus sign exactly; `to_int` rounds half away from zero.
+- The evaluator (`src/eval.cho`) passes a pair that holds a `numeric` to these: in `convert`, `unify`, `compare`, the arithmetic, a minus sign, an
+  `IN` list and a `CASE`. A `numeric` assigned to an integer column is `assignable`.
+- `wire.declared(1700)` writes `::numeric` into the kept text, as 6cz writes any declared type. `wire.binary_text` reads a binary value, and
+  `wire.binary_value` writes a binary result. A result is described 1700 (`answer.oid`). Before a row is written, an item is made its text
+  (`execs`, `execd.constant_row`).
+- `bounds.bound` assigns a `limit` or `offset` that is a `numeric` to a `bigint` (6).
+- `exec.enc` refuses to write one, which refuses a `group by` of one; `otype.numeric_keys` refuses one as a key of `distinct` or `order by`.
+
+**5. Errors (choice, as 6cz and 6et).**
+- An error the value raises (22003) is sent with PostgreSQL's SQLSTATE and the engine's message, `cancho-db: error 22003`.
+- PostgreSQL's errors at `Parse` (42883, 42804, 42846) are raised by the engine at `Execute`, with the same code and no position.
+- An error computed from constants alone, which PostgreSQL raises as it plans, is refused `engine-unsupported`. A bound parameter is a constant,
+  so this covers `select $1::integer` past the range and a text `numeric_in` refuses. A value assigned to a column is not a constant, so its 22003
+  is raised.
+- 22003 is sent after `BindComplete`, where PostgreSQL sends it at `Bind`. The engine does the same for an `int8` parameter.
+
+**6. The files split (choice).**
+- `src/drive.cho` was 1,999 lines. Its escape-string verdict (`escape_verdict`, `before_parses`, 6eu, 6ev) is moved, unchanged, to
+  `src/everdict.cho`.
+- `src/eval.cho`'s `scalar_fn` is moved to `src/calls.cho`, and `eval.scalar_fn` calls it.
+- `src/execs.cho`'s `bound` (a `limit` or `offset`) is moved to `src/bounds.cho`; with this slice's lines `src/execs.cho` would pass 2,000.
+- Each new file is in every build line: `scripts/check.sh`, `tests/authority.sh`, and `tests/mutants.py`'s source lists.
+
+**Refused, each answered by PostgreSQL 16.15:**
+
+| What | Tag | PostgreSQL |
+|---|---|---|
+| `NaN`, `Infinity`, `-Infinity`; a text of more than 1,000 characters, or an exponent past 1,000; any other form (`1_000`) | `engine-unsupported` | its value |
+| a text that is no number (`abc`, empty) | `engine-unsupported` | 22P02 at `Bind` |
+| `/`, `%` | `engine-unsupported` | its value, at its own scale |
+| a function of one (`coalesce`, `upper`, `json_build_object`), a cast to `numeric(5,2)` or `json`, `$1 + now()` | `engine-unsupported` | its value, or 42846 / 42883 |
+| a `numeric` constant written in the text (`$1 + 0.5`) | `engine-unsupported` (as before) | its value |
+| an aggregate of one but `count` (`sum`, `max`), and an aggregate times one where the statement is Described | `engine-unsupported` | its value |
+| a key of `distinct`, `order by` or `group by`; a derived table's column | `engine-unsupported` | its rows |
+| `(select $1)` | `subquery` | its value |
+| a `union` of one: a parameter alone; an expression (`id * $1`) | `cannot-lower`; `engine-unsupported` | its rows |
+| `limit` past a `bigint`; `$1::integer` past the range | `engine-unsupported` | 22003 |
+| a binary value with NaN's sign, a digit past 9999, the wrong length, a scale past 1,000 or a weight past 250 groups | `binary-format` | 08P01, 22P03, or its value |
+| a Describe of a statement whose `returning` holds one | `describe-statement` (as for any parameter) | its columns |
+
+**Where.**
+- New files: `src/numeric.cho`, `src/bounds.cho`, `src/everdict.cho` and `src/calls.cho`.
+- Changed: `src/eval.cho`, `src/wire.cho`, `src/answer.cho`, `src/row.cho` (`t_numeric`), `src/exec.cho`, `src/execs.cho`, `src/execd.cho`,
+  `src/otype.cho` (`numeric_keys`) and `src/drive.cho` (a `union` of one).
+- Tests: `tests/engine_drivers.py` (`NUMERIC`, `NUMERIC_REFUSED`, `numeric_beside`) and `tests/engine_jdbcmeta.py` (`('1.5'::numeric)`
+  answered). `tests/engine_wire.py` and `tests/engine_multi.py` now declare `bytea` (17) for their type the engine has not.
+- pgJDBC: `tests/clients/JdbcMeta.java` and its three outputs, `tools/RecordJdbc.java` (a statement by `setBigDecimal`) and
+  `tests/clients/pgjdbc.sql`.
+
+**Measured.**
+
+1. `PG_E2E_PORT=5985 python3 tests/engine_drivers.py build/engine build/enginecheck`, run by `scripts/check.sh`. Beside PostgreSQL 16.15,
+   message by message (the statement's Describe, the parameters it describes, the portal's Describe, the rows and the tag):
+   - **91 statements are answered as PostgreSQL answers them.** They cover each of 2's text forms and binary values, comparisons with
+     `integer`, `bigint` and `smallint` columns, `in`, `not in`, `between`, a join, an index's key and a scalar subquery. They also cover items and
+     arithmetic with nulls, `CASE`, casts to integers and text, `||`, `$1::numeric` declared nothing, `limit` and `offset` with 5 values, comparisons of two
+     `numeric`s of either sign, and binary results of 12 values (zero groups at either end among them). Inserts and updates into each integer and text column are among them, binary values included. A `returning`, a `count`
+     of one and an aggregate times one are run without the statement's Describe.
+   - **15 raise PostgreSQL's SQLSTATE**, with the engine's message: 22003 for `integer`, `smallint` and `bigint` (insert and update); 42883 for
+     `text` and `boolean` and for `like`; 42804 for a `boolean` column and `not`; 42846 for `boolean` and `timestamp`; 2201W and 2201X.
+   - **32 are refused** with the table's tags (27 `engine-unsupported`, 3 `binary-format`, one each of `subquery` and `cannot-lower`). The server is
+     alive after them.
+2. `PG_E2E_PORT=5985 JDBC_JAR=postgresql-42.7.15.jar python3 tests/engine_jdbcmeta.py build/engine build/enginecheck`:
+   - pgJDBC 42.7.15's `tests/clients/JdbcMeta.java` against the server and against PostgreSQL 16.15. A statement by `setBigDecimal` (a `numeric`
+     item, `qty * ?`, `id = ?` of a `bigint`, `qty < ?`, `limit ?`) runs seven times, by name and in binary after five, then an update rounded and
+     one out of range (22003).
+   - `extended` and `extendedForPrepared` print **1244 lines identical** (`tests/clients/jdbcmeta16.txt`). `simple` and `unspecified` print
+     **1245 lines identical** (`tests/clients/jdbcsimple16.txt`, `tests/clients/jdbcunspec16.txt`).
+   - In the simple mode, `('1.5'::numeric)` is answered as PostgreSQL answers it. It was refused before; 43 others are still refused.
+3. The recording: `JDBC_JAR=postgresql-42.7.15.jar sh tools/record_clients.sh 5987` writes `tests/clients/pgjdbc.sql` with **70** statements.
+   The 70th is the `setBigDecimal` statement, its values `'1'` and `'25'`. Through the test program
+   (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5985 python3 tests/engine_check.py build/enginecheck`), **all 70 are answered**.
+
+**Mutants.** `PG_E2E_PORT=5985 MUTANT_ONLY='(6ew)' python3 tests/mutants.py wire $(which cancho)`, each a server held to
+`tests/engine_drivers.py`:
+- **This slice's 54, all killed.** They cover reading a text (blanks, sign, exponent, scale, leading zeros, a minus zero), comparing (by magnitude,
+  by sign), rounding and the range of each integer, the casts, the carry and borrow of `+` and `-`, the scales of `+` and `*`, the product's
+  carry, nulls, the minus sign, and the binary form both ways (weight, sign, a digit of 10000, zero groups). They also cover the declaration and
+  its cast in the text, the description 1700, the evaluator's assignment, comparison, `IN`, `CASE`, calls and `||`, `limit`, the refusals of
+  aggregates and keys, an item made text (with and without `FROM`, grouped, `count`), `exec.enc` and a `union`.
+- **4 were equivalent and are removed, with the code they showed was not needed.** Two were in `bound`: its check of the assignment's error (an
+  error is refused below it) and its own setting of a null's type (the assignment sets it); one mutant of the simpler branch replaces them. The
+  other two were a `group by` check in `otype.numeric_keys` (`exec.enc` refuses the key) and `wire.described`'s wider bound (the kept text always
+  names `numeric`).
+- **10 earlier mutants were rewritten** for the code they guard, all killed: 8 in the `engine` group (`grouped:`, `assign:`, `times:`,
+  `interval:`, two `json:`, `jcol:`, `sib:`) and 2 `jdbc:` in the `wire` group.
+- **Moved with their code, all killed:** 7 `multi:` to `src/everdict.cho` (`MUTANT_FILES=src/everdict.cho ... wire`); 8 to `src/calls.cho` and
+  3 to `src/bounds.cho` (`MUTANT_FILES=src/calls.cho,src/bounds.cho ... engine`).
+
+**Open.**
+- `NaN` and the infinities.
+- Division and remainder, functions and aggregates of a `numeric`.
+- A `numeric` as a key, a `numeric` constant in the text, and `numeric` columns.
+- PostgreSQL's errors at `Bind` (22P02, 22003) and at `Parse`. The engine refuses the first and raises the others at `Execute`, without
+  PostgreSQL's message or position.
+- PostgreSQL 18's answers: not measured here. CI runs the same test against 18 and judges it; no difference is known.
 
 ## 7. Taking over, safely
 

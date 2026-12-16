@@ -281,4 +281,9 @@ select id from widget_part where label = (E'a\\b') and active = ('TRUE'::boolean
 select name, weight from gadget where id = $1 and name = $2 and weight = $3
 -- parameters: $1 = '1', $2 = 'it''s', $3 = '3'
 
--- pgjdbc: 69 statements
+-- call: a prepared statement, setBigDecimal
+-- statement 70
+select name, weight from gadget where id = $1 and weight < $2
+-- parameters: $1 = '1', $2 = '25'
+
+-- pgjdbc: 70 statements

@@ -157,6 +157,12 @@ pub fn t_oids() -> [] int {
     return 29;
 }
 
+// PostgreSQL's `numeric` (docs/m3-engine.md 6ew): a value of the evaluator alone (src/numeric.cho), its text as `numeric_out` writes it, sent as 1700.
+// No column is of it.
+pub fn t_numeric() -> [] int {
+    return 30;
+}
+
 // Whether `ty` is one of the types of the catalogue, a text (or an `oid`'s integer) stored and computed.
 pub fn is_catalogue(ty: int) -> [] bool {
     return ty >= 18 && ty <= 24;

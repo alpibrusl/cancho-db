@@ -9,6 +9,7 @@ import cdb.session;
 import cdb.time;
 import cdb.cut;
 import cdb.row;
+import cdb.numeric;
 
 // The messages of PostgreSQL's protocol (version 3.0) that the engine's server sends and reads (docs/m3-engine.md 6al). Each `put` writes one whole message into `out` from `at`
 // and gives where it ends, or -1 if it does not fit. Nothing here touches a socket.
@@ -243,7 +244,7 @@ pub fn any_binary[&f](fm: &f [int]) -> [] bool {
 // 2000-01-01, as the engine keeps them), `real`, `bytea`, and the texts (`text`, `name`, `varchar`, `"char"`, `json`), whose binary form is their text; and `aclitem[]`, whose
 // values are all null (docs/m3-engine.md 6em), and `oidvector`, `text[]`, `"char"[]` and `oid[]`, of no row (6eq).
 fn binary_type(oid: int) -> [] bool {
-    return oid == 20 || oid == 23 || oid == 21 || oid == 26 || oid == 16 || oid == 1114 || oid == 1184 || oid == 700 || oid == 17 || oid == 25 || oid == 19 || oid == 1043 || oid == 18 || oid == 114 || oid == 1034 || oid == 30 || oid == 1009 || oid == 1002 || oid == 1028;
+    return oid == 20 || oid == 23 || oid == 21 || oid == 26 || oid == 16 || oid == 1114 || oid == 1184 || oid == 700 || oid == 17 || oid == 25 || oid == 19 || oid == 1043 || oid == 18 || oid == 114 || oid == 1034 || oid == 30 || oid == 1009 || oid == 1002 || oid == 1028 || oid == 1700;
 }
 
 // Whether the answer in `w` can be sent in the formats `fm`: as many codes as columns (or none, or one for all), and a binary one only of a `binary_type`.
@@ -330,6 +331,10 @@ fn binary_value[&r, &o](oid: int, rows: &r [byte], at: int, out: &!o [byte], oat
         return 1;
     }
     let n = commit.be(rows, at + 1, 2);
+    if oid == 1700 {
+        // a `numeric`, its text sent as `numeric_send` sends it (docs/m3-engine.md 6ew)
+        return numeric.send(rows[at + 3..at + 3 + n], out, oat);
+    }
     if oid == 700 {
         let b = float4_bits(rows[at + 3..at + 3 + n]);
         if b < 0 {
@@ -470,6 +475,10 @@ pub fn declared(oid: int) -> [] &static [byte] {
     }
     if oid == 1043 {
         return "varchar";
+    }
+    if oid == 1700 {
+        // a value of the evaluator alone (docs/m3-engine.md 6ew)
+        return "numeric";
     }
     if oid == 1114 {
         return "timestamp";
@@ -620,7 +629,7 @@ fn cast_oid[&s](text: &s [byte], at: int) -> [] int {
     }
     // the oids `declared` names, in order
     var oid = 0;
-    while oid < 1200 {
+    while oid < 1800 {
         let name = declared(oid);
         if len(name) > 1 && e - at - 2 == len(name) && same_word(text, at + 2, name) {
             return oid;
@@ -675,7 +684,7 @@ pub fn bind_text[&b, &f, &t, &o](body: &b [byte], at: int, formats: &f [int], oi
                 p = p + l;
             }
         } else {
-            if o + 4 + 2 * l + 40 > limit {
+            if o + 4 + 2 * l + 40 > limit || oids[i] == 1700 && o + 2104 > limit {
                 return 0 - 2;
             }
             let e = binary_text(body, p, l, oids[i], out, o + 4);
@@ -699,6 +708,13 @@ fn binary_text[&b, &o](body: &b [byte], at: int, l: int, oid: int, out: &!o [byt
     }
     if oid == 25 || oid == 1043 {
         return put_span(body, at, at + l, out, oat, len(out));
+    }
+    if oid == 1700 {
+        // (its text is at most 4 digits a group of the 250 a weight may reach, the 1,000 of a scale, a sign and a point: src/numeric.cho)
+        if oat + 2100 > len(out) {
+            return 0 - 2;
+        }
+        return numeric.recv(body, at, l, out, oat);
     }
     if oid == 16 {
         if l != 1 || int_of(body[at]) > 1 {

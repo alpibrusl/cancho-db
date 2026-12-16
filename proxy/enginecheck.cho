@@ -29,6 +29,7 @@ import cdb.temp;
 import cdb.cmsg;
 import cdb.sessq;
 import cdb.estr;
+import cdb.everdict;
 import cdb.derived;
 
 // `enginecheck PAGEFILE [CRASH TORN]`: the engine's statements (src/exec.cho, src/execw.cho) over a page file, for tests/engine_check.py. PAGEFILE is made if it is missing; the branch is slot 0 of its catalog. Standard
@@ -1041,7 +1042,7 @@ fn run[&h, &i, &z, &q, &b, &a](heap: &!h Heap, io: &!i Io, pg: &!z pager.Pager, 
                             let er = alloc_slice[ee](16, 0);
                             ll = estr.plain(lt, 0, le - ls, er);
                             if ll < 0 {
-                                derived.refuse(sub, drive.escape_verdict(sub, lt, 0, le - ls, er));
+                                derived.refuse(sub, everdict.escape_verdict(sub, lt, 0, le - ls, er));
                             }
                         }
                         var pv = 0 - 1;

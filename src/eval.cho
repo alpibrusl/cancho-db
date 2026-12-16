@@ -9,6 +9,8 @@ import cdb.bytefn;
 import cdb.interval;
 import cdb.tochar;
 import cdb.json;
+import cdb.calls;
+import cdb.numeric;
 
 // The expression evaluator of the engine (docs/m3-engine.md, slice M3d): one IR expression (docs/spec/ir.md sections 2 and 6), with the literal kinds the lowering noted beside it (6e), over the rows that are
 // bound, to one typed value. What PostgreSQL would answer for the same expression is the oracle (tests/eval_check.py); where this file is not sure to answer as PostgreSQL does it REFUSES (`unsupported`): a
@@ -67,7 +69,7 @@ fn is_int(ty: int) -> [] bool {
 
 // The types whose cast to text `||` takes beside a text (6dr 4a): bytea and jsonb are not among them (beside an untyped literal they take their own operator)
 fn cat_text(ty: int) -> [] bool {
-    return is_int(ty) || ty == 2 || ty == 7 || ty == 8 || ty == 15 || ty == 16;
+    return is_int(ty) || ty == 2 || ty == 7 || ty == 8 || ty == 15 || ty == 16 || ty == 30;
 }
 
 fn is_time(ty: int) -> [] bool {
@@ -267,6 +269,10 @@ fn type_of_name[&x](e: &x [byte], at: int, n: int) -> [] int {
     if name_is(e, at, n, "jsonb") {
         return 17;
     }
+    // (a value's type alone, a parameter's that pgJDBC declares: docs/m3-engine.md 6ew)
+    if name_is(e, at, n, "numeric") {
+        return 30;
+    }
     return 0 - 1;
 }
 
@@ -340,6 +346,10 @@ fn convert[&w, &a, &i](ws: &!w [int], v: int, to: int, explicit: bool, ar: &!a [
         return 0;
     }
     met(ws, v, info);
+    if from == 30 || to == 30 {
+        // a `numeric` (docs/m3-engine.md 6ew)
+        return numeric.convert(ws, v, to, explicit, ar, info);
+    }
     if row.is_json(from) || row.is_json(to) {
         // json and jsonb (docs/m3-engine.md 6dm 2 and 6)
         return json.convert(ws, v, to, explicit, ar, info);
@@ -538,7 +548,7 @@ fn convert[&w, &a, &i](ws: &!w [int], v: int, to: int, explicit: bool, ar: &!a [
 // Whether a value of type `from` may be stored in a column of type `to` (PostgreSQL's assignment conversions among these types: a literal into anything, an integer into another integer type, anything into
 // text, a `jsonb` into `json`).
 pub fn assignable(from: int, to: int) -> [] bool {
-    return from == to || from == 0 || is_int(from) && is_int(to) || is_time(from) && is_time(to) || to == 3 || from == 17 && to == 16;
+    return from == to || from == 0 || is_int(from) && is_int(to) || is_time(from) && is_time(to) || to == 3 || from == 17 && to == 16 || from == 30 && is_int(to);
 }
 
 // Give the value at `v` the type `to` of the column it is to be stored in. 0, and the value may now be an error value (state 2: text that is not a number, an integer out of the column's range) even if it
@@ -607,6 +617,9 @@ fn unify[&w, &a, &i](ws: &!w [int], x: int, y: int, ar: &!a [byte], info: &!i [i
         }
         ty = tx;
     }
+    if tx == 30 || ty == 30 {
+        return numeric.unify(ws, x, y, ar, info);
+    }
     if is_int(tx) && is_int(ty) {
         return wider(tx, ty);
     }
@@ -647,6 +660,9 @@ fn compare[&w, &a](ws: &w [int], x: int, y: int, ar: &a [byte]) -> [] int {
     let t = ws[x];
     if t == 15 {
         return interval.cmp(ws[x + 2], ws[x + 3], ws[y + 2], ws[y + 3]);
+    }
+    if t == 30 {
+        return numeric.cmp(ar, ws[x + 2], ws[x + 3], ws[y + 2], ws[y + 3]);
     }
     if is_int(t) || t == 2 || is_time(t) {
         if ws[x + 2] < ws[y + 2] {
@@ -1187,6 +1203,9 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
                 // jsonb has operators of these names (`-`), not here
                 return unsupported();
             }
+            if tx == 30 || ty == 30 {
+                return numeric.arith(op, x, y, out, all_const, ws, ar, info);
+            }
             if is_time(tx) || is_time(ty) || tx == 15 || ty == 15 {
                 // a time or an interval (docs/m3-engine.md 6di)
                 return interval.op(op, x, y, out, all_const, ws);
@@ -1377,6 +1396,8 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
             set(ws, out, t, 0, v, 0, 1);
         } else if op == 1 && ws[x] == 15 {
             return interval.neg(x, out, all_const, ws);
+        } else if op == 1 && ws[x] == 30 {
+            return numeric.neg(x, out, all_const, ws, ar, info);
         } else if op == 1 {
             if ws[x] == 0 {
                 return unsupported();
@@ -1438,6 +1459,9 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
                 } else if is_int(t) && is_int(mt) {
                     mixed = mixed || t != mt;
                     t = wider(t, mt);
+                } else if t == 30 && is_int(mt) || is_int(t) && mt == 30 {
+                    // integers among `numeric`s are compared as `numeric`s (docs/m3-engine.md 6ew)
+                    t = 30;
                 } else if t != mt {
                     return unsupported();
                 }
@@ -1456,7 +1480,7 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
         m = 0;
         while m < ops {
             let v = top - 6 * m;
-            if ws[v] == 0 {
+            if ws[v] == 0 || t == 30 && is_int(ws[v]) {
                 let r = convert(ws, v, t, false, ar, info);
                 if r < 0 {
                     return unsupported();
@@ -1516,7 +1540,10 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
                     t = bt;
                 } else if is_int(t) && is_int(bt) {
                     t = wider(t, bt);
-                } else if is_time(t) && is_time(bt) && t != bt {
+                } else if t == 30 && is_int(bt) || is_int(t) && bt == 30 {
+                    // integers among `numeric`s are `numeric`s (docs/m3-engine.md 6ew)
+                    t = 30;
+                } else if (is_time(t) && is_time(bt) || t == 30 || bt == 30) && t != bt {
                     return unsupported();
                 } else if t != bt {
                     return mismatch();
@@ -1612,7 +1639,14 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
         }
         set(ws, out, s0, s1, s2, s3, all_const);
     } else if tag == 4 {
-        // COALESCE, GREATEST, LEAST (docs/m3-engine.md 6ab); any other call is not here
+        // COALESCE, GREATEST, LEAST (docs/m3-engine.md 6ab); any other call is not here; none of a `numeric` (6ew)
+        var m0 = 0;
+        while m0 < ops {
+            if ws[top - 6 * m0] == 30 {
+                return unsupported();
+            }
+            m0 = m0 + 1;
+        }
         let which = scalar_fn(e, p);
         if which >= 23 && which <= 25 {
             return text_fn(which, ops, top, out, all_const, ws, ar, info);
@@ -1737,96 +1771,9 @@ fn step[&x, &k, &c, &i, &w, &a, &n](e: &x [byte], p: int, tag: int, ops: int, to
     return 0;
 }
 
-// Whether the call at `at` of `e` is one the evaluator computes: 1 COALESCE, 2 GREATEST, 3 LEAST; 0 any other (an aggregate, a function that is not built).
+// Which call the evaluator computes (src/calls.cho, moved there unchanged, docs/m3-engine.md 6ew).
 pub fn scalar_fn[&x](e: &x [byte], at: int) -> [] int {
-    let nl = commit.be(e, at + 1, 2);
-    if name_is(e, at + 3, nl, "coalesce") {
-        return 1;
-    }
-    if name_is(e, at + 3, nl, "greatest") {
-        return 2;
-    }
-    if name_is(e, at + 3, nl, "least") {
-        return 3;
-    }
-    // the pattern operators and the lengths of a text (docs/m3-engine.md 6by)
-    if name_is(e, at + 3, nl, "textregexeq") {
-        return 4;
-    }
-    if name_is(e, at + 3, nl, "textregexne") {
-        return 5;
-    }
-    if name_is(e, at + 3, nl, "length") || name_is(e, at + 3, nl, "char_length") {
-        return 6;
-    }
-    if name_is(e, at + 3, nl, "octet_length") {
-        return 7;
-    }
-    // the functions of a generated column's expression (docs/m3-engine.md 6cc)
-    if name_is(e, at + 3, nl, "substr") || name_is(e, at + 3, nl, "substring") {
-        return 8;
-    }
-    if name_is(e, at + 3, nl, "encode") {
-        return 9;
-    }
-    if name_is(e, at + 3, nl, "decode") {
-        return 10;
-    }
-    if name_is(e, at + 3, nl, "sha256") {
-        return 11;
-    }
-    // chr (docs/m3-engine.md 6cj)
-    if name_is(e, at + 3, nl, "chr") {
-        return 12;
-    }
-    if name_is(e, at + 3, nl, "split_part") {
-        return 13;
-    }
-    // a time in a format, and in UTC (docs/m3-engine.md 6di: `at time zone` is lowered to `timezone`)
-    if name_is(e, at + 3, nl, "to_char") {
-        return 14;
-    }
-    if name_is(e, at + 3, nl, "timezone") {
-        return 15;
-    }
-    // docs/m3-engine.md 6dl 2 and 3
-    if name_is(e, at + 3, nl, "md5") {
-        return 16;
-    }
-    if name_is(e, at + 3, nl, "left") {
-        return 17;
-    }
-    if name_is(e, at + 3, nl, "right") {
-        return 18;
-    }
-    // docs/m3-engine.md 6dm
-    if name_is(e, at + 3, nl, "json_build_object") {
-        return 19;
-    }
-    if name_is(e, at + 3, nl, "jsonb_pretty") {
-        return 20;
-    }
-    if name_is(e, at + 3, nl, "lower") {
-        return 21;
-    }
-    if name_is(e, at + 3, nl, "upper") {
-        return 22;
-    }
-    // docs/m3-engine.md 6dp 8
-    if name_is(e, at + 3, nl, "strpos") {
-        return 23;
-    }
-    // `~*` and `!~*`, and repeat (6ds 3, 4)
-    if name_is(e, at + 3, nl, "texticregexeq") {
-        return 24;
-    }
-    if name_is(e, at + 3, nl, "texticregexne") {
-        return 25;
-    }
-    if name_is(e, at + 3, nl, "repeat") {
-        return 26;
-    }
-    return 0;
+    return calls.scalar_fn(e, at);
 }
 
 // Slots (docs/m3-engine.md 6i): beside the bound tables, the caller may give the values of whole expressions by where they start. `cx[slots_at()]` is how many, and each is six ints from
