@@ -84,9 +84,6 @@ pub fn refusal_name(code: int) -> [] &static [byte] {
     if code == cat_size() {
         return "catalog-size";
     }
-    if code == param_type() {
-        return "parameter-types";
-    }
     return "engine-unsupported";
 }
 
@@ -156,11 +153,6 @@ pub fn cat_pattern() -> [] int {
 // A relation's or a database's size on disk, which is PostgreSQL's files' (psql's `\dt+`, `\di+`, `\d+`, `\l+`: docs/m3-engine.md 6en 4).
 pub fn cat_size() -> [] int {
     return 0 - 54;
-}
-
-// An item whose type PostgreSQL takes from a parameter declared `varchar` among others (`coalesce`, `nullif`, `greatest`, `least`, a CASE: docs/m3-engine.md 6et).
-pub fn param_type() -> [] int {
-    return 0 - 55;
 }
 
 // A statement of a server whose DELETEs and UPDATEs erase (docs/m3-engine.md 6du), on a tree whose history is not all findable by key (a file from before 6bi): the

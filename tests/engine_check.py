@@ -2355,6 +2355,16 @@ FIXED += [
     ("update fc38 set m = nullif(m, 3) where k = 3 returning k, m", "write"),
     ("select k, m from fc38 order by k", "order"),
     ("select count(nullif(n, 1)), sum(nullif(n, 5)), max(nullif(s, 'b')) from fc38", "set"),
+    # (6ex) a string, a parameter or a null first: of the type `=` makes it; a CASE written as a NULLIF is of its results' type; a simple CASE's operand of no
+    # type is a text before it compares
+    ("select k, nullif('a', s), nullif(null, n), nullif('5', n), nullif(null, s) from fc38 order by k", "order"),
+    (P("select k, nullif($1, n) from fc38 order by k", "1"), "order"),
+    (P("select k, nullif($1, s), nullif($2, 'b') from fc38 order by k", "a", "b"), "order"),
+    ("select k, case when n = 5 then null else n end, nullif(n, 5) + 1 from fc38 order by k", "order"),
+    ("select case '1' when 1 then 'a' end", "order"),                                                # text = integer: 42883
+    ("select k, case null when n then 'a' else 'b' end from fc38 order by k", "order"),              # 42883
+    ("select k, case 'b' when s then 1 else 2 end, case null when s then 1 else 2 end from fc38 order by k", "order"),
+    (P("select k, case $1 when s then 1 else 2 end from fc38 order by k", "b"), "order"),
     # EXISTS that names the statement around it by one equality (6ci)
     ("create table fc39 (k integer primary key, y integer, s text, t timestamptz)", "ddl"),
     ("create table fc40 (k integer primary key, v integer, z integer, s text, b bigint, t timestamptz)", "ddl"),
@@ -2696,9 +2706,6 @@ UNSUP = [
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s)", "42883"),                 # integer = text
     ("select k from ft where exists (select 1 from fz where fz.k = ft.s and fz.k > 99)", "42883"),   # and over no value
     ("select k from fz where exists (select 1 from fw join fz z2 on z2.k = fz.k where fw.wk = fz.k)", None),   # in a join's ON
-    ("select nullif('a', s) from ft", None),                # a string first: its type is the one it meets
-    (P("select nullif($1, k) from fz", "1"), None),          # a parameter first
-    ("select nullif(null, k) from fz", None),
     ("select nullif(k) from fz", "42601"),                   # one argument: PostgreSQL's grammar has two
     ("select k, nullif(n, 'x') from fz", "22P02"),           # 'x' read as an integer, before any row
     (P("insert into fz (k, n) select $1::integer, nullif($2::integer, -1)::smallint", "5", "70000"), "22003"),   # out of range for smallint

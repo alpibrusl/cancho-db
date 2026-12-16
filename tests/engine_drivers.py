@@ -159,6 +159,7 @@ def wire_beside(d):
     check("the server is alive after them", eng.query("select count(*) from tp")[4] == pg.query("select count(*) from tp")[4])
     described(eng, pg)
     numeric_beside(eng, pg)
+    common_beside(eng, pg)
     for c in (eng, pg):
         c.close()
     srv.stop()
@@ -264,7 +265,6 @@ NUMERIC_REFUSED = [
     *[("select id from pn where id = $1", N1, [v], [0], "engine-unsupported") for v in ("NaN", "Infinity", "-Infinity", "abc", "", "1e1001")],
     ("select $1 / 2", N1, ["1"], [0], "engine-unsupported"),
     ("select $1 % 2", N1, ["5.5"], [0], "engine-unsupported"),
-    ("select coalesce($1, 0)", N1, ["1.5"], [0], "engine-unsupported"),
     ("select upper($1)", N1, ["1.5"], [0], "engine-unsupported"),
     ("select $1, $1 + 0.5", N1, ["1"], [0], "engine-unsupported"),
     ("select $1::numeric(5,2)", N1, ["1.234"], [0], "engine-unsupported"),
@@ -291,6 +291,40 @@ NUMERIC_REFUSED = [
 ]
 
 
+def beside(eng, pg, cases, what):
+    """Each case beside PostgreSQL (6ew, 6ex): (sql, oids, values, formats, result formats, judged). "same": every message (the parameters described, the
+    columns, the rows, the tag); "run": the same, the statement not Described; "code": PostgreSQL's SQLSTATE, the engine's message its own; "untyped": the
+    same but for the description of a parameter of no type, which the engine describes `text` (6ex, open). Returns how many of each."""
+    counts = {"same": 0, "run": 0, "code": 0, "untyped": 0}
+    for sql, oids, values, formats, rformats, judged in cases:
+        values = [v.encode() if isinstance(v, str) else v for v in values]
+        got = []
+        for c in (eng, pg):
+            c.last_params, c.strict = None, not rformats and c is eng
+            msgs = [parse(b"", sql, oids)] + ([] if judged == "run" else [STMT]) + [message(b"B", bind(b"", values, formats)[5:-2] + struct.pack(">H", len(rformats))
+                                                         + b"".join(struct.pack(">H", f) for f in rformats)), DESC, EXEC]
+            a = run(c, msgs)
+            got.append(a[0] if judged == "code" else (a[0], a[2], a[3], a[4], a[5], None if judged == "untyped" else c.last_params))
+            if judged == "code":
+                got.append(a[1])
+        eng.strict = True
+        if judged == "code":
+            ok = got[0] == got[2] is not None and got[1] == "cancho-db: error " + got[0]
+        else:
+            ok = got[0] == got[1] and got[0][0] is None
+        counts[judged] += 1
+        check("%s %r %r, formats %r, results %r: as PostgreSQL 16's%s" % (what, sql[:70], values, formats, rformats, " SQLSTATE" if judged == "code" else ""), ok, got)
+    return counts["same"] + counts["run"], counts["code"], counts["untyped"]
+
+
+def refused(eng, cases, what):
+    """Each case refused by the engine with its tag: (sql, oids, values, formats, tag)."""
+    for sql, oids, values, formats, tag in cases:
+        values = [v.encode() if isinstance(v, str) else v for v in values]
+        a = run(eng, [parse(b"", sql, oids), bind(b"", values, formats), EXEC])
+        check("%s %r %r: refused %s" % (what, sql[:70], values, tag), a[:2] == ("0A000", "cancho-db: refused " + tag), a[:2])
+
+
 def numeric_beside(eng, pg):
     """6ew: numeric (1700) parameters beside PostgreSQL, by text and binary values, Described, with text and binary results; then what is refused."""
     for c in (eng, pg):
@@ -299,33 +333,111 @@ def numeric_beside(eng, pg):
         c.query("create table pm (k bigint primary key, pid integer)")
         c.query("create index pm_pid on pm (pid)")
         c.query("insert into pm values (10, 1), (20, 2), (30, 2)")
-    same = code = 0
-    for sql, oids, values, formats, rformats, judged in NUMERIC:
-        values = [v.encode() if isinstance(v, str) else v for v in values]
-        got = []
-        for c in (eng, pg):
-            c.last_params, c.strict = None, not rformats and c is eng
-            msgs = [parse(b"", sql, oids)] + ([] if judged == "run" else [STMT]) + [message(b"B", bind(b"", values, formats)[5:-2] + struct.pack(">H", len(rformats))
-                                                         + b"".join(struct.pack(">H", f) for f in rformats)), DESC, EXEC]
-            a = run(c, msgs)
-            got.append(a[0] if judged == "code" else (a[0], a[2], a[3], a[4], a[5], c.last_params))
-            if judged == "code":
-                got.append(a[1])
-        eng.strict = True
-        if judged == "code":
-            ok = got[0] == got[2] is not None and got[1] == "cancho-db: error " + got[0]
-            code += 1
-        else:
-            ok = got[0] == got[1]
-            same += 1
-        check("(6ew) numeric parameters %r %r, formats %r, results %r: as PostgreSQL 16's%s" % (sql[:70], values, formats, rformats, " SQLSTATE" if judged == "code" else ""), ok, got)
-    for sql, oids, values, formats, tag in NUMERIC_REFUSED:
-        values = [v.encode() if isinstance(v, str) else v for v in values]
-        a = run(eng, [parse(b"", sql, oids), bind(b"", values, formats), EXEC])
-        check("(6ew) numeric parameters %r %r: refused %s" % (sql[:70], values, tag), a[:2] == ("0A000", "cancho-db: refused " + tag), a[:2])
+    same, code, _ = beside(eng, pg, NUMERIC, "(6ew) numeric parameters")
+    refused(eng, NUMERIC_REFUSED, "(6ew) numeric parameters")
     check("(6ew) the server is alive after them", eng.query("select count(*) from pn")[4] == pg.query("select count(*) from pn")[4])
     print("engine_drivers: numeric parameters (6ew), %d statements answered as PostgreSQL 16 answers them, %d raising its SQLSTATE, %d refused with their tags"
           % (same, code, len(NUMERIC_REFUSED)))
+
+V1, V2, I4, I8, U1, U2 = [1043], [1043, 1043], [23], [20], [0], [0, 0]
+# (6ex) coalesce, nullif, greatest, least and CASE over parameters as pgJDBC declares them: `varchar` (setString), `numeric` (setBigDecimal), `int4` and
+# `int8` (setInt, setLong) and no type (stringtype=unspecified); judged as by `beside`. On the table `pc` (id, n integer, b bigint, d text, f boolean)
+COMMON = [
+    # varchar: the first argument or result with a type gives it (a CASE's ELSE first), `varchar` before `text` a `varchar`; NULLIF a `text`
+    *[("select coalesce($1, 'z'), coalesce($1, d), coalesce(d, $1), greatest($1, d), least(d, $1) from pc order by id", V1, [v], [0], [], "same") for v in ("m", None)],
+    ("select coalesce($1, $2), coalesce($2, $1)", [1043, 25], [None, "b"], [0], [], "same"),
+    ("select coalesce($1, $2), greatest($1, $2, 'q')", V2, ["a", "b"], [0], [], "same"),
+    ("select coalesce(coalesce(null, 'a'), $1), coalesce(greatest(null, null), $1), least($1, coalesce(null, null)), coalesce(null, $1)", V1, ["b"], [0], [],
+     "same"),
+    ('select case when id = 2 then d else $1 end from "nullif" order by id', V1, ["q"], [0], [], "same"),
+    *[("select nullif($1, 'x'), nullif($1, d), nullif(d, $1) from pc order by id", V1, [v], [0], [], "same") for v in ("x", "y", "", None)],
+    ("select case when id > 1 then $1 else 'q' end, case when id > 1 then $1 else d end, case when id > 1 then $1 end, case when id = 2 then d else $1 end "
+     "from pc order by id", V1, ["a"], [0], [], "same"),
+    ("select case when $1 = 'x' then null else $1 end, case d when $1 then 'yes' else 'no' end, case $1 when 'x' then 1 else 2 end from pc order by id", V1, ["x"],
+     [0], [], "same"),
+    ("select coalesce($1, d) as v, coalesce(coalesce($1, 'a'), d), coalesce($1::text, d), coalesce(nullif($1, ''), d) from pc order by id", V1, [""], [0], [], "same"),
+    ("select upper(coalesce($1, d)), coalesce($1, d) || '!', length(greatest($1, d)) from pc order by id", V1, ["qq"], [0], [], "same"),
+    ("select v from (select coalesce($1, d) as v, id from pc) s order by id", V1, ["m"], [0], [], "same"),
+    ("select coalesce($1, d), count(*) from pc group by 1 order by 1", V1, [None], [0], [], "same"),
+    ("select distinct coalesce($1, d) from pc order by 1", V1, [None], [0], [], "same"),
+    ("select coalesce($1, d), coalesce($2, d) from pc order by id", V2, [b"\xc3\xb1", None], [1], [1], "same"),
+    ("select id from pc where coalesce(d, $1) = 'x' or greatest($1, d) = 'zz' order by id", V1, ["x"], [0], [], "same"),
+    ("select id from pc where nullif(d, $1) is null order by id", V1, ["z"], [0], [], "same"),
+    ("select id, d from pc order by coalesce(d, $1), id", V1, ["m"], [0], [], "same"),
+    ("select id from pc order by case when id = 1 then $1 else d end desc, id", V1, ["y"], [0], [], "same"),
+    ("insert into pc (id, d) values ($1, coalesce($2, 'k'))", [23, 1043], ["10", None], [0], [], "same"),
+    ("update pc set d = nullif($1, '') where id = $2", [1043, 23], ["", "10"], [0], [], "same"),
+    ("update pc set d = case when id = 10 then $1 else d end where id >= $2", [1043, 23], ["w", "3"], [0], [], "same"),
+    *[(sql, V1, ["1"], [0], [], "code") for sql in ("select coalesce($1, n) from pc", "select coalesce($1, true)", "select greatest($1, 1)",
+                                                   "select case when id = 1 then $1 else 1 end from pc", "select case when id = 1 then 1 else $1 end from pc",
+                                                   "select nullif($1, 1)", "select case n when $1 then 'a' else 'b' end from pc",
+                                                   "insert into pc (id, n) values (11, coalesce($1, 'k'))")],
+    ("select coalesce($1, $2)", [1043, 23], ["a", "1"], [0], [], "code"),
+    # numeric: integers among `numeric`s are `numeric`s; NULLIF of an integer compared with one is one
+    *[("select coalesce($1, 0), coalesce($1, n), coalesce(n, $1), greatest($1, n), least($1, b), nullif(n, $1), nullif($1, 10) from pc order by id", N1, [v], [0],
+       [], "same") for v in ("10", "1.50", "-0.5", None)],
+    ("select coalesce($1, $2), coalesce($2, $1), greatest($1, $2), least($2, $1)", [23, 1700], ["3", "2.50"], [0], [], "same"),
+    ("select coalesce($1, $2), greatest($1, $2, 2), least($1, $2)", [1700, 20], [None, "-2"], [0], [], "same"),
+    ("select case when id = 1 then $1 when id = 2 then b else n end, case when id = 1 then n else $1 end from pc order by id", N1, ["0.5"], [0], [], "same"),
+    ("select case when id = 1 then null end, case when n = $1 then id else b end from pc order by id", N1, ["10"], [0], [], "same"),
+    ("select coalesce($1, b) * 2, coalesce($1, n) + 1, -greatest($1, n), nullif(n, $1) - 1 from pc order by id", N1, ["1.5"], [0], [], "same"),
+    ("select coalesce(n, $1)::integer, coalesce(n, $1)::text, nullif(n, $1)::text, coalesce($1, n) || 'x' from pc order by id", N1, ["1.5"], [0], [], "same"),
+    ("select id from pc where greatest($1, n) > 15 or coalesce(b, $1) < 0 order by id", N1, ["12.5"], [0], [], "same"),
+    ("select id from pc where nullif(n, $1) is null and least(b, $1) < 150 order by id", N1, ["10.0"], [0], [], "same"),
+    ("select id from pc where id in (coalesce($1, 1), 3) order by id", N1, [None], [0], [], "same"),
+    ("select coalesce($1, n), nullif(n, $1), greatest($1, b) from pc order by id", N1, [nbin("10.50")], [1], [1], "same"),
+    ("insert into pc (id, n, b) values ($1, coalesce($2, 0), greatest($2, 7))", [23, 1700], ["12", "4.5"], [0], [], "same"),
+    ("update pc set n = greatest($1, n), b = coalesce($2, b) where id = $3", [1700, 1700, 23], ["11.5", None, "1"], [0], [], "same"),
+    ("insert into pc (id, n) values (13, coalesce($1, 0))", N1, ["2147483647.5"], [0], [], "code"),
+    *[(sql, N1, ["1"], [0], [], "code") for sql in ("select coalesce(d, $1) from pc", "select greatest($1, d) from pc", "select coalesce($1, now())",
+                                                   "select case when id = 1 then $1 else d end from pc", "select case when id = 1 then $1 else f end from pc")],
+    # int4 and int8: as integers are
+    ("select coalesce($1, n), greatest($1, n, 3), least($1, b), nullif(n, $1), coalesce(b, $1) from pc order by id", I4, ["10"], [0], [], "same"),
+    ("select case when id = 1 then $1 else n end, nullif(n, $1), coalesce(n, $1) from pc order by id", I8, ["30"], [0], [], "same"),
+    ("select coalesce($1, d) from pc", I4, ["1"], [0], [], "code"),
+    # no type: what the statement makes of it (described `text`, open), and a simple CASE's operand of no type made a text before it compares
+    ("select coalesce($1, 'z'), coalesce($2, $3), nullif($4, 'x'), greatest($5, $6)", [0] * 6, ["x", None, "y", "x", "a", "b"], [0], [], "same"),
+    *[("select coalesce($1, n), coalesce(n, $2), greatest($3, b), nullif($4, n), nullif(n, $5), case when id = 1 then $6 else n end from pc order by id", [0] * 6,
+       [v] * 6, [0], [], "untyped") for v in ("10", None)],
+    ("select nullif($1, $2)", [0, 23], ["5", "6"], [0], [], "untyped"),
+    ("select coalesce($1, $2), greatest($3, $4)", [0, 1043, 0, 1043], ["x", None, None, "y"], [0], [], "untyped"),
+    ("select id from pc where coalesce(n, $1) > 15 order by id", U1, ["20"], [0], [], "untyped"),
+    ("update pc set n = coalesce($1, n) where id = 2", U1, ["33"], [0], [], "untyped"),
+    ("select case $1 when 'x' then 1 else 2 end, case $2 when d then 1 else 2 end from pc order by id", U2, ["x", "x"], [0], [], "same"),
+    ("select nullif('a', d), nullif(null, n), nullif('5', n) from pc order by id", [], [], [0], [], "same"),
+    ("select case $1 when n then 1 else 2 end from pc", U1, ["1"], [0], [], "code"),
+    *[(sql, [], [], [0], [], "code") for sql in ("select case '1' when 1 then 'a' end", "select case null when 1 then 'a' else 'b' end")],
+    ("select * from pc order by id", [], [], [0], [], "same"),
+]
+# refused by the engine, with their tags, where PostgreSQL answers (or raises an error the engine does not compute)
+COMMON_REFUSED = [
+    ("select id from pc order by coalesce($1, n), id", N1, ["15"], [0], "engine-unsupported"),
+    ("select distinct greatest($1, n) from pc", N1, ["15"], [0], "engine-unsupported"),
+    ("select coalesce($1, 'z')", I4, ["5"], [0], "engine-unsupported"),
+    ("select coalesce($1, 'z')", N1, ["5"], [0], "engine-unsupported"),
+    ("select nullif('q', n) from pc", [], [], [0], "engine-unsupported"),
+    ("select coalesce($1, d) from pc union all select d from pc", V1, ["m"], [0], "engine-unsupported"),
+    ("select (select coalesce($1, d) from pc where id = 1)", V1, ["m"], [0], "subquery"),
+    ("select coalesce($1, d)::varchar from pc", V1, ["m"], [0], "engine-unsupported"),
+    ("select $1 is null", U1, ["a"], [0], "engine-unsupported"),
+    # a parameter of no type in two places (as anywhere: 6dp 8)
+    ("select coalesce($1, n), nullif(n, $1) from pc", U1, ["10"], [0], "engine-unsupported"),
+]
+
+
+def common_beside(eng, pg):
+    """6ex: coalesce, nullif, greatest, least and CASE over parameters beside PostgreSQL; then what is refused."""
+    for c in (eng, pg):
+        c.query("create table pc (id integer primary key, n integer, b bigint, d text, f boolean)")
+        c.query("insert into pc values (1, 10, 100, 'x', true), (2, null, 200, null, false), (3, 30, null, 'z', null)")
+        # (a table whose name is the cast the lowering writes a NULLIF's null under: its column is no NULLIF's null)
+        c.query('create table "nullif" (id integer primary key, d text)')
+        c.query("insert into \"nullif\" values (1, 'x'), (2, 'y')")
+    same, code, untyped = beside(eng, pg, COMMON, "(6ex) parameters in coalesce, nullif, greatest, least, CASE")
+    refused(eng, COMMON_REFUSED, "(6ex) parameters in coalesce, nullif, greatest, least, CASE")
+    check("(6ex) the server is alive after them", eng.query("select * from pc order by id")[4] == pg.query("select * from pc order by id")[4])
+    print("engine_drivers: coalesce, nullif, greatest, least and CASE over parameters (6ex), %d statements answered as PostgreSQL 16 answers them, %d raising its "
+          "SQLSTATE, %d answered but for a parameter of no type described text, %d refused with their tags" % (same, code, untyped, len(COMMON_REFUSED)))
 
 
 def described(eng, pg):

@@ -622,7 +622,7 @@ def run_proxy(cancho):
                 exe = work / "proxy_mutant"
                 b = subprocess.run([cancho, "build", "--std", str(work / "proxy/proxy.cho"), str(work / "src/commit.cho"),
                                     token_package()[0], str(work / "src/login.cho")]
-                                   + [str(work / "src" / n) for n in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "ir.cho", "guard.cho", "snapshot.cho", "build.cho", "store.cho", "l1.cho", "upstream.cho", "shared.cho", "commitpath.cho", "catalog.cho", "extended.cho", "capture_sql.cho", "state.cho", "fork.cho", "forkpath.cho", "erase.cho", "asof.cho", "tee.cho", "teeonly.cho")]
+                                   + [str(work / "src" / n) for n in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "ir.cho", "guard.cho", "snapshot.cho", "build.cho", "store.cho", "l1.cho", "upstream.cho", "shared.cho", "commitpath.cho", "catalog.cho", "extended.cho", "capture_sql.cho", "state.cho", "fork.cho", "forkpath.cho", "erase.cho", "asof.cho", "tee.cho", "teeonly.cho")]
                                    + ["-o", str(exe)], capture_output=True, text=True)
                 if b.returncode != 0:
                     return label, "BROKEN %-52s does not build: %s" % (label, b.stderr.strip()[:160]), False
@@ -1009,12 +1009,12 @@ LOWER = [
     ("lower: an ON sees a table joined after it", "src/lower.cho", "                    sc[5] = first;\n                    sc[2] = f + 1;", "                    sc[5] = first;"),
     ("lower: an ON sees a table before the comma", "src/lower.cho", "                    sc[5] = first;\n                    sc[2] = f + 1;", "                    sc[2] = f + 1;"),
     ("lower: an unqualified column in an ON is looked for in every table", "src/lower.cho", "        var found = 0;\n        var i = sc[5];", "        var found = 0;\n        var i = 0;"),
-    ("lower: an output column is named by a CASE's first condition", "src/lower.cho", "                x = kids[nodes[6 * x + 2] + nodes[6 * x + 3] - 1];", "                x = kids[nodes[6 * x + 2]];"),
-    ("lower: the innermost cast or CASE names the column", "src/lower.cho", "            if weak == 0 {\n                weak = 2;\n            }", "            weak = 2;"),
-    ("lower: a cast has no name of its own", "src/lower.cho", "        return put_text(out, at, cast_name(code));", "        return put_text(out, at, \"?column?\");"),
-    ("lower: a CASE has no name of its own", "src/lower.cho", "        return put_text(out, at, \"case\");", "        return put_text(out, at, \"?column?\");"),
+    ("lower: an output column is named by a CASE's first condition", "src/colname.cho", "                x = kids[nodes[6 * x + 2] + nodes[6 * x + 3] - 1];", "                x = kids[nodes[6 * x + 2]];"),
+    ("lower: the innermost cast or CASE names the column", "src/colname.cho", "            if weak == 0 {\n                weak = 2;\n            }", "            weak = 2;"),
+    ("lower: a cast has no name of its own", "src/colname.cho", "        return put_text(out, at, cast_name(code));", "        return put_text(out, at, \"?column?\");"),
+    ("lower: a CASE has no name of its own", "src/colname.cho", "        return put_text(out, at, \"case\");", "        return put_text(out, at, \"?column?\");"),
     ("lower: ORDER BY does not see the name of a column without an alias", "src/lower.cho", "                        named = names_output(sql, toks, nodes, kids, kids[nodes[6 * it + 2]], ord_name);", "                        named = false;"),
-    ("lower: integer is named integer", "src/lower.cho", "    if code == 2 {\n        return \"int4\";", "    if code == 2 {\n        return \"integer\";"),
+    ("lower: integer is named integer", "src/colname.cho", "    if code == 2 {\n        return \"int4\";", "    if code == 2 {\n        return \"integer\";"),
     ("lower: a table read as of a commit is named without it", "src/lower.cho", "    if tok < 0 || sc[7] == 1 {\n        // (`sc[7]`: `lower_plain`", "    if true {\n        // (`sc[7]`: `lower_plain`"),
     ("lower: the scope forgets the commit", "src/lower.cho", "    sc[120 + sc[2]] = nodes[6 * node + 5];", "    sc[120 + sc[2]] = 0 - 1;"),
     ("lower: the commit's digits are one short", "src/lower.cho", "    while i < 64 && r >= 0 {\n        r = w8(out, sc, int_of(sql[parse.tstart(toks, tok) + i]));", "    while i < 63 && r >= 0 {\n        r = w8(out, sc, int_of(sql[parse.tstart(toks, tok) + i]));"),
@@ -1160,7 +1160,7 @@ def run_lower(cancho):
                 continue
             f.write_text(text.replace(old, new))
             exe = work / "lowercheck"
-            srcs = [str(work / "src" / n) for n in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho")]
+            srcs = [str(work / "src" / n) for n in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho")]
             b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/lowercheck.cho")] + srcs + ["-o", str(exe)],
                                capture_output=True, text=True)
             if b.returncode != 0:
@@ -1183,7 +1183,7 @@ def run_guard(cancho):
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in GUARD if not only or only in m[0]]
     survivors = []
-    names = ("commit.cho", "lex.cho", "parse.cho", "stmt.cho", "lower.cho", "ir.cho", "guard.cho", "build.cho", "asof.cho")
+    names = ("commit.cho", "lex.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "ir.cho", "guard.cho", "build.cho", "asof.cho")
     for label, rel, old, new in table:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -1826,7 +1826,7 @@ def run_eval(cancho):
                 continue
             f.write_text(text.replace(old, new))
             exe = work / "evalcheck"
-            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/evalcheck.cho")] + [str(work / "src" / x) for x in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho")] + ["-o", str(exe)],
+            b = subprocess.run([cancho, "build", "--std", str(ROOT / "proxy/evalcheck.cho")] + [str(work / "src" / x) for x in ("lex.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho")] + ["-o", str(exe)],
                                capture_output=True, text=True)
             if b.returncode != 0:
                 print("BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]))
@@ -1978,8 +1978,6 @@ ENGINE = [
     ('keyed: a LIMIT is taken', 'src/subq.cho', '} else if parse.kw(sql, toks, i, n, "group") || parse.kw(sql, toks, i, n, "having") || parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "limit") || parse.kw(sql, toks, i, n, "offset")', '} else if parse.kw(sql, toks, i, n, "group") || parse.kw(sql, toks, i, n, "having") || parse.kw(sql, toks, i, n, "order") || parse.kw(sql, toks, i, n, "offset")'),
     ('nullif: the else is b', 'src/lower.cho', '            sc[4] = 1;\n            return kids[first];\n        }\n        if step == 1 && nodes', '            sc[4] = 1;\n            return kids[first + 1];\n        }\n        if step == 1 && nodes'),
     ('nullif: a <> b', 'src/lower.cho', '                    r = w8(out, sc, 5);\n                }\n                if r >= 0 {\n                    r = w8(out, sc, 0);\n                }', '                    r = w8(out, sc, 5);\n                }\n                if r >= 0 {\n                    r = w8(out, sc, 1);\n                }'),
-    ('nullif: a string or a parameter first is taken', 'src/lower.cho', '                if ak == parse.n_str() || ak == parse.n_param() || ak == parse.n_null() {', '                if ak == parse.n_null() {'),
-    ('nullif: a null first is taken', 'src/lower.cho', '                if ak == parse.n_str() || ak == parse.n_param() || ak == parse.n_null() {', '                if ak == parse.n_str() || ak == parse.n_param() {'),
     ('nullif: not read as a call', 'src/parse.cho', 'word_is(sql, a, l, "least") || word_is(sql, a, l, "nullif") || word_is(sql, a, l, "left")', 'word_is(sql, a, l, "least") || word_is(sql, a, l, "left")'),
     ('ptype: a use that meets no type is let through', 'src/ptype.cho', '            if contents(w.pty)[v] <= 0 || contents(w.pty)[100 + v] != 0 ||', '            if contents(w.pty)[v] <= 0 ||'),
     ('ptype: two types are one', 'src/ptype.cho', '    } else if had != ty {\n        contents(w.pty)[v] = 0 - 1;', '    } else if false {\n        contents(w.pty)[v] = 0 - 1;'),
@@ -2234,19 +2232,19 @@ ENGINE = [
     ('tree: the path walked in memory is not noted', 'src/btree.cho',
      '            setp(sc, d, id, ix0);\n',
      ''),
-    ("names: an expression's column is named after nothing", 'src/lower.cho',
+    ("names: an expression's column is named after nothing", 'src/colname.cho',
      '    return put_text(out, at, "?column?");',
      '    return put_text(out, at, "column");'),
-    ('names: a CASE is named after its first branch', 'src/lower.cho',
+    ('names: a CASE is named after its first branch', 'src/colname.cho',
      '            if nodes[6 * x + 5] == 1 && nodes[6 * x + 3] > 0 {\n                x = kids[nodes[6 * x + 2] + nodes[6 * x + 3] - 1];\n            } else {\n                going = false;\n            }\n        } else {\n            going = false;\n        }\n    }\n    if weak == 1 {\n        return put_text(out, at, cast_name(code));',
      '            if nodes[6 * x + 5] == 1 && nodes[6 * x + 3] > 0 {\n                x = kids[nodes[6 * x + 2]];\n            } else {\n                going = false;\n            }\n        } else {\n            going = false;\n        }\n    }\n    if weak == 1 {\n        return put_text(out, at, cast_name(code));'),
-    ('names: a cast is named case', 'src/lower.cho',
+    ('names: a cast is named case', 'src/colname.cho',
      '    if weak == 1 {\n        return put_text(out, at, cast_name(code));',
      '    if weak == 3 {\n        return put_text(out, at, cast_name(code));'),
     ('names: an alias is ignored', 'src/outnames.cho',
      '            if nodes[6 * it + 1] >= 0 {\n                let n = lower.name_text(sql, toks, nodes[6 * it + 1], out, at + 2);',
      '            if false {\n                let n = lower.name_text(sql, toks, nodes[6 * it + 1], out, at + 2);'),
-    ('names: a qualified column is named after its table', 'src/lower.cho',
+    ('names: a qualified column is named after its table', 'src/colname.cho',
      '            if kind == parse.n_col() && nodes[6 * x + 4] >= 0 {\n                tok = nodes[6 * x + 4];\n            }\n            let n = name_text(sql, toks, tok, out, at);',
      '            let n = name_text(sql, toks, tok, out, at);'),
     ('names: a star names only its first column', 'src/outnames.cho',
@@ -3533,7 +3531,7 @@ ENGINE = [
     ('times: a moment is not stored in a column of no zone', 'src/eval.cho', '|| is_int(from) && is_int(to) || is_time(from) && is_time(to) || to == 3 || from == 17', '|| is_int(from) && is_int(to) || to == 3 || from == 17'),
     ('times: a moment cast to text has no zone, and a time of no zone has one', 'src/eval.cho', '        let end = time.format(a, from == 8, false, ar, start);', '        let end = time.format(a, from == 7, false, ar, start);'),
     ('times: a text read as a time of no zone is moved by its offset', 'src/eval.cho', '            let rc = time.parse(ar, a, b, to == 8, ws[v + 3..v + 4]);', '            let rc = time.parse(ar, a, b, to == 7, ws[v + 3..v + 4]);'),
-    ('times: a CASE of the two types is a mismatch', 'src/eval.cho', '                } else if (is_time(t) && is_time(bt) || t == 30 || bt == 30) && t != bt {\n                    return unsupported();\n', '                } else if (t == 30 || bt == 30) && t != bt {\n                    return unsupported();\n'),
+    ('times: a CASE of the two types is a mismatch', 'src/eval.cho', '                } else if is_time(t) && is_time(bt) && t != bt {\n                    return unsupported();\n', '                } else if false {\n                    return unsupported();\n'),
     ('times: a COALESCE of the two types is a mismatch', 'src/eval.cho', '                } else if is_time(t) && is_time(mt) && t != mt {\n                    return unsupported();\n', '                } else if false {\n                    return unsupported();\n'),
     ('times: timestamp names the type of moments', 'src/eval.cho', '    if name_is(e, at, n, "timestamp") {\n        return 7;', '    if name_is(e, at, n, "timestamp") {\n        return 8;'),
     ("times: the row's image writes a moment with no zone", 'src/row.cho', 'ty == 8, true, out, w), \'"\');', 'ty == 7, true, out, w), \'"\');'),
@@ -3735,7 +3733,7 @@ ENGINE = [
     ('interval: to_char is no function', 'src/calls.cho', '    if name_is(e, at + 3, nl, "to_char") {\n        return 14;', '    if name_is(e, at + 3, nl, "to_char") {\n        return 0;'),
     ("interval: AT TIME ZONE's arguments in the order written", 'src/lower.cho', '                return kids[first + 1];\n            }\n            return kids[first];\n        }',
      '                return kids[first];\n            }\n            return kids[first + 1];\n        }'),
-    ("interval: AT TIME ZONE's column is ?column?", 'src/lower.cho', '            return put_text(out, at, "timezone");', '            return put_text(out, at, "?column?");'),
+    ("interval: AT TIME ZONE's column is ?column?", 'src/colname.cho', '            return put_text(out, at, "timezone");', '            return put_text(out, at, "?column?");'),
     ('interval: an interval is stored', 'src/exec.cho', '    if ty == row.t_interval() || ty == row.t_numeric() {', '    if ty == row.t_numeric() {'),
     ('interval: an interval sorted by is answered as its text', 'src/execs.cho', ' && !distinct && !sorted_by(w, k, no) && ', ' && !distinct && '),
     ('interval: a distinct interval is answered as its text', 'src/execs.cho', 'row.t_interval() && k < ni && !distinct && ', 'row.t_interval() && k < ni && '),
@@ -5166,7 +5164,7 @@ WIRE = [
     ('drivers: a cast after a blank is not the parameter\'s type', 'src/wire.cho', '                while c < len(text) && cut.blank(int_of(text[c])) {', '                while false {'),
     ('drivers: a row limit refuses a statement that answers no rows', 'src/serve.cho', ' && wire.rows_kind(ar[sa..sa + sl]) != 0 {\n        return messages.fails(', ' {\n        return messages.fails('),
     ('drivers: a row limit is taken where rows are answered', 'src/serve.cho', ' && wire.rows_kind(ar[sa..sa + sl]) != 0 {\n        return messages.fails(', ' && wire.rows_kind(ar[sa..sa + sl]) == 1 {\n        return messages.fails('),
-    ('drivers: a declared cast names its item', 'src/lower.cho', '            if weak == 0 && !parse.declared_cast(sql, toks, nodes, kids, x) {', '            if weak == 0 {'),
+    ('drivers: a declared cast names its item', 'src/colname.cho', '            if weak == 0 && !parse.declared_cast(sql, toks, nodes, kids, x) {', '            if weak == 0 {'),
     ('drivers: every cast of a parameter is the declared one', 'src/parse.cho', "    return e + 1 < len(sql) && int_of(sql[e]) == ':' && int_of(sql[e + 1]) == ':';", '    return true;'),
     ('drivers: a cast of what is no parameter is a declared one', 'src/parse.cho', '    if nodes[6 * y] != n_param() {\n        return false;', '    if false {\n        return false;'),
     ('jdbc: a cast the text writes next to its parameter is the declared one', 'src/wire.cho', "            if j + 1 < len(src) && int_of(src[j]) == ':' && int_of(src[j + 1]) == ':' {", '            if false {'),
@@ -5178,15 +5176,7 @@ WIRE = [
     ('jdbc: a varchar cast of anything is a parameter\'s', 'src/row.cho', '        if int_of(e[q]) == 2 {\n            return true;', '        if true {\n            return true;'),
     ('jdbc: a varchar cast of a varchar parameter is not read', 'src/row.cho', '    while q + 3 + len(w) < len(e) && int_of(e[q]) == 10 && commit.be(e, q + 1, 2) == len(w) {',
      '    if q + 3 + len(w) < len(e) && int_of(e[q]) == 10 && commit.be(e, q + 1, 2) == len(w) {'),
-    ('jdbc: an item that is a varchar parameter is a text', 'src/otype.cho', '    if tag == 10 && row.varchar_param(e, at) {\n        return row.t_varchar();', '    if false {\n        return row.t_varchar();'),
-    ('jdbc: coalesce of a varchar parameter is answered', 'src/otype.cho', ' || tag == 4 && follows(e, at) && any_varchar(e, at) {\n        return codes.param_type();', ' {\n        return codes.param_type();'),
-    ('jdbc: a CASE of a varchar parameter is answered', 'src/otype.cho', '    if tag == 9 && results_have(e, at) || ', '    if tag == 9 && false || '),
-    ('jdbc: only the ELSE of a CASE is a result', 'src/otype.cho', '        if (i % 2 == 1 || i == 2 * pairs) && any_varchar(e, p) {', '        if i == 2 * pairs && any_varchar(e, p) {'),
-    ('jdbc: the ELSE of a CASE is no result', 'src/otype.cho', '        if (i % 2 == 1 || i == 2 * pairs) && any_varchar(e, p) {', '        if i % 2 == 1 && any_varchar(e, p) {'),
-    ('jdbc: a condition of a CASE is a result', 'src/otype.cho', '        if (i % 2 == 1 || i == 2 * pairs) && any_varchar(e, p) {', '        if any_varchar(e, p) {'),
-    ('jdbc: no varchar parameter is among the arguments', 'src/otype.cho', '        if int_of(e[p]) == 10 && row.varchar_param(e, p) {\n            return true;', '        if false {\n            return true;'),
     ('jdbc: an item of no table that is a varchar parameter is a text', 'src/execd.cho', '            if vc > 0 {\n                contents(w.pos)[exec.p_itype() + i] = vc;', '            if false {\n                contents(w.pos)[exec.p_itype() + i] = vc;'),
-    ('jdbc: an item of no table whose type follows a varchar parameter is answered', 'src/execd.cho', '            if vc < 0 {\n                return vc;', '            if false {\n                return vc;'),
     # a Query message of several statements (docs/m3-engine.md 6cm): held to tests/engine_multi.py, against PostgreSQL
     ('multi: several statements are run as the first alone', 'src/serve.cho', '    if count == 1 {\n        return answer(', '    if count >= 1 {\n        return answer('),
     ('multi: what follows a failure is run', 'src/serve.cho', '    while a <= e && p >= 0 && st[2] == 0 {', '    while a <= e && p >= 0 {'),
@@ -6020,10 +6010,37 @@ WIRE = [
     ('drivers: (6ew) the type named numeric is not read', 'src/eval.cho', '    if name_is(e, at, n, "numeric") {', '    if false {'),
     ('drivers: (6ew) a numeric is not assigned to an integer column', 'src/eval.cho', ' || from == 17 && to == 16 || from == 30 && is_int(to);', ' || from == 17 && to == 16;'),
     ('drivers: (6ew) numerics compare as equal', 'src/eval.cho', '        return numeric.cmp(ar, ws[x + 2], ws[x + 3], ws[y + 2], ws[y + 3]);', '        return 0;'),
-    ('drivers: (6ew) an IN list of integers and numerics is not numeric', 'src/eval.cho', '                } else if t == 30 && is_int(mt) || is_int(t) && mt == 30 {', '                } else if false {'),
+    ('drivers: (6ew) an IN list of integers and numerics is not numeric', 'src/eval.cho', '                } else if t == 30 && is_int(mt) || is_int(t) && mt == 30 {\n                    // integers among `numeric`s are compared', '                } else if false {\n                    // integers among `numeric`s are compared'),
     ('drivers: (6ew) a CASE of integers and numerics is not numeric', 'src/eval.cho', '                } else if t == 30 && is_int(bt) || is_int(t) && bt == 30 {', '                } else if false {'),
     ("drivers: (6ew) a numeric's minus is not computed", 'src/eval.cho', '        } else if op == 1 && ws[x] == 30 {', '        } else if false {'),
-    ('drivers: (6ew) a call of a numeric is computed', 'src/eval.cho', '            if ws[top - 6 * m0] == 30 {', '            if false {'),
+    ('drivers: (6ew) a call of a numeric is computed', 'src/eval.cho', '            if ws[top - 6 * m0] == 30 && which > 3 {', '            if false {'),
+    ('drivers: (6ex) a coalesce of a numeric is refused', 'src/eval.cho', '            if ws[top - 6 * m0] == 30 && which > 3 {', '            if ws[top - 6 * m0] == 30 {'),
+    ('drivers: (6ex) a least of a numeric is refused', 'src/eval.cho', '            if ws[top - 6 * m0] == 30 && which > 3 {', '            if ws[top - 6 * m0] == 30 && which > 2 {'),
+    ('drivers: (6ex) a coalesce of integers and numerics is a mismatch', 'src/eval.cho', '                } else if t == 30 && is_int(mt) || is_int(t) && mt == 30 {\n                    // integers among `numeric`s are `numeric`s, as in a CASE', '                } else if false {\n                    // integers among `numeric`s are `numeric`s, as in a CASE'),
+    ('drivers: (6ex) a coalesce of a numeric then an integer is a mismatch', 'src/eval.cho', '                } else if t == 30 && is_int(mt) || is_int(t) && mt == 30 {\n                    // integers among `numeric`s are `numeric`s, as in a CASE', '                } else if is_int(t) && mt == 30 {\n                    // integers among `numeric`s are `numeric`s, as in a CASE'),
+    ('drivers: (6ex) the type an = compares is not kept', 'src/eval.cho', '            ws[out + 3] = t;\n        } else if op == 6', '            ws[out + 3] = 0;\n        } else if op == 6'),
+    ('drivers: (6ex) a NULLIF of an integer and a numeric is an integer', 'src/eval.cho', '        if (t == 0 || is_int(t) && ws[top + 3] == 30) && calls.nullif_at(e, p) {', '        if t == 0 && calls.nullif_at(e, p) {'),
+    ('drivers: (6ex) a NULLIF of no type first is a text', 'src/eval.cho', '        if (t == 0 || is_int(t) && ws[top + 3] == 30) && calls.nullif_at(e, p) {', '        if is_int(t) && ws[top + 3] == 30 && calls.nullif_at(e, p) {'),
+    ('drivers: (6ex) any CASE is a NULLIF', 'src/eval.cho', '        if (t == 0 || is_int(t) && ws[top + 3] == 30) && calls.nullif_at(e, p) {', '        if t == 0 || is_int(t) && ws[top + 3] == 30 {'),
+    ("drivers: (6ex) NULLIF's null is a cast", 'src/eval.cho', '        if name_is(e, p + 3, nl, "nullif") {', '        if false {'),
+    ('drivers: (6ex) a NULLIF is no CASE of its kind', 'src/calls.cho', '    if at + 6 > len(e) || int_of(e[at]) != 9 {', '    if true {'),
+    ('drivers: (6ex) a CASE whose THEN is any cast is a NULLIF', 'src/calls.cho', '&& name_is(e, p + 3, commit.be(e, p + 1, 2), "nullif");', '&& true;'),
+    ('drivers: (6ex) a CASE whose THEN is anything is a NULLIF', 'src/calls.cho', '    return p + 9 <= len(e) && int_of(e[p]) == 10 && name_is', '    return p + 9 <= len(e) && name_is'),
+    ('drivers: (6ex) a parameter of no type is a text to the rule', 'src/otype.cho', '            } else if tag == 2 || tag == 1 && (int_of(e[q + 1]) == 0 || int_of(e[q + 1]) == 2) {', '            } else if tag == 1 && (int_of(e[q + 1]) == 0 || int_of(e[q + 1]) == 2) {'),
+    ('drivers: (6ex) a null is a text to the rule', 'src/otype.cho', '            } else if tag == 2 || tag == 1 && (int_of(e[q + 1]) == 0 || int_of(e[q + 1]) == 2) {', '            } else if tag == 2 || tag == 1 && int_of(e[q + 1]) == 2 {'),
+    ('drivers: (6ex) a string is a text to the rule', 'src/otype.cho', '            } else if tag == 2 || tag == 1 && (int_of(e[q + 1]) == 0 || int_of(e[q + 1]) == 2) {', '            } else if tag == 2 || tag == 1 && int_of(e[q + 1]) == 0 {'),
+    ('drivers: (6ex) a varchar parameter is a text to the rule', 'src/otype.cho', '            } else if tag == 10 && row.varchar_param(e, q) {\n                k = 2;', '            } else if false {\n                k = 2;'),
+    ('drivers: (6ex) a call of the three is a text to the rule', 'src/otype.cho', '                k = first_typed(st, sp, ops, 1, 0);', '                k = 1;'),
+    ('drivers: (6ex) only the first argument of the three is read', 'src/otype.cho', '                k = first_typed(st, sp, ops, 1, 0);', '                k = first_typed(st, sp, 1, 1, 0);'),
+    ("drivers: (6ex) a NULLIF is of its first argument's type", 'src/otype.cho', '            } else if tag == 9 && !calls.nullif_at(e, q) {', '            } else if tag == 9 {'),
+    ('drivers: (6ex) the ELSE is not first', 'src/otype.cho', '                    k = st[sp - ops];', '                    k = 0;'),
+    ('drivers: (6ex) the results come before the ELSE', 'src/otype.cho', '                if k == 0 {\n                    k = first_typed(st, sp, ops', '                if true {\n                    k = first_typed(st, sp, ops'),
+    ('drivers: (6ex) the conditions of a CASE are read', 'src/otype.cho', 'k = first_typed(st, sp, ops, 2, 1);', 'k = first_typed(st, sp, ops, 1, 0);'),
+    ('drivers: (6ex) arguments of no type make none', 'src/otype.cho', '            if k == 0 && (tag == 4 || tag == 9) {', '            if false {'),
+    ('drivers: (6ex) the first argument with a type is the last', 'src/otype.cho', '        if k != 0 {\n            return k;', '        if false {\n            return k;'),
+    ('drivers: (6ex) a varchar item is no varchar', 'src/otype.cho', '    if at >= 0 && at < len(e) && strings(e, at) == 2 {', '    if at >= 0 && at < len(e) && strings(e, at) == 3 {'),
+    ('drivers: (6ex) a simple CASE of no type is not made a text', 'src/lower.cho', '                if r >= 0 && (xk == parse.n_str() || xk == parse.n_param() || xk == parse.n_null()) {', '                if false {'),
+    ("drivers: (6ex) NULLIF's null is not marked", 'src/lower.cho', '            r = w8(out, sc, 10);\n            if r >= 0 {\n                r = wname_lit(out, sc, "nullif");\n            }\n            if r >= 0 {\n                r = w8(out, sc, 1);\n            }', '            r = w8(out, sc, 1);'),
     ('drivers: (6ew) a numeric is not concatenated', 'src/eval.cho', ' || ty == 16 || ty == 30;', ' || ty == 16;'),
     ('drivers: (6ew) an aggregate of a numeric is computed', 'src/execs.cho', '            } else if contents(w.ws)[b] == row.t_numeric() && (kind != 1 || apart) {', '            } else if false {'),
     ('drivers: (6ew) a numeric key of a select is taken', 'src/execs.cho', '    otype.keys(w, distinct, 0);\n    if otype.numeric_keys(w, distinct) < 0 {', '    otype.keys(w, distinct, 0);\n    if false {'),
@@ -6431,7 +6448,7 @@ def run_export(cancho):
     """Each mutant is an export tool of its own, held against what the test assembles from the test program's output (build/enginecheck, not mutated here)."""
     only = os.environ.get("MUTANT_ONLY")
     table = [m for m in EXPORT if not only or only in m[0]]
-    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "codes.cho", "otype.cho", "aggd.cho", "oagg.cho",
+    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "codes.cho", "otype.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "facts.cho", "ir.cho")
     survivors = []
     for label, rel, old, new in table:
@@ -6490,7 +6507,7 @@ def run_wire(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho",
+    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
@@ -6559,7 +6576,7 @@ SHADOW_ENGINE_TEEONLY = [
 ]
 
 # What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
-ENGINE_SRCS = ("lex", "estr", "parse", "stmt", "lower", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "calls", "numeric", "pager",
+ENGINE_SRCS = ("lex", "estr", "parse", "stmt", "lower", "colname", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "calls", "numeric", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "bounds", "aggd", "oagg", "checks", "refs", "gencol",
                "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "pgpat", "pgsys", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "pglists", "sessq", "jdbcrows", "pgtypes", "jdbcmore", "jdbcmeta", "pgcat",
                "front", "temp", "wipe", "drive", "everdict", "facts", "session", "wire", "cut", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
@@ -6900,7 +6917,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "ir.cho")
+    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant

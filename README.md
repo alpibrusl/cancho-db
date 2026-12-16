@@ -98,7 +98,9 @@ transaction):
     declares `varchar`: read as a text, described `varchar` as PostgreSQL describes it, and `executeUpdate`'s row limit taken for a statement that
     answers no rows (6et); and its `setBigDecimal`, which it declares `numeric` and sends in binary: compared with integers, stored in an integer
     column rounded as PostgreSQL rounds it (22003 past its range) or in a text column, added, subtracted and multiplied exactly, used as `limit` and
-    `offset`, and answered in text or binary (6ew);
+    `offset`, and answered in text or binary (6ew); and either, or an `int4`, `int8` or untyped one, given to `coalesce`, `nullif`, `greatest`,
+    `least` or a CASE, typed by PostgreSQL's rule (`varchar` before `text` a `varchar`, integers among `numeric`s a `numeric`) and described,
+    answered and refused (42804, 42883) as PostgreSQL 16 does (6ex);
   - `check` constraints of any expression it computes, including `~`, `!~` and `length`;
   - references to another table's key, with `on delete cascade` and `set null`.
 - **History**: `AS OF` a commit, and an erase that removes a row and every past version of it from the file,
@@ -163,10 +165,8 @@ the engine. Its later checks are to be counted again.
   6ei, 6eq), one whose answer's order would be PostgreSQL's plan's (`engine-order-dependent`), a type looked up while a temporary table is held (`catalog-temporary`), `getColumns` of such an
   identity column (`catalog-column`), `getTypeInfo` while a table's name begins with `_` or is 63 bytes long (`catalog-system`), a pattern
   ending in its escape (`catalog-pattern`), binary results of other types (`binary-format`; 6ei); in pgJDBC's simple-protocol mode a
-  `float4`, `float8`, `date` or `bytea` value, and by the extended
-  protocol a `varchar` parameter given to `coalesce`, `nullif`, `greatest`, `least` or `CASE`, whose type PostgreSQL chooses by rules the engine
-  does not follow (`parameter-types`; 6et); a `numeric` that is NaN or infinite, divided, given to a function or an aggregate other than `count`,
-  or used as a key of `distinct`, `order by` or `group by`, and a `numeric` column (`engine-unsupported`; 6ew); any other `SET` or `SHOW`
+  `float4`, `float8`, `date` or `bytea` value; a `numeric` that is NaN or infinite, divided, given to a function other than `coalesce`, `greatest`
+  and `least` or an aggregate other than `count`, or used as a key of `distinct`, `order by` or `group by`, and a `numeric` column (`engine-unsupported`; 6ew); any other `SET` or `SHOW`
   (`session-setting`), a `SET` in a transaction (`session-in-transaction`), a time zone other than UTC (one given at login is not read),
   and an `application_name` given at login (6eh); `pg_catalog`'s other relations
   (`pg_index`, `pg_tables`), a relation's oid as PostgreSQL numbers it, every other view of `information_schema`, the views' `..._catalog`

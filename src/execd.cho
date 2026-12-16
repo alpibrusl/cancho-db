@@ -503,11 +503,8 @@ pub fn constant_row[&q, &s, &t, &n, &k](w: &!q exec.Work, sql: &s [byte], toks: 
             if contents(w.ws)[b] == 0 {
                 contents(w.ws)[b] = row.t_text();
             }
-            // (a parameter declared `varchar`: docs/m3-engine.md 6et)
+            // (a parameter declared `varchar`: docs/m3-engine.md 6et, 6ex)
             let vc = otype.varchar_item(contents(w.lit)[0..ln], 0);
-            if vc < 0 {
-                return vc;
-            }
             contents(w.pos)[exec.p_itype() + i] = contents(w.ws)[b];
             if vc > 0 {
                 contents(w.pos)[exec.p_itype() + i] = vc;

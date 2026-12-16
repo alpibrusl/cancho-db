@@ -8,7 +8,7 @@
 // server prints the same text in each of pgJDBC's modes (MODE, its `preferQueryMode`: `extended`, the default, `extendedForPrepared`, or `simple`, 6er, which
 // writes each value into the text; or `unspecified`, the default mode with `stringtype=unspecified`, 6et, where a text is declared no type); then statements an
 // application prepares, with values of the integers, a text, a boolean and a null (a text declared `varchar` by the extended protocol, 6et), and of numerics
-// (setBigDecimal, 6ew).
+// (setBigDecimal, 6ew), and of both in coalesce, nullif, greatest, least and a CASE (6ex).
 // java -cp postgresql-42.7.15.jar JdbcMeta.java PORT DATABASE [ddl [MODE]]
 import java.sql.*;
 import java.util.Properties;
@@ -199,6 +199,34 @@ public class JdbcMeta {
                 System.out.println(q.executeUpdate());
             } catch (SQLException e) {
                 System.out.println(e.getSQLState());
+            }
+            // (6ex) coalesce, nullif, greatest, least and CASE over parameters: texts by setString (the item `varchar` where one comes first, `text` where a
+            // column does and in a nullif), numerics among integers, seven times; an update of each; a text beside an integer, 42804 where it is declared `varchar`
+            try (PreparedStatement q = c.prepareStatement("select coalesce(?, note) as a, coalesce(note, ?) as b, nullif(?, '') as c, greatest(?, label) as g, "
+                    + "case when qty > 0 then ? else 'none' end as k, coalesce(?, qty) as n, least(?, id) as m, nullif(qty, ?) as z from depot order by id")) {
+                for (int i = 0; i < 7; i++) {
+                    q.setString(1, i % 2 == 0 ? null : "none");
+                    q.setString(2, "x" + i);
+                    q.setString(3, i % 2 == 0 ? "" : "e");
+                    q.setString(4, "m");
+                    q.setString(5, "pos");
+                    q.setBigDecimal(6, new java.math.BigDecimal("2.50"));
+                    q.setBigDecimal(7, new java.math.BigDecimal(i < 3 ? "-1.5" : "1E+1"));
+                    q.setBigDecimal(8, new java.math.BigDecimal("25"));
+                    print("select of depot by coalesce and its kin " + i, q.executeQuery());
+                }
+            }
+            try (PreparedStatement q = c.prepareStatement("update depot set note = coalesce(?, note), qty = greatest(?, qty) where id = ?")) {
+                q.setString(1, null);
+                q.setBigDecimal(2, new java.math.BigDecimal("30.5"));
+                q.setLong(3, 7);
+                System.out.println("== update depot by coalesce and greatest\n" + q.executeUpdate());
+            }
+            try (PreparedStatement q = c.prepareStatement("select coalesce(?, qty) from depot order by id")) {
+                q.setString(1, "1");
+                print("select of depot by a text beside an integer", q.executeQuery());
+            } catch (SQLException e) {
+                System.out.println("== select of depot by a text beside an integer\n" + e.getSQLState());
             }
         }
     }

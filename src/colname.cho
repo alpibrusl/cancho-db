@@ -1,0 +1,132 @@
+module cdb.colname;
+
+import cdb.lex;
+import cdb.parse;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// The name PostgreSQL gives a SELECT's output column that has no alias, and the name a token stands for: moved here from src/lower.cho unchanged
+// (docs/m3-engine.md 6ex 7), to make room there. `lower.name_text` and `lower.names_output` call these.
+
+fn low(c: int) -> [] int {
+    if c >= 'A' && c <= 'Z' {
+        return c + 32;
+    }
+    return c;
+}
+
+// The name the token `tok` stands for, as a `Name` holds it (an unquoted name in lower case, a quoted one with its doubled quotes made single), into `out` from `at`: its length, or -1 if it does not fit.
+pub fn name_text[&s, &t, &o](sql: &s [byte], toks: &t [int], tok: int, out: &!o [byte], at: int) -> [] int {
+    let start = parse.tstart(toks, tok);
+    let n = parse.tlen(toks, tok);
+    let quoted = parse.tkind(toks, tok) == lex.t_quoted();
+    var i = 0;
+    var written = 0;
+    while i < n {
+        var ch = int_of(sql[start + i]);
+        if quoted && ch == '"' && i + 1 < n {
+            i = i + 1;
+        }
+        if !quoted {
+            ch = low(ch);
+        }
+        if at + written >= len(out) {
+            return 0 - 1;
+        }
+        out[at + written] = byte_of(ch);
+        written = written + 1;
+        i = i + 1;
+    }
+    return written;
+}
+
+// The name PostgreSQL gives a column that is a cast to the type of code `code` (src/parse.cho) and has no better name: the type's own name in its catalog.
+fn cast_name(code: int) -> [] &static [byte] {
+    if code == 1 {
+        return "int2";
+    }
+    if code == 2 {
+        return "int4";
+    }
+    if code == 3 {
+        return "int8";
+    }
+    if code == 5 {
+        return "bool";
+    }
+    if code == 6 {
+        return "numeric";
+    }
+    if code == 7 {
+        return "varchar";
+    }
+    if code == 11 {
+        return "float4";
+    }
+    return parse.type_name(code);
+}
+
+// Copy static text into `out` at `at`: the position after it, or -1 if it does not fit.
+fn put_text[&o](out: &!o [byte], at: int, text: &static [byte]) -> [] int {
+    if at < 0 || at + len(text) > len(out) {
+        return 0 - 1;
+    }
+    var i = 0;
+    while i < len(text) {
+        out[at + i] = text[i];
+        i = i + 1;
+    }
+    return at + len(text);
+}
+
+// The name PostgreSQL gives the output column of the expression `x0` when it has no alias (`names_output` asks whether a name IS that name; this writes it), into `out` at `at`: the position after it,
+// or -1. A column's name; a function's; through a cast or a CASE the name of what is cast or of the ELSE if that has one of those; otherwise the type's name, `case`, or `?column?`.
+pub fn write_output_name[&s, &t, &n, &k, &o](sql: &s [byte], toks: &t [int], nodes: &n [int], kids: &k [int], x0: int, out: &!o [byte], at: int) -> [] int {
+    var x = x0;
+    var weak = 0;
+    var code = 0;
+    var going = true;
+    while going {
+        let kind = nodes[6 * x];
+        if kind == parse.n_col() || kind == parse.n_call() {
+            var tok = nodes[6 * x + 1];
+            if kind == parse.n_col() && nodes[6 * x + 4] >= 0 {
+                tok = nodes[6 * x + 4];
+            }
+            let n = name_text(sql, toks, tok, out, at);
+            if n < 0 {
+                return 0 - 1;
+            }
+            return at + n;
+        }
+        if kind == parse.n_bin() && nodes[6 * x + 1] == 27 {
+            // AT TIME ZONE is the call `timezone` (6di)
+            return put_text(out, at, "timezone");
+        }
+        if kind == parse.n_cast() {
+            if weak == 0 && !parse.declared_cast(sql, toks, nodes, kids, x) {
+                weak = 1;
+                code = nodes[6 * x + 1];
+            }
+            x = kids[nodes[6 * x + 2]];
+        } else if kind == parse.n_case() {
+            if weak == 0 {
+                weak = 2;
+            }
+            if nodes[6 * x + 5] == 1 && nodes[6 * x + 3] > 0 {
+                x = kids[nodes[6 * x + 2] + nodes[6 * x + 3] - 1];
+            } else {
+                going = false;
+            }
+        } else {
+            going = false;
+        }
+    }
+    if weak == 1 {
+        return put_text(out, at, cast_name(code));
+    }
+    if weak == 2 {
+        return put_text(out, at, "case");
+    }
+    return put_text(out, at, "?column?");
+}

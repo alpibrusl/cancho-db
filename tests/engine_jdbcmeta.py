@@ -18,12 +18,12 @@
   * (6er) Each case with a parameter as pgJDBC's simple-protocol mode sends it, by a Query, its values written into the text: answered as by the
     extended protocol. Statements an application prepares, as that mode writes them (integers cast as `int2`, `int4`, `int8`).
   * (6et) Statements an application prepares with parameters declared `varchar`, as pgJDBC's `setString` declares them: their answers in text and in binary,
-    and a Describe of each, recorded; an error by its code alone (PostgreSQL's 42883 for a text compared with an integer, a time or a boolean, its 42804 for a
-    text stored in an integer column).
+    and a Describe of each, recorded (6ex: `coalesce`, `nullif`, `greatest`, `least` and a CASE of one among them); an error by its code alone (PostgreSQL's
+    42883 for a text compared with an integer, a time or a boolean, its 42804 for a text stored in an integer column).
   * Refused, with their tags, where PostgreSQL answers: a system schema reachable, a pattern ending in its escape, the connection's temporary table, a
     column whose default the engine does not know, `getTypeInfo` with a table whose array PostgreSQL names otherwise, a reference whose name PostgreSQL
-    would cut, a filter too long, a column ORDER BY leaves in PostgreSQL's plan's order, an oid no type can have; and (6et) an item whose type follows a
-    parameter declared `varchar` among others.
+    would cut, a filter too long, a column ORDER BY leaves in PostgreSQL's plan's order, an oid no type can have; and (6et) a cast to `varchar` of what is not a
+    parameter.
   * pgJDBC itself (`JDBC_JAR`, java): tests/clients/JdbcMeta.java's printed ResultSets against the server are tests/clients/jdbcmeta16.txt, PostgreSQL
     16.15's, in pgJDBC's default mode and in `extendedForPrepared`, tests/clients/jdbcsimple16.txt in its simple-protocol mode (6er), and
     tests/clients/jdbcunspec16.txt with `stringtype=unspecified` (6et); against a PostgreSQL 16 on the port too.
@@ -627,19 +627,17 @@ SET_STRING = [("select k, d from bins where d = $1 order by k", ["x"], None),
            ("select b1.k from bins b1 join bins b2 on b1.k = b2.k and b2.d = $1 where exists (select 1 from bins b3 where b3.d = $2) order by 1", ["x", ""], None),
            ("insert into plank (a, b) values (100, $1) returning a, b, $1", ["x"], None),
            ("update plank set b = $1 where a = 100 and b = $2", ["z", "x"], None),
-           ("delete from plank where a = $1::integer and b = $2", ["100", "z"], None)]
+           ("delete from plank where a = $1::integer and b = $2", ["100", "z"], None),
+           # (6ex) an item whose type is its arguments' or results': the first with a type gives it, a CASE's ELSE first; `nullif` a text
+           ("select coalesce($1, d), coalesce(d, $1), greatest($1, d), least(d, $1) from bins order by k", ["m"], None),
+           ("select nullif($1, 'x'), nullif($2, 'x')", ["x", "y"], None),
+           ("select case when k = 7 then $1 else d end, case when k = 7 then 'q' else $1 end from bins order by k", ["v"], None)]
 # (6et) PostgreSQL's errors, held by their code: a text compared with an integer, a time or a boolean (42883), stored in an integer column (42804)
 SET_STRING_ERRORS = [("select k from bins where k = $1", ["7"]), ("select k from bins where b = $1", ["7"]), ("select k from bins where e = $1", ["2001-01-01"]),
                   ("select k from bins where c = $1", ["t"]), ("select $1 + 1", ["1"]), ("insert into plank (a, b) values ($1, 'x')", ["101"]),
                   ("update bins set a = $1 where k = 0", ["1"])]
-# (6et) refused `parameter-types`: an item whose type is the first of its arguments' or results' (`varchar` or `text`); and `engine-unsupported`, a cast to
-# `varchar` of what is not a parameter; PostgreSQL answers each
-SET_STRING_REFUSED = [("select coalesce($1, d) from bins order by k", "parameter-types"), ("select coalesce(d, $1) from bins order by k", "parameter-types"),
-                      ("select nullif($1, 'x')", "parameter-types"), ("select greatest($1, d) from bins order by k", "parameter-types"),
-                      ("select least(d, $1) from bins order by k", "parameter-types"),
-                      ("select case when k = 7 then $1 else d end from bins order by k", "parameter-types"),
-                      ("select case when k = 7 then 'q' else $1 end from bins order by k", "parameter-types"),
-                      ("select d::varchar, $1 from bins order by k", "engine-unsupported")]
+# (6et) refused `engine-unsupported`: a cast to `varchar` of what is not a parameter; PostgreSQL answers it
+SET_STRING_REFUSED = [("select d::varchar, $1 from bins order by k", "engine-unsupported")]
 
 
 def own_oids(r, binary, at=None):
@@ -788,7 +786,7 @@ def compare(srv_port, pg_db, major, S):
             if p[0] == "E" and (tag != "catalog-pattern" or p[1] != "22025"):
                 fails += 1
                 print("FAIL 6ei %s: PostgreSQL does not answer it: %r" % (label, p))
-    # (6et) an item whose type follows a parameter declared `varchar` among others
+    # (6et) a cast to `varchar` of what is not a parameter
     for sql, tag in SET_STRING_REFUSED:
         r = answer(en.extended(sql, ["x"]))
         if tag_of(r) != tag:
@@ -855,8 +853,8 @@ def compare(srv_port, pg_db, major, S):
             if p[0] == "E" and p[1] != err:
                 fails += 1
                 print("FAIL 6em %s: PostgreSQL does not answer it: %r" % (label, p))
-    print("engine_jdbcmeta: %d refused with their tags (PostgreSQL answers each, a pattern ending in its escape by its plan, an oid that is none with its error), %d with the connection's temporary table; %d items "
-          "whose type follows a parameter declared varchar refused parameter-types, or cast to varchar engine-unsupported; an interval and a write asked in binary refused binary-format"
+    print("engine_jdbcmeta: %d refused with their tags (PostgreSQL answers each, a pattern ending in its escape by its plan, an oid that is none with its error), %d with the connection's temporary table; %d "
+          "cast to varchar engine-unsupported; an interval and a write asked in binary refused binary-format"
           % (len(refused) + 10, len(TEMPORARY) + 3, len(SET_STRING_REFUSED)))
     # a table whose array PostgreSQL names otherwise than `_` and its name (6ej 3): refused while it is there; PostgreSQL answers
     for name in ("_under", "l" * 63):
