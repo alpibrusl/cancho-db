@@ -4,8 +4,8 @@ set -eu
 cd "$(dirname "$0")/.."
 CANCHO=${CANCHO:-cancho}
 export CANCHO
-# The compiler's TLS package (docs/m3-engine.md 6bq), which the server is built with: in the compiler's repository, where the compiler was built
-# (target/release/cancho). `cancho.toml` names the revision of both.
+# The compiler's TLS package (docs/m3-engine.md 6bq), which the server is built with: in the compiler's repository at the release `cancho.toml`
+# pins (CI checks it out and sets CANCHO_REPO; by default, the repository the compiler was built in, target/release/cancho).
 CANCHO_REPO=${CANCHO_REPO:-$(cd "$(dirname "$(command -v "$CANCHO")")/../.." && pwd)}
 TLS_PKG=""
 for f in tls record message slot cident client12 client hello identity clientauth ticket server saved; do TLS_PKG="$TLS_PKG $CANCHO_REPO/packages/tls/$f.cho"; done

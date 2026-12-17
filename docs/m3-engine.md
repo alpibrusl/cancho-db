@@ -2002,7 +2002,7 @@ completes them.
 ## 6dg. A faster `std.ed25519`, measured here
 
 Since cancho 1506cec (cancho#943), `std.ed25519` works on the 51-bit field and `verify` is one double-scalar multiplication (in the compiler's own bench,
-`sign_with_public` 1.8 to 0.14 ms and `verify` 3.9 to 0.11 ms). CI builds the compiler from its seed with clang (`scripts/build-standalone.sh`).
+`sign_with_public` 1.8 to 0.14 ms and `verify` 3.9 to 0.11 ms). CI installs the compiler's prebuilt release binary, the one `cancho.toml` pins.
 
 - *Measured* (`python3 scripts/measure_commit.py ENGINE 300`, the engine built by each compiler, alternating, three runs each, one machine the same hour,
   load about 1): a commit with the log **2.10 to 2.36 ms** (the old compiler's engine: 4.15 to 4.77 ms); without the log 1.41 to 1.48 ms against 1.32 to
