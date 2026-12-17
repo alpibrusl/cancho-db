@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""DBeaver's connect, its navigator's lists and a table opened, on the engine's server (docs/m3-engine.md 6fa, 6fb, 6fc).
+"""DBeaver's connect, its navigator's lists, a table opened and its indexes and sequences, on the engine's server (docs/m3-engine.md 6fa to 6fd).
 
     PG_E2E_PORT=5532 python3 tests/engine_dbeaver.py ENGINE_SERVER ENGINECHECK
     PG_E2E_PORT=5532 python3 tests/engine_dbeaver.py --record     (a PostgreSQL 16 on the port: writes tests/clients/dbeaver16.json)
 
   * The thirteen statements DBeaver 26.3.2 sends when it connects, those of its navigator answered (6fb: every database, a database's comment, a
     schema's relations), and those it sends when it opens a table (6fc: its columns, constraints, parents, children, references, triggers, rules,
-    policies and each constraint's definition; tests/clients/dbeaver.sql, quoted from DBeaver's source), in its order, as pgJDBC sends each: Parse (a parameter declared
+    policies and each constraint's definition; 6fd: its indexes, the access methods, each index's definition and a sequence's properties;
+    tests/clients/dbeaver.sql, quoted from DBeaver's source), in its order, as pgJDBC sends each: Parse (a parameter declared
     `varchar`, as `setString` declares it, or `int8`, as `setLong` does, its value bound in binary), Bind, Describe of the portal, Execute, Sync. Each answer (its
     columns' names, types, sizes, modifiers and formats; its rows; its tag) is held, column by column, to PostgreSQL 16.15's recorded here, with a
     PostgreSQL 16 on the port to its live answer too; another major's live answers that differ are printed, not judged. The differences 6fa states are
@@ -15,15 +16,18 @@
     PostgreSQL's 195 names on the engine: the eight it takes are the eight rows); 1.14 is PostgreSQL's row of the database the connection is to;
     a relation's oid (4.1) is written as its name on both sides, and PostgreSQL's `reltype`, `reltoastrelid` and `relfrozenxid` as the engine's 0. The
     engine's oids are held to its own `pg_class`'s, and its 1.14 to its branches, in order. 6fc: a relation's and a constraint's oid (as 5.2 and 5.9
-    answer it) written as its name on both sides, PostgreSQL's `conindid` as the engine's 0 and `conbin` as its null, and a column added with a default
-    PostgreSQL's `atthasmissing` and `attmissingval` as the engine's false and null.
+    answer it) written as its name on both sides, PostgreSQL's `conbin` as the engine's null, and a column added with a default PostgreSQL's
+    `atthasmissing` and `attmissingval` as the engine's false and null. 6fd: an index's oid (as 5.5 answers it, and in `conindid`) written as its name
+    on both sides, and PostgreSQL's `indpred`, `index_rel_size` and `index_num_scans` as the engine's null.
   * Beside them: a Describe of each statement prepared by name (as pgJDBC prepares one on the server), the statements by the simple protocol, white
     space other than DBeaver's, a parameter that names nothing and a null one, and 1.12 while the connection holds a temporary table.
   * Refused, with their tags, where PostgreSQL answers: a setting the engine keeps no row of, the schemas while a temporary table is held, 1.12 as
     DBeaver writes it with other settings, binary results of the types whose binary form is not written, the sizes (1.15, 4.2), PostgreSQL's own
     schemas' relations, and an oid no schema of a new database has while a temporary table is held; 6fc: PostgreSQL's own relations' columns and
     constraints, a constraint's definition and the rules of a relation of its own, and a relation's columns and constraints and a constraint's definition
-    of an oid that is none of the branch's while a temporary table is held.
+    of an oid that is none of the branch's while a temporary table is held; 6fd: PostgreSQL's own relations' and schemas' indexes and an index's
+    definition of its own, the indexes asked in binary (`int2vector`, `oidvector`), the properties of a sequence the schema made that has given a value
+    (its start is not kept), and the indexes, an index's definition and a sequence's properties of an oid or a schema that may be a temporary table's.
 """
 import json
 import os
@@ -56,11 +60,22 @@ DDL = ["create table depot (id bigserial primary key, label text not null, qty i
        "create table span (a integer primary key, c text check (c <> '' and (a > 0 and length(c) < 5)), b integer check (b between 1 and 9), d integer)",
        "alter table span add column e integer default 5",
        # (a unique index that is no constraint)
-       "create unique index span_d on span (d)"]
+       "create unique index span_d on span (d)",
+       # 6fd: indexes of each type a column of the engine is indexed in, a partial one
+       "create index tag_part on tag (x, y, w) where f",
+       "create index crate_made on crate (made, depot_id)",
+       "create index plain_m on plain (m)",
+       # (a sequence with a greatest value, a smallint's identity)
+       "create sequence ranged minvalue 3 maxvalue 99",
+       "create table wee (k smallint generated always as identity primary key)"]
 # 6fc: the statements of a table opened asked of `pair` (10.4: its oid written in the text, for the survey's), and the relations each is asked of beside
-OPENED = ("5.1", "5.2", "5.4", "5.7", "5.8", "5.10")
-TABLES = ("depot", "crate", "plain", "tag", "span")
+OPENED = ("5.1", "5.2", "5.4", "5.5", "5.7", "5.8", "5.10")
+TABLES = ("depot", "crate", "plain", "tag", "span", "wee")
 SEQUENCES = ("part_no", "crate_k_seq", "depot_id_seq")
+# (6fd: the sequences 7.2 is asked of: two the schema made, a `bigserial`'s, three identity columns')
+SEQUENCE_NAMES = SEQUENCES + ("tag_w_seq", "ranged", "wee_k_seq")
+# (PostgreSQL 16's oid of `pg_class`'s index of its oids, an index of its own: 6fd)
+PG_CLASS_INDEX = 2662
 # (an oid that is no relation's or constraint's of either: past PostgreSQL's in a new database, and among the engine's of its sequences')
 NONE_OID = 1999999999
 # (PostgreSQL 16's oids of `pg_class`'s key, a constraint, and of `pg_settings`, a view with two rules: measured, 6fc 4)
@@ -221,6 +236,11 @@ def run_all(conn, db):
             params = [oid["pair"]]
         elif sid == "10.1":
             params = [int(got["5.2"][1][0][0])]
+        elif sid == "10.3":
+            # (an index that is no key's, as DBeaver asks it: `PostgreIndex.java:286`)
+            params = [next((int(v[0]) for v in got["5.5"][1] if v[6] == "f"), 0) if got["5.5"][0] != "E" else 0]
+        elif sid == "7.2":
+            params = ["public", "crate_k_seq"]
         elif sid == "10.5":
             params = ["public", "pair"]
         got[sid] = answer(conn.extended(sql, params, types))
@@ -253,10 +273,16 @@ def run_all(conn, db):
         got["4.1 of the relation named %s" % name if name else "4.1 of a relation by a null name"] = answer(conn.extended(named, [2200, name], [INT8, VARCHAR]))
     got["4.1 of a relation by name: Describe of the statement"] = described(conn.described(b"S_1", named, [INT8, VARCHAR]))
     opened(conn, got, by, oid)
+    indexed(conn, got, by, oid)
     cons = {v[0]: v[2] for v in got["5.9"][1]} if got["5.9"][0] != "E" else {}
+    # (6fd: each index's oid, as 5.5 answers it of each table)
+    idx = {}
+    for r in [got.get("5.5")] + [got.get("5.5 of %s" % name) for name in TABLES]:
+        if r and r[0] != "E":
+            idx.update({v[0]: v[22] for v in r[1]})
     for k in got:
-        if k.split(" ")[0].rstrip(":") in OPENED + ("5.9", "10.1", "10.4", "10.5"):
-            got[k] = oids_named(got[k], rels, cons)
+        if k.split(" ")[0].rstrip(":") in OPENED + ("5.9", "10.1", "10.3", "10.4", "10.5"):
+            got[k] = oids_named(got[k], rels, cons, idx)
     return got
 
 
@@ -266,14 +292,14 @@ def relations_of(conn):
     return {} if r[0] == "E" else {o: name for o, name in r[1]}
 
 
-def oids_named(r, rels, cons):
-    """6fc: a relation's oid and a constraint's (`cons`: 5.9's, oid -> name) written as its name."""
+def oids_named(r, rels, cons, idx):
+    """6fc: a relation's oid and a constraint's (`cons`: 5.9's, oid -> name) written as its name; 6fd: an index's (`idx`: 5.5's)."""
     if r[0] == "E" or not r[1]:
         return r
     r = json.loads(json.dumps(r))
     for v in r[1]:
         for i, x in enumerate(v):
-            v[i] = "OID of " + rels[x] if x in rels else "OID of " + cons[x] if x in cons else x
+            v[i] = "OID of " + rels[x] if x in rels else "OID of " + cons[x] if x in cons else "OID of index " + idx[x] if x in idx else x
     return r
 
 
@@ -305,6 +331,69 @@ def opened(conn, got, by, oid):
         got[sid + ": Describe of the statement"] = described(conn.described(b"S_1", by[sid][0], by[sid][1]))
 
 
+def indexed(conn, got, by, oid):
+    """6fd: a table's indexes (5.5) of each table, of a sequence, by the schema, of a null, of an oid that is nothing's, beside DBeaver's own forms; the
+    access methods (5.6); each index's definition (10.3); a sequence's properties (7.2) of each sequence and of names that are none."""
+    five, schema, ten, seven = by["5.5"][0], schema_text(by["5.5"][0]), by["10.3"][0], by["7.2"][0]
+    for name in TABLES + ("part_no", "crate_k_seq"):
+        got["5.5 of %s" % name] = answer(conn.extended(five, [oid[name]], [INT8]))
+    for sid, sql in (("5.5", five), ("5.5 by a schema", schema), ("10.3", ten)):
+        got[sid + " of a null"] = answer(conn.extended(sql, [None], [INT8]))
+        got[sid + " of an oid that is nothing's"] = answer(conn.extended(sql, [NONE_OID], [INT8]))
+    got["5.5 by a schema"] = answer(conn.extended(schema, [2200], [INT8]))
+    got["5.5 by a schema of information_schema"] = answer(conn.extended(schema, [13256], [INT8]))
+    got["5.5 respaced"] = answer(conn.extended(respaced(five), [oid["tag"]], [INT8]))
+    got["5.5 with its value in text"] = answer(conn.extended(five, [str(oid["tag"])], [INT8]))
+    got["5.5 as pgJDBC asks it in binary"] = answer(conn.extended(five, [oid["tag"]], [INT8], binary=pgjdbc_formats(got["5.5 of tag"])))
+    got["5.6 respaced"] = answer(conn.extended(respaced(by["5.6"][0]), [], []))
+    got["5.6 by a Query"] = answer(conn.simple(by["5.6"][0]))
+    for name in TABLES:
+        r = got["5.5 of %s" % name]
+        for v in (r[1] if r[0] != "E" else []):
+            got["10.3 of %s" % v[22]] = answer(conn.extended(ten, [int(v[0])], [INT8]))
+    got["10.3 of a table"] = answer(conn.extended(ten, [oid["pair"]], [INT8]))
+    for name in SEQUENCE_NAMES + ("nothere",):
+        got["7.2 of %s" % name] = answer(conn.extended(seven, ["public", name], [VARCHAR, VARCHAR]))
+    got["7.2 of a null"] = answer(conn.extended(seven, ["public", None], [VARCHAR, VARCHAR]))
+    got["7.2 of pg_catalog"] = answer(conn.extended(seven, ["pg_catalog", "part_no"], [VARCHAR, VARCHAR]))
+    got["7.2 as pgJDBC asks it in binary"] = answer(conn.extended(seven, ["public", "depot_id_seq"], [VARCHAR, VARCHAR], binary=pgjdbc_formats(got["7.2"])))
+    for sid, sql in (("5.5 by a schema", schema), ("5.6", by["5.6"][0]), ("7.2", seven), ("10.3", ten)):
+        got[sid + ": Describe of the statement"] = described(conn.described(b"S_1", sql, by[sid.split(" ")[0]][1]))
+
+
+def schema_text(five):
+    """5.5 as DBeaver writes it for every table of a schema (`PostgreSchema.java:1277`)."""
+    return five.replace("WHERE  i.indrelid=$1", "WHERE  c.relnamespace=$1")
+
+
+def drawn(c, raw=False):
+    """7.2 of sequences that have given values: an identity column's after two rows (answered), and one the schema made after a `nextval` (PostgreSQL
+    answers; the engine refuses `catalog-column`: its start is not kept, 6fd)."""
+    for d in ("create table drew (k integer generated always as identity primary key, v integer)", "insert into drew (v) values (1)",
+              "insert into drew (v) values (2)", "create sequence given", "select nextval('given')"):
+        answer(c.simple(d))
+    seven = {sid: s for sid, s, t in statements()}["7.2"]
+    got = {DREW: answer(c.extended(seven, ["public", "drew_k_seq"], [VARCHAR, VARCHAR]))}
+    r = answer(c.extended(seven, ["public", "given"], [VARCHAR, VARCHAR]))
+    got["refused: 7.2 of a sequence that has given one"] = r if raw else r[:2] if r[0] == "E" else "answered" if r[1] else r
+    return got
+
+
+DREW = "7.2 of an identity's sequence that has given two"
+
+
+def slice_of(label):
+    """The slice of docs/m3-engine.md a case is of, by its statement."""
+    sid = label.split(" ")[0].rstrip(":")
+    if sid in ("5.5", "5.6", "7.2", "10.3"):
+        return "6fd"
+    if sid.startswith(("5.", "10.")):
+        return "6fc"
+    if sid in ("1.14", "1.15", "2.1", "4.1", "4.2"):
+        return "6fb"
+    return "6fa"
+
+
 # (label, text, parameters, declared types, tag): refused, PostgreSQL answering (or, `1.5 in binary`, refusing with 42883: an `aclitem` has no binary
 # form)
 def refused_cases():
@@ -333,7 +422,21 @@ def refused_cases():
             ("5.2 of pg_class", by["5.2"][0], [1259], [INT8], "catalog-system"),
             ("5.9 of pg_catalog", by["5.9"][0], [11], [INT8], "catalog-system"),
             ("10.1 of pg_class's key", by["10.1"][0], [PG_CLASS_KEY], [INT8], "catalog-system"),
-            ("10.4 of pg_settings", by["10.4"][0].replace("16671", str(PG_SETTINGS)), [], [], "catalog-system")]
+            ("10.4 of pg_settings", by["10.4"][0].replace("16671", str(PG_SETTINGS)), [], [], "catalog-system"),
+            # 6fd: PostgreSQL's own relations' and schemas' indexes and its own index's definition; `int2vector` and `oidvector` in binary
+            ("5.5 of pg_class", by["5.5"][0], [1259], [INT8], "catalog-system"),
+            ("5.5 by a schema of pg_catalog", schema_text(by["5.5"][0]), [11], [INT8], "catalog-system"),
+            ("5.5 by a schema of pg_toast", schema_text(by["5.5"][0]), [99], [INT8], "catalog-system"),
+            ("10.3 of pg_class's index", by["10.3"][0], [PG_CLASS_INDEX], [INT8], "catalog-system"),
+            ("5.5 in binary", by["5.5"][0], [16384], [INT8], "binary-format"),
+            ("5.5 with its oidvectors in binary", by["5.5"][0], [16385], [INT8], "binary-format")]
+
+
+def formats_of(label):
+    """The result formats a refused case asks: every column binary (`... in binary`), or 5.5's `indcollation` and `indclass` alone (6fd 5)."""
+    if label.endswith("its oidvectors in binary"):
+        return [1 if i in (16, 17) else 0 for i in range(32)]
+    return label.endswith("in binary")
 
 
 def normal(label, r, db, pg=True):
@@ -362,10 +465,13 @@ def normal(label, r, db, pg=True):
     if label == "1.9":
         r[1] = [["VERSION"]]
     if pg and label.split(" ")[0].rstrip(":") in ("5.2", "5.9") and r[0] is not None and len(r[0]) == 31:
-        # (6fc: an index has no oid, and the engine keeps no node tree)
+        # (6fc: the engine keeps no node tree)
         for v in r[1]:
-            v[10] = "0"
             v[26] = None
+    if pg and label.split(" ")[0].rstrip(":") == "5.5" and r[0] is not None and len(r[0]) == 32:
+        # (6fd: no node tree; no file's size, no count of scans)
+        for v in r[1]:
+            v[20] = v[30] = v[31] = None
     if pg and label.split(" ")[0].rstrip(":") == "5.1" and r[0] is not None and len(r[0]) == 30:
         # (6fc: the engine does not know which columns were added with a default)
         for v in r[1]:
@@ -409,7 +515,7 @@ def pg_answers(db):
     got = run_all(c, db)
     got[TYPE_NAMES] = [None, [[v[2] for v in got["1.12"][1]]], None]
     for label, sql, params, types, tag in refused_cases():
-        r = answer(c.extended(sql, params, types, binary=label.endswith("in binary")))
+        r = answer(c.extended(sql, params, types, binary=formats_of(label)))
         # (what PostgreSQL does with it: answers, or its error's code)
         got["refused: " + label] = r[:2] if r[0] == "E" else "answered"
     c.close()
@@ -422,6 +528,7 @@ def pg_answers(db):
     c = Conn(PG, db)
     got["refused: 4.1 with a sequence PostgreSQL numbers"] = numbered(c)
     got.update(unprinted(c))
+    got.update(drawn(c))
     c.close()
     return got
 
@@ -491,13 +598,13 @@ def compare(port, major, pg_db):
     got = {k: normal(k, v, "main", pg=False) for k, v in raw.items()}
     refused = refused_cases()
     for label, sql, params, types, tag in refused:
-        r = answer(en.extended(sql, params, types, binary=label.endswith("in binary")))
+        r = answer(en.extended(sql, params, types, binary=formats_of(label)))
         if tag_of(r) != tag:
             fails += 1
-            print("FAIL 6fa %s: %r, not refused %s" % (label, r, tag))
+            print("FAIL %s %s: %r, not refused %s" % (slice_of(label), label, r, tag))
         if want.get("refused: " + label) != (["E", "42883"] if label == "1.5 in binary" else "answered"):
             fails += 1
-            print("FAIL 6fa %s: PostgreSQL's (recorded) is %r" % (label, want.get("refused: " + label)))
+            print("FAIL %s %s: PostgreSQL's (recorded) is %r" % (slice_of(label), label, want.get("refused: " + label)))
     en.close()
     # (while the connection holds a temporary table: the types are as before, the schemas refused)
     en = Conn(port, "main")
@@ -516,15 +623,22 @@ def compare(port, major, pg_db):
         fails += 1
         print("FAIL 6fb 4.1 of an oid no schema has, while a temporary table is held: %r, not refused catalog-temporary" % r)
     # (6fc: an oid that is no relation's or constraint's of the branch may be one of the temporary table's)
-    for sid in ("5.1", "5.2", "5.8", "5.9", "10.1"):
-        r = answer(en.extended({s: q for s, q, t in statements()}[sid], [NONE_OID], [INT8]))
+    texts = {s: q for s, q, t in statements()}
+    texts["5.5 by a schema"] = schema_text(texts["5.5"])
+    for sid in ("5.1", "5.2", "5.8", "5.9", "10.1", "5.5", "5.5 by a schema", "10.3"):
+        r = answer(en.extended(texts[sid], [NONE_OID], [INT8]))
         if tag_of(r) != "catalog-temporary":
             fails += 1
-            print("FAIL 6fc %s of an oid that is nothing's, while a temporary table is held: %r, not refused catalog-temporary" % (sid, r))
+            print("FAIL %s %s of an oid that is nothing's, while a temporary table is held: %r, not refused catalog-temporary" % (slice_of(sid), sid, r))
+    # (6fd: a sequence's properties in a schema other than public, which may be the connection's `pg_temp_N`)
+    r = answer(en.extended(texts["7.2"], ["pg_temp_3", "held_seq"], [VARCHAR, VARCHAR]))
+    if tag_of(r) != "catalog-temporary":
+        fails += 1
+        print("FAIL 6fd 7.2 of a schema other than public, while a temporary table is held: %r, not refused catalog-temporary" % (r,))
     en.close()
     n = 0
     for label in sorted(set(want) | set(got)):
-        if label.startswith("refused: ") or label == TYPE_NAMES:
+        if label.startswith("refused: ") or label == TYPE_NAMES or label == DREW:
             # (held above, and to the live answers below)
             continue
         n += 1
@@ -545,10 +659,16 @@ def compare(port, major, pg_db):
     if forks != [[["zed"]], [["alpha"]]] or r[0] == "E" or [v[:3] for v in r[1]] != three or any(v[3:] != r[1][1][3:] for v in r[1]) or r[2] != "SELECT 3":
         fails += 1
         print("FAIL 6fb 1.14 with three branches: %r (forks %r)" % (r, forks))
-    for label, r in unprinted(en, raw=True).items():
-        if tag_of(r) != "catalog-column" or want.get(label) != "answered":
+    for label, r in list(unprinted(en, raw=True).items()) + list(drawn(en, raw=True).items()):
+        if not label.startswith("refused: "):
+            # (6fd: an identity's sequence that has given values, answered)
+            n += 1
+            if r != want.get(label):
+                fails += 1
+                print("FAIL 6fd %s: the engine answers %s\n     PostgreSQL 16.15's (recorded): %s" % (label, json.dumps(r), json.dumps(want.get(label))))
+        elif tag_of(r) != "catalog-column" or want.get(label) != "answered":
             fails += 1
-            print("FAIL 6fc %s: %r, not refused catalog-column; PostgreSQL's (recorded) %r" % (label[9:], r, want.get(label)))
+            print("FAIL %s %s: %r, not refused catalog-column; PostgreSQL's (recorded) %r" % (slice_of(label[9:]), label[9:], r, want.get(label)))
     pair = relations_of(en)
     r = numbered(en, raw=True)
     # (6fc: with a relation not named as PostgreSQL names it, a table's columns and constraints are refused as 4.1 is, 6fb)
@@ -572,13 +692,13 @@ def compare(port, major, pg_db):
             if live.get(label) != want.get(label):
                 if major == 16:
                     fails += 1
-                    print("FAIL 6fa %s: PostgreSQL 16 answers %s\n     recorded: %s" % (label, json.dumps(live.get(label))[:800], json.dumps(want.get(label))[:800]))
+                    print("FAIL %s %s: PostgreSQL 16 answers %s\n     recorded: %s" % (slice_of(label.replace("refused: ", "")), label, json.dumps(live.get(label))[:800], json.dumps(want.get(label))[:800]))
                 else:
-                    print("     6fa %s: PostgreSQL %d answers otherwise than 16.15 (recorded)" % (label, major))
+                    print("     %s %s: PostgreSQL %d answers otherwise than 16.15 (recorded)" % (slice_of(label.replace("refused: ", "")), label, major))
     k = len(statements()) - len(REFUSED)
     print("engine_dbeaver: %d answers of the server held to PostgreSQL 16.15's (DBeaver's %d statements answered, 13 of its connect and %d of its navigator and of a table opened, "
           "and %d beside them); %d refused with their tags, PostgreSQL answering each but 1.5 in binary (42883, aclitem has no binary form); of PostgreSQL's "
-          "%d types, the %d a column of the engine takes are the rows of pg_type answered" % (n, k, k - 13, n - k, len(refused) + 12, len(names), len(taken)))
+          "%d types, the %d a column of the engine takes are the rows of pg_type answered" % (n, k, k - 13, n - k, len(refused) + 17, len(names), len(taken)))
     return fails
 
 

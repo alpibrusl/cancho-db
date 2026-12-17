@@ -367,6 +367,9 @@ pub fn def_of[&p, &o](sp: &p [byte], out: &!o [byte]) -> [] int {
             ty = row.t_anyarray();
         } else if c == 'N' {
             ty = row.t_names();
+        } else if c == 'R' {
+            // (`pg_sequences`' `regtype`: docs/m3-engine.md 6fd)
+            ty = row.t_regtype();
         }
         out[at] = byte_of(ty);
         out[at + 1] = byte_of(0);

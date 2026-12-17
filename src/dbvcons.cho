@@ -18,13 +18,14 @@ import cdb.pgfoot;
 import cdb.pgcat;
 import cdb.jdbcrows;
 import cdb.temp;
+import cdb.dbvidx;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
 // DBeaver's constraints of a table (docs/m3-engine.md 6fc): the rows of its statement over `pg_constraint` (5.2 by the table, 5.9 by the schema, 5.8 the
 // schemas of the references to a table), and `pg_get_constraintdef(oid)` of each (10.1), as PostgreSQL 16.15 answers them, or with the differences 6fc
-// states: a constraint's oid is the engine's (`oid_of`), `conindid` is 0 (an index has no oid, 6ef 1), `conbin` is null, and a table's checks come in the
-// order of their names, its unique constraints in the order of their indexes' names.
+// states: a constraint's oid is the engine's (`oid_of`), and so is the index's in `conindid` (src/dbvidx.cho `oid_of`, 6fd), `conbin` is null, and a table's
+// checks come in the order of their names, its unique constraints in the order of their indexes' names.
 
 // ---- the oids
 
@@ -284,8 +285,9 @@ fn eq_op(a: int, b: int) -> [] int {
 
 // Constraint `k` of the table numbered `num` (named `tname`): a row of the room, or its definition into `out` if it is the one `c[0]` asks (its length
 // into `c[1]`). `ty` its kind (`c`, `p`, `u`, `f`), `ks` its columns (`{1,2}`), `fs` theirs it references and `to` that table's number (-1: none),
-// `del` what it does on delete, `op` `ops` its operators `=` (PK = FK, PK = PK, FK = FK), `text` its definition.
-fn con[&q, &c, &n, &t, &k, &f, &x, &o](w: &!q exec.Work, c: &!c [int], num: int, k: int, name: &n [byte], tname: &t [byte], ty: &static [byte], ks: &k [byte], fs: &f [byte], to: int, del: &static [byte], pf: int, pp: int, ff: int, text: &x [byte], out: &!o [byte]) -> [] int {
+// `del` what it does on delete, `op` `ops` its operators `=` (PK = FK, PK = PK, FK = FK), `text` its definition, `ix` the oid of its index (a key's, a unique
+// constraint's; a reference's: the key it references; a check's 0).
+fn con[&q, &c, &n, &t, &k, &f, &x, &o](w: &!q exec.Work, c: &!c [int], num: int, k: int, name: &n [byte], tname: &t [byte], ty: &static [byte], ks: &k [byte], fs: &f [byte], to: int, del: &static [byte], pf: int, pp: int, ff: int, text: &x [byte], ix: int, out: &!o [byte]) -> [] int {
     if c[0] >= 0 {
         if k == c[0] && len(text) <= len(out) {
             c[1] = exec.copy(text, 0, len(text), out, 0);
@@ -306,9 +308,9 @@ fn con[&q, &c, &n, &t, &k, &f, &x, &o](w: &!q exec.Work, c: &!c [int], num: int,
         o = jdbcrows.bool_v(one, o, false);
         o = jdbcrows.bool_v(one, o, true);
         o = isch.int_v(one, o, pgdesc.rel_oid(num));
-        // contypid; conindid (6fc: an index has no oid); conparentid
+        // contypid; conindid; conparentid
         o = isch.int_v(one, o, 0);
-        o = isch.int_v(one, o, 0);
+        o = isch.int_v(one, o, ix);
         o = isch.int_v(one, o, 0);
         if to >= 0 {
             o = isch.int_v(one, o, pgdesc.rel_oid(to));
@@ -413,7 +415,7 @@ fn each[&z, &q, &c, &t, &e, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int
                     if tl < 0 || n < 0 || kn < 0 {
                         rc = codes.cat_function();
                     } else {
-                        rc = con(w, c, num, k, next[9..nk], tname, "c", ks[0..kn], "", 0 - 1, " ", 0, 0, 0, text[0..tl], out);
+                        rc = con(w, c, num, k, next[9..nk], tname, "c", ks[0..kn], "", 0 - 1, " ", 0, 0, 0, text[0..tl], 0, out);
                         k = k + 1;
                     }
                     going = rc == 0;
@@ -448,7 +450,7 @@ fn each[&z, &q, &c, &t, &e, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int
                     if tl < 0 || kn < 0 {
                         rc = exec.too_big();
                     } else {
-                        rc = con(w, c, num, k, nm[0..rl], tname, "c", ks[0..kn], "", 0 - 1, " ", 0, 0, 0, text[0..tl], out);
+                        rc = con(w, c, num, k, nm[0..rl], tname, "c", ks[0..kn], "", 0 - 1, " ", 0, 0, 0, text[0..tl], 0, out);
                         k = k + 1;
                     }
                 }
@@ -476,7 +478,7 @@ fn each[&z, &q, &c, &t, &e, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int
             if il < 0 || kn < 0 || tl < 0 || n != row.key_columns(def) {
                 rc = codes.cat_function();
             } else {
-                rc = con(w, c, num, k, nm[1..il], tname, "p", ks[0..kn], "", 0 - 1, " ", 0, 0, 0, text[0..tl], out);
+                rc = con(w, c, num, k, nm[1..il], tname, "p", ks[0..kn], "", 0 - 1, " ", 0, 0, 0, text[0..tl], dbvidx.oid_of(num), out);
                 k = k + 1;
             }
         }
@@ -520,7 +522,7 @@ fn each[&z, &q, &c, &t, &e, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int
                             if n < 1 || i != n || kn < 0 || dl < 0 {
                                 rc = codes.cat_function();
                             } else {
-                                rc = con(w, c, num, k, next[5..nk], tname, "u", ks[0..kn], "", 0 - 1, " ", 0, 0, 0, text[0..dl], out);
+                                rc = con(w, c, num, k, next[5..nk], tname, "u", ks[0..kn], "", 0 - 1, " ", 0, 0, 0, text[0..dl], dbvidx.oid_of(commit.be(vb, at, 4)), out);
                                 k = k + 1;
                             }
                         }
@@ -626,7 +628,7 @@ fn references[&z, &q, &c, &t, &d, &o](pg: &!z pager.Pager, w: &!q exec.Work, roo
                         } else if dl < 0 || kn < 0 || fn2 < 0 || pf == 0 || pp == 0 || ff == 0 {
                             rc = codes.cat_function();
                         } else {
-                            rc = con(w, c, num, k, nm[0..fl], tname, "f", ks[0..kn], fs[0..fn2], commit.be(vb, 1, 4), del, pf, pp, ff, text[0..dl], out);
+                            rc = con(w, c, num, k, nm[0..fl], tname, "f", ks[0..kn], fs[0..fn2], commit.be(vb, 1, 4), del, pf, pp, ff, text[0..dl], dbvidx.oid_of(commit.be(vb, 1, 4)), out);
                             k = k + 1;
                         }
                     }
