@@ -1,0 +1,333 @@
+edition 9;
+module cdb.dbvfold;
+
+import cdb.commit;
+import cdb.build;
+import cdb.exec;
+import cdb.vtab;
+import cdb.codes;
+import cdb.pager;
+import cdb.btree;
+import cdb.tables;
+import cdb.pgdesc;
+import cdb.isch;
+import cdb.jdbcrows;
+import cdb.dbvlist;
+import cdb.dbvcols;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// DBeaver's folders of a schema and of a database that its run showed refused (docs/m3-engine.md 6fe): the columns of every relation of a schema (5.1 by
+// a schema, for its Indexes folder), a schema's data types, functions and aggregates, and the database's collations, event triggers, publications and
+// subscriptions, as PostgreSQL 16.15 answers them, or with the differences 6fe states: a schema's types are 1.12's (6fa 2), and the collations the four
+// every `initdb` makes. The texts are here; src/dbeaver.cho recognises them and writes the statement over the room's table.
+
+// ---- the texts (statements 28 to 35 of src/dbeaver.cho)
+
+// DBeaver's text of statement `k`, squashed: 28, 5.1 by a schema (`PostgreSchema.java:1012`); 29, a schema's data types (`PostgreDataTypeCache.java:200`);
+// 30, its functions (`PostgreSchema.java:1386`); 31, its aggregates (`PostgreSchema.java:818`); 32, the collations (`PostgreDatabase.java:1208`); 33, the
+// event triggers (`:1326`); 34, the publications (`:1367`); 35, the subscriptions of a database (`:1399`).
+pub fn text(k: int) -> [] &static [byte] {
+    if k == 28 {
+        return "SELECT c.relname,a.*,pg_catalog.pg_get_expr(ad.adbin, ad.adrelid, true) as def_value,dsc.description,dep.objid FROM pg_catalog.pg_attribute a INNER JOIN pg_catalog.pg_class c ON (a.attrelid=c.oid) LEFT OUTER JOIN pg_catalog.pg_attrdef ad ON (a.attrelid=ad.adrelid AND a.attnum = ad.adnum) LEFT OUTER JOIN pg_catalog.pg_description dsc ON (c.oid=dsc.objoid AND a.attnum = dsc.objsubid) LEFT OUTER JOIN pg_depend dep on dep.refobjid = a.attrelid AND dep.deptype = 'i' and dep.refobjsubid = a.attnum and dep.classid = dep.refclassid WHERE NOT a.attisdropped AND c.relkind not in ('i','I','c') AND c.relnamespace=$1 ORDER BY a.attnum";
+    }
+    if k == 29 {
+        return "SELECT t.oid,t.*,c.relkind,format_type(nullif(t.typbasetype, 0), t.typtypmod) as base_type_name, d.description FROM pg_catalog.pg_type t LEFT OUTER JOIN pg_catalog.pg_type et ON et.oid=t.typelem LEFT OUTER JOIN pg_catalog.pg_class c ON c.oid=t.typrelid LEFT OUTER JOIN pg_catalog.pg_description d ON t.oid=d.objoid WHERE t.typname IS NOT NULL AND (c.relkind IS NULL OR c.relkind = 'c') AND (et.typcategory IS NULL OR et.typcategory <> 'C') AND t.typnamespace=$1";
+    }
+    if k == 30 {
+        return "SELECT p.oid as poid,p.*,pg_catalog.pg_get_expr(p.proargdefaults, 0) as arg_defaults,d.description FROM pg_catalog.pg_proc p LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=p.oid and d.classoid='pg_proc'::regclass AND d.objsubid = 0 WHERE p.pronamespace=$1 ORDER BY p.proname";
+    }
+    if k == 31 {
+        return "SELECT p.oid AS proc_oid,p.proname AS proc_name,a.* FROM pg_catalog.pg_aggregate a,pg_catalog.pg_proc p WHERE p.oid=a.aggfnoid AND p.pronamespace=$1 ORDER BY p.proname";
+    }
+    if k == 32 {
+        return "SELECT c.oid,c.* FROM pg_catalog.pg_collation c ORDER BY c.oid";
+    }
+    if k == 33 {
+        return "SELECT pet.*, d.description FROM pg_catalog.pg_event_trigger pet LEFT OUTER JOIN pg_catalog.pg_description d ON pet.\"oid\" = d.objoid";
+    }
+    if k == 34 {
+        return "SELECT p.*, pg_catalog.obj_description(p.oid, 'pg_publication') AS description FROM pg_catalog.pg_publication p ORDER BY p.pubname";
+    }
+    return "SELECT s.oid, s.subname, s.subowner, s.subenabled, s.subbinary, s.substream, s.subslotname, s.subsynccommit, s.subpublications, s.subtwophasestate, pg_catalog.shobj_description(s.oid, 'pg_subscription') AS description FROM pg_catalog.pg_subscription s WHERE s.subdbid=$1 ORDER BY s.subname";
+}
+
+pub fn first_k() -> [] int {
+    return 28;
+}
+
+pub fn last_k() -> [] int {
+    return 35;
+}
+
+// The texts whose `$1` pgJDBC binds as an `int8` (`setLong`), which the server's text writes `$1::bigint`.
+pub fn by_oid(k: int) -> [] bool {
+    return k == 28 || k == 29 || k == 30 || k == 31 || k == 35;
+}
+
+// The statement whose columns are those of another (src/dbeaver.cho `letters`, `names`): 5.1's (13) for 28, 1.12's (6) for 29; else -1.
+pub fn like(k: int) -> [] int {
+    if k == 28 {
+        return 13;
+    }
+    if k == 29 {
+        return 6;
+    }
+    return 0 - 1;
+}
+
+// The type of each column of the room's table of statement `k` (src/dbeaver.cho `letters`: `f` a `real`, `p` a `regproc`, `V` an `oidvector`, `O` an
+// `oid[]`, `C` a `"char"[]`, `T` a `text[]`, `e` a `pg_node_tree`, `a` an `aclitem[]`).
+pub fn letters(k: int) -> [] &static [byte] {
+    if k == 30 {
+        return "onoooffopcbbbbccssoVOCTeOtteTatt";
+    }
+    if k == 31 {
+        return "onpcsppppppppbbccooioitt";
+    }
+    if k == 32 {
+        return "onoocbittttt";
+    }
+    if k == 33 {
+        return "onnoocTt";
+    }
+    if k == 34 {
+        return "onobbbbbbt";
+    }
+    return "onobbcntTct";
+}
+
+pub fn names(k: int) -> [] &static [byte] {
+    if k == 30 {
+        return "poid oid proname pronamespace proowner prolang procost prorows provariadic prosupport prokind prosecdef proleakproof proisstrict proretset provolatile proparallel pronargs pronargdefaults prorettype proargtypes proallargtypes proargmodes proargnames proargdefaults protrftypes prosrc probin prosqlbody proconfig proacl arg_defaults description";
+    }
+    if k == 31 {
+        return "proc_oid proc_name aggfnoid aggkind aggnumdirectargs aggtransfn aggfinalfn aggcombinefn aggserialfn aggdeserialfn aggmtransfn aggminvtransfn aggmfinalfn aggfinalextra aggmfinalextra aggfinalmodify aggmfinalmodify aggsortop aggtranstype aggtransspace aggmtranstype aggmtransspace agginitval aggminitval";
+    }
+    if k == 32 {
+        return "oid oid collname collnamespace collowner collprovider collisdeterministic collencoding collcollate collctype colliculocale collicurules collversion";
+    }
+    if k == 33 {
+        return "oid evtname evtevent evtowner evtfoid evtenabled evttags description";
+    }
+    if k == 34 {
+        return "oid pubname pubowner puballtables pubinsert pubupdate pubdelete pubtruncate pubviaroot description";
+    }
+    return "oid subname subowner subenabled subbinary substream subslotname subsynccommit subpublications subtwophasestate description";
+}
+
+// Whether the first column is named twice (`X.oid,X.*`): 8.x's `p.oid as poid,p.*`, the collations' `c.oid,c.*`.
+pub fn twice(k: int) -> [] bool {
+    return k == 30 || k == 32;
+}
+
+// What the statement over the room's table is ordered by: 5.1's `ORDER BY a.attnum`, the collations' `ORDER BY c.oid`.
+pub fn order(k: int) -> [] &static [byte] {
+    if k == 28 {
+        return " ORDER BY A.c5";
+    }
+    if k == 32 {
+        return " ORDER BY A.c0";
+    }
+    return "";
+}
+
+// ---- what is answered
+
+// PostgreSQL's schemas of a new database (6ee 2), by their oids.
+fn catalog() -> [] int {
+    return 11;
+}
+
+fn information() -> [] int {
+    return 13256;
+}
+
+// Before the table is begun: whether statement `k` of schema `ns` (-1 for a null or no number) is answered: 1 with rows (5.1 of `public`; the types of
+// `pg_catalog`, 1.12's), 0 with none; or a refusal: PostgreSQL's own schemas' types, functions and aggregates it holds (`catalog-system`). The engine
+// has no type, function or aggregate of its own, so that `public`, `pg_toast` and any other schema (a temporary table's among them) have none.
+pub fn ready[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, k: int, ns: int) -> [file_read] int {
+    if k == 28 {
+        if ns < 0 {
+            return 0;
+        }
+        return dbvlist.ready(pg, w, root, ns);
+    }
+    if k == 29 {
+        if ns == catalog() {
+            return 1;
+        }
+        if ns == information() {
+            return codes.cat_system();
+        }
+        return 0;
+    }
+    if k == 30 && (ns == catalog() || ns == information()) {
+        return codes.cat_system();
+    }
+    if k == 31 && ns == catalog() {
+        return codes.cat_system();
+    }
+    if k == 32 {
+        return 1;
+    }
+    return 0;
+}
+
+fn add[&q, &o](w: &!q exec.Work, one: &o [byte], o: int) -> [] int {
+    if o > 0 && vtab.add(contents(w.vti), contents(w.vt), one[0..o]) {
+        return 0;
+    }
+    return exec.too_big();
+}
+
+// 5.1 by a schema (`ready` answered 1): 5.1's rows of each relation of `public` that 4.1 lists (src/dbvlist.cho `rows`), each table and its identity
+// column's sequence, then each sequence the schema made, into the room's last table. 0, or a refusal.
+pub fn columns[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int) -> [file_read] int {
+    var rc = 0;
+    region g {
+        let ids = alloc_slice[g](4096, 0);
+        let n = oids(pg, w, root, ids);
+        if n < 0 {
+            rc = n;
+        }
+        var i = 0;
+        while rc == 0 && i < n {
+            rc = dbvcols.rows(pg, w, root, ids[i]);
+            i = i + 1;
+        }
+    }
+    return rc;
+}
+
+// The oids of the relations of `public` into `ids` (read before any of their rows: `dbvcols.rows` reads the tree with the keys this walk uses): how many,
+// or a refusal (more than `ids` holds: `engine-too-big`).
+fn oids[&z, &q, &i](pg: &!z pager.Pager, w: &!q exec.Work, root: int, ids: &!i [int]) -> [file_read] int {
+    var n = 0;
+    build.put_be(contents(w.key), 0, 0, 4);
+    var kl = 4;
+    var going = true;
+    while going {
+        let (nk, nv) = isch.next_table(pg, w, root, kl);
+        if nk < 0 {
+            return nk;
+        }
+        if nk == 0 || nv < 6 {
+            going = false;
+        } else {
+            kl = nk;
+            let e = contents(w.ent)[0..nv];
+            let num = commit.be(e, 0, 4);
+            if n + 2 > len(ids) {
+                return exec.too_big();
+            }
+            ids[n] = pgdesc.rel_oid(num);
+            n = n + 1;
+            if tables.identity_col(e) >= 0 {
+                ids[n] = pgdesc.ident_oid(num);
+                n = n + 1;
+            }
+        }
+    }
+    // the sequences: `0x00000000 0x03 NAME` -> its number
+    build.put_be(contents(w.key), 0, 0, 4);
+    contents(w.key)[4] = byte_of(3);
+    kl = 5;
+    going = root != 0;
+    while going {
+        let r = btree.next_after(pg, contents(w.sc), root, contents(w.key)[0..kl], false, contents(w.key2), contents(w.ent));
+        if r == btree.not_found() {
+            going = false;
+        } else if r < 0 {
+            return exec.tree_err(r);
+        } else {
+            let nk = r / 1024;
+            let nv = r % 1024;
+            if nk < 6 || nk > 255 || commit.be(contents(w.key2), 0, 4) != 0 || int_of(contents(w.key2)[4]) != 3 || nv < 4 {
+                going = false;
+            } else {
+                exec.copy(contents(w.key2), 0, nk, contents(w.key), 0);
+                kl = nk;
+                if n + 1 > len(ids) {
+                    return exec.too_big();
+                }
+                ids[n] = pgdesc.seq_oid(commit.be(contents(w.ent), 0, 4));
+                n = n + 1;
+            }
+        }
+    }
+    return n;
+}
+
+// 12.1: the four collations every PostgreSQL 16.15 `initdb` makes, whatever the machine's locales (measured: 6fe 6), each a row of the room's last table
+// after its oid: `default`, `C`, `POSIX`, `ucs_basic`. 0, or a refusal.
+pub fn collations[&q](w: &!q exec.Work) -> [] int {
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](256, byte_of(0));
+        var i = 0;
+        while i < 4 && rc == 0 {
+            var o = isch.int_v(one, 0, collation_oid(i));
+            o = isch.text_s(one, o, collation_name(i));
+            o = isch.int_v(one, o, catalog());
+            o = isch.int_v(one, o, 10);
+            if i == 0 {
+                o = isch.text_s(one, o, "d");
+            } else {
+                o = isch.text_s(one, o, "c");
+            }
+            o = jdbcrows.bool_v(one, o, true);
+            if i == 3 {
+                // (`ucs_basic` is of UTF8 alone)
+                o = isch.int_v(one, o, 6);
+            } else {
+                o = isch.int_v(one, o, 0 - 1);
+            }
+            if i == 0 {
+                o = isch.nulls(one, o, 2);
+            } else {
+                o = isch.text_s(one, o, collation_locale(i));
+                o = isch.text_s(one, o, collation_locale(i));
+            }
+            // colliculocale, collicurules, collversion
+            o = isch.nulls(one, o, 3);
+            rc = add(w, one, o);
+            i = i + 1;
+        }
+    }
+    return rc;
+}
+
+fn collation_oid(i: int) -> [] int {
+    if i == 0 {
+        return 100;
+    }
+    if i == 1 {
+        return 950;
+    }
+    if i == 2 {
+        return 951;
+    }
+    return 962;
+}
+
+fn collation_name(i: int) -> [] &static [byte] {
+    if i == 0 {
+        return "default";
+    }
+    if i == 1 {
+        return "C";
+    }
+    if i == 2 {
+        return "POSIX";
+    }
+    return "ucs_basic";
+}
+
+// The `collcollate` and `collctype` of a libc collation: `ucs_basic`'s is `C`.
+fn collation_locale(i: int) -> [] &static [byte] {
+    if i == 2 {
+        return "POSIX";
+    }
+    return "C";
+}

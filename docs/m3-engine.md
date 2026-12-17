@@ -580,7 +580,8 @@ values (PostgreSQL answers `1 2 T D.. C Z`), prepares and runs by name, and desc
   and `CommandComplete`: PostgreSQL's order for a statement that succeeds; for one that fails, PostgreSQL has already sent the description and the engine
   has not. A `Flush` between `Describe` and `Execute` would hang the client: `describe-before-execute`.
 - *One `Execute` to a `Sync` outside a transaction*, since PostgreSQL runs to a `Sync` as one transaction and the engine commits each statement: a second
-  is `pipeline`. A row limit is `row-limit` for a statement that answers rows; one that answers none runs whole (6et 4).
+  is `pipeline`. A row limit stops the rows of a statement that answers rows and suspends the portal, which is not gone on with (a second `Execute`
+  is `row-limit`, 6fe 7); one that answers none runs whole (6et 4).
 - *`Describe` of a statement* is answered for a read by running it once with null parameters, `NoData` for a write with no rows; one that may write and
   answers rows is `describe-statement` (6da).
 - *`Close`* forgets; *`Sync`* answers `ReadyForQuery` and ends an error's skipping. A simple query drops the unnamed statement and portal. Answers leave
@@ -5403,9 +5404,9 @@ writes a blank between `$k` and a `::` the client wrote, so a cast right after `
 `lower.write_output_name`), and `param_oid` skips the blank. The test program (`build/enginecheck`) makes a Parse of a statement with parameters as
 the server's does (`parsed`, 6ey), so that its `$1::int` is named `int4` as PostgreSQL names it.
 
-**4. A row limit on a statement that answers no rows (choice; measured).** `Execute` with a row limit is refused `row-limit` when the statement
-answers rows (6am); one that answers none (`wire.rows_kind` 0: an `insert`, `update` or `delete` without `returning`) is run whole, as PostgreSQL
-runs it, the limit meaning nothing to it. pgJDBC's `executeUpdate` sends such a limit of 1.
+**4. A row limit on a statement that answers no rows (choice; measured).** `Execute` with a row limit on a statement that answers rows stops its
+rows at the limit and suspends the portal (6fe 7); one that answers none (`wire.rows_kind` 0: an `insert`, `update` or `delete` without `returning`)
+is run whole, as PostgreSQL runs it, the limit meaning nothing to it. pgJDBC's `executeUpdate` sends such a limit of 1.
 
 **Refused, each answered by PostgreSQL 16.15:**
 
@@ -5413,7 +5414,7 @@ runs it, the limit meaning nothing to it. pgJDBC's `executeUpdate` sends such a 
 |---|---|---|
 | a cast to `varchar` of what is not a parameter (`d::varchar`) | `engine-unsupported` (as before) | `varchar` |
 | a `bytea`, `json`, `interval` parameter (a `numeric` is 6ew's) | `parameter-types` (as before) | taken |
-| a row limit on a statement that answers rows | `row-limit` (as before) | suspends the portal |
+| a second `Execute` of a portal suspended at its row limit (6fe 7) | `row-limit` | goes on with its rows |
 | an error PostgreSQL gives at `Parse` (42883, 42804) | the same code, at `Execute` (as for `text`, 6cz) | at `Parse` |
 
 **Out of scope here.** `varchar(n)` casts and columns; `numeric` parameters (6ew); the statements refused for a `text` parameter as well (a scalar
@@ -5445,8 +5446,9 @@ two more and an error), `tools/RecordJdbc.java` (a prepared statement by `setStr
      (`tests/clients/jdbcsimple16.txt`), `unspecified` **1217** (`tests/clients/jdbcunspec16.txt`).
 2. `PG_E2E_PORT=5923 python3 tests/engine_drivers.py build/engine build/enginecheck`: beside PostgreSQL 16.15, message by message, `select $1, $2,
    $3::text, $4 ::bigint, $7::integer, 1::text, t from tp where t = $5 or t = $6` declared 1043, 25, 25, 0, 1043, 1043, 1043, the sixth value in
-   binary: the same names (`?column?`, `?column?`, `text`, `int8`, `int4`, `text`, `t`), types (1043, 25, 25, 20, 23, 25, 25) and rows; an `insert` with a row limit of 1, run. Refused: a row
-   limit of a `select` and of an `insert ... returning`, `row-limit`; `bytea`, `parameter-types` (and `numeric` until 6ew).
+   binary: the same names (`?column?`, `?column?`, `text`, `int8`, `int4`, `text`, `t`), types (1043, 25, 25, 20, 23, 25, 25) and rows; an `insert` with a row limit of 1, run;
+   a row limit on a `select` and on an `insert ... returning`, answered as PostgreSQL answers it (6fe 7). Refused: `bytea`, `parameter-types` (and
+   `numeric` until 6ew).
 3. The recording (`JDBC_JAR=postgresql-42.7.15.jar sh tools/record_clients.sh PORT`): `tests/clients/pgjdbc.sql` holds **69** statements, the 69th
    `select name, weight from gadget where id = $1 and name = $2 and weight = $3` with `setLong`, `setString` (`it's`) and `setInt`. Through the test
    program (`ENGINE_CHECK_ONLY=pgcat PG_E2E_PORT=5921 python3 tests/engine_check.py build/enginecheck`): pgJDBC's 69, **all answered** (the prepared
@@ -5991,8 +5993,8 @@ a null is no value read; in a failed transaction none is read (PostgreSQL's 25P0
 
 **5. asyncpg (choice; measured).** asyncpg describes every statement, sends its values by the types described (binary for integers), and binds
 binary results to every statement. A statement that answers no rows (an `insert`, `update` or `delete` without `returning`) has no column to write,
-so its result formats are taken (`serve.execute_message`; 6ei 4). `executemany` is a pipeline (refused `pipeline`, 6am) and `fetchrow` a row limit
-(`row-limit`): an application calls `execute` and `fetch`.
+so its result formats are taken (`serve.execute_message`; 6ei 4). `executemany` is a pipeline (refused `pipeline`, 6am): an application calls
+`execute`. `fetchrow` and `fetchval` (asyncpg 0.32.0) answer as on PostgreSQL 16.15 (6fe 7).
 
 **6. An index read by a cast parameter (choice).** A parameter the Parse typed is a `Cast` of it in the IR, where it was a bare `Param`: a WHERE
 that compares a key or an indexed column with one is still read by the key's run or the index (`via.fixed`), and the cast is quiet (`via.cast_quiet`:
@@ -6306,7 +6308,7 @@ binary output function for `aclitem`); pgJDBC's metadata's `aclitem[]`, always n
 - pgJDBC's simple-protocol mode writes 1.6's and 1.7's value into the text: that text is not recognised, and is refused as before (6ee).
 - DBeaver's other settings change some texts (1.12 with "show all data types", refused `catalog-relation`); only its defaults are answered.
 - `version()` is the engine's (6eh), which DBeaver reads as PostgreSQL 16.0.
-- DBeaver itself has not been run against the server: its statements are sent as pgJDBC sends them, read from its source.
+- DBeaver itself, run against the server: what it shows, and what differs from PostgreSQL 16.15, are 6fe's.
 - PostgreSQL 18.7's answers: CI runs the same test against it; not run here.
 
 ## 6fb. DBeaver's schema and table lists
@@ -6412,13 +6414,13 @@ with "show database statistics", off unless the connection sets it (`PostgreData
 
 **Open.**
 - The navigator below a relation: a table's columns, constraints, references, inheritance, triggers and DDL are 6fc's; its indexes, the access
-  methods and a sequence's properties 6fd's; the sizes (1.15, 4.2, 9.3) stay refused `catalog-size` by choice (6fd 6); a view's source, functions
-  and languages, roles and tablespaces are refused with their tags (6fd's Open).
+  methods and a sequence's properties 6fd's; a schema's functions, aggregates and data types 6fe's; the sizes (1.15, 4.2, 9.3) stay refused
+  `catalog-size` by choice (6fd 6); a view's source, languages, roles and tablespaces are refused with their tags (6fe's Open).
 - A schema other than `public` (a branch has none), and comments (`pg_description`): the engine keeps neither.
 - pgJDBC's simple-protocol mode writes 4.1's oid into the text: that text is not recognised, and is refused as before (6ee).
 - DBeaver's other settings change 1.14's text ("show template databases", "show unavailable databases", a filter on the databases): only the two forms
   above are answered.
-- DBeaver itself has not been run against the server: its statements are sent as pgJDBC sends them, read from its source.
+- DBeaver itself, run against the server: what it shows, and what differs from PostgreSQL 16.15, are 6fe's.
 - PostgreSQL 18.7's answers: CI runs the same test against it; not run here.
 
 ## 6fc. DBeaver's columns, constraints and DDL
@@ -6556,10 +6558,11 @@ statements' columns: `int2[]`, `int2vector` (`tgattr`), `anyarray` (`attmissingv
 **Open.**
 - A table's indexes and a sequence's properties are 6fd's; the sizes (1.15, 4.2, 9.3) stay refused `catalog-size` by choice (6fd 6).
 - The order of a table's checks and unique constraints where it is not their names' (3), `conbin`, `atthasmissing` (2).
-- Roles and tablespaces (9.1, 9.2), with the owner and privileges in the DDL (an option of DBeaver's); views (6.2), functions and languages (8.x).
+- Roles and tablespaces (9.1, 9.2), with the owner and privileges in the DDL (an option of DBeaver's); views (6.2) and languages (8.x); a schema's
+  functions and aggregates are 6fe's.
 - A schema other than `public`, comments (`pg_description`), inheritance, triggers, rules and policies: the engine keeps none.
 - pgJDBC's simple-protocol mode writes the oids into the texts: they are not recognised, and are refused as before (6ee).
-- DBeaver itself has not been run against the server: its statements are sent as pgJDBC sends them, read from its source.
+- DBeaver itself, run against the server: what it shows, and what differs from PostgreSQL 16.15, are 6fe's.
 - PostgreSQL 18.7's answers: CI runs the same test against it; not run here.
 
 ## 6fd. DBeaver's indexes and sequences
@@ -6689,9 +6692,123 @@ table's or an index's bytes on disk cannot be computed, only estimated, and the 
 - A sequence the schema made with a start above its least value, or that has given values: refused (4), as the engine does not keep its start.
 - Indexes on expressions, descending or with included columns, and methods other than btree: the engine builds none.
 - An index has no row of `pg_class` and no columns of `pg_attribute` (6ef 1).
-- Roles and tablespaces (9.1, 9.2), views (6.2), functions and languages (8.x).
+- Roles and tablespaces (9.1, 9.2), views (6.2) and languages (8.x); a schema's functions and aggregates are 6fe's.
 - pgJDBC's simple-protocol mode writes the oids into the texts: they are not recognised, and are refused as before (6ee).
-- DBeaver itself has not been run against the server: its statements are sent as pgJDBC sends them, read from its source.
+- DBeaver itself, run against the server: what it shows, and what differs from PostgreSQL 16.15, are 6fe's.
+- PostgreSQL 18.7's answers: CI runs the same test against it; not run here.
+
+## 6fe. DBeaver run
+
+**What.** DBeaver itself, run against the server: its navigator browsed as a user browses it, every statement it sent recorded, and the same browse
+done against PostgreSQL 16.15 with the same invented schema. 6fa to 6fd answered the statements read from DBeaver's source; this slice runs the program,
+lists what it shows and what differs, and answers the differences that are small: a schema's columns (5.1 by a schema), its data types, functions
+and aggregates, the database's collations, event triggers, publications and subscriptions, a row limit on an `Execute`, and a table named with its
+schema (`public.t`) where a query reads it. The rest is listed under Open. R1 to R7 are the ids `tests/clients/dbeaver.sql` gives the new statements.
+
+**1. How DBeaver was run (measured).** DBeaver Community 26.3.0 for Linux x86-64 (`dbeaver-ce-26.3.0-linux-x86_64.tar.gz`, the latest release tag of
+github.com/dbeaver/dbeaver, `git ls-remote --tags`; its PostgreSQL plugin `org.jkiss.dbeaver.ext.postgresql_2.1.265`, where 6fa's source, commit
+1627234, is 2.1.267), its own Java, the GUI under `Xvfb :77 -screen 0 1600x1000x24`, driven by `xdotool` (clicks and keys) and photographed with
+ImageMagick's `import -window root`. Its driver is pgJDBC 42.7.15 (`postgresql-42.7.15.jar`, set as the PostgreSQL driver's one library: the
+download from Maven Central was refused, 429). Two connections of its default settings, `sslmode=disable`, user `postgres`, database `main`: one to
+a throwaway PostgreSQL 16.15 (`sh scripts/pg_throwaway.sh start 5996`), one to `build/engine e.db 6102` (no key); each through a proxy that logs every
+message (Parse, Bind, Execute, RowDescription, CommandComplete, ErrorResponse) as a line of JSON. Both databases hold `tests/engine_dbeaver.py`'s
+schema (`DDL`) and a few rows. On each: connect; expand the database, Schemas, `public`, Tables; expand `pair` (Columns, Constraints, Foreign Keys,
+Indexes, References, Triggers, Rules, Policies); open `pair`, `depot` and `crate` (Properties, DDL, Data); Sequences, open `ranged` and `depot_id_seq`;
+Views, Materialized Views, Foreign Tables, Indexes, Functions, Aggregate functions, Data types, Table dependencies; the database's Extensions,
+Event triggers, Publications, Subscriptions; Roles and Tablespaces. Nothing of the run is kept in the repository but what the tests below hold.
+
+**2. What DBeaver shows as on PostgreSQL (measured: the run, the two logs compared).** The connect (1.1 to 1.13, 6fa); the databases, `main`, its
+schemas and `public`'s folders; Tables (seven) and Sequences (six), without the size columns (4.2 refused `catalog-size`, by choice, 6fd 6: no
+dialog); Views, Materialized Views and Foreign Tables empty; `pair`'s Columns, Constraints (`pair_c_key`, `pair_pkey`, `pos`), Foreign Keys
+(`pair_d_fkey`, `pair_e_fkey`), Indexes, References, Triggers, Rules and Policies; its DDL, character for character; a sequence's editor and DDL,
+but its oid (the engine's) and owner (N/A, PostgreSQL's `postgres`).
+
+**3. What differed (measured: the run's logs; each statement then sent alone to both, as below).** Each was refused where PostgreSQL 16.15 answers:
+| | DBeaver's statement (its source, commit 1627234) | PostgreSQL 16.15 | Before | Now |
+|---|---|---|---|---|
+| 5.1 by a schema | the columns of every relation of a schema, for the Indexes folder (`PostgreSchema.java:1012`) | 122 rows for `public` | `catalog-relation`, a dialog | answered (4) |
+| R1 | a schema's data types (`PostgreDataTypeCache.java:200`, 1.12 with `AND t.typnamespace=$1`) | 185 rows for `pg_catalog`, 10 for `information_schema`, none for `public` | `catalog-relation`, a dialog | answered (5) |
+| R2 | a schema's functions (`PostgreSchema.java:1386`) | 3286 for `pg_catalog`, 11 for `information_schema`, none for `public` | `catalog-relation`, a dialog | answered (5) |
+| R3 | a schema's aggregates (`PostgreSchema.java:818`) | 157 for `pg_catalog`, none for the others | `catalog-relation`, a dialog | answered (5) |
+| R4 | the collations (`PostgreDatabase.java:1208`), for a table's properties | 858 rows (the libc and ICU locales of the machine; four made by every `initdb`) | `catalog-relation`, sent again about seven times a second while the properties are shown | answered (6) |
+| R5, R6, R7 | event triggers, publications, subscriptions of the database (`PostgreDatabase.java:1326`, `:1367`, `:1399`) | none | `catalog-relation`, a dialog | answered (6) |
+| 9.4 | a table's data (`SELECT p.* FROM public.pair AS p`, `ResultSetViewer`) with pgJDBC's `maxRows` of 200 as the `Execute`'s row limit | the rows | `row-limit` (and without the limit, `unknown-construct`: `public.pair`), a dialog | answered (7, 8) |
+| extensions | the extensions (`PostgreDatabase.java`, `ExtensionCache`) | one, `plpgsql` | `catalog-relation`, a dialog | as before: Open |
+| dependencies | a table's dependencies (`pg_depend`, the Dependencies tab) | 9 rows for `pair` | `catalog-relation`, a dialog | as before: Open |
+| 9.1, 9.2 | roles and tablespaces, for a table's or sequence's properties and its Permissions tab | `postgres` and its roles; two tablespaces | `catalog-relation`, a dialog | as before: Open |
+| pgJDBC's types | pgJDBC's own `TypeInfoCache` (`pg_type_is_visible`, `typinput = 'array_in'::regproc`) for an oid it has not cached (1034 `aclitem[]`, 22, 30) | a row | `catalog-relation`, no dialog | as before: Open |
+| DBeaver's types | DBeaver's `pg_type` by oid and by name, for the types of the system columns (`tid`, `xid`, `cid`, `oid`: 26 to 29) and `varchar` | a row | `catalog-relation`, no dialog | as before: Open |
+| 1.15, 4.2 | the sizes | numbers | `catalog-size` | as before, by choice (6fd 6) |
+
+**4. 5.1 by a schema (choice).** 5.1's text with `c.relnamespace=$1` for `c.oid=$1`: for `public` the rows of 5.1 (6fc) of each relation 4.1 lists
+(each table, sequence and identity column's sequence), ordered by `attnum` as the text orders them. Among rows of one `attnum` (every relation's
+`tableoid`, for one) PostgreSQL's order is its plan's, which the text does not fix: the engine's is the tree's (the test orders both). PostgreSQL's
+own schemas (`pg_catalog`, `pg_toast`, `information_schema`) `catalog-system`; a null and another oid no row, `catalog-temporary` while a temporary
+table is held; the relations named as PostgreSQL would have named them (6ee 5), else `catalog-system`, as 4.1.
+
+**5. Data types, functions and aggregates by a schema (choice).** The engine has no type, function or aggregate of its own: `public` has none, as
+PostgreSQL's new database. R1 of `pg_catalog` is 1.12's eight rows (6fa 2: the types a column of the engine can be declared with), of
+`information_schema` (its five domains and their arrays) `catalog-system`; R2 of `pg_catalog` and `information_schema`, R3 of `pg_catalog`
+`catalog-system`. Any other oid, a null, `pg_toast`: no row (a temporary table's schema holds no type the text keeps, no function and no aggregate).
+
+**6. Collations, event triggers, publications, subscriptions (choice).** R4 answers the four collations every PostgreSQL 16.15 `initdb` makes,
+whatever the machine: `default` (100, provider `d`), `C` (950), `POSIX` (951), `ucs_basic` (962, encoding 6), with PostgreSQL's values (measured:
+`select oid, * from pg_collation where collprovider <> 'i' order by oid` on the throwaway); the machine's locales (`C.utf8`, 12344 here) and ICU's
+are not. R5 to R7: none, the engine has no event trigger, publication or subscription.
+
+**7. A row limit (choice; measured).** `Execute` with a row limit N (pgJDBC sends its `maxRows`, and asyncpg's `fetchrow` 1) on a statement that answers
+rows now answers as PostgreSQL 16.15 does (measured on the throwaway by a client of the extended protocol): if it has N rows or more, the first N and
+`PortalSuspended` (`s`) for `CommandComplete`; fewer, the rows and `CommandComplete`. An `insert`, `update` or `delete` with `returning` runs whole
+and answers its first N rows and `PortalSuspended`; one without runs whole, the limit meaning nothing (6et 4). The difference: PostgreSQL continues
+a suspended portal at the next `Execute`; the engine keeps no portal open and refuses that `Execute` `row-limit`. A statement of a form that may
+answer rows that writes (`with ... insert` without `returning`), given a limit, is refused `row-limit` as before, as it would run whole.
+
+**8. A table named with its schema (choice).** `public.t` where a table is read (after `FROM`, `JOIN`, or a comma among `FROM`'s tables) is read as
+`t`: `public` is the engine's one schema (6ee 2), and a temporary table of the name does not hide it, as PostgreSQL's `public.t` (6dt 4). Elsewhere
+(`insert into public.t`, `update public.t`, a column `public.t.c`) it is refused as before (`unknown-construct`), but while a temporary table of the
+name is held, where `public.t` names the permanent table wherever it stands (6dr; `tests/engine_sibling.py` writes it so).
+
+**Where.** New: `src/dbvfold.cho` (the texts of 5.1 by a schema and R1 to R7, their columns and rows, and the oids of `public`'s relations). Changed: `src/dbeaver.cho`
+(the new texts recognised and answered), `src/serve.cho` and `src/layout.cho` (the row
+limit), `src/front.cho` (`public.t`); `tests/engine_dbeaver.py`, `tests/clients/dbeaver.sql`, `tests/clients/dbeaver16.json`, `tests/engine_wire.py`,
+`tests/engine_drivers.py`, `tests/engine_sibling.py`, `tests/mutants.py`; every build line holds the new file.
+
+**Measured.**
+1. `PG_E2E_PORT=5996 python3 tests/engine_dbeaver.py build/engine build/enginecheck`: 241 answers of the server held to PostgreSQL 16.15's
+   (DBeaver's 37 statements answered, 13 of its connect and 24 of its navigator and of a table opened, R1 to R7 and 5.1 by a schema among them, and
+   204 beside them: respaced, Described, in binary, by a Query, of each schema, 9.4 with row limits of 200, 2 and 3, a `returning` and a `delete` with
+   a limit); 49 refused with their tags (5.1 by a schema of `pg_catalog`, `pg_toast` and `information_schema`, R1 of `information_schema`, R2 of
+   `pg_catalog` and `information_schema`, R3 of `pg_catalog` `catalog-system`; a second `Execute` of a suspended portal and a `with ... insert` with a
+   limit `row-limit`, PostgreSQL answering both). 5.1 by a schema is compared ordered by `attnum` and relation, the server's own order checked
+   non-decreasing in `attnum`; R1 to the eight types of 1.12, R4 to the four collations of 6. `tests/clients/dbeaver16.json` re-recorded with
+   `--record` against the throwaway: 280 answers, none of the earlier ones changed.
+2. `PG_E2E_PORT=5996 python3 tests/engine_drivers.py build/engine build/enginecheck`: a row limit of 2, 100 and 3 on a `select`, of 1 on an
+   `insert ... returning` and a `delete ... returning`, and the rows left after each, the same messages as PostgreSQL 16.15's, `PortalSuspended`
+   where its are; asyncpg 0.32.0's `fetchrow` and `fetchval` answered as on PostgreSQL. `tests/engine_wire.py`: two `Execute`s of a portal with a
+   limit of 2, the second refused `row-limit` (`12DDsEZ`).
+3. PostgreSQL 16.15's numbers in 3, by hand on the throwaway: `select count(*) from pg_type where typnamespace = N` (185 for 11, 0 for 2200 and 99,
+   10 for 13256), the same of `pg_proc` (3286, 0, 0, 11) and of `pg_proc where prokind = 'a'` (157, 0, 0, 0), `pg_event_trigger`,
+   `pg_publication` and `pg_subscription` (0), `select collprovider, count(*) from pg_collation group by 1` (853 `i`, 4 `c`, 1 `d`).
+4. DBeaver run again against the server built with this slice (1): the Indexes folder lists the schema's indexes; Functions, Aggregate functions,
+   Data types, Event triggers, Publications and Subscriptions are empty, without a dialog; a table's properties ask the collations once (4 rows);
+   `depot`'s Data tab shows its 2 rows (`SELECT d.* FROM public.depot AS d`, `SELECT 2`). What still fails is Open: opening a table's properties
+   shows one dialog, roles and tablespaces' `catalog-relation`.
+5. Mutants: 40 new (`dbeaver:`, held to `tests/engine_dbeaver.py`; 25 of `src/dbvfold.cho`, 6 of `src/dbeaver.cho`, 6 of `src/serve.cho`, 3 of
+   `src/front.cho`), all killed; with the older ones of the files changed, `PG_E2E_PORT=5996 MUTANT_FILES=src/dbvfold.cho,src/dbeaver.cho,src/front.cho,src/messages.cho
+   python3 tests/mutants.py wire $CANCHO` 111 of 111 killed, `MUTANT_FILES=src/serve.cho` 204 of 204, and `MUTANT_FILES=src/front.cho ... engine` 18 of
+   18, `sib: public.N is the temporary table` killed by `tests/engine_sibling.py`'s `insert into public.hid` and `update public.hid` while a temporary
+   `hid` is held (6dr), as reading `public.hid` now takes 8's way.
+
+**Open.**
+- Extensions: PostgreSQL's new database has `plpgsql`, the engine none; refused `catalog-relation`.
+- A table's dependencies (`pg_depend`), roles and tablespaces (9.1, 9.2): refused.
+- pgJDBC's `TypeInfoCache` and DBeaver's `pg_type` by oid or name for a type not among 1.12's rows (3): refused, silently; DBeaver shows
+  the system columns' types by their oids.
+- A suspended portal is not continued (7); a named portal is refused `named-portal` (6am).
+- `public.t` written into an `insert`, `update`, `delete` or a column, with no temporary table of the name held (8); DBeaver's data editor writes them.
+- pgJDBC's `fetchFieldMetaData` asks a result's tables and columns by the RowDescription's table oid, which the engine writes 0: DBeaver does not
+  know a result's columns are a table's, and does not offer to edit them as PostgreSQL's.
+- The sizes stay refused `catalog-size` by choice (6fd 6).
 - PostgreSQL 18.7's answers: CI runs the same test against it; not run here.
 
 ## 7. Taking over, safely

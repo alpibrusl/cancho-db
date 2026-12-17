@@ -836,6 +836,10 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                                 }
                                 p = next;
                                 k = k + 1;
+                                if st[41] > 0 && k >= st[41] {
+                                    // the `Execute`'s row limit (6fe): the rows after it are not sent
+                                    k = exec.count_of(w);
+                                }
                             }
                         } else if ext == 1 {
                             p = wire.bare(out, p, 'n');
@@ -849,6 +853,10 @@ fn answer[&h, &c, &g, &z, &q, &b, &s, &v, &y, &o, &r, &t, &n, &j](heap: &!h Heap
                             p = wire.complete_as(out, p, "COMMIT");
                         } else if said == 3 {
                             p = wire.complete_as(out, p, "ROLLBACK");
+                        } else if st[41] > 0 && exec.count_of(w) >= st[41] {
+                            // as many rows as the limit, or more: the portal is suspended, as PostgreSQL's (6fe)
+                            p = wire.bare(out, p, 's');
+                            st[41] = 0 - 1;
                         } else {
                             p = wire.complete(out, p, drive.kind(m), exec.count_of(w));
                         }
@@ -968,6 +976,10 @@ fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap:
     if pe < 0 || pe + 5 != len(body) {
         return messages.broken(out, at, st);
     }
+    if pe == 0 && xi[3] == 0 - 3 {
+        // the unnamed portal stopped at its row limit: PostgreSQL would go on with its rows; the engine keeps none of them (6fe)
+        return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "row-limit");
+    }
     if pe != 0 || xi[3] == 0 - 2 {
         return messages.fails(out, at, st, "34000", "cancho-db: no portal of that name", "");
     }
@@ -977,9 +989,14 @@ fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap:
         sa = xi[8 + 4 * xi[3] + 2];
         sl = xi[8 + 4 * xi[3] + 3];
     }
-    // (a row limit means nothing to a statement that answers no rows, which pgJDBC's executeUpdate asks with a limit of 1: docs/m3-engine.md 6et)
+    // (a row limit means nothing to a statement that answers no rows, which pgJDBC's executeUpdate asks with a limit of 1: docs/m3-engine.md 6et; one
+    // that answers rows stops at it, 6fe, but one of a form that may answer rows that writes, `with ... insert`, which would run whole, is refused)
+    var limit = 0;
     if commit.be(body, pe + 1, 4) != 0 && wire.rows_kind(ar[sa..sa + sl]) != 0 {
-        return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "row-limit");
+        if wire.rows_kind(ar[sa..sa + sl]) == 1 && !drive.reads_only(sub, ar[sa..sa + sl]) {
+            return messages.fails(out, at, st, wire.refused_state(), "cancho-db: refused ", "row-limit");
+        }
+        limit = commit.be(body, pe + 1, 4);
     }
     if xi[5] > 0 && session.state(st[8..16]) == session.idle() {
         // PostgreSQL would run this and the statement before it as one transaction; here each is its own, so it is not run
@@ -1015,6 +1032,7 @@ fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap:
         contents(sub.fm)[fi] = xi[fa + fi];
         fi = fi + 1;
     }
+    st[41] = limit;
     let p = answer(heap, tab, eng, slot, gs, pg, w, sub, ar[sa..sa + sl], ar[messages.values_at()..messages.values_at() + xi[7]], xi[6], ar[layout.token_at()..layout.token_at() + tl], ext, out, at, roots, st, sq);
     contents(sub.fm)[0] = 0;
     if st[26] != 0 {
@@ -1022,7 +1040,11 @@ fn execute_message[&h, &c, &g, &z, &q, &b, &i, &a, &x, &o, &r, &t, &n, &j](heap:
         xi[3] = was;
         xi[4] = described;
         xi[5] = xi[5] - 1;
+    } else if st[41] < 0 {
+        // (suspended: a later Execute of it is refused)
+        xi[3] = 0 - 3;
     }
+    st[41] = 0;
     return p;
 }
 

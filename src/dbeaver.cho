@@ -17,6 +17,7 @@ import cdb.dbvlist;
 import cdb.dbvcols;
 import cdb.dbvcons;
 import cdb.dbvidx;
+import cdb.dbvfold;
 import cdb.dbvseq;
 
 // SPDX-License-Identifier: EUPL-1.2
@@ -42,6 +43,9 @@ import cdb.dbvseq;
 // constraint's definition (`PostgreTableConstraintBase.java:165`); 10.5, a table's policies (`PostgreTable.java:588`). 23 to 27 (6fd): 5.5, 5.6, 10.3 and 7.2,
 // a table's indexes, the access methods, an index's definition and a sequence's properties (src/dbvidx.cho `text`).
 fn text(k: int) -> [] &static [byte] {
+    if k >= dbvfold.first_k() {
+        return dbvfold.text(k);
+    }
     if k >= dbvidx.first_k() {
         return dbvidx.text(k);
     }
@@ -115,6 +119,7 @@ fn opened(k: int) -> [] &static [byte] {
     return "select * from pg_catalog.pg_policies where schemaname=$1 and tablename=$2";
 }
 
+// The statements of 6fa to 6fd; 6fe's (src/dbvfold.cho) follow them.
 fn statements() -> [] int {
     return dbvidx.last_k() + 1;
 }
@@ -190,6 +195,14 @@ fn matched[&s](s: &s [byte]) -> [] int {
         }
         k = k + 1;
     }
+    k = dbvfold.first_k();
+    while k <= dbvfold.last_k() {
+        let t = dbvfold.text(k);
+        if len(s) == len(t) && exec.same(s, 0, len(t), t, 0, len(t)) {
+            return k;
+        }
+        k = k + 1;
+    }
     return 0 - 1;
 }
 
@@ -221,6 +234,9 @@ pub fn which[&s](sql: &s [byte]) -> [] int {
             if ul > 0 && dbvidx.by_oid(matched(un[0..ul])) {
                 k = matched(un[0..ul]);
             }
+            if ul > 0 && dbvfold.by_oid(matched(un[0..ul])) {
+                k = matched(un[0..ul]);
+            }
         }
     }
     return k;
@@ -237,6 +253,12 @@ pub fn recognized[&s](sql: &s [byte]) -> [] bool {
 // The type of each column of the room's table of statement `k` (src/isch.cho `def_of`'s letters: `p` a `regproc`, `x` an `xid`, `e` a `pg_node_tree`;
 // 6fc's `S` an `int2[]`, `W` an `int2vector`, `B` a `bytea`, `Y` an `anyarray`, `N` a `name[]`).
 fn letters(k: int) -> [] &static [byte] {
+    if k >= dbvfold.first_k() {
+        if dbvfold.like(k) >= 0 {
+            return letters(dbvfold.like(k));
+        }
+        return dbvfold.letters(k);
+    }
     if k >= dbvidx.first_k() {
         return dbvidx.letters(k);
     }
@@ -331,6 +353,12 @@ fn opened_names(k: int) -> [] &static [byte] {
 
 // The names of the answer's columns, one for each column of the room's table; where `twice`, the first column is named first twice (`X.oid,X.*`).
 fn names(k: int) -> [] &static [byte] {
+    if k >= dbvfold.first_k() {
+        if dbvfold.like(k) >= 0 {
+            return names(dbvfold.like(k));
+        }
+        return dbvfold.names(k);
+    }
     if k >= dbvidx.first_k() {
         return dbvidx.names(k);
     }
@@ -368,6 +396,12 @@ fn names(k: int) -> [] &static [byte] {
 }
 
 fn twice(k: int) -> [] bool {
+    if k >= dbvfold.first_k() {
+        if dbvfold.like(k) >= 0 {
+            return twice(dbvfold.like(k));
+        }
+        return dbvfold.twice(k);
+    }
     if k >= dbvidx.first_k() {
         // (5.6's `am.oid,am.*`)
         return k == 25;
@@ -673,6 +707,7 @@ fn statement[&o](k: int, t: int, out: &!o [byte]) -> [] int {
         o = pgexpr.put_s(out, o, " ORDER BY A.c0");
     }
     o = pgexpr.put_s(out, o, dbvidx.order(k));
+    o = pgexpr.put_s(out, o, dbvfold.order(k));
     if o < 0 {
         return exec.too_big();
     }
@@ -685,6 +720,9 @@ pub fn rewrite[&z, &q, &b, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &b 
     let k = which(sql);
     if k < 0 {
         return 0 - 1;
+    }
+    if k >= dbvfold.first_k() {
+        return folder_rows(pg, w, b, root, k, out);
     }
     if k >= dbvidx.first_k() {
         return indexed_rows(pg, w, root, k, out);
@@ -873,6 +911,52 @@ fn indexed_rows[&z, &q, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, k:
                     rc = add(w, one, o);
                 } else if k == 27 {
                     rc = dbvseq.rows(pg, w, root, v, vl, v2, vl2);
+                }
+                if rc == 0 {
+                    vtab.keep(contents(w.vti));
+                    rc = statement(k, t, out);
+                }
+            }
+        }
+    }
+    return rc;
+}
+
+// 6fe's statements (`k` 28 to 35): the schema's or database's oid asked (`$1`; -1 for a null, a Describe's parameter not yet bound, or no number), what
+// may be answered checked before the room's table is begun (src/dbvfold.cho `ready`), then its rows: 5.1's of each relation of `public`, 1.12's of
+// `pg_catalog`, the four collations; the rest none.
+fn folder_rows[&z, &q, &b, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &b subq.Sub, root: int, k: int, out: &!o [byte]) -> [file_read] int {
+    var rc = 0;
+    region g {
+        let v = alloc_slice[g](256, byte_of(0));
+        var id = 0 - 1;
+        var vl = 0 - 1;
+        if dbvfold.by_oid(k) {
+            vl = param(w, v);
+        }
+        if vl >= 0 {
+            id = dbvlist.number_of(v[0..vl]);
+        }
+        var some = 0;
+        if vl == 0 - 2 {
+            rc = exec.too_big();
+        } else {
+            some = dbvfold.ready(pg, w, root, k, id);
+            if some < 0 {
+                rc = some;
+            }
+        }
+        if rc == 0 {
+            let t = begin(w, k);
+            if t < 0 {
+                rc = t;
+            } else {
+                if some > 0 && k == 28 {
+                    rc = dbvfold.columns(pg, w, root);
+                } else if some > 0 && k == 29 {
+                    rc = rows(w, b, 6, v, 0 - 1);
+                } else if some > 0 && k == 32 {
+                    rc = dbvfold.collations(w);
                 }
                 if rc == 0 {
                     vtab.keep(contents(w.vti));

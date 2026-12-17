@@ -5018,6 +5018,48 @@ WIRE = [
     ('dbeaver: a regtype column of the room is a text', 'src/isch.cho', '            ty = row.t_regtype();', '            ty = row.t_text();'),
     ('dbeaver: a regtype is 8 bytes', 'src/wire.cho', '        // (`regtype`, docs/m3-engine.md 6fd)\n        return 4;', '        // (`regtype`, docs/m3-engine.md 6fd)\n        return 8;'),
     ('dbeaver: an oidvector is sent in binary', 'src/wire.cho', ' == 30 && !nulls_only(w, c) {', ' == 31 && !nulls_only(w, c) {'),
+    # DBeaver's run (docs/m3-engine.md 6fe): 5.1 by a schema, a schema's types, functions and aggregates, the collations, event triggers, publications and
+    # subscriptions, a row limit, `public.t`: held to tests/engine_dbeaver.py, PostgreSQL 16.15's answers recorded there
+    ('dbeaver: 5.1 by a schema is ordered by name', 'src/dbvfold.cho', 'c.relnamespace=$1 ORDER BY a.attnum";', 'c.relnamespace=$1 ORDER BY a.attname";'),
+    ("dbeaver: a schema's types' oid is not an int8's", 'src/dbvfold.cho', '    return k == 28 || k == 29 || k == 30 || k == 31 || k == 35;', '    return k == 28 || k == 30 || k == 31 || k == 35;'),
+    ("dbeaver: the subscriptions' oid is not an int8's", 'src/dbvfold.cho', '    return k == 28 || k == 29 || k == 30 || k == 31 || k == 35;', '    return k == 28 || k == 29 || k == 30 || k == 31;'),
+    ("dbeaver: a schema's types are 5.1's columns", 'src/dbvfold.cho', '    if k == 29 {\n        return 6;', '    if k == 29 {\n        return 13;'),
+    ('dbeaver: procost is an int8', 'src/dbvfold.cho', '"onoooffopcbbbbccssoVOCTeOtteTatt"', '"onooollopcbbbbccssoVOCTeOtteTatt"'),
+    ("dbeaver: an aggregate's transition space is a text", 'src/dbvfold.cho', '"onpcsppppppppbbccooioitt"', '"onpcsppppppppbbccootoitt"'),
+    ('dbeaver: collencoding is a text', 'src/dbvfold.cho', '"onoocbittttt"', '"onoocbtttttt"'),
+    ('dbeaver: evttags is misnamed', 'src/dbvfold.cho', 'evtenabled evttags description', 'evtenabled evttag description'),
+    ('dbeaver: subslotname is a text', 'src/dbvfold.cho', '    return "onobbcntTct";', '    return "onobbcttTct";'),
+    ("dbeaver: a collation's oid is not twice", 'src/dbvfold.cho', '    return k == 30 || k == 32;', '    return k == 30;'),
+    ('dbeaver: 5.1 by a schema is not ordered', 'src/dbvfold.cho', '        return " ORDER BY A.c5";', '        return "";'),
+    ('dbeaver: the collations are ordered by name', 'src/dbvfold.cho', '    if k == 32 {\n        return " ORDER BY A.c0";', '    if k == 32 {\n        return " ORDER BY A.c1";'),
+    ('dbeaver: pg_catalog has no type', 'src/dbvfold.cho', '        if ns == catalog() {\n            return 1;', '        if false {\n            return 1;'),
+    ('dbeaver: information_schema has no type', 'src/dbvfold.cho', '        if ns == information() {\n            return codes.cat_system();', '        if false {\n            return codes.cat_system();'),
+    ('dbeaver: information_schema has no function', 'src/dbvfold.cho', '    if k == 30 && (ns == catalog() || ns == information()) {', '    if k == 30 && ns == catalog() {'),
+    ('dbeaver: pg_catalog has no aggregate', 'src/dbvfold.cho', '    if k == 31 && ns == catalog() {', '    if false {'),
+    ('dbeaver: the collations are none', 'src/dbvfold.cho', '    if k == 32 {\n        return 1;', '    if k == 32 {\n        return 0;'),
+    ("dbeaver: the last relation's columns are left out", 'src/dbvfold.cho', '        while rc == 0 && i < n {', '        while rc == 0 && i < n - 1 {'),
+    ("dbeaver: an identity's sequence has no columns", 'src/dbvfold.cho', '            if tables.identity_col(e) >= 0 {\n                ids[n] = pgdesc.ident_oid(num);', '            if false {\n                ids[n] = pgdesc.ident_oid(num);'),
+    ('dbeaver: a made sequence has no columns', 'src/dbvfold.cho', '                ids[n] = pgdesc.seq_oid(commit.be(contents(w.ent), 0, 4));', '                ids[n] = pgdesc.rel_oid(commit.be(contents(w.ent), 0, 4));'),
+    ('dbeaver: ucs_basic is no collation', 'src/dbvfold.cho', '        while i < 4 && rc == 0 {\n            var o = isch.int_v(one, 0, collation_oid(i));', '        while i < 3 && rc == 0 {\n            var o = isch.int_v(one, 0, collation_oid(i));'),
+    ("dbeaver: ucs_basic is unicode's oid", 'src/dbvfold.cho', '    return 962;', '    return 963;'),
+    ('dbeaver: ucs_basic is of any encoding', 'src/dbvfold.cho', '                o = isch.int_v(one, o, 6);', '                o = isch.int_v(one, o, 0 - 1);'),
+    ("dbeaver: C's locale is POSIX", 'src/dbvfold.cho', '    if i == 2 {\n        return "POSIX";\n    }\n    return "C";', '    if i == 1 {\n        return "POSIX";\n    }\n    return "C";'),
+    ('dbeaver: a collation is not deterministic', 'src/dbvfold.cho', '            o = jdbcrows.bool_v(one, o, true);', '            o = jdbcrows.bool_v(one, o, false);'),
+    ("dbeaver: 6fe's texts are not read with their int8 cast", 'src/dbeaver.cho', '            if ul > 0 && dbvfold.by_oid(matched(un[0..ul])) {', '            if false {'),
+    ('dbeaver: the subscriptions are not recognised', 'src/dbeaver.cho', '    while k <= dbvfold.last_k() {', '    while k < dbvfold.last_k() {'),
+    ("dbeaver: pg_catalog's types are none", 'src/dbeaver.cho', '                    rc = rows(w, b, 6, v, 0 - 1);', '                    rc = 0;'),
+    ('dbeaver: the collations have no row', 'src/dbeaver.cho', '                    rc = dbvfold.collations(w);', '                    rc = 0;'),
+    ("dbeaver: 6fe's statements are not ordered", 'src/dbeaver.cho', '    o = pgexpr.put_s(out, o, dbvfold.order(k));', ''),
+    ("dbeaver: 5.1 by a schema's columns are its own", 'src/dbeaver.cho', '            return letters(dbvfold.like(k));', '            return dbvfold.letters(k);'),
+    ('dbeaver: a row limit sends every row', 'src/serve.cho', '                                if st[41] > 0 && k >= st[41] {', '                                if false {'),
+    ('dbeaver: as many rows as the limit complete the portal', 'src/serve.cho', '                        } else if st[41] > 0 && exec.count_of(w) >= st[41] {', '                        } else if st[41] > 0 && exec.count_of(w) > st[41] {'),
+    ('dbeaver: a suspended portal is run again', 'src/serve.cho', '    if pe == 0 && xi[3] == 0 - 3 {', '    if false {'),
+    ('dbeaver: a suspended portal is gone', 'src/serve.cho', '    } else if st[41] < 0 {\n        // (suspended: a later Execute of it is refused)\n        xi[3] = 0 - 3;', '    } else if st[41] < 0 {\n        // (suspended: a later Execute of it is refused)\n        xi[3] = 0 - 2;'),
+    ('dbeaver: a with ... insert runs under a row limit', 'src/serve.cho', '        if wire.rows_kind(ar[sa..sa + sl]) == 1 && !drive.reads_only(sub, ar[sa..sa + sl]) {', '        if false {'),
+    ('dbeaver: the row limit is not kept', 'src/serve.cho', '    st[41] = limit;', '    st[41] = 0;'),
+    ('dbeaver: public.t is not read', 'src/front.cho', '        } else if kw(sql, toks, i, n, "public") && is(sql, toks, i + 1, n, \'.\') && i + 2 < n', '        } else if kw(sql, toks, i, n, "publick") && is(sql, toks, i + 1, n, \'.\') && i + 2 < n'),
+    ('dbeaver: public.t is written twice', 'src/front.cho', '            last = te(toks, i + 2);\n            any = true;\n            i = i + 3;', '            last = tb(toks, i + 2);\n            any = true;\n            i = i + 3;'),
+    ('dbeaver: public.t is the temporary table', 'src/front.cho', '            last = te(toks, i + 2);\n            any = true;\n            i = i + 3;', '            last = te(toks, i + 2);\n            any = true;\n            i = i + 2;'),
     ('jdbc: _ is not one character', 'src/jdbcrows.cho', "        } else if c == '_' {\n            i = i + 1;\n            j = j + 1;", "        } else if c == '_' {\n            i = i + 1;\n            j = j + 2;"),
     ('jdbc: % does not look further', 'src/jdbcrows.cho', '        } else if si >= 0 {', '        } else if false {'),
     ('jdbc: an escaped character is any', 'src/jdbcrows.cho', ' && int_of(p[i + 1]) == int_of(s[j]) {', ' {'),
@@ -6728,7 +6770,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "dbvlist.cho", "dbvcols.cho", "dbvcons.cho", "dbvidx.cho", "dbvseq.cho", "dbeaver.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "dbvlist.cho", "dbvcols.cho", "dbvcons.cho", "dbvidx.cho", "dbvfold.cho", "dbvseq.cho", "dbeaver.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("pgroup.cho", "pinfer.cho", "pparts.cho", "pgin.cho", "messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -6798,7 +6840,7 @@ SHADOW_ENGINE_TEEONLY = [
 # What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
 ENGINE_SRCS = ("lex", "estr", "parse", "stmt", "lower", "colname", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "calls", "numeric", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "bounds", "aggd", "oagg", "checks", "refs", "gencol",
-               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "pgpat", "pgsys", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "pglists", "sessq", "jdbcrows", "pgtypes", "jdbcmore", "dbvlist", "dbvcols", "dbvcons", "dbvidx", "dbvseq", "dbeaver", "jdbcmeta", "pgcat",
+               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "pgpat", "pgsys", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "pglists", "sessq", "jdbcrows", "pgtypes", "jdbcmore", "dbvlist", "dbvcols", "dbvcons", "dbvidx", "dbvfold", "dbvseq", "dbeaver", "jdbcmeta", "pgcat",
                "front", "temp", "wipe", "drive", "everdict", "facts", "session", "wire", "cut", "pgroup", "pinfer", "pparts", "pgin", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
                "merge", "tlsio", "tlsid")
 
@@ -7137,7 +7179,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "dbvlist.cho", "dbvcols.cho", "dbvcons.cho", "dbvidx.cho", "dbvseq.cho", "dbeaver.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "pgroup.cho", "pinfer.cho", "pparts.cho", "pgin.cho", "ir.cho")
+    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "dbvlist.cho", "dbvcols.cho", "dbvcons.cho", "dbvidx.cho", "dbvfold.cho", "dbvseq.cho", "dbeaver.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "pgroup.cho", "pinfer.cho", "pparts.cho", "pgin.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant

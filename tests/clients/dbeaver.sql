@@ -3,7 +3,9 @@
 -- "show all databases" and "show database statistics" (1.14, 1.15), on a database's properties (2.1), when its navigator opens a schema (4.1, 4.2)
 -- and when it opens a table, its columns, constraints, indexes, references and DDL (5.1 to 5.10, 10.1, 10.3 to 10.5) and a sequence (7.2), quoted from its
 -- source as pgJDBC sends them (each `?` written `$n`; 10.4's oid, which DBeaver writes in its text, a table's of the survey's); 1.8 is pgJDBC 42.7.15's
--- own text (BSD-2-Clause), which DBeaver asks for through it. Read by tests/engine_dbeaver.py (docs/m3-engine.md 6fa to 6fd). Each statement: its id, its source, the type pgJDBC declares for each parameter
+-- own text (BSD-2-Clause), which DBeaver asks for through it. R1 to R7 are the statements DBeaver 26.3.0 sent when it was run against the server and
+-- the server refused (6fe), each as the run's log recorded it from pgJDBC. Read by tests/engine_dbeaver.py (docs/m3-engine.md 6fa to 6fe). Each
+-- statement: its id, its source, the type pgJDBC declares for each parameter
 -- (1043 `varchar`: `setString`; 20 `int8`: `setLong`), and its text up to a line that is `;` alone.
 
 -- statement 1.1  PostgreDataSource.java:688 (pgJDBC setClientInfo)
@@ -175,4 +177,48 @@ WHERE r.ev_class=16671 AND r.rulename <> '_RETURN'::name
 -- statement 10.5  PostgreTable.java:588 getPolicies
 -- params: 1043,1043
 select * from pg_catalog.pg_policies where schemaname=$1 and tablename=$2
+;
+-- statement R1  PostgreDataTypeCache.java:200 (a schema's data types: 1.12 by a schema, the Data types folder)
+-- params: 20
+SELECT t.oid,t.*,c.relkind,format_type(nullif(t.typbasetype, 0), t.typtypmod) as base_type_name, d.description
+FROM pg_catalog.pg_type t
+LEFT OUTER JOIN pg_catalog.pg_type et ON et.oid=t.typelem 
+LEFT OUTER JOIN pg_catalog.pg_class c ON c.oid=t.typrelid
+LEFT OUTER JOIN pg_catalog.pg_description d ON t.oid=d.objoid
+WHERE t.typname IS NOT NULL
+AND (c.relkind IS NULL OR c.relkind = 'c') AND (et.typcategory IS NULL OR et.typcategory <> 'C')
+AND t.typnamespace=$1 
+;
+-- statement R2  PostgreSchema.java:1386 ProceduresCache (a schema's functions, the Functions folder)
+-- params: 20
+SELECT p.oid as poid,p.*,pg_catalog.pg_get_expr(p.proargdefaults, 0) as arg_defaults,d.description
+FROM pg_catalog.pg_proc p
+LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=p.oid and d.classoid='pg_proc'::regclass  AND d.objsubid = 0
+WHERE p.pronamespace=$1
+ORDER BY p.proname
+;
+-- statement R3  PostgreSchema.java:818 AggregateCache (a schema's aggregates, the Aggregate functions folder)
+-- params: 20
+SELECT p.oid AS proc_oid,p.proname AS proc_name,a.*
+FROM pg_catalog.pg_aggregate a,pg_catalog.pg_proc p
+WHERE p.oid=a.aggfnoid AND p.pronamespace=$1
+ORDER BY p.proname
+;
+-- statement R4  PostgreDatabase.java:1208 CollationCache (the collations, for a table's properties)
+-- params: none
+SELECT c.oid,c.* FROM pg_catalog.pg_collation c 
+ORDER BY c.oid
+;
+-- statement R5  PostgreDatabase.java:1326 EventTriggersCache (the Event triggers folder)
+-- params: none
+SELECT pet.*, d.description FROM pg_catalog.pg_event_trigger pet
+LEFT OUTER JOIN pg_catalog.pg_description d ON pet."oid" = d.objoid
+;
+-- statement R6  PostgreDatabase.java:1367 PublicationCache (the Publications folder)
+-- params: none
+SELECT p.*, pg_catalog.obj_description(p.oid, 'pg_publication') AS description FROM pg_catalog.pg_publication p ORDER BY p.pubname
+;
+-- statement R7  PostgreDatabase.java:1399 SubscriptionCache (the Subscriptions folder)
+-- params: 20
+SELECT s.oid, s.subname, s.subowner, s.subenabled, s.subbinary, s.substream, s.subslotname, s.subsynccommit, s.subpublications, s.subtwophasestate, pg_catalog.shobj_description(s.oid, 'pg_subscription') AS description FROM pg_catalog.pg_subscription s WHERE s.subdbid=$1 ORDER BY s.subname
 ;

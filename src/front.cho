@@ -571,6 +571,13 @@ fn names[&q, &s, &t, &o](w: &!q exec.Work, sql: &s [byte], toks: &t [int], n: in
             last = te(toks, z - 1);
             any = true;
             i = z;
+        } else if kw(sql, toks, i, n, "public") && is(sql, toks, i + 1, n, '.') && i + 2 < n && named_kind(toks, i + 2) && !is(sql, toks, i - 1, n, '.') && !is(sql, toks, i + 3, n, '.') && !is(sql, toks, i + 3, n, '(') && table_place(sql, toks, i, n) {
+            // `public.N` where a table is read: the engine's one schema, the permanent table even beside a temporary one of the name (6fe)
+            at = put(out, at, sql[last..tb(toks, i)]);
+            at = put(out, at, sql[tb(toks, i + 2)..te(toks, i + 2)]);
+            last = te(toks, i + 2);
+            any = true;
+            i = i + 3;
         } else if p > 0 {
             if is(sql, toks, i - 1, n, '.') {
                 // a qualifier before it: `public.N` reads the permanent table; any other (`pg_temp.N`) is refused
