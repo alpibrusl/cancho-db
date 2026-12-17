@@ -1,8 +1,9 @@
--- DBeaver's connect: the statements DBeaver 26.3.2 (commit 1627234 of github.com/dbeaver/dbeaver, plugin org.jkiss.dbeaver.ext.postgresql,
--- Apache License 2.0) sends when it connects to a PostgreSQL 16 server with its default settings, quoted from its source as pgJDBC sends them
--- (each `?` written `$n`); 1.8 is pgJDBC 42.7.15's own text (BSD-2-Clause), which DBeaver asks for through it. Read by tests/engine_dbeaver.py
--- (docs/m3-engine.md 6fa). Each statement: its id, its source, the type pgJDBC declares for each parameter (1043 `varchar`: `setString`), and its text
--- up to a line that is `;` alone.
+-- DBeaver's connect and its navigator's lists: the statements DBeaver 26.3.2 (commit 1627234 of github.com/dbeaver/dbeaver, plugin
+-- org.jkiss.dbeaver.ext.postgresql, Apache License 2.0) sends to a PostgreSQL 16 server when it connects with its default settings (1.1 to 1.13), with
+-- "show all databases" and "show database statistics" (1.14, 1.15), on a database's properties (2.1) and when its navigator opens a schema (4.1, 4.2),
+-- quoted from its source as pgJDBC sends them (each `?` written `$n`); 1.8 is pgJDBC 42.7.15's own text (BSD-2-Clause), which DBeaver asks for through
+-- it. Read by tests/engine_dbeaver.py (docs/m3-engine.md 6fa, 6fb). Each statement: its id, its source, the type pgJDBC declares for each parameter
+-- (1043 `varchar`: `setString`; 20 `int8`: `setLong`), and its text up to a line that is `;` alone.
 
 -- statement 1.1  PostgreDataSource.java:688 (pgJDBC setClientInfo)
 -- params: none
@@ -63,4 +64,28 @@ AND (c.relkind IS NULL OR c.relkind = 'c') AND (et.typcategory IS NULL OR et.typ
 -- statement 1.13  PostgreDatabase.java:1570 EnumValueCache
 -- params: none
 SELECT * FROM pg_catalog.pg_enum
+;
+-- statement 1.14  PostgreDataSource.java:233 prepareReadDatabaseListStatement ("show all databases")
+-- params: 1043
+SELECT db.oid,db.* FROM pg_catalog.pg_database db WHERE 1 = 1 AND datallowconn AND NOT datistemplate OR db.datname =$1
+ORDER BY db.datname
+;
+-- statement 1.15  PostgreDataSource.java:906 collectObjectStatistics ("show database statistics")
+-- params: 20
+SELECT db.datname,pg_database_size(db.oid) FROM pg_catalog.pg_database db WHERE db.oid=$1
+;
+-- statement 2.1  PostgreDatabase.java:329 getDescription
+-- params: 1043
+select description from pg_shdescription join pg_database on objoid = pg_database.oid where datname = $1
+;
+-- statement 4.1  PostgreSchema.java:957 TableCache prepareLookupStatement
+-- params: 20
+SELECT c.oid,c.*,d.description,pg_catalog.pg_get_expr(c.relpartbound, c.oid) as partition_expr,  pg_catalog.pg_get_partkeydef(c.oid) as partition_key 
+FROM pg_catalog.pg_class c
+LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=c.oid AND d.objsubid=0 AND d.classoid='pg_class'::regclass
+WHERE c.relnamespace=$1 AND c.relkind not in ('i','I','c')
+;
+-- statement 4.2  PostgreSchema.java:671 collectObjectStatistics
+-- params: 20
+select c.oid,CASE WHEN c.relkind = 'p' THEN (WITH RECURSIVE part_tree AS (SELECT c.oid AS relid UNION ALL SELECT i.inhrelid FROM pg_catalog.pg_inherits i JOIN part_tree pt ON i.inhparent = pt.relid) SELECT COALESCE(SUM(pg_catalog.pg_total_relation_size(part_tree.relid)), 0) FROM part_tree) ELSE pg_catalog.pg_total_relation_size(c.oid) END as total_rel_size,pg_catalog.pg_relation_size(c.oid) as rel_size FROM pg_class c WHERE c.relnamespace=$1
 ;

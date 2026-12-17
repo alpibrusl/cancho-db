@@ -289,11 +289,19 @@ fn nulls_only[&q](w: &!q exec.Work, c: int) -> [] bool {
     return true;
 }
 
-// A `real`'s binary form (IEEE 754, single) of its text `t`, as `float4send` gives it: 0 for `0`, the only `real` the engine answers (`CARDINALITY`,
-// src/jdbcrows.cho); -1 for any other.
+// A `real`'s binary form (IEEE 754, single) of its text `t`, as `float4send` gives it, for the three the engine answers: 0 for `0` (`CARDINALITY`,
+// src/jdbcrows.cho), `-1` and `1` (a table's and a sequence's `reltuples`, src/dbvlist.cho); -1 for any other.
 fn float4_bits[&t](t: &t [byte]) -> [] int {
     if len(t) == 1 && int_of(t[0]) == '0' {
         return 0;
+    }
+    if len(t) == 1 && int_of(t[0]) == '1' {
+        // (0x3f800000)
+        return 1065353216;
+    }
+    if len(t) == 2 && int_of(t[0]) == '-' && int_of(t[1]) == '1' {
+        // (0xbf800000)
+        return 3212836864;
     }
     return 0 - 1;
 }

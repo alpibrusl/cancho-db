@@ -1,0 +1,264 @@
+edition 9;
+module cdb.dbvlist;
+
+import cdb.commit;
+import cdb.build;
+import cdb.exec;
+import cdb.vtab;
+import cdb.codes;
+import cdb.row;
+import cdb.btree;
+import cdb.tables;
+import cdb.pager;
+import cdb.isch;
+import cdb.pgdesc;
+import cdb.pgcat;
+import cdb.jdbcrows;
+import cdb.temp;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// DBeaver's table list (docs/m3-engine.md 6fb): the rows of its statement over `pg_class` (4.1 of the survey, `PostgreSchema.java:957`, recognised whole in
+// src/dbeaver.cho), one for each table and sequence of the branch and each identity column's sequence, the relations 6ee 2 makes rows of `pg_class`, with
+// every column of PostgreSQL 16.15's `pg_class` as it answers it for a relation just made, or with the difference 6fb states: the oids are the engine's
+// (6ef 1), and a table has no row type, no TOAST table and no transaction id that froze it (`reltype`, `reltoastrelid`, `relfrozenxid` 0).
+
+// ---- the schema asked
+
+// PostgreSQL's schemas of a new database (6ee 2), by their oids.
+fn public_oid() -> [] int {
+    return 2200;
+}
+
+fn system_schema(ns: int) -> [] bool {
+    return ns == 11 || ns == 99 || ns == 13256;
+}
+
+// The integer `v` writes (digits, a `-` before them or none; the text of the `int8` pgJDBC binds), or -1 if it writes none (more than ten digits name no
+// oid either).
+pub fn number_of[&v](v: &v [byte]) -> [] int {
+    var i = 0;
+    var neg = false;
+    if len(v) > 0 && int_of(v[0]) == '-' {
+        neg = true;
+        i = 1;
+    }
+    if i >= len(v) || len(v) - i > 10 {
+        return 0 - 1;
+    }
+    var n = 0;
+    while i < len(v) {
+        let c = int_of(v[i]);
+        if c < '0' || c > '9' {
+            return 0 - 1;
+        }
+        n = n * 10 + c - '0';
+        i = i + 1;
+    }
+    if neg {
+        // (no schema has a negative oid)
+        return 0 - 1;
+    }
+    return n;
+}
+
+// Before the table is begun: whether schema `ns` (-1 for a null or no schema's number) is answered: 1 with the branch's relations (`public`), 0 with no row
+// (no schema's oid, a null); or a refusal: PostgreSQL's own schemas hold its relations (`catalog-system`), and while the connection holds a temporary table
+// an oid that is no schema of a new database's may be its `pg_temp_N`'s or `pg_toast_temp_N`'s (`catalog-temporary`, 6dt 4). For `public`, the branch's
+// relations must be named as PostgreSQL would have named them (`pgcat.named_so`, 6ee 5).
+pub fn ready[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, ns: int) -> [file_read] int {
+    if ns == public_oid() {
+        let r = pgcat.named_so(pg, w, root);
+        if r < 0 {
+            return r;
+        }
+        return 1;
+    }
+    if system_schema(ns) {
+        return codes.cat_system();
+    }
+    if temp.owned(w) > 0 {
+        return codes.cat_temporary();
+    }
+    return 0;
+}
+
+// ---- the rows
+
+fn add[&q, &o](w: &!q exec.Work, one: &o [byte], o: int) -> [] int {
+    if o > 0 && vtab.add(contents(w.vti), contents(w.vt), one[0..o]) {
+        return 0;
+    }
+    return exec.too_big();
+}
+
+// A row of the statement's table (src/dbeaver.cho `letters`): relation `oid` named `name`, a table (`table`: `r`, access method 2 `heap`, `natts` columns,
+// `checks` checks, triggers if `trig`) or a sequence (`S`, 0, its three columns), as PostgreSQL 16.15 answers a relation just made: no page counted
+// (`relpages` 0 and `reltuples` -1, a sequence's 1 and 1, until the relation is vacuumed or analysed), not shared, permanent, populated, `relminmxid` 1
+// (a sequence's 0), no ACL, options, partition, comment (measured: 6fb 1). The engine's: `relfilenode` its oid, as PostgreSQL's of a relation never
+// rewritten; `reltype`, `reltoastrelid` and `relfrozenxid` 0.
+fn class_row[&o, &m](one: &!o [byte], oid: int, name: &m [byte], table: bool, natts: int, checks: int, trig: bool) -> [] int {
+    var o = isch.int_v(one, 0, oid);
+    o = isch.text_v(one, o, name);
+    o = isch.int_v(one, o, public_oid());
+    // reltype, reloftype
+    o = isch.int_v(one, o, 0);
+    o = isch.int_v(one, o, 0);
+    o = isch.int_v(one, o, 10);
+    if table {
+        o = isch.int_v(one, o, 2);
+    } else {
+        o = isch.int_v(one, o, 0);
+    }
+    o = isch.int_v(one, o, oid);
+    o = isch.int_v(one, o, 0);
+    if table {
+        o = isch.int_v(one, o, 0);
+        o = isch.text_s(one, o, "-1");
+    } else {
+        o = isch.int_v(one, o, 1);
+        o = isch.text_s(one, o, "1");
+    }
+    // relallvisible, reltoastrelid
+    o = isch.int_v(one, o, 0);
+    o = isch.int_v(one, o, 0);
+    o = jdbcrows.bool_v(one, o, table);
+    o = jdbcrows.bool_v(one, o, false);
+    o = isch.text_s(one, o, "p");
+    if table {
+        o = isch.text_s(one, o, "r");
+        o = isch.int_v(one, o, natts);
+    } else {
+        o = isch.text_s(one, o, "S");
+        o = isch.int_v(one, o, 3);
+    }
+    o = isch.int_v(one, o, checks);
+    o = jdbcrows.bool_v(one, o, false);
+    o = jdbcrows.bool_v(one, o, trig);
+    // relhassubclass, relrowsecurity, relforcerowsecurity
+    o = jdbcrows.bool_v(one, o, false);
+    o = jdbcrows.bool_v(one, o, false);
+    o = jdbcrows.bool_v(one, o, false);
+    o = jdbcrows.bool_v(one, o, true);
+    if table {
+        o = isch.text_s(one, o, "d");
+    } else {
+        o = isch.text_s(one, o, "n");
+    }
+    o = jdbcrows.bool_v(one, o, false);
+    o = isch.int_v(one, o, 0);
+    o = isch.text_s(one, o, "0");
+    if table {
+        o = isch.text_s(one, o, "1");
+    } else {
+        o = isch.text_s(one, o, "0");
+    }
+    // relacl, reloptions, relpartbound, description, partition_expr, partition_key
+    var c = 0;
+    while c < 6 {
+        o = isch.null_v(one, o);
+        c = c + 1;
+    }
+    return o;
+}
+
+// Whether relation `name` is one the statement keeps: all (`by` false), or the one named `want` (`wl` its length, -1 a null, which names none).
+fn kept[&m, &n](name: &m [byte], by: bool, want: &n [byte], wl: int) -> [] bool {
+    if !by {
+        return true;
+    }
+    return wl >= 0 && isch.same2(name, want[0..wl]);
+}
+
+// The rows of `public` into the room's last table (`ready` answered 1): each table, each sequence, each identity column's sequence (`TABLE_COLUMN_seq`), in
+// the tree's order (PostgreSQL's statement has no ORDER BY); with `by`, the one named `want` alone. 0, or a refusal.
+pub fn rows[&z, &q, &n](pg: &!z pager.Pager, w: &!q exec.Work, root: int, by: bool, want: &n [byte], wl: int) -> [file_read] int {
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](1024, byte_of(0));
+        let fs = alloc_slice[g](3 * 512, 0);
+        let idx = alloc_slice[g](16384, byte_of(0));
+        // each identity's sequence: its table's number, a length byte, its name
+        let seqs = alloc_slice[g](32768, byte_of(0));
+        var sl = 0;
+        let (nf, il) = pgdesc.facts(pg, w, root, fs, idx);
+        if nf < 0 {
+            rc = nf;
+        }
+        build.put_be(contents(w.key), 0, 0, 4);
+        var kl = 4;
+        var going = rc == 0;
+        while going {
+            let (nk, nv) = isch.next_table(pg, w, root, kl);
+            if nk < 0 {
+                rc = nk;
+                going = false;
+            } else if nk == 0 || nv < 6 {
+                going = false;
+            } else {
+                kl = nk;
+                let name = contents(w.key2)[4..nk];
+                let e = contents(w.ent)[0..nv];
+                let num = commit.be(e, 0, 4);
+                let def = e[6..6 + tables.def_len(e)];
+                let ic = tables.identity_col(e);
+                if ic >= 0 && sl >= 0 && sl + 4 <= len(seqs) {
+                    build.put_be(seqs, sl, num, 4);
+                    sl = pgdesc.listed(seqs, sl + 4, name, row.col_name(def, ic));
+                } else if ic >= 0 {
+                    sl = 0 - 1;
+                }
+                if sl < 0 {
+                    rc = exec.too_big();
+                    going = false;
+                } else if kept(name, by, want, wl) {
+                    let o = class_row(one, pgdesc.rel_oid(num), name, true, row.columns(def), pgdesc.checks_of(fs, nf, num, e), pgdesc.referenced(fs, nf, num));
+                    rc = add(w, one, o);
+                    going = rc == 0;
+                }
+            }
+        }
+        // the sequences: `0x00000000 0x03 NAME` -> its number
+        build.put_be(contents(w.key), 0, 0, 4);
+        contents(w.key)[4] = byte_of(3);
+        kl = 5;
+        going = rc == 0 && root != 0;
+        while going {
+            let r = btree.next_after(pg, contents(w.sc), root, contents(w.key)[0..kl], false, contents(w.key2), contents(w.ent));
+            if r == btree.not_found() {
+                going = false;
+            } else if r < 0 {
+                rc = exec.tree_err(r);
+                going = false;
+            } else {
+                let nk = r / 1024;
+                let nv = r % 1024;
+                if nk < 6 || nk > 255 || commit.be(contents(w.key2), 0, 4) != 0 || int_of(contents(w.key2)[4]) != 3 || nv < 4 {
+                    going = false;
+                } else {
+                    exec.copy(contents(w.key2), 0, nk, contents(w.key), 0);
+                    kl = nk;
+                    let name = contents(w.key2)[5..nk];
+                    if kept(name, by, want, wl) {
+                        let o = class_row(one, pgdesc.seq_oid(commit.be(contents(w.ent), 0, 4)), name, false, 0, 0, false);
+                        rc = add(w, one, o);
+                        going = rc == 0;
+                    }
+                }
+            }
+        }
+        // the identity columns' sequences
+        var at = 0;
+        while rc == 0 && at < sl {
+            let num = commit.be(seqs, at, 4);
+            let l = int_of(seqs[at + 4]);
+            let name = seqs[at + 5..at + 5 + l];
+            if kept(name, by, want, wl) {
+                let o = class_row(one, pgdesc.ident_oid(num), name, false, 0, 0, false);
+                rc = add(w, one, o);
+            }
+            at = at + 5 + l;
+        }
+    }
+    return rc;
+}
