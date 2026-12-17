@@ -6212,6 +6212,107 @@ argument, a column or `*`, or `distinct` of a column).
 - A `numeric` value (`sum` of a `bigint`, a parameter declared 1700) is not read at the Bind; its 22P02 is the evaluator's when it runs.
 - PostgreSQL 18.7's answers: CI runs the same tests against it; not run here.
 
+## 6fa. DBeaver's connect
+
+**What.** DBeaver (26.3.2, its PostgreSQL plugin, default settings) sends thirteen statements through pgJDBC when it opens a connection (the survey's
+1.1 to 1.13, `tests/clients/dbeaver.sql`). Four were answered before (`SET application_name`, `SHOW TRANSACTION ISOLATION LEVEL`,
+`current_schema(), session_user`, pgJDBC's `getSQLKeywords`) and one with the engine's own version (`version()`, 6eh); the other eight were refused
+(`catalog-relation`, `catalog-column`), and 1.12's refusal is the one DBeaver does not catch: its connect fails there (`PostgreDatabase.java:795`,
+read). Now each of the eight is recognised whole by its text and answered from a table the server computes, as PostgreSQL 16.15 answers it, or
+with a difference stated below that DBeaver reads past.
+
+**Why whole.** The eight read `pg_settings`, `pg_namespace` beside `pg_description`, `pg_database`, `pg_enum`, `pg_class` and `pg_type` joined to
+itself, `pg_class` and `pg_description`, relations the room does not hold with PostgreSQL's rows (6ee 5: a statement that could reach them is
+refused `catalog-system` or `catalog-relation`). Holding `pg_type`'s 195 rows and `pg_settings`' 300 to answer any statement over them would make
+the engine answer for types and settings it does not have. DBeaver's texts are fixed by its source; as pgJDBC's metadata (6ei 2), each is taken in
+its own text, white space made one space (`pgfoot.squash`), and anything else over these relations keeps its refusal.
+
+**1. PostgreSQL's answers (measured: `tests/clients/dbeaver16.json`, recorded from 16.15 by `python3 tests/engine_dbeaver.py --record`).**
+1.3 `"$user", public`. 1.5 four schemas, `information_schema`, `pg_catalog`, `pg_toast`, `public`, with their owners, `nspacl` and descriptions
+(a fifth and sixth, `pg_temp_N` and `pg_toast_temp_N`, while the connection holds a temporary table). 1.6 the database's row, 18 columns
+(`oid` twice); every database of a 16.15 cluster, one made from `template0` too, has `datfrozenxid` 722 and `datminmxid` 1. 1.7 one row of
+`pg_settings` of the name asked. 1.10, 1.11 and 1.13 no row. 1.12 195 rows of 36 columns, of the 613 types of 16.15's `postgres` database those that are no table's row type
+and no array of one.
+
+**2. `pg_type` (choice).** 1.12 is answered with PostgreSQL's rows of the eight types a column of the engine can be declared with: `bool`, `int8`,
+`int2`, `int4`, `text`, `json`, `timestamp` and `timestamptz` (measured: `tests/engine_dbeaver.py` creates a table of each of the 195 names, and
+those the engine takes, `serial` and `bigserial` among them as integers, are these eight), in PostgreSQL's order, each as 16.15 answers it. A type
+the engine cannot store must not appear usable; the other 187 rows are left out. DBeaver reads a type it meets later and has not cached with a
+statement of its own and takes a failure as no type (`PostgreDatabase.java` 980 to 1075, read), so a smaller list is no failure of the connect. A
+table of the branch adds no row (its row type is `relkind` `r`, excluded by DBeaver's text), so the answer does not depend on the branch.
+
+**3. The rest (choice).** 1.3 is the one value of PostgreSQL's default, and the engine's `search_path` is fixed (6eh). 1.5 is PostgreSQL's four rows,
+and is refused `catalog-temporary` while the connection holds a temporary table, whose schemas PostgreSQL lists (6ee 5). 1.6 answers the branch named
+(6ee 4's rows of `pg_database`), its oid the engine's (4000000000 and the branch's number, as `\l` answers it), no row for a name that is no
+branch's or a null. 1.7 answers `standard_conforming_strings`, the setting DBeaver asks, as 16.15 does; another name is refused
+`catalog-system` (PostgreSQL's settings, of which the engine keeps no row), a null answers no row. 1.10, 1.11 and 1.13 answer no row, as
+PostgreSQL's: the engine has no enum. The parameter of 1.6 and 1.7, declared `varchar`, is read as its bytes, as pgJDBC's metadata's (6ei 2).
+
+**4. Three types of the room (choice).** `pg_type`'s functions are `regproc`, `pg_database`'s transaction ids `xid`, `typdefaultbin` a
+`pg_node_tree`: types of a column of the room alone (`row.room_only`, never a stored table's, `tables.entry_ok`), a text to the evaluator as each is
+written, sent with PostgreSQL's oids (24, 28, 194) and sizes. None has a binary form the engine writes: 1.6 and 1.12 asked in binary are refused
+`binary-format`. 1.5 in binary is refused too: its `nspacl` is an `aclitem[]` that is not null, which PostgreSQL refuses in binary (42883, no
+binary output function for `aclitem`); pgJDBC's metadata's `aclitem[]`, always null, is answered in binary as before (6em).
+
+**Answered and refused, statement by statement (PostgreSQL 16.15 answering each):**
+
+| | DBeaver's statement (its source) | The server |
+|---|---|---|
+| 1.1 | `SET application_name` (pgJDBC's `setClientInfo`) | as PostgreSQL (6eh) |
+| 1.2 | `SHOW TRANSACTION ISOLATION LEVEL` | as PostgreSQL (6eh) |
+| 1.3 | `pg_settings`' `reset_val` of `search_path` (`PostgreServerExtension.java:121`) | as PostgreSQL |
+| 1.4 | `current_schema(), session_user` | as PostgreSQL (6eh) |
+| 1.5 | the schemas (`PostgreDatabase.java:1460`) | as PostgreSQL; `catalog-temporary` while a temporary table is held; `binary-format` in binary (PostgreSQL 42883) |
+| 1.6 | the database (`PostgreDatabase.java:191`) | as PostgreSQL but the oid, the engine's; `binary-format` in binary |
+| 1.7 | `pg_settings` of a name (`PostgreDataSource.java:943`) | as PostgreSQL for `standard_conforming_strings`; another name `catalog-system` |
+| 1.8 | pgJDBC's `getSQLKeywords` | as PostgreSQL (6ei) |
+| 1.9 | `version()` | the engine's version (6eh) |
+| 1.10, 1.11 | does `pg_enum`, `pg_class.reltype` exist (`PostgreDataSource.java:527`, `:534`) | as PostgreSQL: the columns, no row |
+| 1.12 | the types (`PostgreDatabase.java:751`) | PostgreSQL's rows of the eight types a column takes (2); with "show all data types" or another `relkind` `catalog-relation`; `binary-format` in binary |
+| 1.13 | the enums' values (`PostgreDatabase.java:1570`) | as PostgreSQL: no row |
+
+**Where.**
+- New: `src/dbeaver.cho` (the eight texts, their tables, the statement over each); `tests/engine_dbeaver.py`, `tests/clients/dbeaver.sql` (DBeaver's
+  statements, quoted under its licence, Apache 2.0, and pgJDBC's, BSD-2-Clause), `tests/clients/dbeaver16.json`.
+- Changed: `src/front.cho` (the rewrite), `src/jdbcmeta.cho` (`recognized`), `src/row.cho`, `src/answer.cho`, `src/isch.cho`, `src/tables.cho`
+  and `src/wire.cho` (4), `src/pgcat.cho` (`db_oid` public); every build line holds the new file (`scripts/check.sh`, `tests/authority.sh`,
+  `tests/mutants.py`).
+
+**Measured.**
+1. `PG_E2E_PORT=5976 python3 tests/engine_dbeaver.py build/engine build/enginecheck`, run by `scripts/check.sh`. The thirteen statements as pgJDBC
+   sends them (Parse, Bind, Describe of the portal, Execute; 1.6 and 1.7 with a `varchar` parameter), against the recorded answers, column names,
+   oids, sizes, rows and tags: **38 answers held to 16.15's** (the 13; 1.3, 1.5, 1.10 to 1.13 by a Query and in another white space; the
+   Describe of each of the eight statements; 1.6 of a name that is no database's, of `Main` and of a null; 1.7 of a null), 1.6's oid
+   4000000000 (`main`'s); **8 refused with their tags** (the table: `catalog-system` twice, `catalog-relation` twice, `binary-format` three times,
+   `catalog-temporary`), PostgreSQL answering each but 1.5 in binary (42883); **of PostgreSQL's 195 types, the 8 a column takes** (2).
+   Where `PG_E2E_PORT`'s server is 16 or 18 the same statements run there too and their answers are compared with the recording.
+2. `tests/engine_jdbcmeta.py` and `tests/engine_session.py`: as before (pgJDBC's binary `relacl`, all null, answered).
+
+**Mutants.**
+- **This slice's 23, all killed** (`PG_E2E_PORT=5976 MUTANT_ONLY='dbeaver' python3 tests/mutants.py wire $CANCHO`, each a server held to
+  `tests/engine_dbeaver.py`): a text not recognised, white space not made one, a column named otherwise, `nspacl` a text, `oid` not named twice,
+  `public`'s owner, a schema fewer, a type fewer, `bool`'s namespace, every setting answered, 1.7's parameter not read, every name the branch's, a
+  branch's oid the next one's, `datfrozenxid`, the schemas answered beside a temporary table, the statement over the table before, the parameter of
+  1.6 cast, an `xid` not a type of the room, a `regproc` sent as text, an `xid` a `regproc`, their sizes not known, an `aclitem` sent in binary, a
+  value not null taken for a null.
+- The older mutants of the changed files, run again: `PG_E2E_PORT=5976 MUTANT_FILES=src/wire.cho,src/jdbcmeta.cho,src/row.cho,src/answer.cho,src/isch.cho,src/front.cho,src/tables.cho,src/pgcat.cho
+  python3 tests/mutants.py wire $CANCHO`, 160 (153 older and 7 of this slice's), all killed; `MUTANT_FILES=src/row.cho,src/answer.cho,src/isch.cho,src/front.cho,src/tables.cho,src/pgcat.cho
+  ... engine`, 174, all killed; `... row`, 27, all killed. Three older mutants of `row.columns` keep their text: the room's three types are let
+  through beside `pg_catalog`'s, inside the condition they read.
+
+**Open.**
+- DBeaver's navigator after the connect (the survey, `tests/clients/dbeaver.sql` holds the connect alone): with "show all databases" (1.14, every
+  database) and "show database statistics" (1.15, `pg_database_size`); a database's description (2.1); a schema's tables and their statistics
+  (4.1, 4.2); a table's columns, constraints, references, inheritance, indexes and access methods, triggers (5.1 to 5.10); a view's source and
+  columns (6.2, 6.3); a sequence (7.2); functions, their source and the languages (8.1 to 8.3); roles, tablespaces and a table's statistics (9.1 to
+  9.3); a table's DDL (`pg_get_constraintdef`, `pg_get_indexdef`, rules, policies: 10.1 to 10.5). Each refused with its tag today; several
+  carry an `int8` parameter compared with an engine's oid, and the DDL needs `pg_get_expr`.
+- pgJDBC's simple-protocol mode writes 1.6's and 1.7's value into the text: that text is not recognised, and is refused as before (6ee).
+- DBeaver's other settings change some texts (1.12 with "show all data types", refused `catalog-relation`); only its defaults are answered.
+- `version()` is the engine's (6eh), which DBeaver reads as PostgreSQL 16.0.
+- DBeaver itself has not been run against the server: its statements are sent as pgJDBC sends them, read from its source.
+- PostgreSQL 18.7's answers: CI runs the same test against it; not run here.
+
 ## 7. Taking over, safely
 
 The risk table of `design.md` says the largest risk is losing data, and the mitigation is staying on PostgreSQL storage until the crash tests pass. So:

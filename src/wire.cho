@@ -174,7 +174,8 @@ fn type_size(oid: int) -> [] int {
         // (a boolean, and `pg_catalog`'s `"char"`, docs/m3-engine.md 6ee 3)
         return 1;
     }
-    if oid == 26 || oid == 2205 || oid == 700 {
+    if oid == 26 || oid == 2205 || oid == 700 || oid == 24 || oid == 28 {
+        // (`regproc` and `xid`, docs/m3-engine.md 6fa)
         return 4;
     }
     if oid == 19 {
@@ -241,8 +242,8 @@ pub fn any_binary[&f](fm: &f [int]) -> [] bool {
 }
 
 // The types whose binary form a value is written in (PostgreSQL's `send` of each): the integers and `oid`, a boolean, the times (microseconds from
-// 2000-01-01, as the engine keeps them), `real`, `bytea`, and the texts (`text`, `name`, `varchar`, `"char"`, `json`), whose binary form is their text; and `aclitem[]`, whose
-// values are all null (docs/m3-engine.md 6em), and `oidvector`, `text[]`, `"char"[]` and `oid[]`, of no row (6eq).
+// 2000-01-01, as the engine keeps them), `real`, `bytea`, and the texts (`text`, `name`, `varchar`, `"char"`, `json`), whose binary form is their text; and `aclitem[]`
+// where its values are all null (docs/m3-engine.md 6em; a schema's, 6fa, is not: `formats_fit`), and `oidvector`, `text[]`, `"char"[]` and `oid[]`, of no row (6eq).
 fn binary_type(oid: int) -> [] bool {
     return oid == 20 || oid == 23 || oid == 21 || oid == 26 || oid == 16 || oid == 1114 || oid == 1184 || oid == 700 || oid == 17 || oid == 25 || oid == 19 || oid == 1043 || oid == 18 || oid == 114 || oid == 1034 || oid == 30 || oid == 1009 || oid == 1002 || oid == 1028 || oid == 1700;
 }
@@ -261,7 +262,29 @@ pub fn formats_fit[&f, &q](fm: &f [int], w: &!q exec.Work) -> [] bool {
         if format_of(fm, c) == 1 && !binary_type(answer.oid(exec.type_of(w, c))) {
             return false;
         }
+        if format_of(fm, c) == 1 && answer.oid(exec.type_of(w, c)) == 1034 && !nulls_only(w, c) {
+            // (PostgreSQL's `aclitem` has no binary form: 42883 for a value that is not null)
+            return false;
+        }
         c = c + 1;
+    }
+    return true;
+}
+
+// Whether column `c` of every row of the answer in `w` is null.
+fn nulls_only[&q](w: &!q exec.Work, c: int) -> [] bool {
+    var k = 0;
+    while k < exec.count_of(w) {
+        var ra = exec.row_at(w, k);
+        var i = 0;
+        while i < c {
+            ra = answer.skip(exec.rows_of(w), ra);
+            i = i + 1;
+        }
+        if exec.row_byte(w, ra) != 0 {
+            return false;
+        }
+        k = k + 1;
     }
     return true;
 }
@@ -292,7 +315,7 @@ fn binary_value[&r, &o](oid: int, rows: &r [byte], at: int, out: &!o [byte], oat
     if tag == 0 {
         return 0 - 1;
     }
-    // (an `aclitem[]` is never but null, docs/m3-engine.md 6em: its array's binary form is not written)
+    // (an `aclitem[]` has no binary form, docs/m3-engine.md 6em and 6fa: `formats_fit` lets through only a column of nulls)
     if oat + 8 > len(out) || oid == 1034 {
         return 0 - 2;
     }

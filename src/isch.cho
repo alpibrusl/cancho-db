@@ -349,6 +349,13 @@ pub fn def_of[&p, &o](sp: &p [byte], out: &!o [byte]) -> [] int {
         } else if c == 'z' {
             // (`pg_roles`' `rolvaliduntil`: docs/m3-engine.md 6ek)
             ty = row.t_tstz();
+        } else if c == 'p' {
+            // (`pg_type`'s functions, `pg_database`'s transaction ids, `pg_type`'s `typdefaultbin`: docs/m3-engine.md 6fa)
+            ty = row.t_regproc();
+        } else if c == 'x' {
+            ty = row.t_xid();
+        } else if c == 'e' {
+            ty = row.t_node_tree();
         }
         out[at] = byte_of(ty);
         out[at + 1] = byte_of(0);

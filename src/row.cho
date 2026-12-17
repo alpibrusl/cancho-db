@@ -133,8 +133,8 @@ pub fn t_float4() -> [] int {
     return 24;
 }
 
-// PostgreSQL's `aclitem[]` (docs/m3-engine.md 6em: `relacl` and `attacl`, which pgJDBC's privileges read): always null in the engine, which grants nothing,
-// sent as 1034.
+// PostgreSQL's `aclitem[]` (docs/m3-engine.md 6em: `relacl` and `attacl`, which pgJDBC's privileges read, null in the engine, which grants nothing; 6fa:
+// PostgreSQL's schemas' `nspacl`, its text), sent as 1034.
 pub fn t_aclitems() -> [] int {
     return 25;
 }
@@ -161,6 +161,25 @@ pub fn t_oids() -> [] int {
 // No column is of it.
 pub fn t_numeric() -> [] int {
     return 30;
+}
+
+// PostgreSQL's `regproc`, `xid` and `pg_node_tree` (docs/m3-engine.md 6fa: the columns of `pg_type` and `pg_database` DBeaver reads when it connects):
+// types of a column of the room, a text to the evaluator as each is written (a function's name, a number), sent as 24, 28 and 194.
+pub fn t_regproc() -> [] int {
+    return 31;
+}
+
+pub fn t_xid() -> [] int {
+    return 32;
+}
+
+pub fn t_node_tree() -> [] int {
+    return 33;
+}
+
+// Whether `ty` is one of the three: a column of the room's alone, never of a stored table (`tables.entry_ok`).
+pub fn room_only(ty: int) -> [] bool {
+    return ty >= 31 && ty <= 33;
 }
 
 // Whether `ty` is one of the types of the catalogue, a text (or an `oid`'s integer) stored and computed.
@@ -273,7 +292,7 @@ pub fn columns[&d](def: &d [byte]) -> [] int {
         let ty = int_of(def[at]);
         let pk = int_of(def[at + 1]);
         let nl = commit.be(def, at + 2, 2);
-        if (ty < 1 || ty > 8) && ty != 16 && ty != 18 && ty != 19 && ty != 20 && ty != 21 && ty != 22 && ty != 23 && ty != 24 && ty != 25 && (ty < 26 || ty > 29) || nl < 1 || at + 4 + nl > len(def) || pk > n || ty == 16 && pk > 0 {
+        if (ty < 1 || ty > 8) && ty != 16 && ty != 18 && !room_only(ty) && ty != 19 && ty != 20 && ty != 21 && ty != 22 && ty != 23 && ty != 24 && ty != 25 && (ty < 26 || ty > 29) || nl < 1 || at + 4 + nl > len(def) || pk > n || ty == 16 && pk > 0 {
             return 0 - 1;
         }
         if pk > 0 {

@@ -9,6 +9,7 @@ import cdb.subq;
 import cdb.pgfoot;
 import cdb.jdbcrows;
 import cdb.jdbcmore;
+import cdb.dbeaver;
 import cdb.temp;
 
 // SPDX-License-Identifier: EUPL-1.2
@@ -477,6 +478,10 @@ fn bit_set(m: int, k: int) -> [] int {
 
 // Whether `sql` is one of pgJDBC's metadata statements: a Parse that declares its parameters `varchar` is taken for it (docs/m3-engine.md 6ei 2).
 pub fn recognized[&s](sql: &s [byte]) -> [] bool {
+    // (and DBeaver's connect, two of whose statements carry a `varchar` parameter: docs/m3-engine.md 6fa)
+    if dbeaver.recognized(sql) {
+        return true;
+    }
     if len(sql) > max_text() {
         return false;
     }

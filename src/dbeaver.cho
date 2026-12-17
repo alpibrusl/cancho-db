@@ -1,0 +1,440 @@
+edition 9;
+module cdb.dbeaver;
+
+import cdb.exec;
+import cdb.eval;
+import cdb.codes;
+import cdb.vtab;
+import cdb.subq;
+import cdb.isch;
+import cdb.pgexpr;
+import cdb.pgfoot;
+import cdb.pgcat;
+import cdb.jdbcrows;
+import cdb.temp;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// DBeaver's connect (docs/m3-engine.md 6fa): the eight statements of the sequence DBeaver 26.3.2's PostgreSQL plugin sends when it connects that the
+// engine did not answer before (1.3, 1.5, 1.6, 1.7, 1.10 to 1.13 of the survey), each recognised whole in DBeaver's text (white space made one space, as
+// src/pgfoot.cho `squash` makes it), its one parameter read where it has one, and answered from a table of the room as PostgreSQL 16.15 answers it, or with
+// the difference 6fa states: `pg_type`'s rows are those of the eight types a column of the engine can be declared with, and a branch's oid is the engine's.
+
+// ---- the texts
+
+// DBeaver's text of statement `k` (0 to 7: 1.3, 1.5, 1.6, 1.7, 1.10, 1.11, 1.12, 1.13), squashed: `PostgreServerExtension.java:121`,
+// `PostgreDatabase.java:1460`, `:191`, `PostgreDataSource.java:943`, `:527`, `:534`, `PostgreDatabase.java:751`, `:1570`.
+fn text(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "SELECT reset_val FROM pg_settings WHERE name = 'search_path'";
+    }
+    if k == 1 {
+        return "SELECT n.oid,n.*,d.description FROM pg_catalog.pg_namespace n LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=n.oid AND d.objsubid=0 AND d.classoid='pg_namespace'::regclass ORDER BY nspname";
+    }
+    if k == 2 {
+        return "SELECT db.oid,db.* FROM pg_catalog.pg_database db WHERE datname=$1";
+    }
+    if k == 3 {
+        return "select * from pg_catalog.pg_settings where name=$1";
+    }
+    if k == 4 {
+        return "SELECT * FROM pg_catalog.pg_enum WHERE 1<>1 LIMIT 1";
+    }
+    if k == 5 {
+        return "SELECT reltype FROM pg_catalog.pg_class WHERE 1<>1 LIMIT 1";
+    }
+    if k == 6 {
+        return "SELECT t.oid,t.*,c.relkind,format_type(nullif(t.typbasetype, 0), t.typtypmod) as base_type_name, d.description FROM pg_catalog.pg_type t LEFT OUTER JOIN pg_catalog.pg_type et ON et.oid=t.typelem LEFT OUTER JOIN pg_catalog.pg_class c ON c.oid=t.typrelid LEFT OUTER JOIN pg_catalog.pg_description d ON t.oid=d.objoid WHERE t.typname IS NOT NULL AND (c.relkind IS NULL OR c.relkind = 'c') AND (et.typcategory IS NULL OR et.typcategory <> 'C')";
+    }
+    return "SELECT * FROM pg_catalog.pg_enum";
+}
+
+fn statements() -> [] int {
+    return 8;
+}
+
+// The longest text read: 1.12's, with room for white space.
+fn max_text() -> [] int {
+    return 1024;
+}
+
+// Which of the statements the squashed `s` is, or -1.
+fn matched[&s](s: &s [byte]) -> [] int {
+    var k = 0;
+    while k < statements() {
+        let t = text(k);
+        if len(s) == len(t) && exec.same(s, 0, len(t), t, 0, len(t)) {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+// Which statement `sql` is (white space as DBeaver writes it, or any), or -1.
+pub fn which[&s](sql: &s [byte]) -> [] int {
+    if len(sql) > max_text() {
+        return 0 - 1;
+    }
+    var k = 0 - 1;
+    region r {
+        let sq = alloc_slice[r](max_text(), byte_of(0));
+        let l = pgfoot.squash(sql, sq);
+        if l > 0 {
+            k = matched(sq[0..l]);
+        }
+    }
+    return k;
+}
+
+// Whether `sql` is one of them: a Parse that declares its parameter `varchar` is taken for it, its value read as its bytes (as pgJDBC's metadata's,
+// docs/m3-engine.md 6ei 2).
+pub fn recognized[&s](sql: &s [byte]) -> [] bool {
+    return which(sql) >= 0;
+}
+
+// ---- the answers
+
+// The type of each column of the room's table of statement `k` (src/isch.cho `def_of`'s letters: `p` a `regproc`, `x` an `xid`, `e` a `pg_node_tree`).
+fn letters(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "t";
+    }
+    if k == 1 {
+        return "onoat";
+    }
+    if k == 2 {
+        return "onoicbbixxottttta";
+    }
+    if k == 3 {
+        return "tttttttttttTtttib";
+    }
+    if k == 5 {
+        return "o";
+    }
+    if k == 6 {
+        return "onoosbccbbcopoopppppppccboiioetactt";
+    }
+    return "oofn";
+}
+
+// The names of the answer's columns, one for each column of the room's table; where `twice`, the first column is named first twice (`X.oid,X.*`).
+fn names(k: int) -> [] &static [byte] {
+    if k == 0 {
+        return "reset_val";
+    }
+    if k == 1 {
+        return "oid oid nspname nspowner nspacl description";
+    }
+    if k == 2 {
+        return "oid oid datname datdba encoding datlocprovider datistemplate datallowconn datconnlimit datfrozenxid datminmxid dattablespace datcollate datctype daticulocale daticurules datcollversion datacl";
+    }
+    if k == 3 {
+        return "name setting unit category short_desc extra_desc context vartype source min_val max_val enumvals boot_val reset_val sourcefile sourceline pending_restart";
+    }
+    if k == 5 {
+        return "reltype";
+    }
+    if k == 6 {
+        return "oid oid typname typnamespace typowner typlen typbyval typtype typcategory typispreferred typisdefined typdelim typrelid typsubscript typelem typarray typinput typoutput typreceive typsend typmodin typmodout typanalyze typalign typstorage typnotnull typbasetype typtypmod typndims typcollation typdefaultbin typdefault typacl relkind base_type_name description";
+    }
+    return "oid enumtypid enumsortorder enumlabel";
+}
+
+fn twice(k: int) -> [] bool {
+    return k == 1 || k == 2 || k == 6;
+}
+
+// PostgreSQL 16.15's rows (measured: docs/m3-engine.md 6fa 1), each value of a column in turn, `|` between them, `^` a null. 1.5: its four schemas,
+// ordered by name.
+fn schema_row(i: int) -> [] &static [byte] {
+    if i == 0 {
+        return "13256|information_schema|10|{postgres=UC/postgres,=U/postgres}|^";
+    }
+    if i == 1 {
+        return "11|pg_catalog|10|{postgres=UC/postgres,=U/postgres}|system catalog schema";
+    }
+    if i == 2 {
+        return "99|pg_toast|10|^|reserved schema for TOAST tables";
+    }
+    return "2200|public|6171|{pg_database_owner=UC/pg_database_owner,=U/pg_database_owner}|standard public schema";
+}
+
+// 1.12: the rows of the types a column of the engine can be declared with (6fa 2), in PostgreSQL's order.
+fn type_row(i: int) -> [] &static [byte] {
+    if i == 0 {
+        return "16|bool|11|10|1|t|b|B|t|t|,|0|-|0|1000|boolin|boolout|boolrecv|boolsend|-|-|-|c|p|f|0|-1|0|0|^|^|^|^|^|boolean, 'true'/'false'";
+    }
+    if i == 1 {
+        return "20|int8|11|10|8|t|b|N|f|t|,|0|-|0|1016|int8in|int8out|int8recv|int8send|-|-|-|d|p|f|0|-1|0|0|^|^|^|^|^|~18 digit integer, 8-byte storage";
+    }
+    if i == 2 {
+        return "21|int2|11|10|2|t|b|N|f|t|,|0|-|0|1005|int2in|int2out|int2recv|int2send|-|-|-|s|p|f|0|-1|0|0|^|^|^|^|^|-32 thousand to 32 thousand, 2-byte storage";
+    }
+    if i == 3 {
+        return "23|int4|11|10|4|t|b|N|f|t|,|0|-|0|1007|int4in|int4out|int4recv|int4send|-|-|-|i|p|f|0|-1|0|0|^|^|^|^|^|-2 billion to 2 billion integer, 4-byte storage";
+    }
+    if i == 4 {
+        return "25|text|11|10|-1|f|b|S|t|t|,|0|-|0|1009|textin|textout|textrecv|textsend|-|-|-|i|x|f|0|-1|0|100|^|^|^|^|^|variable-length string, no limit specified";
+    }
+    if i == 5 {
+        return "114|json|11|10|-1|f|b|U|f|t|,|0|-|0|199|json_in|json_out|json_recv|json_send|-|-|-|i|x|f|0|-1|0|0|^|^|^|^|^|JSON stored as text";
+    }
+    if i == 6 {
+        return "1114|timestamp|11|10|8|t|b|D|f|t|,|0|-|0|1115|timestamp_in|timestamp_out|timestamp_recv|timestamp_send|timestamptypmodin|timestamptypmodout|-|d|p|f|0|-1|0|0|^|^|^|^|^|date and time";
+    }
+    return "1184|timestamptz|11|10|8|t|b|D|t|t|,|0|-|0|1185|timestamptz_in|timestamptz_out|timestamptz_recv|timestamptz_send|timestamptztypmodin|timestamptztypmodout|-|d|p|f|0|-1|0|0|^|^|^|^|^|date and time with time zone";
+}
+
+// 1.7: `standard_conforming_strings`, the setting DBeaver asks.
+fn setting_name() -> [] &static [byte] {
+    return "standard_conforming_strings";
+}
+
+fn setting_row() -> [] &static [byte] {
+    return "standard_conforming_strings|on|^|Version and Platform Compatibility / Previous PostgreSQL Versions|Causes '...' strings to treat backslashes literally.|^|user|bool|default|^|^|^|on|on|^|^|f";
+}
+
+// 1.6: a branch's row after its oid and name, as 6ee 4 makes it, and the two transaction ids of a database made from `template0` (`datfrozenxid` 722,
+// `datminmxid` 1, measured on 16.15).
+fn database_rest() -> [] &static [byte] {
+    return "10|6|c|f|t|-1|722|1|1663|C|C|^|^|^|^";
+}
+
+// The values of `s` (`|` between them, `^` a null), of the types `ls` (a letter each), into `one` from `at`: where they end, or -1.
+fn values[&o](one: &!o [byte], at: int, ls: &static [byte], s: &static [byte]) -> [] int {
+    var o = at;
+    var a = 0;
+    var c = 0;
+    while c < len(ls) && o >= 0 {
+        var z = a;
+        while z < len(s) && int_of(s[z]) != '|' {
+            z = z + 1;
+        }
+        let l = int_of(ls[c]);
+        if z == a + 1 && int_of(s[a]) == '^' {
+            o = isch.null_v(one, o);
+        } else if l == 'o' || l == 's' || l == 'i' {
+            o = isch.int_v(one, o, number(s, a, z));
+        } else if l == 'b' {
+            o = jdbcrows.bool_v(one, o, z == a + 1 && int_of(s[a]) == 't');
+        } else {
+            o = isch.text_v(one, o, s[a..z]);
+        }
+        a = z + 1;
+        c = c + 1;
+    }
+    if c < len(ls) || a != len(s) + 1 {
+        return 0 - 1;
+    }
+    return o;
+}
+
+// The integer written from `a` to `z` of `s`, a `-` before it or none.
+fn number(s: &static [byte], a: int, z: int) -> [] int {
+    var i = a;
+    var neg = false;
+    if i < z && int_of(s[i]) == '-' {
+        neg = true;
+        i = i + 1;
+    }
+    var v = 0;
+    while i < z {
+        v = v * 10 + int_of(s[i]) - '0';
+        i = i + 1;
+    }
+    if neg {
+        return 0 - v;
+    }
+    return v;
+}
+
+// The room's table of statement `k` begun (its columns `c0`, `c1`, ... of `letters(k)`): its number, or a refusal.
+fn begin[&q](w: &!q exec.Work, k: int) -> [] int {
+    var t = 0 - 1;
+    region d {
+        let sp = alloc_slice[d](512, byte_of(0));
+        let def = alloc_slice[d](800, byte_of(0));
+        let ls = letters(k);
+        var o = 0;
+        var c = 0;
+        while c < len(ls) && o >= 0 {
+            if c > 0 {
+                o = pgexpr.put_s(sp, o, " ");
+            }
+            o = pgexpr.put_s(sp, o, "c");
+            o = isch.digits(sp, o, c);
+            o = pgexpr.put_s(sp, o, ":");
+            if o >= 0 && o < len(sp) {
+                sp[o] = ls[c];
+                o = o + 1;
+            }
+            c = c + 1;
+        }
+        var dl = 0 - 1;
+        if o > 0 {
+            dl = isch.def_of(sp[0..o], def);
+        }
+        if dl > 0 {
+            t = vtab.begin(contents(w.vti), contents(w.vt), def[0..dl]);
+        }
+    }
+    if t < 0 {
+        return exec.too_big();
+    }
+    return t;
+}
+
+fn add[&q, &o](w: &!q exec.Work, one: &o [byte], o: int) -> [] int {
+    if o > 0 && vtab.add(contents(w.vti), contents(w.vt), one[0..o]) {
+        return 0;
+    }
+    return exec.too_big();
+}
+
+// The value of the statement's parameter `$1` into `out`: its length; -1 if it is a null or is not bound (a Describe's, before its value), -2 if it does
+// not fit.
+fn param[&q, &o](w: &q exec.Work, out: &!o [byte]) -> [] int {
+    if contents(w.cx)[eval.params_at()] < 1 {
+        return 0 - 1;
+    }
+    let a = contents(w.cx)[eval.params_at() + 1];
+    let l = contents(w.cx)[eval.params_at() + 2];
+    if l < 0 {
+        return 0 - 1;
+    }
+    if l > len(out) || a < 0 || a + l > len(contents(w.ar)) {
+        return 0 - 2;
+    }
+    return exec.copy(contents(w.ar), a, l, out, 0);
+}
+
+// The rows of statement `k` into the room's last table (`b` the branch's names, `v` the parameter's value of length `vl`, -1 for a null): 0, or a refusal.
+fn rows[&q, &b, &v](w: &!q exec.Work, b: &b subq.Sub, k: int, v: &v [byte], vl: int) -> [] int {
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](2048, byte_of(0));
+        if k == 0 {
+            rc = add(w, one, isch.text_s(one, 0, "\"$user\", public"));
+        } else if k == 1 {
+            var i = 0;
+            while i < 4 && rc == 0 {
+                rc = add(w, one, values(one, 0, letters(1), schema_row(i)));
+                i = i + 1;
+            }
+        } else if k == 6 {
+            var i = 0;
+            while i < 8 && rc == 0 {
+                rc = add(w, one, values(one, 0, letters(6), type_row(i)));
+                i = i + 1;
+            }
+        } else if k == 3 && vl >= 0 {
+            if isch.same2(v[0..vl], setting_name()) {
+                rc = add(w, one, values(one, 0, letters(3), setting_row()));
+            } else {
+                // (PostgreSQL's other settings, of which the engine keeps no row)
+                rc = codes.cat_system();
+            }
+        } else if k == 2 && vl >= 0 {
+            rc = database(w, b, one, v[0..vl]);
+        }
+    }
+    return rc;
+}
+
+// 1.6: the row of the branch named `name`, if there is one (as 6ee 4 lists them, `subq.Sub.dbs`).
+fn database[&q, &b, &o, &n](w: &!q exec.Work, b: &b subq.Sub, one: &!o [byte], name: &n [byte]) -> [] int {
+    let d = contents(b.dbs);
+    let nd = int_of(d[0]);
+    var at = 1;
+    var s = 0;
+    while s < nd {
+        let l = int_of(d[at]);
+        if l < 1 || at + 1 + l > len(d) {
+            return exec.too_big();
+        }
+        if isch.same2(d[at + 1..at + 1 + l], name) {
+            var o = isch.int_v(one, 0, pgcat.db_oid(s));
+            o = isch.text_v(one, o, name);
+            return add(w, one, values(one, o, "oicbbixxottttta", database_rest()));
+        }
+        at = at + 1 + l;
+        s = s + 1;
+    }
+    return 0;
+}
+
+// The statement over the room's table `t` of statement `k` into `out`: its length, or a refusal.
+fn statement[&o](k: int, t: int, out: &!o [byte]) -> [] int {
+    let ns = names(k);
+    var o = pgexpr.put_s(out, 0, "SELECT ");
+    var a = 0;
+    var i = 0;
+    while a < len(ns) && o >= 0 {
+        var z = a;
+        while z < len(ns) && int_of(ns[z]) != ' ' {
+            z = z + 1;
+        }
+        var c = i;
+        if twice(k) && i > 0 {
+            c = i - 1;
+        }
+        if i > 0 {
+            o = pgexpr.put_s(out, o, ", ");
+        }
+        o = pgexpr.put_s(out, o, "A.c");
+        o = isch.digits(out, o, c);
+        o = pgexpr.put_s(out, o, " AS \"");
+        if o >= 0 && o + (z - a) + 1 <= len(out) {
+            o = exec.copy(ns, a, z - a, out, o);
+            out[o] = byte_of('"');
+            o = o + 1;
+        } else {
+            o = 0 - 1;
+        }
+        a = z + 1;
+        i = i + 1;
+    }
+    o = pgexpr.put_s(out, o, " FROM \"#d");
+    o = isch.digits(out, o, t + 1);
+    o = pgexpr.put_s(out, o, "\" A");
+    if o < 0 {
+        return exec.too_big();
+    }
+    return o;
+}
+
+// If `sql` is one of DBeaver's statements: the room's table computed for it and the statement over it written into `out` (its length); -1 if it is none
+// of them; a refusal.
+pub fn rewrite[&q, &b, &s, &o](w: &!q exec.Work, b: &b subq.Sub, sql: &s [byte], out: &!o [byte]) -> [] int {
+    let k = which(sql);
+    if k < 0 {
+        return 0 - 1;
+    }
+    var rc = 0;
+    region g {
+        let v = alloc_slice[g](256, byte_of(0));
+        var vl = 0 - 1;
+        if k == 2 || k == 3 {
+            vl = param(w, v);
+        }
+        if vl == 0 - 2 {
+            rc = exec.too_big();
+        } else if k == 1 && temp.owned(w) > 0 {
+            // (PostgreSQL's schemas of the connection's temporary tables, `pg_temp_N` and `pg_toast_temp_N`, are rows of `pg_namespace`: 6ee 5)
+            rc = codes.cat_temporary();
+        } else {
+            let t = begin(w, k);
+            if t < 0 {
+                rc = t;
+            } else {
+                rc = rows(w, b, k, v, vl);
+                if rc == 0 {
+                    vtab.keep(contents(w.vti));
+                    rc = statement(k, t, out);
+                }
+            }
+        }
+    }
+    return rc;
+}
