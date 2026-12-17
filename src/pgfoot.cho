@@ -636,7 +636,7 @@ fn check_rows[&z, &q, &n, &e](pg: &!z pager.Pager, w: &!q exec.Work, root: int, 
 }
 
 // Whether a check of the table numbered `num` has a name that begins `stem`: 1, 0, or a refusal.
-fn starts_so[&z, &q, &m, &k, &x, &v](pg: &!z pager.Pager, w: &!q exec.Work, root: int, num: int, stem: &m [byte], key: &!k [byte], next: &!x [byte], vb: &!v [byte]) -> [file_read] int {
+pub fn starts_so[&z, &q, &m, &k, &x, &v](pg: &!z pager.Pager, w: &!q exec.Work, root: int, num: int, stem: &m [byte], key: &!k [byte], next: &!x [byte], vb: &!v [byte]) -> [file_read] int {
     let kl = tables.check_key(num, stem, key);
     if kl < 0 || root == 0 {
         return 0;
@@ -668,7 +668,7 @@ pub fn fkey_name[&t, &c, &o](table: &t [byte], col: &c [byte], out: &!o [byte]) 
 }
 
 // `FOREIGN KEY (column) REFERENCES table(key) [ON DELETE CASCADE | SET NULL]` (measured: 6eg 4).
-fn fkey_def[&c, &t, &k, &o](col: &c [byte], to: &t [byte], tocol: &k [byte], action: int, out: &!o [byte]) -> [] int {
+pub fn fkey_def[&c, &t, &k, &o](col: &c [byte], to: &t [byte], tocol: &k [byte], action: int, out: &!o [byte]) -> [] int {
     var p = pgexpr.put_s(out, 0, "FOREIGN KEY (");
     p = pgexpr.ident(out, p, col);
     p = pgexpr.put_s(out, p, ") REFERENCES ");

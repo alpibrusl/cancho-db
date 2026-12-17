@@ -177,8 +177,29 @@ pub fn t_node_tree() -> [] int {
     return 33;
 }
 
-// Whether `ty` is one of the three: a column of the room's alone, never of a stored table (`tables.entry_ok`).
+// PostgreSQL's `int2[]`, `int2vector`, `anyarray` and `name[]` (docs/m3-engine.md 6fc: the columns of `pg_constraint`, `pg_trigger`, `pg_attribute` and
+// `pg_policies` DBeaver reads of a table): types of a column of the room, a text to the evaluator as each is written (`{1,2}`), sent as 1005, 22, 2277 and 1003.
+pub fn t_int2s() -> [] int {
+    return 34;
+}
+
+pub fn t_int2vector() -> [] int {
+    return 35;
+}
+
+pub fn t_anyarray() -> [] int {
+    return 36;
+}
+
+pub fn t_names() -> [] int {
+    return 37;
+}
+
+// Whether `ty` is one of these seven: a column of the room's alone, never of a stored table (`tables.entry_ok`).
 pub fn room_only(ty: int) -> [] bool {
+    if ty >= 34 && ty <= 37 {
+        return true;
+    }
     return ty >= 31 && ty <= 33;
 }
 

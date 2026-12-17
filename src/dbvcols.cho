@@ -1,0 +1,342 @@
+edition 9;
+module cdb.dbvcols;
+
+import cdb.commit;
+import cdb.build;
+import cdb.exec;
+import cdb.vtab;
+import cdb.codes;
+import cdb.row;
+import cdb.btree;
+import cdb.tables;
+import cdb.pager;
+import cdb.isch;
+import cdb.pgdesc;
+import cdb.pgfoot;
+import cdb.pgcat;
+import cdb.jdbcrows;
+import cdb.temp;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// DBeaver's columns of a relation (docs/m3-engine.md 6fc): the rows of its statement over `pg_attribute`, `pg_attrdef`, `pg_description` and `pg_depend`
+// (5.1 and 5.3 of the survey, `PostgreSchema.java:1001`, recognised whole in src/dbeaver.cho), for the relation of the oid asked: a table, a sequence or an
+// identity column's sequence of the branch (the oids of src/pgdesc.cho), each column as PostgreSQL 16.15 answers it, its six system columns first, or with the
+// difference 6fc states: a column added by ALTER TABLE with a default is answered `atthasmissing` false and `attmissingval` null.
+
+// ---- the relation asked
+
+// What the oid `oid` is: (1 a table, 2 a sequence, 3 an identity column's sequence; the table's or the sequence's number), or (0, 0) if it is none of the
+// branch's, its name into `name` and the table's entry into `ent` (their lengths), or (a refusal, 0).
+pub fn relation[&z, &q, &n, &e](pg: &!z pager.Pager, w: &!q exec.Work, root: int, oid: int, name: &!n [byte], ent: &!e [byte]) -> [file_read] (int, int, int, int) {
+    if oid >= pgdesc.first_oid() && oid < pgdesc.seq_oid(0) {
+        let (nl, el) = pgfoot.table_of(pg, w, root, oid - pgdesc.first_oid(), name, ent);
+        if nl < 0 {
+            return (nl, 0, 0, 0);
+        }
+        if nl > 0 {
+            return (1, oid - pgdesc.first_oid(), nl, el);
+        }
+        return (0, 0, 0, 0);
+    }
+    if oid >= pgdesc.ident_oid(0) && oid < pgdesc.ident_oid(0) + pgdesc.ident_oid(0) / 2 {
+        let num = oid - pgdesc.ident_oid(0);
+        var r = (0, 0, 0, 0);
+        region g {
+            let tn = alloc_slice[g](256, byte_of(0));
+            let (nl, el) = pgfoot.table_of(pg, w, root, num, tn, ent);
+            if nl < 0 {
+                r = (nl, 0, 0, 0);
+            } else if nl > 0 && tables.identity_col(ent[0..el]) >= 0 {
+                let e = ent[0..el];
+                let def = e[6..6 + tables.def_len(e)];
+                let sl = pgdesc.listed(name, 0, tn[0..nl], row.col_name(def, tables.identity_col(e)));
+                if sl < 0 {
+                    r = (exec.too_big(), 0, 0, 0);
+                } else {
+                    // (the name after its length byte)
+                    let l = int_of(name[0]);
+                    exec.copy(name, 1, l, name, 0);
+                    r = (3, num, l, el);
+                }
+            }
+        }
+        return r;
+    }
+    if oid >= pgdesc.seq_oid(0) && oid < pgdesc.ident_oid(0) {
+        return sequence(pg, w, root, oid - pgdesc.seq_oid(0), name);
+    }
+    return (0, 0, 0, 0);
+}
+
+// The sequence numbered `num` (`0x00000000 0x03 NAME`): (2, `num`, its name's length, 0), (0, 0, 0, 0) if there is none, or (a refusal, 0, 0, 0).
+fn sequence[&z, &q, &n](pg: &!z pager.Pager, w: &!q exec.Work, root: int, num: int, name: &!n [byte]) -> [file_read] (int, int, int, int) {
+    build.put_be(contents(w.key), 0, 0, 4);
+    contents(w.key)[4] = byte_of(3);
+    var kl = 5;
+    var going = root != 0;
+    while going {
+        let r = btree.next_after(pg, contents(w.sc), root, contents(w.key)[0..kl], false, contents(w.key2), contents(w.ent));
+        if r == btree.not_found() {
+            going = false;
+        } else if r < 0 {
+            return (exec.tree_err(r), 0, 0, 0);
+        } else {
+            let nk = r / 1024;
+            let nv = r % 1024;
+            if nk < 6 || nk > 255 || commit.be(contents(w.key2), 0, 4) != 0 || int_of(contents(w.key2)[4]) != 3 || nv < 4 {
+                going = false;
+            } else {
+                exec.copy(contents(w.key2), 0, nk, contents(w.key), 0);
+                kl = nk;
+                if commit.be(contents(w.ent), 0, 4) == num && nk - 5 <= len(name) {
+                    return (2, num, exec.copy(contents(w.key2), 5, nk - 5, name, 0), 0);
+                }
+            }
+        }
+    }
+    return (0, 0, 0, 0);
+}
+
+// ---- the rows
+
+fn add[&q, &o](w: &!q exec.Work, one: &o [byte], o: int) -> [] int {
+    if o > 0 && vtab.add(contents(w.vti), contents(w.vt), one[0..o]) {
+        return 0;
+    }
+    return exec.too_big();
+}
+
+// The length, alignment and storage PostgreSQL 16.15 gives the type `oid` (`pg_type`'s `typlen`, `typalign`, `typstorage`), and whether it is passed by value.
+fn type_len(oid: int) -> [] int {
+    if oid == 16 {
+        return 1;
+    }
+    if oid == 21 {
+        return 2;
+    }
+    if oid == 23 || oid == 26 || oid == 28 || oid == 29 {
+        return 4;
+    }
+    if oid == 27 {
+        return 6;
+    }
+    if oid == 20 || oid == 1114 || oid == 1184 {
+        return 8;
+    }
+    return 0 - 1;
+}
+
+fn type_align(oid: int) -> [] &static [byte] {
+    if oid == 16 {
+        return "c";
+    }
+    if oid == 21 || oid == 27 {
+        return "s";
+    }
+    if oid == 20 || oid == 1114 || oid == 1184 {
+        return "d";
+    }
+    return "i";
+}
+
+// The head of a row, to `attnum` (relation `rel` named `relname`; column `name` of type `ty`, number `num`).
+fn head[&o, &r, &m](one: &!o [byte], relname: &r [byte], rel: int, name: &m [byte], ty: int, num: int) -> [] int {
+    var o = isch.text_v(one, 0, relname);
+    o = isch.int_v(one, o, rel);
+    o = isch.text_v(one, o, name);
+    o = isch.int_v(one, o, ty);
+    o = isch.int_v(one, o, type_len(ty));
+    o = isch.int_v(one, o, num);
+    // attcacheoff, atttypmod, attndims
+    o = isch.int_v(one, o, 0 - 1);
+    o = isch.int_v(one, o, 0 - 1);
+    o = isch.int_v(one, o, 0);
+    o = jdbcrows.bool_v(one, o, type_len(ty) > 0 && ty != 27);
+    o = isch.text_s(one, o, type_align(ty));
+    if type_len(ty) < 0 {
+        return isch.text_s(one, o, "x");
+    }
+    return isch.text_s(one, o, "p");
+}
+
+// The rest of a row from `attcompression` (none: an empty "char"): not null, has a default, the identity's letter and the generated one, the statistics'
+// target (0 a system column's, -1 the default), the default's text (`dv` of length `dl`, -1 a null), and the identity's sequence (`objid`, -1 a null).
+fn tail[&o, &v](one: &!o [byte], at: int, ty: int, notnull: bool, hasdef: bool, ident: &static [byte], gen: &static [byte], target: int, dv: &v [byte], dl: int, objid: int) -> [] int {
+    var o = isch.text_s(one, at, "");
+    o = jdbcrows.bool_v(one, o, notnull);
+    o = jdbcrows.bool_v(one, o, hasdef);
+    // atthasmissing (6fc: the engine does not know which columns were added with a default)
+    o = jdbcrows.bool_v(one, o, false);
+    o = isch.text_s(one, o, ident);
+    o = isch.text_s(one, o, gen);
+    // attisdropped, attislocal, attinhcount
+    o = jdbcrows.bool_v(one, o, false);
+    o = jdbcrows.bool_v(one, o, true);
+    o = isch.int_v(one, o, 0);
+    o = isch.int_v(one, o, target);
+    if ty == 25 {
+        o = isch.int_v(one, o, 100);
+    } else {
+        o = isch.int_v(one, o, 0);
+    }
+    // attacl, attoptions, attfdwoptions, attmissingval
+    o = isch.nulls(one, o, 4);
+    if dl >= 0 {
+        o = isch.text_v(one, o, dv[0..dl]);
+    } else {
+        o = isch.null_v(one, o);
+    }
+    // description
+    o = isch.null_v(one, o);
+    if objid >= 0 {
+        return isch.int_v(one, o, objid);
+    }
+    return isch.null_v(one, o);
+}
+
+// A column that is not null and has no default: a system column's (`target` 0) or a sequence's (-1).
+fn fixed[&q, &o, &r](w: &!q exec.Work, one: &!o [byte], relname: &r [byte], rel: int, name: &static [byte], ty: int, num: int, target: int) -> [] int {
+    return add(w, one, tail(one, head(one, relname, rel, name, ty, num), ty, true, false, "", "", target, "", 0 - 1, 0 - 1));
+}
+
+// The six system columns of the relation `rel`, as PostgreSQL 16 numbers them (docs/m3-engine.md 6ef 3).
+fn system[&q, &o, &r](w: &!q exec.Work, one: &!o [byte], relname: &r [byte], rel: int) -> [] int {
+    var rc = fixed(w, one, relname, rel, "tableoid", 26, 0 - 6, 0);
+    if rc == 0 {
+        rc = fixed(w, one, relname, rel, "cmax", 29, 0 - 5, 0);
+    }
+    if rc == 0 {
+        rc = fixed(w, one, relname, rel, "xmax", 28, 0 - 4, 0);
+    }
+    if rc == 0 {
+        rc = fixed(w, one, relname, rel, "cmin", 29, 0 - 3, 0);
+    }
+    if rc == 0 {
+        rc = fixed(w, one, relname, rel, "xmin", 28, 0 - 2, 0);
+    }
+    if rc == 0 {
+        rc = fixed(w, one, relname, rel, "ctid", 27, 0 - 1, 0);
+    }
+    return rc;
+}
+
+// Before the table is begun: whether the relation of oid `oid` (-1: a null, or a Describe's parameter not yet bound) may be answered: 0, or a refusal. An
+// oid below the first the engine gives is PostgreSQL's own (its relations, of which the engine has no row: `catalog-system`); the branch's relations must be
+// named as PostgreSQL would have named them (`pgcat.named_so`, 6ee 5).
+pub fn ready[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, oid: int) -> [file_read] int {
+    if oid < 0 {
+        return 0;
+    }
+    if oid < pgdesc.first_oid() {
+        return codes.cat_system();
+    }
+    let ns = pgcat.named_so(pg, w, root);
+    if ns < 0 {
+        return ns;
+    }
+    return 0;
+}
+
+// The rows of the relation of oid `oid` into the room's last table: 0, or a refusal. One that is no relation of the branch's has no row, but while the
+// connection holds a temporary table it may be one of its (`catalog-temporary`).
+pub fn rows[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, oid: int) -> [file_read] int {
+    if oid < pgdesc.first_oid() {
+        return 0;
+    }
+    var rc = 0;
+    region g {
+        let name = alloc_slice[g](256, byte_of(0));
+        let ent = alloc_slice[g](1024, byte_of(0));
+        let one = alloc_slice[g](2048, byte_of(0));
+        let (kind, num, nl, el) = relation(pg, w, root, oid, name, ent);
+        if kind < 0 {
+            rc = kind;
+        } else if kind == 0 {
+            if temp.owned(w) > 0 {
+                rc = codes.cat_temporary();
+            }
+        } else {
+            rc = system(w, one, name[0..nl], oid);
+            if kind == 1 && rc == 0 {
+                rc = table(w, one, name[0..nl], oid, num, ent[0..el]);
+            } else if rc == 0 {
+                rc = fixed(w, one, name[0..nl], oid, "last_value", 20, 1, 0 - 1);
+                if rc == 0 {
+                    rc = fixed(w, one, name[0..nl], oid, "log_cnt", 20, 2, 0 - 1);
+                }
+                if rc == 0 {
+                    rc = fixed(w, one, name[0..nl], oid, "is_called", 16, 3, 0 - 1);
+                }
+            }
+        }
+    }
+    return rc;
+}
+
+// The columns of the table numbered `num` named `table` (its entry `e`, oid `rel`). Its default's text where the engine knows it (as `pg_get_expr(adbin, adrelid,
+// true)` writes it: 6dt 3's, `now()`, a `serial`'s `nextval`, 6ej 2), else the column refused (`catalog-column`), as a generated column's expression and an
+// identity made before its declaration was kept (6ej 1).
+fn table[&q, &o, &t, &e](w: &!q exec.Work, one: &!o [byte], tname: &t [byte], rel: int, num: int, e: &e [byte]) -> [] int {
+    let def = e[6..6 + tables.def_len(e)];
+    let idc = tables.identity_col(e);
+    var rc = 0;
+    var c = 0;
+    while c < row.columns(def) && rc == 0 {
+        let ty = pgdesc.type_oid(row.col_type(def, c));
+        let gen = tables.generated(e, c);
+        let da = tables.default_at(e, c);
+        let now = tables.default_now(e, c);
+        let hasdef = gen || now || da >= 0 && int_of(e[da]) != 0;
+        let ident = idc == c;
+        let notnull = tables.not_null(e, c) || row.col_pk(def, c) > 0 || ident;
+        // (an identity: 1 `serial`, a default and no `attidentity`; 2 `generated always as identity`, `a`; 3 `generated by default as identity`, `d`; 0 not
+        // known)
+        var decl = 0;
+        if ident {
+            decl = tables.declared(e, c);
+        }
+        var ia = "";
+        var objid = 0 - 1;
+        if decl == 2 {
+            ia = "a";
+            objid = pgdesc.ident_oid(num);
+        } else if decl == 3 {
+            ia = "d";
+            objid = pgdesc.ident_oid(num);
+        }
+        region g {
+            let dv = alloc_slice[g](1100, byte_of(0));
+            var dl = 0 - 1;
+            if ident && decl == 0 || gen {
+                rc = codes.cat_column();
+            } else if decl == 1 {
+                dl = pgdesc.nextval_of(dv, 0, tname, row.col_name(def, c));
+                if dl < 0 {
+                    rc = exec.too_big();
+                }
+            } else if now {
+                dl = pgdesc_now(dv);
+            } else if hasdef && decl == 0 {
+                let (o, known) = isch.default_text(dv, 0, e, row.col_type(def, c), da);
+                if !known || o < 3 {
+                    rc = codes.cat_column();
+                } else {
+                    // (the text after its tag and length)
+                    dl = commit.be(dv, 1, 2);
+                    exec.copy(dv, 3, dl, dv, 0);
+                }
+            }
+            if rc == 0 {
+                let h = head(one, tname, rel, row.col_name(def, c), ty, c + 1);
+                rc = add(w, one, tail(one, h, ty, notnull, hasdef || decl == 1, ia, "", 0 - 1, dv, dl, objid));
+            }
+        }
+        c = c + 1;
+    }
+    return rc;
+}
+
+fn pgdesc_now[&o](out: &!o [byte]) -> [] int {
+    return exec.copy("now()", 0, 5, out, 0);
+}

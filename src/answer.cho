@@ -103,6 +103,19 @@ pub fn oid(ty: int) -> [] int {
     if ty == row.t_node_tree() {
         return 194;
     }
+    if ty == row.t_int2s() {
+        // (DBeaver's `pg_constraint`, `pg_trigger`, `pg_attribute` and `pg_policies`: docs/m3-engine.md 6fc)
+        return 1005;
+    }
+    if ty == row.t_int2vector() {
+        return 22;
+    }
+    if ty == row.t_anyarray() {
+        return 2277;
+    }
+    if ty == row.t_names() {
+        return 1003;
+    }
     // a literal that never met a type: PostgreSQL's `unknown`, which it does not send for a column (the executor makes it text first)
     return 705;
 }

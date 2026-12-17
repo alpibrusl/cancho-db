@@ -159,7 +159,7 @@ fn col_type_named[&d, &m](def: &d [byte], name: &m [byte]) -> [] int {
 }
 
 // Where the expression at `at` of `e` ends (-1: it is not one).
-fn skip[&x](e: &x [byte], at: int) -> [] int {
+pub fn skip[&x](e: &x [byte], at: int) -> [] int {
     var owed = 1;
     var p = at;
     var steps = 0;

@@ -89,8 +89,11 @@ transaction):
     statements, the search path, the schemas, the database, `standard_conforming_strings`, the enums (none) and the types, `pg_type` listing the
     eight a column of the engine can be declared with, so that its connect completes (6fa); then its navigator's lists, every database (a row for
     each branch), a database's comment (none) and a schema's tables and sequences, `pg_class` whole as PostgreSQL answers it for a relation just
-    made, the oids the engine's and `reltype`, `reltoastrelid` and `relfrozenxid` 0 (6fb; its statements sent as pgJDBC sends them, DBeaver itself
-    not run); what is below a relation, its columns, keys, indexes and DDL, is refused;
+    made, the oids the engine's and `reltype`, `reltoastrelid` and `relfrozenxid` 0 (6fb); then a table opened, its columns (`pg_attribute` with each
+    default's text and an identity's sequence), its constraints (`pg_constraint`: key, unique, reference, check, a constraint's oid the engine's,
+    `conindid` 0 and `conbin` null) and each constraint's definition (`pg_get_constraintdef`), the references to it, and its parents, children,
+    triggers, rules and policies (none), so that its DDL is generated (6fc; its statements sent as pgJDBC sends them, DBeaver itself not run); a
+    table's indexes and sizes are refused;
   - what a GUI's schema browser asks through pgJDBC, printed as against PostgreSQL 16: `getSchemas`, `getTables`, `getColumns`,
     `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`, `getExportedKeys`, `getCrossReference`, `getProcedures`, `getFunctions`,
     `getProcedureColumns`, `getFunctionColumns` (the engine has no routine: no row, 6eq), `getTypeInfo`, `getTablePrivileges`,
@@ -178,7 +181,10 @@ the engine. Its later checks are to be counted again.
   name than `standard_conforming_strings` (`catalog-system`), its types with "show all data types" (`catalog-relation`), its schemas while a
   temporary table is held (`catalog-temporary`) and its schemas, database and types in binary (`binary-format`; 6fa); DBeaver's sizes of the databases
   and of a schema's relations (`catalog-size`), the relations of PostgreSQL's own schemas (`catalog-system`), and its databases and relations with
-  every column binary (`binary-format`; 6fb); in pgJDBC's simple-protocol mode a
+  every column binary (`binary-format`; 6fb); DBeaver's columns and constraints of PostgreSQL's own relations, a constraint of its own and the rules of
+  a relation of its own (`catalog-system`), a column whose default's text the engine does not keep, a generated column's among them
+  (`catalog-column`), and the columns, constraints and definitions of an oid that is none of the branch's while a temporary table is held
+  (`catalog-temporary`; 6fc); in pgJDBC's simple-protocol mode a
   `float4`, `float8`, `date` or `bytea` value; a `numeric` that is NaN or infinite, divided, given to a function other than `coalesce`, `greatest`
   and `least` or an aggregate other than `count`, or used as a key of `distinct`, `order by` or `group by`, and a `numeric` column (`engine-unsupported`; 6ew); any other `SET` or `SHOW`
   (`session-setting`), a `SET` in a transaction (`session-in-transaction`), a time zone other than UTC (one given at login is not read),
