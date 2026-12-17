@@ -149,11 +149,18 @@ def wire_beside(d):
     code2 = run(eng, [parse(b"", "select k from tp where k = $1", [23]), bind(b"", [binary(23, 1)], [2]), EXEC])
     three = run(eng, [parse(b"", "select k from tp where k = $1", [23]), bind(b"", [binary(23, 1)], [1, 1, 1]), EXEC])
     five = run(eng, [parse(b"", "select k from tp where k = $1", [23]), bind(b"", [b"\x00\x00\x00\x00\x01"], [1]), EXEC])
-    # (6et) a row limit where rows are answered: PostgreSQL would stop at it and suspend the portal
-    limited = [run(eng, [parse(b"", sql, [23]), bind(b"", [b"14"], [0]), message(b"E", b"\0" + struct.pack(">I", 1))])[:2]
-               for sql in ("select k from tp where k > $1", "insert into tp (k) values ($1) returning k")]
+    # (6fe) a row limit where rows are answered: the rows stop at it and the portal is suspended, as PostgreSQL's; a `returning` runs whole first
+    limited = {}
+    for name, c in (("engine", eng), ("postgres", pg)):
+        limited[name] = [run(c, [parse(b"", sql, [23]), bind(b"", [b"%d" % v], [0]), message(b"E", b"\0" + struct.pack(">I", n))])
+                         for sql, v, n in (("select k from tp where k > $1 order by k", 0, 2), ("select k from tp where k > $1 order by k", 0, 100),
+                                           ("select k from tp where k > $1 and k < 4 order by k", 0, 3), ("insert into tp (k) values ($1), ($1 + 1) returning k", 14, 1),
+                                           ("select count(*) from tp where k >= $1", 14, 1), ("delete from tp where k = $1 or k = $1 + 1 returning k", 14, 1),
+                                           ("select count(*) from tp where k >= $1", 14, 0))]
     check("a type the engine has not is refused parameter-types (bytea)", bytea[:2] == ("0A000", "cancho-db: refused parameter-types"), bytea[:2])
-    check("a row limit where rows are answered is refused row-limit (a select, a returning)", limited == [("0A000", "cancho-db: refused row-limit")] * 2, limited)
+    check("(6fe) a row limit where rows are answered stops them and suspends the portal, as PostgreSQL's (a select, a returning, run whole)",
+          limited["engine"] == limited["postgres"] and [b"s" in x[6] for x in limited["engine"]] == [True, False, True, True, True, True, False],
+          [(a, b) for a, b in zip(limited["engine"], limited["postgres"]) if a != b] or limited["engine"])
     check("a binary value of a parameter of no type that is not inferred is refused binary-format", undeclared[:2] == ("0A000", "cancho-db: refused binary-format"), undeclared[:2])
     check("(6ey) a binary value of a parameter of no type inferred int4 is read as PostgreSQL reads it", inferred[0] == inferred[1] and inferred[0][0] is None, inferred)
     check("an int4 of three bytes is refused binary-format", short[:2] == ("0A000", "cancho-db: refused binary-format"), short[:2])

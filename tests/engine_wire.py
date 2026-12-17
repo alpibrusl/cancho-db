@@ -630,7 +630,8 @@ def extended_protocol(srv):
                 # (a column whose binary form the engine does not write, 6ei 4: refused when it would be described)
                 ("binary-format", parse(b"", "select v, interval '1 day' from ext") + M(b"B", b"\0\0" + struct.pack(">HHHH", 0, 0, 1, 1)) + execute + sync, b"12EZ"),
                 ("named-portal", parse(b"", "select v from ext") + M(b"B", b"cur\0\0" + struct.pack(">HHH", 0, 0, 0)) + execute + sync, b"1EZ"),
-                ("row-limit", parse(b"", "select v from ext") + Client.bind(b"", []) + M(b"E", b"\0" + struct.pack(">I", 2)) + sync, b"12EZ"),
+                # (6fe: a row limit stops the rows at it and suspends the portal, which a second Execute would go on with: the engine keeps none)
+                ("row-limit", parse(b"", "select v from ext") + Client.bind(b"", []) + M(b"E", b"\0" + struct.pack(">I", 2)) * 2 + sync, b"12DDsEZ"),
                 ("pipeline", parse(b"", "insert into ext values (50, 'p', 0)") + Client.bind(b"", []) + execute + Client.bind(b"", []) + execute + sync, b"12C2EZ"),
                 ("describe-before-execute", parse(b"", "select v from ext") + Client.bind(b"", []) + M(b"D", b"P\0") + M(b"H") + execute + sync, b"12EZ"),
                 ("function-call", M(b"F", struct.pack(">IHHH", 1, 0, 0, 0)) + sync, b"EZ"),

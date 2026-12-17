@@ -16,7 +16,7 @@ import cdb.pgin;
 
 // What a connection keeps for the extended protocol (docs/m3-engine.md 6am), in `ar` and `xi`. `ar`: the unnamed statement's text from 0, the named statements' names and texts
 // from `named_at()`, the values of the last Bind from `values_at()`. `xi[0]`: the unnamed statement's length (-1: none); `xi[1]`: how many places for named statements are in use
-// (`max_named()` at most; a closed statement's place is taken by the next); `xi[2]`: where the next name goes; `xi[3]`: the statement the portal is bound to (-2: none, -1: the unnamed, else a named one's number); `xi[4]`:
+// (`max_named()` at most; a closed statement's place is taken by the next); `xi[2]`: where the next name goes; `xi[3]`: the statement the portal is bound to (-2: none, -1: the unnamed, -3: none, the last stopped at its row limit, 6fe; else a named one's number); `xi[4]`:
 // whether the portal's description was asked for; `xi[5]`: how many statements ran since the last Sync; `xi[6]` and `xi[7]`: how many values are bound, and their bytes.
 // A named statement is four ints from `xi[8 + 4 * k]`: where its name is and how long (-1: it was closed), where its text is and how long.
 pub fn named_at() -> [] int {

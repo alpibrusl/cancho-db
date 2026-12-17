@@ -167,9 +167,10 @@ pub fn globals() -> [] int {
 // 24 the tree of the keys it has written, and 25 its level: 1 serializable, 2 repeatable read (6bw); 26 its statement waits for a key (6cw); 27 in a Query of
 // several (6cm); 28 its branch: the slot of the page file (6dc), or -1 for a name no branch has; 29 whether it logged in by challenge (6de): the record of each
 // commit it makes is sent to it, for it to attest; 30 whether its transaction wrote over or removed a row in a server whose DELETEs and UPDATEs erase (6du);
-// 31 to 40 its `application_name` as last reported (6eh, `sessq.kept`): its length, then its bytes seven to an int.
+// 31 to 40 its `application_name` as last reported (6eh, `sessq.kept`): its length, then its bytes seven to an int; 41 the row limit of the `Execute`
+// being answered (6fe), -1 once its rows have stopped at it.
 pub fn stride() -> [] int {
-    return 41;
+    return 42;
 }
 
 // A connection's buffer: a message is at most this long.

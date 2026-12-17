@@ -94,8 +94,11 @@ transaction):
     `conindid` its index's and `conbin` null) and each constraint's definition (`pg_get_constraintdef`), the references to it, and its parents,
     children, triggers, rules and policies (none), so that its DDL is generated (6fc); its indexes (`pg_index` with PostgreSQL's vectors, an
     index's oid the engine's, `indpred` and the index's size and scans null), the access methods and each index's definition
-    (`pg_get_indexdef`), and a sequence's properties (`pg_sequences`) (6fd; its statements sent as pgJDBC sends them, DBeaver itself not run);
-    the sizes of databases and relations are refused;
+    (`pg_get_indexdef`), and a sequence's properties (`pg_sequences`) (6fd); and DBeaver itself, run against the server and browsed as a user
+    browses it, its folders as on PostgreSQL 16.15: a schema's columns for its Indexes folder, its data types, functions and aggregates (none in
+    `public`), the four collations every `initdb` makes, the event triggers, publications and subscriptions (none), and a table's data
+    (`public.t` where a table is read, and pgJDBC's `maxRows` as an `Execute`'s row limit, the first rows and `PortalSuspended` as PostgreSQL
+    answers; 6fe); the sizes of databases and relations are refused, and so are the extensions, a table's dependencies, roles and tablespaces;
   - what a GUI's schema browser asks through pgJDBC, printed as against PostgreSQL 16: `getSchemas`, `getTables`, `getColumns`,
     `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`, `getExportedKeys`, `getCrossReference`, `getProcedures`, `getFunctions`,
     `getProcedureColumns`, `getFunctionColumns` (the engine has no routine: no row, 6eq), `getTypeInfo`, `getTablePrivileges`,
@@ -188,7 +191,7 @@ the engine. Its later checks are to be counted again.
   (`catalog-column`), and the columns, constraints and definitions of an oid that is none of the branch's while a temporary table is held
   (`catalog-temporary`; 6fc); DBeaver's indexes of PostgreSQL's own relations and schemas (`catalog-system`), a sequence the schema made that
   has given a value or starts above its least value (`catalog-column`), indexes and sequences of an oid or schema none of the branch's while a
-  temporary table is held (`catalog-temporary`) and an index's vectors in binary (`binary-format`; 6fd); in pgJDBC's simple-protocol mode a
+  temporary table is held (`catalog-temporary`) and an index's vectors in binary (`binary-format`; 6fd); a second `Execute` of a portal suspended at its row limit, which PostgreSQL goes on with, and a `with ... insert` given a row limit (`row-limit`), the functions and aggregates of PostgreSQL's own schemas (`catalog-system`; 6fe); in pgJDBC's simple-protocol mode a
   `float4`, `float8`, `date` or `bytea` value; a `numeric` that is NaN or infinite, divided, given to a function other than `coalesce`, `greatest`
   and `least` or an aggregate other than `count`, or used as a key of `distinct`, `order by` or `group by`, and a `numeric` column (`engine-unsupported`; 6ew); any other `SET` or `SHOW`
   (`session-setting`), a `SET` in a transaction (`session-in-transaction`), a time zone other than UTC (one given at login is not read),

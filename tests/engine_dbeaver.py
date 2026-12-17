@@ -82,6 +82,8 @@ NONE_OID = 1999999999
 PG_CLASS_KEY = 10121
 PG_SETTINGS = 12104
 INT8 = 20
+# (6fe: the collations every PostgreSQL 16 initdb makes, whatever the machine: default, C, POSIX, ucs_basic)
+INITDB_COLLATIONS = ("100", "950", "951", "962")
 # the statements of the survey the server refuses (6fb: the sizes), held among the refused cases below
 REFUSED = ("1.15", "4.2")
 # the types pgJDBC 42.7.15 reads in binary once a statement is prepared on the server (its `PgConnection.getSupportedBinaryOids`, read from the jar's
@@ -112,6 +114,7 @@ def statements():
 
 class Conn:
     def __init__(self, port, db):
+        self.port, self.db = port, db
         self.s = socket.create_connection(("127.0.0.1", port), timeout=30)
         body = struct.pack(">I", 196608) + b"user\0postgres\0database\0" + db.encode() + b"\0client_encoding\0UTF8\0DateStyle\0ISO\0TimeZone\0Etc/UTC\0\0"
         self.s.sendall(struct.pack(">I", len(body) + 4) + body)
@@ -137,8 +140,9 @@ class Conn:
         self.s.sendall(message(b"Q", sql.encode() + b"\0"))
         return self.read()
 
-    def extended(self, sql, params, types, binary=False):
-        """`binary`: every column's result in binary (True), or a format code for each. An `int` parameter is bound in binary, as pgJDBC binds an `int8`."""
+    def extended(self, sql, params, types, binary=False, limits=(0,)):
+        """`binary`: every column's result in binary (True), or a format code for each. An `int` parameter is bound in binary, as pgJDBC binds an `int8`.
+        `limits`: an Execute with each row limit (6fe: pgJDBC sends its `maxRows`)."""
         p = b"\0" + sql.encode() + b"\0" + struct.pack(">H", len(types)) + b"".join(struct.pack(">I", t) for t in types)
         b = b"\0\0" + struct.pack(">H", len(params)) + b"".join(struct.pack(">H", 1 if isinstance(v, int) else 0) for v in params) + struct.pack(">H", len(params))
         for v in params:
@@ -148,7 +152,8 @@ class Conn:
             b += struct.pack(">H", len(binary)) + b"".join(struct.pack(">H", f) for f in binary)
         else:
             b += struct.pack(">HH", 1, 1) if binary else struct.pack(">H", 0)
-        self.s.sendall(message(b"P", p) + message(b"B", b) + message(b"D", b"P\0") + message(b"E", b"\0\0\0\0\0") + message(b"S", b""))
+        ex = b"".join(message(b"E", b"\0" + struct.pack(">I", n)) for n in limits)
+        self.s.sendall(message(b"P", p) + message(b"B", b) + message(b"D", b"P\0") + ex + message(b"S", b""))
         return self.read()
 
     def described(self, name, sql, types):
@@ -190,6 +195,9 @@ def answer(msgs):
             rows.append(vals)
         elif t == "C":
             tag = b.rstrip(b"\0").decode()
+        elif t == "s":
+            # (6fe: the portal suspended at its row limit)
+            tag = "PortalSuspended"
     return [desc, rows, tag]
 
 
@@ -231,7 +239,10 @@ def run_all(conn, db):
     for sid, sql, types in S:
         if sid in REFUSED:
             continue
-        params = [db] if sid in ("1.6", "1.14", "2.1") else ["standard_conforming_strings"] if sid == "1.7" else [2200] if sid in ("4.1", "5.9") else []
+        params = [db] if sid in ("1.6", "1.14", "2.1") else ["standard_conforming_strings"] if sid == "1.7" else [2200] if sid in ("4.1", "5.9", "R1", "R2", "R3") else []
+        if sid == "R7":
+            # (DBeaver's database's oid: none has a subscription)
+            params = [16384]
         if sid in OPENED:
             params = [oid["pair"]]
         elif sid == "10.1":
@@ -274,6 +285,7 @@ def run_all(conn, db):
     got["4.1 of a relation by name: Describe of the statement"] = described(conn.described(b"S_1", named, [INT8, VARCHAR]))
     opened(conn, got, by, oid)
     indexed(conn, got, by, oid)
+    folders(conn, got, by)
     cons = {v[0]: v[2] for v in got["5.9"][1]} if got["5.9"][0] != "E" else {}
     # (6fd: each index's oid, as 5.5 answers it of each table)
     idx = {}
@@ -283,6 +295,7 @@ def run_all(conn, db):
     for k in got:
         if k.split(" ")[0].rstrip(":") in OPENED + ("5.9", "10.1", "10.3", "10.4", "10.5"):
             got[k] = oids_named(got[k], rels, cons, idx)
+    data(conn, got)
     return got
 
 
@@ -361,6 +374,64 @@ def indexed(conn, got, by, oid):
         got[sid + ": Describe of the statement"] = described(conn.described(b"S_1", sql, by[sid.split(" ")[0]][1]))
 
 
+def folders(conn, got, by):
+    """6fe: the statements DBeaver's run sent that the server refused, now answered: 5.1 by a schema, a schema's data types (R1), functions (R2) and
+    aggregates (R3) of each schema PostgreSQL answers none of, of a null and of an oid that is nothing's; the collations (R4), event triggers (R5),
+    publications (R6) and subscriptions (R7); each respaced and Described."""
+    cols = columns_text(by["5.1"][0])
+    got["5.1 by a schema"] = answer(conn.extended(cols, [2200], [INT8]))
+    got["5.1 by a schema respaced"] = answer(conn.extended(respaced(cols), [2200], [INT8]))
+    for sid, sql in (("5.1 by a schema", cols), ("R1", by["R1"][0]), ("R2", by["R2"][0]), ("R3", by["R3"][0])):
+        got[sid + " of a null"] = answer(conn.extended(sql, [None], [INT8]))
+        got[sid + " of an oid that is nothing's"] = answer(conn.extended(sql, [NONE_OID], [INT8]))
+        got[sid + ": Describe of the statement"] = described(conn.described(b"S_1", sql, [INT8]))
+    got["R1 of pg_catalog"] = answer(conn.extended(by["R1"][0], [11], [INT8]))
+    got["R1 of pg_toast"] = answer(conn.extended(by["R1"][0], [99], [INT8]))
+    got["R1 as pgJDBC asks it in binary"] = answer(conn.extended(by["R1"][0], [11], [INT8], binary=pgjdbc_formats(got["R1 of pg_catalog"])))
+    got["R2 of pg_toast"] = answer(conn.extended(by["R2"][0], [99], [INT8]))
+    got["R3 of information_schema"] = answer(conn.extended(by["R3"][0], [13256], [INT8]))
+    got["R3 of pg_toast"] = answer(conn.extended(by["R3"][0], [99], [INT8]))
+    for sid in ("R1", "R2", "R3", "R4", "R5", "R6", "R7"):
+        got[sid + " respaced"] = answer(conn.extended(respaced(by[sid][0]), [2200] if by[sid][1] else [], by[sid][1]))
+    for sid in ("R4", "R5", "R6", "R7"):
+        got[sid + ": Describe of the statement"] = described(conn.described(b"S_1", by[sid][0], by[sid][1]))
+    got["R4 by a Query"] = answer(conn.simple(by["R4"][0]))
+    got["R4 as pgJDBC asks it in binary"] = answer(conn.extended(by["R4"][0], [], [], binary=pgjdbc_formats(got["R4"])))
+
+
+def columns_text(one):
+    """5.1 as DBeaver writes it for every relation of a schema, for its Indexes folder (`PostgreSchema.java:1012`)."""
+    return one.replace("AND c.oid=$1", "AND c.relnamespace=$1")
+
+
+# 6fe: a table's data as DBeaver's data editor reads it (`SELECT x.* FROM public.t AS x`), with pgJDBC's `maxRows` of 200 as the Execute's row limit
+DATA = ["insert into plain (k, n, m) values (1, 5, 2), (2, 6, null), (3, 7, 4)",
+        "insert into pair (a, b, c, d) values (1, 'x', 8, 1), (2, 'y', 9, 2), (3, 'z', 10, null)"]
+
+
+def data(conn, got):
+    """6fe: the Data tab of `plain` and `pair` (rows inserted last, after every other case), with DBeaver's limit of 200, with a limit of 2 and of 3 (the
+    portal suspended at it), and a temporary table of the name beside it; a `returning` and an `insert` with a limit."""
+    for d in DATA:
+        answer(conn.simple(d))
+    for t in ("plain", "pair"):
+        sql = "SELECT x.* FROM public.%s AS x ORDER BY 1" % t
+        got["9.4 of %s" % t] = answer(conn.extended(sql, [], [], limits=(200,)))
+        got["9.4 of %s with a row limit of 2" % t] = answer(conn.extended(sql, [], [], limits=(2,)))
+        got["9.4 of %s with a row limit of 3" % t] = answer(conn.extended(sql, [], [], limits=(3,)))
+    got["9.4 of a join of two tables named with their schema"] = answer(conn.extended(
+        "select p.a, q.n from public.pair p join public.plain q on q.k = p.d order by 1", [], [], limits=(200,)))
+    got["a row limit of 1 on an insert ... returning of two rows"] = answer(conn.extended(
+        "insert into plain (k, n) values (8, 1), (9, 1) returning k", [], [], limits=(1,)))
+    got["... both rows inserted"] = answer(conn.simple("select count(*) from plain where k > 7"))
+    got["a row limit of 1 on a delete of two rows"] = answer(conn.extended("delete from plain where k > 7", [], [], limits=(1,)))
+    # (on a connection of its own, which ends with its temporary table)
+    t = Conn(conn.port, conn.db)
+    answer(t.simple("create temporary table plain as select 100 as k"))
+    got["9.4 of plain beside a temporary table of its name"] = answer(t.extended("SELECT x.* FROM public.plain AS x ORDER BY 1", [], [], limits=(200,)))
+    t.close()
+
+
 def schema_text(five):
     """5.5 as DBeaver writes it for every table of a schema (`PostgreSchema.java:1277`)."""
     return five.replace("WHERE  i.indrelid=$1", "WHERE  c.relnamespace=$1")
@@ -385,6 +456,8 @@ DREW = "7.2 of an identity's sequence that has given two"
 def slice_of(label):
     """The slice of docs/m3-engine.md a case is of, by its statement."""
     sid = label.split(" ")[0].rstrip(":")
+    if sid.startswith(("R", "9.4", "a", "...")) or label.startswith("5.1 by a schema"):
+        return "6fe"
     if sid in ("5.5", "5.6", "7.2", "10.3"):
         return "6fd"
     if sid.startswith(("5.", "10.")):
@@ -429,7 +502,15 @@ def refused_cases():
             ("5.5 by a schema of pg_toast", schema_text(by["5.5"][0]), [99], [INT8], "catalog-system"),
             ("10.3 of pg_class's index", by["10.3"][0], [PG_CLASS_INDEX], [INT8], "catalog-system"),
             ("5.5 in binary", by["5.5"][0], [16384], [INT8], "binary-format"),
-            ("5.5 with its oidvectors in binary", by["5.5"][0], [16385], [INT8], "binary-format")]
+            ("5.5 with its oidvectors in binary", by["5.5"][0], [16385], [INT8], "binary-format"),
+            # 6fe: PostgreSQL's own schemas' columns, types, functions and aggregates
+            ("5.1 by a schema of pg_catalog", columns_text(by["5.1"][0]), [11], [INT8], "catalog-system"),
+            ("5.1 by a schema of pg_toast", columns_text(by["5.1"][0]), [99], [INT8], "catalog-system"),
+            ("5.1 by a schema of information_schema", columns_text(by["5.1"][0]), [13256], [INT8], "catalog-system"),
+            ("R1 of information_schema", by["R1"][0], [13256], [INT8], "catalog-system"),
+            ("R2 of pg_catalog", by["R2"][0], [11], [INT8], "catalog-system"),
+            ("R2 of information_schema", by["R2"][0], [13256], [INT8], "catalog-system"),
+            ("R3 of pg_catalog", by["R3"][0], [11], [INT8], "catalog-system")]
 
 
 def formats_of(label):
@@ -477,9 +558,19 @@ def normal(label, r, db, pg=True):
         for v in r[1]:
             v[15] = "f"
             v[26] = None
-    if label.startswith("1.12") and r[0] is not None and len(r[0]) == 36:
+    if label.startswith(("1.12", "R1")) and r[0] is not None and len(r[0]) == 36:
         r[1] = [v for v in r[1] if v[2] in STORABLE]
         r[2] = "SELECT %d" % len(r[1])
+        if label.startswith("R1"):
+            # (6fe: the text has no ORDER BY, and PostgreSQL's plan orders the rows of a schema otherwise than 1.12's)
+            r[1].sort(key=lambda v: int(v[0]))
+    if label.startswith("R4") and r[0] is not None and len(r[0]) == 13:
+        # (6fe: the four collations every initdb makes, not the machine's locales or ICU's)
+        r[1] = [v for v in r[1] if v[0] in INITDB_COLLATIONS]
+        r[2] = "SELECT %d" % len(r[1])
+    if label.startswith("5.1 by a schema") and "Describe" not in label and r[0] is not None:
+        # (6fe: among rows of one attnum, PostgreSQL's order is its plan's)
+        r[1].sort(key=lambda v: (int(v[5]), v[0]))
     return r
 
 
@@ -527,10 +618,19 @@ def pg_answers(db):
     c.close()
     c = Conn(PG, db)
     got["refused: 4.1 with a sequence PostgreSQL numbers"] = numbered(c)
+    for label, r in limited(c).items():
+        got[label] = r[:2] if r[0] == "E" else "answered"
     got.update(unprinted(c))
     got.update(drawn(c))
     c.close()
     return got
+
+
+def limited(c):
+    """6fe: a row limit where the engine refuses it, PostgreSQL answering: a second Execute of a portal suspended at its limit (PostgreSQL goes on with
+    its rows), and a `with ... insert` (a form that may answer rows, writing none) given a limit."""
+    return {"refused: 9.4 of plain continued at a second Execute": answer(c.extended("SELECT x.* FROM public.plain AS x ORDER BY 1", [], [], limits=(1, 1))),
+            "refused: a with ... insert given a row limit": answer(c.extended("with a as (select 20 as k) insert into plain (k, n) select k, 1 from a", [], [], limits=(1,)))}
 
 
 def numbered(c, raw=False):
@@ -595,6 +695,11 @@ def compare(port, major, pg_db):
     if raw["1.14"][0] == "E" or [v[:3] for v in raw["1.14"][1]] != [["4000000000", "4000000000", "main"]]:
         fails += 1
         print("FAIL 6fb 1.14: %r, not main's 4000000000" % (raw["1.14"],))
+    # (6fe: 5.1 by a schema is ordered by attnum, as its text orders it; among one attnum's rows the test orders both sides)
+    nums = [int(v[5]) for v in raw["5.1 by a schema"][1]] if raw["5.1 by a schema"][0] != "E" else None
+    if not nums or nums != sorted(nums):
+        fails += 1
+        print("FAIL 6fe 5.1 by a schema: not ordered by attnum: %r" % (nums,))
     got = {k: normal(k, v, "main", pg=False) for k, v in raw.items()}
     refused = refused_cases()
     for label, sql, params, types, tag in refused:
@@ -625,7 +730,8 @@ def compare(port, major, pg_db):
     # (6fc: an oid that is no relation's or constraint's of the branch may be one of the temporary table's)
     texts = {s: q for s, q, t in statements()}
     texts["5.5 by a schema"] = schema_text(texts["5.5"])
-    for sid in ("5.1", "5.2", "5.8", "5.9", "10.1", "5.5", "5.5 by a schema", "10.3"):
+    texts["5.1 by a schema"] = columns_text(texts["5.1"])
+    for sid in ("5.1", "5.2", "5.8", "5.9", "10.1", "5.5", "5.5 by a schema", "10.3", "5.1 by a schema"):
         r = answer(en.extended(texts[sid], [NONE_OID], [INT8]))
         if tag_of(r) != "catalog-temporary":
             fails += 1
@@ -669,6 +775,10 @@ def compare(port, major, pg_db):
         elif tag_of(r) != "catalog-column" or want.get(label) != "answered":
             fails += 1
             print("FAIL %s %s: %r, not refused catalog-column; PostgreSQL's (recorded) %r" % (slice_of(label[9:]), label[9:], r, want.get(label)))
+    for label, r in limited(en).items():
+        if tag_of(r) != "row-limit" or want.get(label) != "answered":
+            fails += 1
+            print("FAIL 6fe %s: %r, not refused row-limit; PostgreSQL's (recorded) %r" % (label[9:], r, want.get(label)))
     pair = relations_of(en)
     r = numbered(en, raw=True)
     # (6fc: with a relation not named as PostgreSQL names it, a table's columns and constraints are refused as 4.1 is, 6fb)

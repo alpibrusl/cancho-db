@@ -83,6 +83,8 @@ def lists(P):
         ("create temp table hid as select id, 'temp' as w from own where id > 3", "ddl"),
         ("select * from hid order by id", "order"),
         ("select * from public.hid order by id", "order"),
+        ("insert into public.hid values (7, 'perm7')", "write"),
+        ("update public.hid set w = 'perm1' where id = 1", "write"),
         ("select w from public.hid where id in (select id from hid) order by 1", "order"),
         ("select hid.w from hid where hid.id > 4 order by hid.id", "order"),
         # two made in one transaction, the first gone at its commit: the second's rows read after it
