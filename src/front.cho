@@ -19,6 +19,7 @@ import cdb.pglists;
 import cdb.sessq;
 import cdb.jdbcmeta;
 import cdb.jdbcmore;
+import cdb.dbeaver;
 import cdb.pager;
 
 // SPDX-License-Identifier: EUPL-1.2
@@ -151,6 +152,16 @@ pub fn rewrite[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
             fl = body(pg, w, b, jx[0..jl], true, root);
         } else if jl != 0 - 1 {
             fl = told(b, jl);
+        }
+    }
+    // DBeaver's connect, each of its statements recognised whole (docs/m3-engine.md 6fa)
+    region d {
+        let dx = alloc_slice[d](2048, byte_of(0));
+        let dl = dbeaver.rewrite(w, b, sql, dx);
+        if dl >= 0 {
+            fl = body(pg, w, b, dx[0..dl], true, root);
+        } else if dl != 0 - 1 {
+            fl = told(b, dl);
         }
     }
     if fl != 0 - 1 {

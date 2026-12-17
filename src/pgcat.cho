@@ -588,7 +588,7 @@ fn ident_oid(num: int) -> [] int {
     return pgdesc.ident_oid(num);
 }
 
-fn db_oid(slot: int) -> [] int {
+pub fn db_oid(slot: int) -> [] int {
     return 4000000000 + slot;
 }
 

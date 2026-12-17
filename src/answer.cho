@@ -77,7 +77,7 @@ pub fn oid(ty: int) -> [] int {
         return 700;
     }
     if ty == row.t_aclitems() {
-        // (`relacl` and `attacl`, never but null: docs/m3-engine.md 6em)
+        // (`relacl` and `attacl`, null, and PostgreSQL's schemas' `nspacl`: docs/m3-engine.md 6em, 6fa)
         return 1034;
     }
     if ty == row.t_oidvector() {
@@ -92,6 +92,16 @@ pub fn oid(ty: int) -> [] int {
     }
     if ty == row.t_oids() {
         return 1028;
+    }
+    if ty == row.t_regproc() {
+        // (DBeaver's `pg_type` and `pg_database`: docs/m3-engine.md 6fa)
+        return 24;
+    }
+    if ty == row.t_xid() {
+        return 28;
+    }
+    if ty == row.t_node_tree() {
+        return 194;
     }
     // a literal that never met a type: PostgreSQL's `unknown`, which it does not send for a column (the executor makes it text first)
     return 705;

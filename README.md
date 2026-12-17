@@ -85,6 +85,10 @@ transaction):
   - what pgJDBC asks when it connects, as PostgreSQL 16 answers it: `SET application_name`, `SHOW` of ten settings and the isolation level,
     `version()`, `current_schema()`, `current_database()`, `current_catalog`, `current_user` and `session_user`, so that
     `DriverManager.getConnection`, `getMetaData().getCatalogs()` and a plain `select` work (6eh);
+  - what DBeaver (26.3.2, its PostgreSQL plugin, default settings) asks when it connects, as PostgreSQL 16 answers it: its thirteen
+    statements, the search path, the schemas, the database, `standard_conforming_strings`, the enums (none) and the types, `pg_type` listing the
+    eight a column of the engine can be declared with, so that its connect completes (6fa; its statements sent as pgJDBC sends them, DBeaver itself
+    not run); its navigator beyond the connect, a schema's tables and what is below them, is refused;
   - what a GUI's schema browser asks through pgJDBC, printed as against PostgreSQL 16: `getSchemas`, `getTables`, `getColumns`,
     `getPrimaryKeys`, `getIndexInfo`, `getImportedKeys`, `getExportedKeys`, `getCrossReference`, `getProcedures`, `getFunctions`,
     `getProcedureColumns`, `getFunctionColumns` (the engine has no routine: no row, 6eq), `getTypeInfo`, `getTablePrivileges`,
@@ -168,7 +172,9 @@ the engine. Its later checks are to be counted again.
   (`\dt gad|wid`: `catalog-pattern`; 6en); a pgJDBC call that could reach PostgreSQL's own relations or routines (`catalog-system`;
   6ei, 6eq), one whose answer's order would be PostgreSQL's plan's (`engine-order-dependent`), a type looked up while a temporary table is held (`catalog-temporary`), `getColumns` of such an
   identity column (`catalog-column`), `getTypeInfo` while a table's name begins with `_` or is 63 bytes long (`catalog-system`), a pattern
-  ending in its escape (`catalog-pattern`), binary results of other types (`binary-format`; 6ei); in pgJDBC's simple-protocol mode a
+  ending in its escape (`catalog-pattern`), binary results of other types (`binary-format`; 6ei); DBeaver's `pg_settings` of another
+  name than `standard_conforming_strings` (`catalog-system`), its types with "show all data types" (`catalog-relation`), its schemas while a
+  temporary table is held (`catalog-temporary`) and its schemas, database and types in binary (`binary-format`; 6fa); in pgJDBC's simple-protocol mode a
   `float4`, `float8`, `date` or `bytea` value; a `numeric` that is NaN or infinite, divided, given to a function other than `coalesce`, `greatest`
   and `least` or an aggregate other than `count`, or used as a key of `distinct`, `order by` or `group by`, and a `numeric` column (`engine-unsupported`; 6ew); any other `SET` or `SHOW`
   (`session-setting`), a `SET` in a transaction (`session-in-transaction`), a time zone other than UTC (one given at login is not read),
