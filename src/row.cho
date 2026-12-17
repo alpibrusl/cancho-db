@@ -195,8 +195,17 @@ pub fn t_names() -> [] int {
     return 37;
 }
 
-// Whether `ty` is one of these seven: a column of the room's alone, never of a stored table (`tables.entry_ok`).
+// PostgreSQL's `regtype` (docs/m3-engine.md 6fd: `pg_sequences`' `data_type`): a type of a column of the room, a text to the evaluator as the type prints
+// its name (`bigint`), sent as 2206.
+pub fn t_regtype() -> [] int {
+    return 38;
+}
+
+// Whether `ty` is one of these eight: a column of the room's alone, never of a stored table (`tables.entry_ok`).
 pub fn room_only(ty: int) -> [] bool {
+    if ty == t_regtype() {
+        return true;
+    }
     if ty >= 34 && ty <= 37 {
         return true;
     }

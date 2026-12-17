@@ -1,0 +1,200 @@
+edition 9;
+module cdb.dbvseq;
+
+import cdb.commit;
+import cdb.build;
+import cdb.exec;
+import cdb.vtab;
+import cdb.codes;
+import cdb.row;
+import cdb.btree;
+import cdb.pager;
+import cdb.isch;
+import cdb.tables;
+import cdb.pgdesc;
+import cdb.pgcat;
+import cdb.jdbcrows;
+import cdb.temp;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// DBeaver's properties of a sequence (docs/m3-engine.md 6fd): the row of its statement over `pg_sequences` (7.2, `PostgreSequence.java:172`, recognised whole
+// in src/dbeaver.cho), for the sequence named in `public`: one the schema made (6ad, 6dn) or an identity column's (6y, 6ej: `TABLE_COLUMN_seq`), as
+// PostgreSQL 16.15 answers it. A sequence the schema made whose counter has moved from its least value is refused: the engine does not keep its start.
+
+fn add[&q, &o](w: &!q exec.Work, one: &o [byte], o: int) -> [] int {
+    if o > 0 && vtab.add(contents(w.vti), contents(w.vt), one[0..o]) {
+        return 0;
+    }
+    return exec.too_big();
+}
+
+// The row of the sequence `name`, of the type `ty` (`bigint`, `integer`, `smallint`), its start and least value `low`, its greatest `high`, the value it gives
+// next `next`: `last_value` null if it has given none (`next` its start), else the one before `next`. No increment but 1, no cycle, no cache.
+fn seq_row[&q, &n](w: &!q exec.Work, name: &n [byte], ty: &static [byte], low: int, high: int, next: int) -> [] int {
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](512, byte_of(0));
+        var o = isch.text_s(one, 0, "public");
+        o = isch.text_v(one, o, name);
+        o = isch.text_s(one, o, "postgres");
+        o = isch.text_s(one, o, ty);
+        o = isch.int_v(one, o, low);
+        o = isch.int_v(one, o, low);
+        o = isch.int_v(one, o, high);
+        o = isch.int_v(one, o, 1);
+        o = jdbcrows.bool_v(one, o, false);
+        o = isch.int_v(one, o, 1);
+        if next <= low {
+            o = isch.null_v(one, o);
+        } else {
+            o = isch.int_v(one, o, next - 1);
+        }
+        rc = add(w, one, o);
+    }
+    return rc;
+}
+
+// The type of an identity column of the type of oid `ty` and its greatest value (PostgreSQL's sequence of it is of its type: measured, 6fd 1).
+fn type_name(ty: int) -> [] &static [byte] {
+    if ty == 21 {
+        return "smallint";
+    }
+    if ty == 23 {
+        return "integer";
+    }
+    return "bigint";
+}
+
+fn type_max(ty: int) -> [] int {
+    if ty == 21 {
+        return 32767;
+    }
+    if ty == 23 {
+        return 2147483647;
+    }
+    return 9223372036854775807;
+}
+
+// A sequence the schema made, named `name` (`0x00000000 0x03 NAME`: its number, its least value, its greatest if one was said): its row, 1 if there is none
+// of the name, or a refusal. Its counter is the value it gives next; one that is not its least value has given some, or was made with a start above it, and
+// which the engine does not keep (`catalog-column`).
+fn made[&z, &q, &n](pg: &!z pager.Pager, w: &!q exec.Work, root: int, name: &n [byte]) -> [file_read] int {
+    var rc = 1;
+    region g {
+        let key = alloc_slice[g](300, byte_of(0));
+        let v = alloc_slice[g](32, byte_of(0));
+        let kl = tables.sequence_key(name, key);
+        var got = btree.not_found();
+        if kl > 0 && root != 0 {
+            got = btree.get(pg, contents(w.sc), root, key[0..kl], v);
+        }
+        if got >= 0 && got != 12 && got != 20 {
+            rc = exec.damaged();
+        } else if got >= 0 {
+            let low = row.int_at(v, 4);
+            var high = 9223372036854775807;
+            if got == 20 {
+                high = row.int_at(v, 12);
+            }
+            let next = exec.seq_last(pg, w, root, commit.be(v, 0, 4));
+            if next == btree.not_found() {
+                rc = codes.cat_column();
+            } else if next < 0 {
+                rc = next;
+            } else if next != low {
+                rc = codes.cat_column();
+            } else {
+                rc = seq_row(w, name, "bigint", low, high, next);
+            }
+        } else if got != btree.not_found() {
+            rc = exec.tree_err(got);
+        }
+    }
+    return rc;
+}
+
+// The sequence of an identity column (a `serial`'s too) named `name`: its row, 1 if no table's is so named, or a refusal. It starts at 1, and its counter is
+// its table's (6y).
+fn identity[&z, &q, &n](pg: &!z pager.Pager, w: &!q exec.Work, root: int, name: &n [byte]) -> [file_read] int {
+    var rc = 1;
+    region g {
+        let nm = alloc_slice[g](80, byte_of(0));
+        let ent = alloc_slice[g](1024, byte_of(0));
+        var num = 0 - 1;
+        var ty = 0;
+        build.put_be(contents(w.key), 0, 0, 4);
+        var kl = 4;
+        var going = true;
+        while going {
+            let (nk, nv) = isch.next_table(pg, w, root, kl);
+            if nk < 0 {
+                rc = nk;
+                going = false;
+            } else if nk == 0 || nv < 6 || nv > len(ent) {
+                going = false;
+            } else {
+                kl = nk;
+                exec.copy(contents(w.ent), 0, nv, ent, 0);
+                let e = ent[0..nv];
+                let ic = tables.identity_col(e);
+                if ic >= 0 {
+                    let def = e[6..6 + tables.def_len(e)];
+                    let l = pgdesc.listed(nm, 0, contents(w.key2)[4..nk], row.col_name(def, ic));
+                    if l < 0 {
+                        rc = exec.too_big();
+                        going = false;
+                    } else if isch.same2(nm[1..l], name) {
+                        num = commit.be(e, 0, 4);
+                        ty = pgdesc.type_oid(row.col_type(def, ic));
+                        going = false;
+                    }
+                }
+            }
+        }
+        if rc == 1 && num >= 0 {
+            let next = exec.seq_last(pg, w, root, num);
+            if next == btree.not_found() {
+                rc = codes.cat_column();
+            } else if next < 0 {
+                rc = next;
+            } else {
+                rc = seq_row(w, name, type_name(ty), 1, type_max(ty), next);
+            }
+        }
+    }
+    return rc;
+}
+
+// Before the table is begun: whether 7.2 of the schema `schema` and the name `name` (-1 for a null) may be answered: 0, or a refusal. `public` holds the
+// branch's sequences, which must be named as PostgreSQL would have named them (`pgcat.named_so`, whose table of the room is begun before the statement's,
+// 6ee 5); a new database has no sequence in another schema of its own, but while the connection holds a temporary table one may be named in its
+// `pg_temp_N` (`catalog-temporary`).
+pub fn ready[&z, &q, &s](pg: &!z pager.Pager, w: &!q exec.Work, root: int, schema: &s [byte], sl: int, nl: int) -> [file_read] int {
+    if sl < 0 || nl < 0 {
+        return 0;
+    }
+    if !isch.same(schema[0..sl], "public") {
+        if temp.owned(w) > 0 {
+            return codes.cat_temporary();
+        }
+        return 0;
+    }
+    return pgcat.named_so(pg, w, root);
+}
+
+// 7.2: the row of the sequence of the schema `schema` named `name` (-1 for a null: no row) into the room's last table (`ready` answered 0): 0, or a refusal.
+pub fn rows[&z, &q, &s, &n](pg: &!z pager.Pager, w: &!q exec.Work, root: int, schema: &s [byte], sl: int, name: &n [byte], nl: int) -> [file_read] int {
+    if sl < 0 || nl < 0 || !isch.same(schema[0..sl], "public") {
+        return 0;
+    }
+    let r = made(pg, w, root, name[0..nl]);
+    if r != 1 {
+        return r;
+    }
+    let r2 = identity(pg, w, root, name[0..nl]);
+    if r2 != 1 {
+        return r2;
+    }
+    return 0;
+}

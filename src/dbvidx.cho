@@ -1,0 +1,616 @@
+edition 9;
+module cdb.dbvidx;
+
+import cdb.commit;
+import cdb.build;
+import cdb.exec;
+import cdb.vtab;
+import cdb.codes;
+import cdb.row;
+import cdb.btree;
+import cdb.pager;
+import cdb.isch;
+import cdb.tables;
+import cdb.pgdesc;
+import cdb.pgexpr;
+import cdb.pgfoot;
+import cdb.pgcat;
+import cdb.jdbcrows;
+import cdb.temp;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// DBeaver's indexes of a table (docs/m3-engine.md 6fd): the rows of its statement over `pg_index` and `pg_class` (5.5 by a table, and by a schema), the
+// access methods (5.6, `pg_am`) and `pg_get_indexdef(oid)` of an index (10.3), as PostgreSQL 16.15 answers them, or with the differences 6fd states: an
+// index's oid is the engine's (`oid_of`), `indpred` is null (the engine keeps no node tree), and the index's size and scans are null. The texts of these
+// statements and of 7.2 (`pg_sequences`, src/dbvseq.cho) are here; src/dbeaver.cho recognises them and writes the statement over the room's table.
+
+// ---- the oids
+
+// An index's oid: past the branches', by the number the tree gives it (6bo: from the tables' numbers), a table's key's by its table's number (the key has
+// none of its own; no index has a table's number).
+pub fn oid_of(num: int) -> [] int {
+    return 4100000000 + num;
+}
+
+fn first() -> [] int {
+    return 4100000000;
+}
+
+// ---- the texts (statements 23 to 27 of src/dbeaver.cho)
+
+// DBeaver's text of statement `k`, squashed: 23 and 24, 5.5, the indexes of a table and of a schema (`PostgreSchema.java:1256`); 25, 5.6, the access methods
+// (`PostgreDatabase.java:1170`); 26, 10.3, an index's definition (`PostgreIndex.java:286`); 27, 7.2, a sequence's properties (`PostgreSequence.java:172`).
+pub fn text(k: int) -> [] &static [byte] {
+    if k == 23 {
+        return "SELECT i.*,i.indkey as keys,c.relname,c.relnamespace,c.relam,c.reltablespace,tc.relname as tabrelname,dsc.description,pg_catalog.pg_get_expr(i.indpred, i.indrelid) as pred_expr,pg_catalog.pg_get_expr(i.indexprs, i.indrelid, true) as expr,pg_catalog.pg_relation_size(i.indexrelid) as index_rel_size,pg_catalog.pg_stat_get_numscans(i.indexrelid) as index_num_scans FROM pg_catalog.pg_index i INNER JOIN pg_catalog.pg_class c ON c.oid=i.indexrelid INNER JOIN pg_catalog.pg_class tc ON tc.oid=i.indrelid LEFT OUTER JOIN pg_catalog.pg_description dsc ON i.indexrelid=dsc.objoid WHERE i.indrelid=$1 ORDER BY tabrelname, c.relname";
+    }
+    if k == 24 {
+        return "SELECT i.*,i.indkey as keys,c.relname,c.relnamespace,c.relam,c.reltablespace,tc.relname as tabrelname,dsc.description,pg_catalog.pg_get_expr(i.indpred, i.indrelid) as pred_expr,pg_catalog.pg_get_expr(i.indexprs, i.indrelid, true) as expr,pg_catalog.pg_relation_size(i.indexrelid) as index_rel_size,pg_catalog.pg_stat_get_numscans(i.indexrelid) as index_num_scans FROM pg_catalog.pg_index i INNER JOIN pg_catalog.pg_class c ON c.oid=i.indexrelid INNER JOIN pg_catalog.pg_class tc ON tc.oid=i.indrelid LEFT OUTER JOIN pg_catalog.pg_description dsc ON i.indexrelid=dsc.objoid WHERE c.relnamespace=$1 ORDER BY tabrelname, c.relname";
+    }
+    if k == 25 {
+        return "SELECT am.oid,am.* FROM pg_catalog.pg_am am ORDER BY am.oid";
+    }
+    if k == 26 {
+        return "SELECT pg_catalog.pg_get_indexdef($1)";
+    }
+    return "SELECT * from pg_catalog.pg_sequences WHERE schemaname=$1 AND sequencename=$2";
+}
+
+pub fn first_k() -> [] int {
+    return 23;
+}
+
+pub fn last_k() -> [] int {
+    return 27;
+}
+
+// The texts whose `$1` pgJDBC binds as an `int8` (`setLong`, 10.3's `setObject` of a `Long`), which the server's text writes `$1::bigint`.
+pub fn by_oid(k: int) -> [] bool {
+    return k == 23 || k == 24 || k == 26;
+}
+
+// The type of each column of the room's table of statement `k` (src/dbeaver.cho `letters`; `W` an `int2vector`, `V` an `oidvector`, `e` a
+// `pg_node_tree`, `p` a `regproc`, `R` a `regtype`, `l` an `int8`).
+pub fn letters(k: int) -> [] &static [byte] {
+    if k == 23 || k == 24 {
+        return "oossbbbbbbbbbbbWVVWeeWnooontttll";
+    }
+    if k == 25 {
+        return "onpc";
+    }
+    if k == 26 {
+        return "t";
+    }
+    return "nnnRllllbll";
+}
+
+pub fn names(k: int) -> [] &static [byte] {
+    if k == 23 || k == 24 {
+        return "indexrelid indrelid indnatts indnkeyatts indisunique indnullsnotdistinct indisprimary indisexclusion indimmediate indisclustered indisvalid indcheckxmin indisready indislive indisreplident indkey indcollation indclass indoption indexprs indpred keys relname relnamespace relam reltablespace tabrelname description pred_expr expr index_rel_size index_num_scans";
+    }
+    if k == 25 {
+        return "oid oid amname amhandler amtype";
+    }
+    if k == 26 {
+        return "pg_get_indexdef";
+    }
+    return "schemaname sequencename sequenceowner data_type start_value min_value max_value increment_by cycle cache_size last_value";
+}
+
+// What the statement over the room's table is ordered by: 5.5's `ORDER BY tabrelname, c.relname` (`name`s: byte order), 5.6's `ORDER BY am.oid`.
+pub fn order(k: int) -> [] &static [byte] {
+    if k == 23 || k == 24 {
+        return " ORDER BY A.c26, A.c22";
+    }
+    if k == 25 {
+        return " ORDER BY A.c0";
+    }
+    return "";
+}
+
+// ---- the access methods
+
+// 5.6: PostgreSQL 16.15's seven access methods (measured: 6fd 1), as `pg_am` answers psql (6ee 2): each a row of the room's last table. 0, or a refusal.
+pub fn methods[&q](w: &!q exec.Work) -> [] int {
+    var rc = 0;
+    region g {
+        let one = alloc_slice[g](128, byte_of(0));
+        var i = 0;
+        while i < 7 && rc == 0 {
+            var o = isch.int_v(one, 0, method_oid(i));
+            o = isch.text_s(one, o, method_name(i));
+            o = isch.text_s(one, o, method_handler(i));
+            if i == 0 {
+                o = isch.text_s(one, o, "t");
+            } else {
+                o = isch.text_s(one, o, "i");
+            }
+            rc = add(w, one, o);
+            i = i + 1;
+        }
+    }
+    return rc;
+}
+
+fn method_oid(i: int) -> [] int {
+    if i == 0 {
+        return 2;
+    }
+    if i == 1 {
+        return 403;
+    }
+    if i == 2 {
+        return 405;
+    }
+    if i == 3 {
+        return 783;
+    }
+    if i == 4 {
+        return 2742;
+    }
+    if i == 5 {
+        return 3580;
+    }
+    return 4000;
+}
+
+fn method_name(i: int) -> [] &static [byte] {
+    if i == 0 {
+        return "heap";
+    }
+    if i == 1 {
+        return "btree";
+    }
+    if i == 2 {
+        return "hash";
+    }
+    if i == 3 {
+        return "gist";
+    }
+    if i == 4 {
+        return "gin";
+    }
+    if i == 5 {
+        return "brin";
+    }
+    return "spgist";
+}
+
+fn method_handler(i: int) -> [] &static [byte] {
+    if i == 0 {
+        return "heap_tableam_handler";
+    }
+    if i == 1 {
+        return "bthandler";
+    }
+    if i == 2 {
+        return "hashhandler";
+    }
+    if i == 3 {
+        return "gisthandler";
+    }
+    if i == 4 {
+        return "ginhandler";
+    }
+    if i == 5 {
+        return "brinhandler";
+    }
+    return "spghandler";
+}
+
+// ---- an index
+
+fn add[&q, &o](w: &!q exec.Work, one: &o [byte], o: int) -> [] int {
+    if o > 0 && vtab.add(contents(w.vti), contents(w.vt), one[0..o]) {
+        return 0;
+    }
+    return exec.too_big();
+}
+
+// The operator class btree gives a column of the type of oid `ty` by default (`pg_opclass`, measured: 6fd 1), or 0 for none the engine indexes.
+fn opclass(ty: int) -> [] int {
+    if ty == 16 {
+        return 10003;
+    }
+    if ty == 21 {
+        return 1979;
+    }
+    if ty == 23 {
+        return 1978;
+    }
+    if ty == 20 {
+        return 3124;
+    }
+    if ty == 25 {
+        return 3126;
+    }
+    if ty == 1114 {
+        return 3128;
+    }
+    if ty == 1184 {
+        return 3127;
+    }
+    return 0;
+}
+
+// The number `v` (not negative) in decimal into `out` at `p`: where it ends, or -1.
+fn put_num[&o](out: &!o [byte], p: int, v: int) -> [] int {
+    var n = 1;
+    var t = v;
+    while t >= 10 {
+        t = t / 10;
+        n = n + 1;
+    }
+    if p < 0 || v < 0 || p + n > len(out) {
+        return 0 - 1;
+    }
+    var i = n - 1;
+    t = v;
+    while i >= 0 {
+        out[p + i] = byte_of('0' + t % 10);
+        t = t / 10;
+        i = i - 1;
+    }
+    return p + n;
+}
+
+// A vector of the index's columns `cols` (of `def`) as `int2vector` and `oidvector` print it, a space between each, into `out`: `what` 0 their numbers
+// (`indkey`), 1 their collations (`indcollation`: 100, the default, for a text), 2 their operator classes (`indclass`), 3 their options (`indoption`: none
+// is descending). Its length, or -1 (a column of a type the engine does not index so).
+fn vector[&d, &c, &o](def: &d [byte], cols: &c [int], n: int, what: int, out: &!o [byte]) -> [] int {
+    var p = 0;
+    var i = 0;
+    while i < n && p >= 0 {
+        if cols[i] < 0 || cols[i] >= row.columns(def) {
+            return 0 - 1;
+        }
+        if i > 0 {
+            p = pgexpr.put_s(out, p, " ");
+        }
+        let ty = pgdesc.type_oid(row.col_type(def, cols[i]));
+        var v = 0;
+        if what == 0 {
+            v = cols[i] + 1;
+        } else if what == 1 && ty == 25 {
+            v = 100;
+        } else if what == 2 {
+            v = opclass(ty);
+            if v == 0 {
+                return 0 - 1;
+            }
+        }
+        p = put_num(out, p, v);
+        i = i + 1;
+    }
+    return p;
+}
+
+// `CREATE [UNIQUE] INDEX name ON public.table USING btree (columns) [WHERE column]`, as `pg_get_indexdef(oid)` (not pretty) gives it (measured: 6fd 1), into
+// `out`: its length, or -1.
+fn definition_text[&d, &c, &n, &t, &o](def: &d [byte], cols: &c [int], n: int, unique: bool, cond: int, iname: &n [byte], table: &t [byte], out: &!o [byte]) -> [] int {
+    var p = pgexpr.put_s(out, 0, "CREATE ");
+    if unique {
+        p = pgexpr.put_s(out, p, "UNIQUE ");
+    }
+    p = pgexpr.put_s(out, p, "INDEX ");
+    p = pgexpr.ident(out, p, iname);
+    p = pgexpr.put_s(out, p, " ON public.");
+    p = pgexpr.ident(out, p, table);
+    p = pgexpr.put_s(out, p, " USING btree (");
+    var i = 0;
+    while i < n && p >= 0 {
+        if cols[i] < 0 || cols[i] >= row.columns(def) {
+            return 0 - 1;
+        }
+        if i > 0 {
+            p = pgexpr.put_s(out, p, ", ");
+        }
+        p = pgexpr.ident(out, p, row.col_name(def, cols[i]));
+        i = i + 1;
+    }
+    p = pgexpr.put_s(out, p, ")");
+    if cond >= 0 {
+        if cond >= row.columns(def) {
+            return 0 - 1;
+        }
+        p = pgexpr.put_s(out, p, " WHERE ");
+        p = pgexpr.ident(out, p, row.col_name(def, cond));
+    }
+    return p;
+}
+
+// One index of the table numbered `num` (named `table`, its definition `def`): its oid `oid`, its name, its columns `cols`, whether unique and whether the
+// key, its condition's column (-1: none). A row of the room, or, if `c[0]` is its oid, its definition into `out` (its length into `c[1]`). 0, or a refusal
+// (`catalog-function`: a column of a type btree is not given here).
+fn one[&q, &c, &d, &n, &t, &l, &o](w: &!q exec.Work, c: &!c [int], num: int, def: &d [byte], oid: int, iname: &n [byte], table: &t [byte], cols: &l [int], n: int, unique: bool, primary: bool, cond: int, out: &!o [byte]) -> [] int {
+    var rc = 0;
+    region g {
+        let text = alloc_slice[g](2048, byte_of(0));
+        let keys = alloc_slice[g](64, byte_of(0));
+        let coll = alloc_slice[g](64, byte_of(0));
+        let cls = alloc_slice[g](96, byte_of(0));
+        let opt = alloc_slice[g](64, byte_of(0));
+        let kl = vector(def, cols, n, 0, keys);
+        let cl = vector(def, cols, n, 1, coll);
+        let sl = vector(def, cols, n, 2, cls);
+        let ol = vector(def, cols, n, 3, opt);
+        let dl = definition_text(def, cols, n, unique, cond, iname, table, text);
+        if n < 1 || kl < 0 || cl < 0 || sl < 0 || ol < 0 || dl < 0 {
+            rc = codes.cat_function();
+        } else if c[0] >= 0 {
+            if c[0] == oid && dl <= len(out) {
+                c[1] = exec.copy(text, 0, dl, out, 0);
+            }
+        } else {
+            let r = alloc_slice[g](2048, byte_of(0));
+            var o = isch.int_v(r, 0, oid);
+            o = isch.int_v(r, o, pgdesc.rel_oid(num));
+            // indnatts, indnkeyatts: every column a key's
+            o = isch.int_v(r, o, n);
+            o = isch.int_v(r, o, n);
+            o = jdbcrows.bool_v(r, o, unique);
+            // indnullsnotdistinct, indisprimary, indisexclusion, indimmediate, indisclustered, indisvalid, indcheckxmin, indisready, indislive, indisreplident
+            o = jdbcrows.bool_v(r, o, false);
+            o = jdbcrows.bool_v(r, o, primary);
+            o = jdbcrows.bool_v(r, o, false);
+            o = jdbcrows.bool_v(r, o, true);
+            o = jdbcrows.bool_v(r, o, false);
+            o = jdbcrows.bool_v(r, o, true);
+            o = jdbcrows.bool_v(r, o, false);
+            o = jdbcrows.bool_v(r, o, true);
+            o = jdbcrows.bool_v(r, o, true);
+            o = jdbcrows.bool_v(r, o, false);
+            o = isch.text_v(r, o, keys[0..kl]);
+            o = isch.text_v(r, o, coll[0..cl]);
+            o = isch.text_v(r, o, cls[0..sl]);
+            o = isch.text_v(r, o, opt[0..ol]);
+            // indexprs (no expression), indpred (6fd: the engine keeps no node tree)
+            o = isch.nulls(r, o, 2);
+            o = isch.text_v(r, o, keys[0..kl]);
+            o = isch.text_v(r, o, iname);
+            o = isch.int_v(r, o, 2200);
+            // relam: btree; reltablespace: the default
+            o = isch.int_v(r, o, 403);
+            o = isch.int_v(r, o, 0);
+            o = isch.text_v(r, o, table);
+            o = isch.null_v(r, o);
+            if cond >= 0 {
+                let pl = pgexpr.ident(text, 0, row.col_name(def, cond));
+                o = isch.text_v(r, o, text[0..pl]);
+            } else {
+                o = isch.null_v(r, o);
+            }
+            // expr, index_rel_size, index_num_scans (6fd: PostgreSQL's file's size and its count of scans, which the engine does not keep)
+            o = isch.nulls(r, o, 3);
+            rc = add(w, r, o);
+        }
+    }
+    return rc;
+}
+
+// The indexes of the table numbered `num` (named `tname`, its entry `e`): its key's, then each of the tree's on it (`0x00000000 0x01 NAME`: its table's name,
+// a zero byte, its number, flags, its condition's column, its columns), in the order of their names. Each a row of the room, or the definition of the one
+// whose oid `c[0]` is. 0, or a refusal: an index kept as one was before indexes were built (a name and nothing under it, 6bo), whose columns the tree
+// does not hold (`catalog-function`).
+fn each[&z, &q, &c, &t, &e, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, c: &!c [int], num: int, tname: &t [byte], e: &e [byte], out: &!o [byte]) -> [file_read] int {
+    let def = e[6..6 + tables.def_len(e)];
+    var rc = 0;
+    region g {
+        let cols = alloc_slice[g](64, 0);
+        let nm = alloc_slice[g](80, byte_of(0));
+        let key = alloc_slice[g](256, byte_of(0));
+        let next = alloc_slice[g](256, byte_of(0));
+        let vb = alloc_slice[g](1024, byte_of(0));
+        // the key: its columns in their order in it
+        var n = 0;
+        var place = 1;
+        while place <= row.key_columns(def) && n < 64 {
+            var i = 0;
+            while i < row.columns(def) {
+                if row.col_pk(def, i) == place {
+                    cols[n] = i;
+                    n = n + 1;
+                }
+                i = i + 1;
+            }
+            place = place + 1;
+        }
+        let il = pgdesc.key_name(nm, 0, tname);
+        if il < 0 || n != row.key_columns(def) {
+            rc = codes.cat_function();
+        } else if n > 0 {
+            rc = one(w, c, num, def, oid_of(num), nm[1..il], tname, cols, n, true, true, 0 - 1, out);
+        }
+        build.put_be(key, 0, 0, 4);
+        key[4] = byte_of(1);
+        var kl = 5;
+        var going = rc == 0 && root != 0;
+        while going {
+            let r = btree.next_after(pg, contents(w.sc), root, key[0..kl], false, next, vb);
+            if r == btree.not_found() {
+                going = false;
+            } else if r < 0 {
+                rc = exec.tree_err(r);
+                going = false;
+            } else {
+                let nk = r / 1024;
+                let nv = r % 1024;
+                if nk < 6 || nk > 255 || commit.be(next, 0, 4) != 0 || int_of(next[4]) != 1 {
+                    going = false;
+                } else {
+                    kl = exec.copy(next, 0, nk, key, 0);
+                    var tl = 0;
+                    while tl < nv && int_of(vb[tl]) != 0 {
+                        tl = tl + 1;
+                    }
+                    if tl == len(tname) && exec.same(vb, 0, tl, tname, 0, tl) {
+                        let at = tl + 1;
+                        if at + 7 > nv {
+                            rc = codes.cat_function();
+                        } else {
+                            let flags = int_of(vb[at + 4]);
+                            let k = int_of(vb[at + 6]);
+                            var i = 0;
+                            while i < k && i < 64 && at + 7 + i < nv {
+                                cols[i] = int_of(vb[at + 7 + i]);
+                                i = i + 1;
+                            }
+                            var cond = 0 - 1;
+                            if flags % 2 == 1 {
+                                cond = int_of(vb[at + 5]);
+                            }
+                            if i != k {
+                                rc = codes.cat_function();
+                            } else {
+                                rc = one(w, c, num, def, oid_of(commit.be(vb, at, 4)), next[5..nk], tname, cols, k, flags / 2 % 2 == 1, false, cond, out);
+                            }
+                        }
+                        going = rc == 0;
+                    }
+                }
+            }
+        }
+    }
+    return rc;
+}
+
+// ---- the statements
+
+// Before the table is begun: whether the indexes of the table of oid `oid` (5.5, 10.3: by an index's oid) or of the schema `oid` (5.5 by a schema) may be
+// answered: 0, or a refusal. PostgreSQL's own relations and indexes have oids below the first the engine gives, and `pg_catalog` and `pg_toast` hold
+// indexes of PostgreSQL's (`catalog-system`; `information_schema` holds none: measured, 6fd 1); the branch's relations, constraints and indexes must be
+// named as PostgreSQL would have named them (6ee 5, 6eg 4).
+pub fn ready[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, oid: int, schema: bool) -> [file_read] int {
+    if oid < 0 {
+        return 0;
+    }
+    if schema && (oid == 11 || oid == 99) || !schema && oid < pgdesc.first_oid() {
+        return codes.cat_system();
+    }
+    let ns = pgcat.named_so(pg, w, root);
+    if ns < 0 {
+        return ns;
+    }
+    return pgfoot.names_once(pg, w, root);
+}
+
+// 5.5: the indexes of the table of oid `oid` (-1: a null) into the room's last table: 0, or a refusal. An oid that is no table of the branch's has none
+// (a sequence has no index), but while the connection holds a temporary table it may be one of its (`catalog-temporary`).
+pub fn of_table[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, oid: int) -> [file_read] int {
+    if oid < pgdesc.first_oid() {
+        return 0;
+    }
+    var rc = 0;
+    region g {
+        let name = alloc_slice[g](256, byte_of(0));
+        let ent = alloc_slice[g](1024, byte_of(0));
+        let out = alloc_slice[g](1, byte_of(0));
+        var nl = 0;
+        var el = 0;
+        if oid < pgdesc.seq_oid(0) {
+            let (a, b) = pgfoot.table_of(pg, w, root, oid - pgdesc.first_oid(), name, ent);
+            nl = a;
+            el = b;
+        }
+        if nl < 0 {
+            rc = nl;
+        } else if nl > 0 {
+            let c = alloc_slice[g](2, 0 - 1);
+            rc = each(pg, w, root, c, oid - pgdesc.first_oid(), name[0..nl], ent[0..el], out);
+        } else if temp.owned(w) > 0 {
+            rc = codes.cat_temporary();
+        }
+    }
+    return rc;
+}
+
+// The numbers of the branch's tables into `nums`: how many, or a refusal.
+fn tables_of[&z, &q, &n](pg: &!z pager.Pager, w: &!q exec.Work, root: int, nums: &!n [int]) -> [file_read] int {
+    var n = 0;
+    build.put_be(contents(w.key), 0, 0, 4);
+    var kl = 4;
+    while true {
+        let (nk, nv) = isch.next_table(pg, w, root, kl);
+        if nk < 0 {
+            return nk;
+        }
+        if nk == 0 || nv < 4 {
+            return n;
+        }
+        if n >= len(nums) {
+            return exec.too_big();
+        }
+        kl = nk;
+        nums[n] = commit.be(contents(w.ent), 0, 4);
+        n = n + 1;
+    }
+    return n;
+}
+
+// 5.5 by a schema: the indexes of every table of `public` (the branch's), or none (`information_schema`, a null, an oid no schema of a new database has);
+// while the connection holds a temporary table, such an oid may be its `pg_temp_N`'s (`catalog-temporary`).
+pub fn of_schema[&z, &q](pg: &!z pager.Pager, w: &!q exec.Work, root: int, ns: int) -> [file_read] int {
+    if ns != 2200 {
+        if ns >= pgdesc.first_oid() && temp.owned(w) > 0 {
+            return codes.cat_temporary();
+        }
+        return 0;
+    }
+    var rc = 0;
+    region g {
+        let nums = alloc_slice[g](4096, 0);
+        let n = tables_of(pg, w, root, nums);
+        if n < 0 {
+            rc = n;
+        }
+        var i = 0;
+        while rc == 0 && i < n {
+            rc = of_table(pg, w, root, pgdesc.rel_oid(nums[i]));
+            i = i + 1;
+        }
+    }
+    return rc;
+}
+
+// 10.3: `pg_get_indexdef(oid)` of the index of oid `oid` into `out`: its length; -1 for a null (no index of the branch's has the oid, as PostgreSQL answers
+// any oid that is no index's); or a refusal: while the connection holds a temporary table, an oid no index of the branch's has may be one of its
+// (`catalog-temporary`).
+pub fn definition[&z, &q, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, oid: int, out: &!o [byte]) -> [file_read] int {
+    if oid < 0 {
+        return 0 - 1;
+    }
+    var rc = 0 - 1;
+    if oid >= first() {
+        region g {
+            let nums = alloc_slice[g](4096, 0);
+            let name = alloc_slice[g](256, byte_of(0));
+            let ent = alloc_slice[g](1024, byte_of(0));
+            let c = alloc_slice[g](2, 0 - 1);
+            c[0] = oid;
+            let n = tables_of(pg, w, root, nums);
+            if n < 0 {
+                rc = n;
+            }
+            var i = 0;
+            while rc == 0 - 1 && i < n {
+                let (nl, el) = pgfoot.table_of(pg, w, root, nums[i], name, ent);
+                if nl < 0 {
+                    rc = nl;
+                } else if nl > 0 {
+                    let r = each(pg, w, root, c, nums[i], name[0..nl], ent[0..el], out);
+                    if r < 0 {
+                        rc = r;
+                    } else {
+                        rc = c[1];
+                    }
+                }
+                i = i + 1;
+            }
+        }
+    }
+    if rc == 0 - 1 && temp.owned(w) > 0 {
+        return codes.cat_temporary();
+    }
+    return rc;
+}

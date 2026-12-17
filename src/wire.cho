@@ -174,6 +174,10 @@ fn type_size(oid: int) -> [] int {
         // (a boolean, and `pg_catalog`'s `"char"`, docs/m3-engine.md 6ee 3)
         return 1;
     }
+    if oid == 2206 {
+        // (`regtype`, docs/m3-engine.md 6fd)
+        return 4;
+    }
     if oid == 26 || oid == 2205 || oid == 700 || oid == 24 || oid == 28 {
         // (`regproc` and `xid`, docs/m3-engine.md 6fa)
         return 4;
@@ -243,7 +247,8 @@ pub fn any_binary[&f](fm: &f [int]) -> [] bool {
 
 // The types whose binary form a value is written in (PostgreSQL's `send` of each): the integers and `oid`, a boolean, the times (microseconds from
 // 2000-01-01, as the engine keeps them), `real`, `bytea`, and the texts (`text`, `name`, `varchar`, `"char"`, `json`), whose binary form is their text; and `aclitem[]`
-// where its values are all null (docs/m3-engine.md 6em; a schema's, 6fa, is not: `formats_fit`), and `oidvector`, `text[]`, `"char"[]`, of no row (6eq);
+// where its values are all null (docs/m3-engine.md 6em; a schema's, 6fa, is not: `formats_fit`), and `oidvector`, `text[]`, `"char"[]`, of no row (6eq; `pg_index`'s
+// `oidvector`, which holds values, only where they are all null, 6fd);
 // `oid[]` and `int2[]`, `array_send`'s form of their text (6fc: `pg_constraint`'s).
 fn binary_type(oid: int) -> [] bool {
     return oid == 20 || oid == 23 || oid == 21 || oid == 26 || oid == 16 || oid == 1114 || oid == 1184 || oid == 700 || oid == 17 || oid == 1005 || oid == 25 || oid == 19 || oid == 1043 || oid == 18 || oid == 114 || oid == 1034 || oid == 30 || oid == 1009 || oid == 1002 || oid == 1028 || oid == 1700;
@@ -265,6 +270,10 @@ pub fn formats_fit[&f, &q](fm: &f [int], w: &!q exec.Work) -> [] bool {
         }
         if format_of(fm, c) == 1 && answer.oid(exec.type_of(w, c)) == 1034 && !nulls_only(w, c) {
             // (PostgreSQL's `aclitem` has no binary form: 42883 for a value that is not null)
+            return false;
+        }
+        if format_of(fm, c) == 1 && answer.oid(exec.type_of(w, c)) == 30 && !nulls_only(w, c) {
+            // (an `oidvector` that is not null, `pg_index`'s: its binary form is not written, docs/m3-engine.md 6fd)
             return false;
         }
         c = c + 1;

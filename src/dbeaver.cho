@@ -16,6 +16,8 @@ import cdb.pager;
 import cdb.dbvlist;
 import cdb.dbvcols;
 import cdb.dbvcons;
+import cdb.dbvidx;
+import cdb.dbvseq;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -26,7 +28,8 @@ import cdb.dbvcons;
 // And the statements of its navigator that list the databases, a database's comment and a schema's relations (docs/m3-engine.md 6fb: 1.14, 2.1, 4.1 of the
 // survey), the relations' rows read from the tree (src/dbvlist.cho). And the statements DBeaver sends when a table is opened that its columns, its
 // constraints and its DDL need (docs/m3-engine.md 6fc: 5.1, 5.2, 5.4, 5.7 to 5.10, 10.1, 10.4, 10.5), the columns' rows read by src/dbvcols.cho, the
-// constraints' by src/dbvcons.cho.
+// constraints' by src/dbvcons.cho. And the statements of its indexes and sequences (docs/m3-engine.md 6fd: 5.5, 5.6, 10.3, 7.2), their rows read by
+// src/dbvidx.cho and src/dbvseq.cho.
 
 // ---- the texts
 
@@ -36,8 +39,12 @@ import cdb.dbvcons;
 // (`PostgreDatabase.java:329`); 4.1, a schema's relations (`PostgreSchema.java:957`), all of them and one by its name. 13 to 21 (6fc): 5.1, a relation's
 // columns (`PostgreSchema.java:1001`); 5.2 and 5.9, the constraints of a table and of a schema (`:1067`); 5.4 and 5.7, a table's parents and children
 // (`PostgreTable.java:393`, `:465`); 5.8, the schemas of the references to a table (`:282`); 5.10, its triggers (`PostgreTableReal.java:276`); 10.1, a
-// constraint's definition (`PostgreTableConstraintBase.java:165`); 10.5, a table's policies (`PostgreTable.java:588`).
+// constraint's definition (`PostgreTableConstraintBase.java:165`); 10.5, a table's policies (`PostgreTable.java:588`). 23 to 27 (6fd): 5.5, 5.6, 10.3 and 7.2,
+// a table's indexes, the access methods, an index's definition and a sequence's properties (src/dbvidx.cho `text`).
 fn text(k: int) -> [] &static [byte] {
+    if k >= dbvidx.first_k() {
+        return dbvidx.text(k);
+    }
     if k == 0 {
         return "SELECT reset_val FROM pg_settings WHERE name = 'search_path'";
     }
@@ -109,7 +116,7 @@ fn opened(k: int) -> [] &static [byte] {
 }
 
 fn statements() -> [] int {
-    return 22;
+    return dbvidx.last_k() + 1;
 }
 
 // 10.4, a table's rules (`PostgreTableReal.java:310`), its oid written in the text between these two: statement 22.
@@ -211,6 +218,9 @@ pub fn which[&s](sql: &s [byte]) -> [] int {
             if ul > 0 && by_oid(matched(un[0..ul])) {
                 k = matched(un[0..ul]);
             }
+            if ul > 0 && dbvidx.by_oid(matched(un[0..ul])) {
+                k = matched(un[0..ul]);
+            }
         }
     }
     return k;
@@ -227,6 +237,9 @@ pub fn recognized[&s](sql: &s [byte]) -> [] bool {
 // The type of each column of the room's table of statement `k` (src/isch.cho `def_of`'s letters: `p` a `regproc`, `x` an `xid`, `e` a `pg_node_tree`;
 // 6fc's `S` an `int2[]`, `W` an `int2vector`, `B` a `bytea`, `Y` an `anyarray`, `N` a `name[]`).
 fn letters(k: int) -> [] &static [byte] {
+    if k >= dbvidx.first_k() {
+        return dbvidx.letters(k);
+    }
     if k >= 13 {
         return opened_letters(k);
     }
@@ -318,6 +331,9 @@ fn opened_names(k: int) -> [] &static [byte] {
 
 // The names of the answer's columns, one for each column of the room's table; where `twice`, the first column is named first twice (`X.oid,X.*`).
 fn names(k: int) -> [] &static [byte] {
+    if k >= dbvidx.first_k() {
+        return dbvidx.names(k);
+    }
     if k >= 13 {
         return opened_names(k);
     }
@@ -352,6 +368,10 @@ fn names(k: int) -> [] &static [byte] {
 }
 
 fn twice(k: int) -> [] bool {
+    if k >= dbvidx.first_k() {
+        // (5.6's `am.oid,am.*`)
+        return k == 25;
+    }
     if k >= 13 {
         return k == 14 || k == 15 || k == 19 || k == rule();
     }
@@ -652,6 +672,7 @@ fn statement[&o](k: int, t: int, out: &!o [byte]) -> [] int {
         // (5.2's and 5.9's `ORDER BY c.oid`)
         o = pgexpr.put_s(out, o, " ORDER BY A.c0");
     }
+    o = pgexpr.put_s(out, o, dbvidx.order(k));
     if o < 0 {
         return exec.too_big();
     }
@@ -664,6 +685,9 @@ pub fn rewrite[&z, &q, &b, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &b 
     let k = which(sql);
     if k < 0 {
         return 0 - 1;
+    }
+    if k >= dbvidx.first_k() {
+        return indexed_rows(pg, w, root, k, out);
     }
     if k >= 13 {
         return opened_rows(pg, w, sql, root, k, out);
@@ -782,6 +806,73 @@ fn opened_rows[&z, &q, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, sql: &s [b
                         o = isch.text_v(one, 0, d[0..dl]);
                     }
                     rc = add(w, one, o);
+                }
+                if rc == 0 {
+                    vtab.keep(contents(w.vti));
+                    rc = statement(k, t, out);
+                }
+            }
+        }
+    }
+    return rc;
+}
+
+// 6fd's statements (`k` 23 to 27): the oid asked (`$1`; -1 for a null, a Describe's parameter not yet bound, or no number), or 7.2's two names, what may be
+// answered checked before the room's table is begun (src/dbvidx.cho `ready`), then its rows: a table's indexes or a schema's (5.5), the access methods (5.6),
+// an index's definition (10.3, read before the table is begun, as 10.1's), a sequence's properties (7.2, src/dbvseq.cho).
+fn indexed_rows[&z, &q, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, k: int, out: &!o [byte]) -> [file_read] int {
+    var rc = 0;
+    region g {
+        let v = alloc_slice[g](256, byte_of(0));
+        let v2 = alloc_slice[g](256, byte_of(0));
+        let d = alloc_slice[g](2048, byte_of(0));
+        let one = alloc_slice[g](2100, byte_of(0));
+        var id = 0 - 1;
+        var vl = 0 - 1;
+        var vl2 = 0 - 1;
+        if k != 25 {
+            vl = param(w, v);
+        }
+        if k == 27 {
+            vl2 = nth(w, 2, v2);
+        } else if vl >= 0 {
+            id = dbvlist.number_of(v[0..vl]);
+        }
+        if vl == 0 - 2 || vl2 == 0 - 2 {
+            rc = exec.too_big();
+        } else if k == 23 || k == 26 {
+            rc = dbvidx.ready(pg, w, root, id, false);
+        } else if k == 24 {
+            rc = dbvidx.ready(pg, w, root, id, true);
+        } else if k == 27 {
+            rc = dbvseq.ready(pg, w, root, v, vl, vl2);
+        }
+        var dl = 0 - 1;
+        if rc == 0 && k == 26 {
+            dl = dbvidx.definition(pg, w, root, id, d);
+            if dl < 0 - 1 {
+                rc = dl;
+            }
+        }
+        if rc == 0 {
+            let t = begin(w, k);
+            if t < 0 {
+                rc = t;
+            } else {
+                if k == 23 && id >= 0 {
+                    rc = dbvidx.of_table(pg, w, root, id);
+                } else if k == 24 && id >= 0 {
+                    rc = dbvidx.of_schema(pg, w, root, id);
+                } else if k == 25 {
+                    rc = dbvidx.methods(w);
+                } else if k == 26 {
+                    var o = isch.null_v(one, 0);
+                    if dl >= 0 {
+                        o = isch.text_v(one, 0, d[0..dl]);
+                    }
+                    rc = add(w, one, o);
+                } else if k == 27 {
+                    rc = dbvseq.rows(pg, w, root, v, vl, v2, vl2);
                 }
                 if rc == 0 {
                     vtab.keep(contents(w.vti));

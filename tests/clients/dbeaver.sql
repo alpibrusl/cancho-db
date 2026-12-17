@@ -1,9 +1,9 @@
 -- DBeaver's connect and its navigator's lists: the statements DBeaver 26.3.2 (commit 1627234 of github.com/dbeaver/dbeaver, plugin
 -- org.jkiss.dbeaver.ext.postgresql, Apache License 2.0) sends to a PostgreSQL 16 server when it connects with its default settings (1.1 to 1.13), with
 -- "show all databases" and "show database statistics" (1.14, 1.15), on a database's properties (2.1), when its navigator opens a schema (4.1, 4.2)
--- and when it opens a table, its columns, constraints, references and DDL (5.1 to 5.10, 10.1 to 10.5 but the indexes', 5.5, 5.6, 10.3), quoted from its
+-- and when it opens a table, its columns, constraints, indexes, references and DDL (5.1 to 5.10, 10.1, 10.3 to 10.5) and a sequence (7.2), quoted from its
 -- source as pgJDBC sends them (each `?` written `$n`; 10.4's oid, which DBeaver writes in its text, a table's of the survey's); 1.8 is pgJDBC 42.7.15's
--- own text (BSD-2-Clause), which DBeaver asks for through it. Read by tests/engine_dbeaver.py (docs/m3-engine.md 6fa, 6fb, 6fc). Each statement: its id, its source, the type pgJDBC declares for each parameter
+-- own text (BSD-2-Clause), which DBeaver asks for through it. Read by tests/engine_dbeaver.py (docs/m3-engine.md 6fa to 6fd). Each statement: its id, its source, the type pgJDBC declares for each parameter
 -- (1043 `varchar`: `setString`; 20 `int8`: `setLong`), and its text up to a line that is `;` alone.
 
 -- statement 1.1  PostgreDataSource.java:688 (pgJDBC setClientInfo)
@@ -115,6 +115,19 @@ ORDER BY c.oid
 -- params: 20
 SELECT i.*,c.relnamespace FROM pg_catalog.pg_inherits i,pg_catalog.pg_class c WHERE i.inhrelid=$1 AND c.oid=i.inhparent ORDER BY i.inhseqno
 ;
+-- statement 5.5  PostgreSchema.java:1256 IndexCache (a table's indexes)
+-- params: 20
+SELECT i.*,i.indkey as keys,c.relname,c.relnamespace,c.relam,c.reltablespace,tc.relname as tabrelname,dsc.description,pg_catalog.pg_get_expr(i.indpred, i.indrelid) as pred_expr,pg_catalog.pg_get_expr(i.indexprs, i.indrelid, true) as expr,pg_catalog.pg_relation_size(i.indexrelid) as index_rel_size,pg_catalog.pg_stat_get_numscans(i.indexrelid) as index_num_scans FROM pg_catalog.pg_index i
+INNER JOIN pg_catalog.pg_class c ON c.oid=i.indexrelid
+INNER JOIN pg_catalog.pg_class tc ON tc.oid=i.indrelid
+LEFT OUTER JOIN pg_catalog.pg_description dsc ON i.indexrelid=dsc.objoid
+WHERE  i.indrelid=$1 ORDER BY tabrelname, c.relname
+;
+-- statement 5.6  PostgreDatabase.java:1170 AccessMethodCache
+-- params: none
+SELECT am.oid,am.* FROM pg_catalog.pg_am am 
+ORDER BY am.oid
+;
 -- statement 5.7  PostgreTable.java:465 getSubInheritance
 -- params: 20
 SELECT i.*,c.relnamespace,c.relname,c.relispartition FROM pg_catalog.pg_inherits i,pg_catalog.pg_class c WHERE i.inhparent=$1 AND c.oid=i.inhrelid
@@ -141,9 +154,17 @@ LEFT OUTER JOIN pg_catalog.pg_proc p ON p.oid=x.tgfoid
 LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=x.oid AND d.objsubid=0 
 WHERE x.tgrelid = $1 AND NOT x.tgisinternal
 ;
+-- statement 7.2  PostgreSequence.java:172 loadAdditionalInfo (a sequence's properties; an identity column's, for the table's DDL)
+-- params: 1043,1043
+SELECT * from pg_catalog.pg_sequences WHERE schemaname=$1 AND sequencename=$2
+;
 -- statement 10.1  PostgreTableConstraintBase.java:165 (a constraint's definition, for the table's DDL)
 -- params: 20
 SELECT pg_catalog.pg_get_constraintdef($1)
+;
+-- statement 10.3  PostgreIndex.java:286 (an index's definition, for the table's DDL)
+-- params: 20
+SELECT pg_catalog.pg_get_indexdef($1)
 ;
 -- statement 10.4  PostgreTableReal.java:310 RuleCache (the table's oid written in the text)
 -- params: none
