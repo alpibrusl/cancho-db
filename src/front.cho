@@ -154,10 +154,10 @@ pub fn rewrite[&z, &q, &b, &s](pg: &!z pager.Pager, w: &!q exec.Work, b: &!b sub
             fl = told(b, jl);
         }
     }
-    // DBeaver's connect, each of its statements recognised whole (docs/m3-engine.md 6fa)
+    // DBeaver's connect and its lists of databases and of a schema's relations, each of its statements recognised whole (docs/m3-engine.md 6fa, 6fb)
     region d {
         let dx = alloc_slice[d](2048, byte_of(0));
-        let dl = dbeaver.rewrite(w, b, sql, dx);
+        let dl = dbeaver.rewrite(pg, w, b, sql, root, dx);
         if dl >= 0 {
             fl = body(pg, w, b, dx[0..dl], true, root);
         } else if dl != 0 - 1 {

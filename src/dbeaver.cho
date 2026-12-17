@@ -12,6 +12,8 @@ import cdb.pgfoot;
 import cdb.pgcat;
 import cdb.jdbcrows;
 import cdb.temp;
+import cdb.pager;
+import cdb.dbvlist;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -19,11 +21,15 @@ import cdb.temp;
 // engine did not answer before (1.3, 1.5, 1.6, 1.7, 1.10 to 1.13 of the survey), each recognised whole in DBeaver's text (white space made one space, as
 // src/pgfoot.cho `squash` makes it), its one parameter read where it has one, and answered from a table of the room as PostgreSQL 16.15 answers it, or with
 // the difference 6fa states: `pg_type`'s rows are those of the eight types a column of the engine can be declared with, and a branch's oid is the engine's.
+// And the statements of its navigator that list the databases, a database's comment and a schema's relations (docs/m3-engine.md 6fb: 1.14, 2.1, 4.1 of the
+// survey), the relations' rows read from the tree (src/dbvlist.cho).
 
 // ---- the texts
 
 // DBeaver's text of statement `k` (0 to 7: 1.3, 1.5, 1.6, 1.7, 1.10, 1.11, 1.12, 1.13), squashed: `PostgreServerExtension.java:121`,
-// `PostgreDatabase.java:1460`, `:191`, `PostgreDataSource.java:943`, `:527`, `:534`, `PostgreDatabase.java:751`, `:1570`.
+// `PostgreDatabase.java:1460`, `:191`, `PostgreDataSource.java:943`, `:527`, `:534`, `PostgreDatabase.java:751`, `:1570`. 8 to 12 (6fb): 1.14, every
+// database with "show all databases" (`PostgreDataSource.java:233`), with the connection's name and without one; 2.1, a database's comment
+// (`PostgreDatabase.java:329`); 4.1, a schema's relations (`PostgreSchema.java:957`), all of them and one by its name.
 fn text(k: int) -> [] &static [byte] {
     if k == 0 {
         return "SELECT reset_val FROM pg_settings WHERE name = 'search_path'";
@@ -46,11 +52,51 @@ fn text(k: int) -> [] &static [byte] {
     if k == 6 {
         return "SELECT t.oid,t.*,c.relkind,format_type(nullif(t.typbasetype, 0), t.typtypmod) as base_type_name, d.description FROM pg_catalog.pg_type t LEFT OUTER JOIN pg_catalog.pg_type et ON et.oid=t.typelem LEFT OUTER JOIN pg_catalog.pg_class c ON c.oid=t.typrelid LEFT OUTER JOIN pg_catalog.pg_description d ON t.oid=d.objoid WHERE t.typname IS NOT NULL AND (c.relkind IS NULL OR c.relkind = 'c') AND (et.typcategory IS NULL OR et.typcategory <> 'C')";
     }
+    if k == 8 {
+        return "SELECT db.oid,db.* FROM pg_catalog.pg_database db WHERE 1 = 1 AND datallowconn AND NOT datistemplate OR db.datname =$1 ORDER BY db.datname";
+    }
+    if k == 9 {
+        return "SELECT db.oid,db.* FROM pg_catalog.pg_database db WHERE 1 = 1 AND datallowconn AND NOT datistemplate ORDER BY db.datname";
+    }
+    if k == 10 {
+        return "select description from pg_shdescription join pg_database on objoid = pg_database.oid where datname = $1";
+    }
+    if k == 11 {
+        return "SELECT c.oid,c.*,d.description,pg_catalog.pg_get_expr(c.relpartbound, c.oid) as partition_expr, pg_catalog.pg_get_partkeydef(c.oid) as partition_key FROM pg_catalog.pg_class c LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=c.oid AND d.objsubid=0 AND d.classoid='pg_class'::regclass WHERE c.relnamespace=$1 AND c.relkind not in ('i','I','c')";
+    }
+    if k == 12 {
+        return "SELECT c.oid,c.*,d.description,pg_catalog.pg_get_expr(c.relpartbound, c.oid) as partition_expr, pg_catalog.pg_get_partkeydef(c.oid) as partition_key FROM pg_catalog.pg_class c LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=c.oid AND d.objsubid=0 AND d.classoid='pg_class'::regclass WHERE c.relnamespace=$1 AND c.relkind not in ('i','I','c') AND relname=$2";
+    }
     return "SELECT * FROM pg_catalog.pg_enum";
 }
 
 fn statements() -> [] int {
-    return 8;
+    return 13;
+}
+
+// 4.1's two texts: their `$1` is the schema's oid, which pgJDBC binds as an `int8` (`setLong`), so that the server's text writes it `$1::bigint` (src/wire.cho
+// `typed`).
+fn relations(k: int) -> [] bool {
+    return k == 11 || k == 12;
+}
+
+// `s` with its first `$1::bigint` written `$1`, into `out`: its length, or -1 if `s` has none.
+fn uncast[&s, &o](s: &s [byte], out: &!o [byte]) -> [] int {
+    let c = "$1::bigint";
+    var i = 0;
+    while i + len(c) <= len(s) {
+        var j = 0;
+        while j < len(c) && int_of(s[i + j]) == int_of(c[j]) {
+            j = j + 1;
+        }
+        if j == len(c) && (i + j == len(s) || int_of(s[i + j]) < '0' || int_of(s[i + j]) > '9') {
+            exec.copy(s, 0, i + 2, out, 0);
+            exec.copy(s, i + j, len(s) - i - j, out, i + 2);
+            return len(s) - (len(c) - 2);
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
 }
 
 // The longest text read: 1.12's, with room for white space.
@@ -82,6 +128,14 @@ pub fn which[&s](sql: &s [byte]) -> [] int {
         let l = pgfoot.squash(sql, sq);
         if l > 0 {
             k = matched(sq[0..l]);
+        }
+        if k < 0 && l > 0 {
+            // (4.1 as the server's text writes its `int8` parameter)
+            let un = alloc_slice[r](max_text(), byte_of(0));
+            let ul = uncast(sq[0..l], un);
+            if ul > 0 && relations(matched(un[0..ul])) {
+                k = matched(un[0..ul]);
+            }
         }
     }
     return k;
@@ -115,6 +169,15 @@ fn letters(k: int) -> [] &static [byte] {
     if k == 6 {
         return "onoosbccbbcopoopppppppccboiioetactt";
     }
+    if k == 8 || k == 9 {
+        return "onoicbbixxottttta";
+    }
+    if k == 10 {
+        return "t";
+    }
+    if relations(k) {
+        return "onoooooooifiobbccssbbbbbbcboxxaTettt";
+    }
     return "oofn";
 }
 
@@ -135,6 +198,15 @@ fn names(k: int) -> [] &static [byte] {
     if k == 5 {
         return "reltype";
     }
+    if k == 8 || k == 9 {
+        return names(2);
+    }
+    if k == 10 {
+        return "description";
+    }
+    if relations(k) {
+        return "oid oid relname relnamespace reltype reloftype relowner relam relfilenode reltablespace relpages reltuples relallvisible reltoastrelid relhasindex relisshared relpersistence relkind relnatts relchecks relhasrules relhastriggers relhassubclass relrowsecurity relforcerowsecurity relispopulated relreplident relispartition relrewrite relfrozenxid relminmxid relacl reloptions relpartbound description partition_expr partition_key";
+    }
     if k == 6 {
         return "oid oid typname typnamespace typowner typlen typbyval typtype typcategory typispreferred typisdefined typdelim typrelid typsubscript typelem typarray typinput typoutput typreceive typsend typmodin typmodout typanalyze typalign typstorage typnotnull typbasetype typtypmod typndims typcollation typdefaultbin typdefault typacl relkind base_type_name description";
     }
@@ -142,6 +214,10 @@ fn names(k: int) -> [] &static [byte] {
 }
 
 fn twice(k: int) -> [] bool {
+    if k >= 8 {
+        // (2.1's one column is no relation's)
+        return k != 10;
+    }
     return k == 1 || k == 2 || k == 6;
 }
 
@@ -295,11 +371,16 @@ fn add[&q, &o](w: &!q exec.Work, one: &o [byte], o: int) -> [] int {
 // The value of the statement's parameter `$1` into `out`: its length; -1 if it is a null or is not bound (a Describe's, before its value), -2 if it does
 // not fit.
 fn param[&q, &o](w: &q exec.Work, out: &!o [byte]) -> [] int {
-    if contents(w.cx)[eval.params_at()] < 1 {
+    return nth(w, 1, out);
+}
+
+// The value of parameter `$i` into `out`, as `param`.
+fn nth[&q, &o](w: &q exec.Work, i: int, out: &!o [byte]) -> [] int {
+    if contents(w.cx)[eval.params_at()] < i {
         return 0 - 1;
     }
-    let a = contents(w.cx)[eval.params_at() + 1];
-    let l = contents(w.cx)[eval.params_at() + 2];
+    let a = contents(w.cx)[eval.params_at() + 2 * i - 1];
+    let l = contents(w.cx)[eval.params_at() + 2 * i];
     if l < 0 {
         return 0 - 1;
     }
@@ -337,7 +418,31 @@ fn rows[&q, &b, &v](w: &!q exec.Work, b: &b subq.Sub, k: int, v: &v [byte], vl: 
             }
         } else if k == 2 && vl >= 0 {
             rc = database(w, b, one, v[0..vl]);
+        } else if k == 8 || k == 9 {
+            // (every branch: each takes connections and none is a template, so the name bound adds none; PostgreSQL's `postgres` is no branch, 6ee 4)
+            rc = databases(w, b, one);
         }
+    }
+    return rc;
+}
+
+// 1.14: a row for each branch, as 1.6's (`subq.Sub.dbs`).
+fn databases[&q, &b, &o](w: &!q exec.Work, b: &b subq.Sub, one: &!o [byte]) -> [] int {
+    let d = contents(b.dbs);
+    let nd = int_of(d[0]);
+    var at = 1;
+    var s = 0;
+    var rc = 0;
+    while s < nd && rc == 0 {
+        let l = int_of(d[at]);
+        if l < 1 || at + 1 + l > len(d) {
+            return exec.too_big();
+        }
+        var o = isch.int_v(one, 0, pgcat.db_oid(s));
+        o = isch.text_v(one, o, d[at + 1..at + 1 + l]);
+        rc = add(w, one, values(one, o, "oicbbixxottttta", database_rest()));
+        at = at + 1 + l;
+        s = s + 1;
     }
     return rc;
 }
@@ -398,6 +503,10 @@ fn statement[&o](k: int, t: int, out: &!o [byte]) -> [] int {
     o = pgexpr.put_s(out, o, " FROM \"#d");
     o = isch.digits(out, o, t + 1);
     o = pgexpr.put_s(out, o, "\" A");
+    if k == 8 || k == 9 {
+        // (1.14's `ORDER BY db.datname`)
+        o = pgexpr.put_s(out, o, " ORDER BY A.c1");
+    }
     if o < 0 {
         return exec.too_big();
     }
@@ -406,7 +515,7 @@ fn statement[&o](k: int, t: int, out: &!o [byte]) -> [] int {
 
 // If `sql` is one of DBeaver's statements: the room's table computed for it and the statement over it written into `out` (its length); -1 if it is none
 // of them; a refusal.
-pub fn rewrite[&q, &b, &s, &o](w: &!q exec.Work, b: &b subq.Sub, sql: &s [byte], out: &!o [byte]) -> [] int {
+pub fn rewrite[&z, &q, &b, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &b subq.Sub, sql: &s [byte], root: int, out: &!o [byte]) -> [file_read] int {
     let k = which(sql);
     if k < 0 {
         return 0 - 1;
@@ -418,8 +527,28 @@ pub fn rewrite[&q, &b, &s, &o](w: &!q exec.Work, b: &b subq.Sub, sql: &s [byte],
         if k == 2 || k == 3 {
             vl = param(w, v);
         }
-        if vl == 0 - 2 {
+        // 4.1: the schema's oid (-1 for a null or no number), and the relation's name, and whether the schema's relations are answered (6fb)
+        let rn = alloc_slice[g](256, byte_of(0));
+        var rl = 0 - 1;
+        var ns = 0 - 1;
+        var some = 0;
+        if relations(k) {
+            vl = param(w, v);
+            if vl >= 0 {
+                ns = dbvlist.number_of(v[0..vl]);
+            }
+            if k == 12 {
+                rl = nth(w, 2, rn);
+            }
+            // (a null, or a Describe's parameter not yet bound, answers no row and is no schema of a temporary table's)
+            if ns >= 0 && rl != 0 - 2 {
+                some = dbvlist.ready(pg, w, root, ns);
+            }
+        }
+        if vl == 0 - 2 || rl == 0 - 2 {
             rc = exec.too_big();
+        } else if some < 0 {
+            rc = some;
         } else if k == 1 && temp.owned(w) > 0 {
             // (PostgreSQL's schemas of the connection's temporary tables, `pg_temp_N` and `pg_toast_temp_N`, are rows of `pg_namespace`: 6ee 5)
             rc = codes.cat_temporary();
@@ -428,7 +557,11 @@ pub fn rewrite[&q, &b, &s, &o](w: &!q exec.Work, b: &b subq.Sub, sql: &s [byte],
             if t < 0 {
                 rc = t;
             } else {
-                rc = rows(w, b, k, v, vl);
+                if some > 0 {
+                    rc = dbvlist.rows(pg, w, root, k == 12, rn, rl);
+                } else {
+                    rc = rows(w, b, k, v, vl);
+                }
                 if rc == 0 {
                     vtab.keep(contents(w.vti));
                     rc = statement(k, t, out);
