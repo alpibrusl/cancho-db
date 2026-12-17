@@ -6301,8 +6301,8 @@ binary output function for `aclitem`); pgJDBC's metadata's `aclitem[]`, always n
   through beside `pg_catalog`'s, inside the condition they read.
 
 **Open.**
-- DBeaver's navigator after the connect: its lists of databases, a database's comment and a schema's relations are 6fb's; what is below a
-  relation is 6fb's Open.
+- DBeaver's navigator after the connect: its lists of databases, a database's comment and a schema's relations are 6fb's; a table's columns,
+  constraints and DDL 6fc's; the rest below a relation is 6fb's Open.
 - pgJDBC's simple-protocol mode writes 1.6's and 1.7's value into the text: that text is not recognised, and is refused as before (6ee).
 - DBeaver's other settings change some texts (1.12 with "show all data types", refused `catalog-relation`); only its defaults are answered.
 - `version()` is the engine's (6eh), which DBeaver reads as PostgreSQL 16.0.
@@ -6389,11 +6389,10 @@ with "show database statistics", off unless the connection sets it (`PostgreData
   every build line holds the new file (`scripts/check.sh`, `tests/authority.sh`, `tests/mutants.py`).
 
 **Measured.**
-1. `PG_E2E_PORT=5981 python3 tests/engine_dbeaver.py build/engine build/enginecheck`, run by `scripts/check.sh`: **62 answers held to 16.15's**
-   (DBeaver's 16 statements answered, 13 of its connect and 3 of its navigator, and 46 beside them; 24 of them 6fb's: 1.14, 2.1 and 4.1, each
-   described; 1.14 of no database, of a null, without the name, respaced, as pgJDBC asks it in binary; 2.1 of a null; 4.1 respaced, with its value in
+1. `PG_E2E_PORT=5981 python3 tests/engine_dbeaver.py build/engine build/enginecheck`, run by `scripts/check.sh`: **24 answers held to 16.15's**
+   (6fb's, among those it prints: 1.14, 2.1 and 4.1, each described; 1.14 of no database, of a null, without the name, respaced, as pgJDBC asks it in binary; 2.1 of a null; 4.1 respaced, with its value in
    text, of an oid no schema has, of a null, as pgJDBC asks it in binary, while a temporary table is held, and by the name of a table, a sequence, an
-   identity's sequence, a name that is none and a null); **17 refused with their tags** (9 of them 6fb's: 1.15 and 4.2 `catalog-size`, 4.1 of
+   identity's sequence, a name that is none and a null); **9 refused with their tags** (1.15 and 4.2 `catalog-size`, 4.1 of
    `pg_catalog`, `pg_toast`, `information_schema` and beside a sequence PostgreSQL numbers `catalog-system`, 4.1 and 1.14 with every column binary
    `binary-format`, 4.1 of an oid no schema has while a temporary table is held `catalog-temporary`), PostgreSQL answering each. Beside them, 4.1's
    oids are those the engine's own `pg_class` answers (`select c.oid, c.relname from pg_catalog.pg_class c where c.relnamespace = 2200 and
@@ -6412,14 +6411,156 @@ with "show database statistics", off unless the connection sets it (`PostgreData
   shadow run built from `src/wire.cho` (`shadow-engine:`) keep their texts, and are caught by `tests/shadow_e2e.py` in `scripts/check.sh`.
 
 **Open.**
-- The navigator below a relation (the survey's 5.1 to 10.5): a table's columns, constraints, references, inheritance, triggers, its indexes and
-  access methods, a view's source and columns, a sequence, functions and languages, roles and tablespaces, a table's statistics and DDL. Each is
-  refused with its tag today; 6fc is the columns, constraints and DDL (`pg_get_expr`, `pg_attrdef`, `pg_constraint`), 6fd the indexes and sizes
-  (1.15, 4.2 and 9.3 among them).
+- The navigator below a relation: a table's columns, constraints, references, inheritance, triggers and DDL are 6fc's; its indexes and access
+  methods and the sizes (1.15, 4.2 and 9.3 among them) 6fd's; a view's source, a sequence's properties, functions and languages, roles and tablespaces
+  are refused with their tags (6fc's Open).
 - A schema other than `public` (a branch has none), and comments (`pg_description`): the engine keeps neither.
 - pgJDBC's simple-protocol mode writes 4.1's oid into the text: that text is not recognised, and is refused as before (6ee).
 - DBeaver's other settings change 1.14's text ("show template databases", "show unavailable databases", a filter on the databases): only the two forms
   above are answered.
+- DBeaver itself has not been run against the server: its statements are sent as pgJDBC sends them, read from its source.
+- PostgreSQL 18.7's answers: CI runs the same test against it; not run here.
+
+## 6fc. DBeaver's columns, constraints and DDL
+
+**What.** When DBeaver (26.3.2, its PostgreSQL plugin) opens a table in its navigator, shows its properties or generates its DDL, it sends, through
+pgJDBC, the survey's 5.1 (the relation's columns, `PostgreSchema.java:1001`; 5.3, a referenced table's columns, and 6.3, a view's, are the same
+text), 5.2 (the table's constraints, `:1067`), 5.4 and 5.7 (its parents and children, `PostgreTable.java:393`, `:465`), 5.8 (the schemas of the
+constraints that reference it, `:282`), 5.9 (every constraint of the schema, `PostgreSchema.java:1067`), 5.10 (its triggers,
+`PostgreTableReal.java:276`), 10.1 (each constraint's definition, `PostgreTableConstraintBase.java:165`), 10.4 (its rules, `PostgreTableReal.java:310`,
+the table's oid written in the text) and 10.5 (its policies, `PostgreTable.java:588`). Each was refused (`catalog-relation`, `catalog-column`). Now each
+is answered as PostgreSQL 16.15 answers it, or with a difference stated below that DBeaver reads past, or refused with a tag. Its indexes (5.5, 5.6,
+10.3) are 6fd's and keep their refusals.
+
+**Why whole (choice).** As 6fa and 6fb: every one of these is a join of PostgreSQL's catalogs with `*` of one of them (`a.*`, `c.*`, `i.*`, `x.*`,
+`r.*`), calls (`pg_get_expr`, `pg_get_constraintdef`, `pg_get_ruledef`, `"substring"`) and outer joins on columns the room does not build. Each text is
+recognised whole (`src/dbeaver.cho`, white space made one space; an `int8` parameter as the server's text writes it, `$1::bigint`, too), and answered
+from a table the server computes: the columns' rows by `src/dbvcols.cho`, the constraints' by `src/dbvcons.cho`, both read from the tree as 6ee's
+`pg_class` and psql's `\d` (6eg) read it.
+
+**How DBeaver uses them (read).** The DDL (`SQLTableManager.getTableDDL`, DBeaver's core) is the columns of 5.1, each constraint of 5.2 written as
+`CONSTRAINT name` and 10.1's text (`PostgreTableConstraintBase.java:165`), the indexes (a failure caught), then triggers, rules and policies in one
+`try` that only logs. A reference's table is found by 5.2's `confrelid` and `refnamespace` among 4.1's relations (`PostgreTableForeignKey`); its
+`conindid` is read only for the index it names, and `conbin` not at all. An identity column's DDL asks its sequence's properties (7.2, `pg_sequences`,
+refused `catalog-relation`): DBeaver logs the failure and writes the sequence's values as zeros (`PostgreSequence.java:172`, read).
+
+**1. PostgreSQL's answers (measured: `tests/clients/dbeaver16.json`, recorded from 16.15 by `python3 tests/engine_dbeaver.py --record`, on the test's
+tables: 6fb's `depot`, `crate`, `part_no` and `plain`, and `pair` with a key of two columns, a unique constraint, two references (`on delete
+cascade`, `on delete set null`) and a named check, `tag` with an identity by default, defaults `true` and `now()` and a check of booleans, `span` with
+a check of two columns, a range (`between`), a unique index and a column added with a default).**
+- 5.1: 30 columns, `a.*` of `pg_attribute` between the relation's name and `def_value`, `description`, `dep.objid`; a row for each of the six system
+  columns (`tableoid` -6 to `ctid` -1: `attstattarget` 0) and each column (`attstattarget` -1), by `attnum`. `attlen`, `attbyval`, `attalign` and
+  `attstorage` are the type's (`int8` 8 t d p, `int4` 4 t i p, `int2` 2 t s p, `bool` 1 t c p, `timestamp[tz]` 8 t d p, `text` and `json` -1 f i x,
+  `ctid` 6 f s p); `attcollation` 100 for `text`, 0 otherwise; `attcacheoff` and `atttypmod` -1, `attndims` 0, `attcompression` empty. `def_value` is
+  `pg_get_expr(adbin, adrelid, true)`: `nextval('depot_id_seq'::regclass)` for a `bigserial` (no `attidentity`, its `atthasdef` true), `now()`, `true`,
+  `7`; an identity column has `attidentity` `a` or `d`, no default, and its sequence's oid in `dep.objid`. A sequence's columns are `last_value` and
+  `log_cnt` (`int8`) and `is_called` (`bool`), not null. A column added by `alter table ... add column ... default 5` has `atthasmissing` true and
+  `attmissingval` `{5}`.
+- 5.2 and 5.9: 31 columns, `c.oid,c.*` of `pg_constraint`, `tabrelname`, `refnamespace`, `description`, `consrc_copy`. In a table made by one CREATE
+  TABLE, by oid, its checks first in the order they were written, then its key, its unique constraints in the order written, its references
+  (measured: `select conrelid::regclass, conname, contype from pg_constraint where connamespace = 2200 order by oid`). `conkey` the columns
+  (`int2[]`: a check's in the order each first appears in it), `conindid` the key's or unique constraint's index (a reference's: the key it
+  references; a check's 0), `confkey` and `conpfeqop`, `conppeqop`, `conffeqop` for a reference (`=` of the key's type and the column's: 96 `int4`,
+  410 `int8`; measured over `int2`, `int4`, `int8` both ways: `select conpfeqop, conppeqop, conffeqop from pg_constraint where contype = 'f'`),
+  `confupdtype` `a`, `confdeltype` `a`, `c` or `n`, `confmatchtype` `s` (a space each for any other kind), `connoinherit` false for a check only,
+  `conbin` the check's node tree, `consrc_copy` its definition from its seventh character. 5.9 of 2200 is every constraint of `public`; 11 has
+  `pg_catalog`'s 110, 99 and 13256 none (`select connamespace, count(*) from pg_constraint group by 1`).
+- 10.1: `pg_get_constraintdef(oid)`, not pretty: `PRIMARY KEY (a, b)`, `UNIQUE (c)`, `FOREIGN KEY (d) REFERENCES plain(k) ON DELETE CASCADE`, and a
+  check with each comparison in parentheses, an AND or OR in parentheses with its left chain flattened and its right not, `(NOT x)`, a boolean column
+  bare: `CHECK (((c > 0) AND (a < 100) AND (b <> ''::text)))`, `CHECK (((c <> ''::text) AND ((a > 0) AND (length(c) < 5))))`, `CHECK ((f OR (NOT
+  x)))`, `CHECK (((b >= 1) AND (b <= 9)))` for `between`. An oid that is no constraint's: a null.
+- 5.8: `2200` once for a table some reference is to, else no row. 5.4, 5.7, 5.10, 10.4 and 10.5: no row for the test's tables. A new database has no
+  row of `pg_inherits`, no trigger that is not internal, no policy and no reference to one of PostgreSQL's own relations; its own relations' rules
+  other than `_RETURN` are `pg_settings`' two (`select count(*) from pg_inherits; select count(*) from pg_trigger where not tgisinternal; select
+  count(*) from pg_policies; select count(*) from pg_constraint where confrelid <> 0 and confrelid < 16384; select ev_class::regclass, rulename from
+  pg_rewrite where rulename <> '_RETURN'`).
+
+**2. The columns: 5.1 (choice).** The relation of the oid asked: a table, a sequence or an identity column's sequence of the branch (6ef 1's oids).
+Its six system columns and its columns, with 1's values; the default's text where the engine knows it, as psql's `\d` prints it (6ej: 6dt 3's texts,
+`now()`, a `serial`'s `nextval`). Refused `catalog-column`: a column whose default's text the engine does not keep (a `bigint`'s small default, 6dt 3),
+a generated column (its expression), an identity made before its declaration was kept (6ej 1). One difference: `atthasmissing` false and
+`attmissingval` null for a column added with a default, whose value PostgreSQL keeps apart and the engine writes into each row (the engine does not
+know which columns were added so); DBeaver reads neither (`PostgreTableColumn`, read). An oid below 16384 is PostgreSQL's own relation's:
+`catalog-system`. Any other oid that is no relation of the branch: no row, `catalog-temporary` while the connection holds a temporary table (its
+relations have oids too). The relations must be named as PostgreSQL would have named them (6ee 5), else `catalog-system` as 4.1.
+
+**3. The constraints: 5.2, 5.9, 10.1 (choice).** A table's constraints are those psql's `\d` prints (6eg 3, 4): its checks (each a check of the
+tree, and each range, named `table_column_check`), its key, its unique constraints, its references. Each has the engine's oid: 3000000000 + its
+table's number × 1000 + its place among the table's constraints, past the identity sequences' and below the branches' (6ef 1), so that 10.1 finds it
+again. The values are 1's but three, which DBeaver reads past (3 above):
+- `conindid` 0: an index has no oid in the engine (6ef 1);
+- `conbin` null: the engine keeps its own expression, not PostgreSQL's node tree;
+- the order: the checks by their names, then the ranges by their columns; the unique constraints by their names. PostgreSQL's is the order they were
+  written in, which the engine does not keep (`create table o2 (a integer primary key, z integer check (z > 0) unique, b integer check (b > 0) unique)`
+  answers `o2_b_check` before `o2_z_check` and `o2_b_key` before `o2_z_key`; measured by hand on both). A table made with checks whose names are in the
+  order written, as the test's, is answered in PostgreSQL's order.
+10.1's text is that of `pg_get_constraintdef(oid)` (1), the reference's as 6eg 4's, a check's printed from the engine's expression of it with the forms
+6eg 3 prints; a check of another form is refused `catalog-function`, as `\d`'s. A reference's operators are 1's for `int2`, `int4` and `int8`, `text`,
+`bool` and the times with themselves; another pair `catalog-function`. A range whose name a check of the table begins with, and constraints two of
+which PostgreSQL would have named alike (`pgfoot.names_once`), are refused `catalog-system`, as 6eg's. 5.9 of 2200 is every table's, by oid; of
+`pg_catalog` `catalog-system`; of `pg_toast`, `information_schema` or a null no row; another oid no row, `catalog-temporary` while a temporary table is
+held. 5.2 and 10.1 of an oid below 16384 `catalog-system`; of an oid that is none of the branch's no row (10.1: a null), `catalog-temporary` while a
+temporary table is held.
+
+**4. The rest (choice).** 5.8 answers `2200` once for a table a reference of the branch is to. 5.4 and 5.7 answer no row (the engine has no
+inheritance), 5.10 none (no trigger: the engine checks its references itself, as PostgreSQL's internal triggers do, which 5.10 leaves out), 10.5 none
+(no policy), 10.4 none (no rule), but of an oid below 16384 `catalog-system` (`pg_settings` has two).
+
+**5. Binary (choice).** pgJDBC asks `int2[]` (1005) and `oid[]` (1028) in binary, as 6fb 4 says (`getSupportedBinaryOids`, read): 5.2's and 5.9's
+`conkey`, `confkey` and the three operators are written as `array_send` writes them (one dimension, no null, the element's type, lower bound 1;
+`wire.int_array`), so that 5.2 and 5.9 asked so are answered, and 5.1 asked so (its `int2` and `int4`). Four types of the room are new, of these
+statements' columns: `int2[]`, `int2vector` (`tgattr`), `anyarray` (`attmissingval`) and `name[]` (`pg_policies.roles`), with `bytea` (`tgargs`).
+
+**Answered and refused, statement by statement (PostgreSQL 16.15 answering each):**
+
+| | DBeaver's statement (its source) | The server |
+|---|---|---|
+| 5.1 (5.3, 6.3) | a relation's columns (`PostgreSchema.java:1001`) | as PostgreSQL but the oids and `atthasmissing`, `attmissingval` (2); a default the engine does not print `catalog-column`; PostgreSQL's own relations `catalog-system`; another oid no row, `catalog-temporary` while a temporary table is held |
+| 5.2 | a table's constraints (`PostgreSchema.java:1067`) | as PostgreSQL but the oids, `conindid` 0, `conbin` null and the order (3); PostgreSQL's own `catalog-system`; another oid no row, `catalog-temporary` while a temporary table is held |
+| 5.4, 5.7 | a table's parents and children (`PostgreTable.java:393`, `:465`) | as PostgreSQL: no row |
+| 5.8 | the schemas referencing a table (`PostgreTable.java:282`) | as PostgreSQL: `2200` or no row; `catalog-temporary` of an oid none of the branch's while a temporary table is held |
+| 5.9 | a schema's constraints (`PostgreSchema.java:1067`) | `public`: as 5.2; `pg_catalog` `catalog-system`; `pg_toast`, `information_schema` no row; another oid no row, `catalog-temporary` while a temporary table is held |
+| 5.10 | a table's triggers (`PostgreTableReal.java:276`) | as PostgreSQL: no row |
+| 10.1 | a constraint's definition (`PostgreTableConstraintBase.java:165`) | as PostgreSQL; PostgreSQL's own `catalog-system`; a check printed otherwise `catalog-function`; an oid none of the branch's a null, `catalog-temporary` while a temporary table is held |
+| 10.4 | a table's rules (`PostgreTableReal.java:310`) | as PostgreSQL: no row; PostgreSQL's own relations `catalog-system` |
+| 10.5 | a table's policies (`PostgreTable.java:588`) | as PostgreSQL: no row |
+| 5.5, 5.6, 10.3 | a table's indexes, the access methods, an index's definition | refused as before (`catalog-size`, `catalog-column`, `syntax`): 6fd |
+| 7.2 | a sequence's properties (`PostgreSequence.java:172`) | refused as before (`catalog-relation`): Open |
+
+**Where.**
+- New: `src/dbvcols.cho` (5.1's rows), `src/dbvcons.cho` (the constraints, their oids and definitions: 5.2, 5.8, 5.9, 10.1).
+- Changed: `src/dbeaver.cho` (the ten texts, 10.4's oid read from its text, the tables' columns, the `int8` parameters), `src/wire.cho`
+  (`int_array`, `int2[]` in binary), `src/row.cho`, `src/answer.cho`, `src/isch.cho` (the room's four new types and `bytea`), `src/pgexpr.cho`
+  (`skip`) and `src/pgfoot.cho` (`starts_so`, `fkey_def`) public; `tests/engine_dbeaver.py`, `tests/clients/dbeaver.sql`,
+  `tests/clients/dbeaver16.json`; every build line holds the new files (`scripts/check.sh`, `tests/authority.sh`, `tests/mutants.py`).
+
+**Measured.**
+1. `PG_E2E_PORT=5986 python3 tests/engine_dbeaver.py build/engine build/enginecheck`, run by `scripts/check.sh`: **72 answers held to 16.15's** (6fc's,
+   among the 134 it prints: the ten statements, each described; 5.1 of each table, sequence and identity's sequence, respaced, with its value in text,
+   in binary as pgJDBC asks it, of a null and of an oid that is nothing's; 5.2 and 5.8 of each table; 5.2, 5.8, 5.9 and 10.1 of a null and of an
+   oid that is nothing's; 5.9 of `pg_toast` and `information_schema`, 5.2 and 5.9 in binary; 10.1 of each of the 15 constraints of `public`; 10.4 with
+   `pair`'s oid; 10.5 of a table there is none of), **14 refused with their tags** (5.1 and 5.2 of `pg_class`, 5.9 of `pg_catalog`, 10.1 of
+   `pg_class`'s key, 10.4 of `pg_settings`, and 5.1 and 5.2 beside a sequence PostgreSQL numbers `catalog-system`; 5.1 of a generated column and of a
+   `bigint`'s default `catalog-column`; 5.1, 5.2, 5.8, 5.9 and 10.1 of an oid that is nothing's while a temporary table is held
+   `catalog-temporary`), PostgreSQL answering each.
+2. `tests/engine_pgcat.py`, `tests/engine_jdbcmeta.py`: as before.
+
+**Mutants.**
+- **This slice's 66, all killed** (`dbeaver:`, each a server held to `tests/engine_dbeaver.py`), among the 189 of `PG_E2E_PORT=5986
+  MUTANT_FILES=src/dbvcols.cho,src/dbvcons.cho,src/dbeaver.cho,src/answer.cho,src/isch.cho,src/row.cho,src/wire.cho,src/pgfoot.cho python3
+  tests/mutants.py wire $CANCHO`, all killed.
+- The older mutants of the changed files, run again: the other 123 of those 189 (6fa's and 6fb's among them, and `src/wire.cho`'s held to
+  `tests/engine_wire.py`); `MUTANT_FILES=src/answer.cho,src/isch.cho,src/row.cho,src/pgexpr.cho,src/pgfoot.cho ... engine`, 137, all killed. The
+  older mutants' texts are kept: `row.room_only` keeps `ty >= 31 && ty <= 33` and takes the four new types beside it, `wire.binary_type` ends as it
+  did, and 4.1's cast is taken away by its own line.
+
+**Open.**
+- A table's indexes and sizes (5.5, 5.6, 10.3; 1.15, 4.2, 9.3): 6fd.
+- An identity column's sequence (7.2, `pg_sequences`): refused, so that DBeaver's DDL writes its values as zeros; a sequence's properties.
+- The order of a table's checks and unique constraints where it is not their names' (3), `conindid`, `conbin`, `atthasmissing` (2).
+- Roles and tablespaces (9.1, 9.2), with the owner and privileges in the DDL (an option of DBeaver's); views (6.2), functions and languages (8.x).
+- A schema other than `public`, comments (`pg_description`), inheritance, triggers, rules and policies: the engine keeps none.
+- pgJDBC's simple-protocol mode writes the oids into the texts: they are not recognised, and are refused as before (6ee).
 - DBeaver itself has not been run against the server: its statements are sent as pgJDBC sends them, read from its source.
 - PostgreSQL 18.7's answers: CI runs the same test against it; not run here.
 

@@ -243,9 +243,10 @@ pub fn any_binary[&f](fm: &f [int]) -> [] bool {
 
 // The types whose binary form a value is written in (PostgreSQL's `send` of each): the integers and `oid`, a boolean, the times (microseconds from
 // 2000-01-01, as the engine keeps them), `real`, `bytea`, and the texts (`text`, `name`, `varchar`, `"char"`, `json`), whose binary form is their text; and `aclitem[]`
-// where its values are all null (docs/m3-engine.md 6em; a schema's, 6fa, is not: `formats_fit`), and `oidvector`, `text[]`, `"char"[]` and `oid[]`, of no row (6eq).
+// where its values are all null (docs/m3-engine.md 6em; a schema's, 6fa, is not: `formats_fit`), and `oidvector`, `text[]`, `"char"[]`, of no row (6eq);
+// `oid[]` and `int2[]`, `array_send`'s form of their text (6fc: `pg_constraint`'s).
 fn binary_type(oid: int) -> [] bool {
-    return oid == 20 || oid == 23 || oid == 21 || oid == 26 || oid == 16 || oid == 1114 || oid == 1184 || oid == 700 || oid == 17 || oid == 25 || oid == 19 || oid == 1043 || oid == 18 || oid == 114 || oid == 1034 || oid == 30 || oid == 1009 || oid == 1002 || oid == 1028 || oid == 1700;
+    return oid == 20 || oid == 23 || oid == 21 || oid == 26 || oid == 16 || oid == 1114 || oid == 1184 || oid == 700 || oid == 17 || oid == 1005 || oid == 25 || oid == 19 || oid == 1043 || oid == 18 || oid == 114 || oid == 1034 || oid == 30 || oid == 1009 || oid == 1002 || oid == 1028 || oid == 1700;
 }
 
 // Whether the answer in `w` can be sent in the formats `fm`: as many codes as columns (or none, or one for all), and a binary one only of a `binary_type`.
@@ -366,6 +367,9 @@ fn binary_value[&r, &o](oid: int, rows: &r [byte], at: int, out: &!o [byte], oat
         // a `numeric`, its text sent as `numeric_send` sends it (docs/m3-engine.md 6ew)
         return numeric.send(rows[at + 3..at + 3 + n], out, oat);
     }
+    if oid == 1005 || oid == 1028 {
+        return int_array(oid, rows[at + 3..at + 3 + n], out, oat);
+    }
     if oid == 700 {
         let b = float4_bits(rows[at + 3..at + 3 + n]);
         if b < 0 {
@@ -379,6 +383,71 @@ fn binary_value[&r, &o](oid: int, rows: &r [byte], at: int, out: &!o [byte], oat
     }
     exec.copy(rows, at + 3, n, out, oat);
     return n;
+}
+
+// An `int2[]` (1005) or `oid[]` (1028) of the text `t` (`{1,2}`: no null, no sign) as `array_send` sends it, into `out` from `oat`: one dimension (none if
+// empty), no null, the element's type (`int2`, `oid`), its length and its lower bound 1, then each element, its length and its bytes. Its length, or -2.
+fn int_array[&t, &o](oid: int, t: &t [byte], out: &!o [byte], oat: int) -> [] int {
+    var size = 2;
+    var elem = 21;
+    if oid == 1028 {
+        size = 4;
+        elem = 26;
+    }
+    if len(t) < 2 || int_of(t[0]) != '{' || int_of(t[len(t) - 1]) != '}' {
+        return 0 - 2;
+    }
+    var n = 0;
+    if len(t) > 2 {
+        n = 1;
+        var i = 1;
+        while i < len(t) - 1 {
+            if int_of(t[i]) == ',' {
+                n = n + 1;
+            }
+            i = i + 1;
+        }
+    }
+    var p = oat + 12;
+    if n > 0 {
+        p = oat + 20;
+    }
+    if p + n * (4 + size) > len(out) {
+        return 0 - 2;
+    }
+    build.put_be(out, oat, 0, 4);
+    if n > 0 {
+        build.put_be(out, oat, 1, 4);
+    }
+    build.put_be(out, oat + 4, 0, 4);
+    build.put_be(out, oat + 8, elem, 4);
+    if n > 0 {
+        build.put_be(out, oat + 12, n, 4);
+        build.put_be(out, oat + 16, 1, 4);
+    }
+    var v = 0;
+    var digits = 0;
+    var i = 1;
+    while i < len(t) && n > 0 {
+        let c = int_of(t[i]);
+        if c == ',' || i == len(t) - 1 {
+            if digits == 0 || digits > 10 || size == 2 && v > 32767 || v > 4294967295 {
+                return 0 - 2;
+            }
+            build.put_be(out, p, size, 4);
+            build.put_be(out, p + 4, v, size);
+            p = p + 4 + size;
+            v = 0;
+            digits = 0;
+        } else if c >= '0' && c <= '9' {
+            v = v * 10 + c - '0';
+            digits = digits + 1;
+        } else {
+            return 0 - 2;
+        }
+        i = i + 1;
+    }
+    return p - oat;
 }
 
 // RowDescription for the answer in `w`: `names` holds each column's name (a `u16` length and the bytes, as `drive.names` gives them). A column is said to come from no table

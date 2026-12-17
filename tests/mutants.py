@@ -4897,6 +4897,73 @@ WIRE = [
     ('dbeaver: a null name names every relation', 'src/dbvlist.cho', '    return wl >= 0 && isch.same2', '    return wl < 0 || isch.same2'),
     ("dbeaver: a real's -1 is 1 in binary", 'src/wire.cho', '        return 3212836864;', '        return 1065353216;'),
     ("dbeaver: a real's 1 has no binary form", 'src/wire.cho', "    if len(t) == 1 && int_of(t[0]) == '1' {", '    if false {'),
+    # DBeaver's table opened: its columns, constraints and DDL (docs/m3-engine.md 6fc): held to tests/engine_dbeaver.py
+    ("dbeaver: 5.1's text is not recognized", 'src/dbeaver.cho', 'AND c.oid=$1 ORDER BY a.attnum";', 'AND c.oid= $1 ORDER BY a.attnum";'),
+    ("dbeaver: 5.2's text is not recognized", 'src/dbeaver.cho', 'WHERE c.conrelid=$1 ORDER BY c.oid";', 'WHERE c.conrelid= $1 ORDER BY c.oid";'),
+    ("dbeaver: 5.9's text is not recognized", 'src/dbeaver.cho', 'WHERE t.relnamespace=$1 ORDER BY c.oid";', 'WHERE t.relnamespace= $1 ORDER BY c.oid";'),
+    ("dbeaver: 5.8's text is not recognized", 'src/dbeaver.cho', 'WHERE confrelid=$1";', 'WHERE confrelid= $1";'),
+    ("dbeaver: 10.1's text is not recognized", 'src/dbeaver.cho', '"SELECT pg_catalog.pg_get_constraintdef($1)";', '"SELECT pg_catalog.pg_get_constraintdef( $1)";'),
+    ("dbeaver: 10.4's text is not recognized", 'src/dbeaver.cho', 'FROM pg_rewrite r WHERE r.ev_class=";', 'FROM pg_rewrite r WHERE r.ev_class =";'),
+    ("dbeaver: 10.5's text is not recognized", 'src/dbeaver.cho', 'where schemaname=$1 and tablename=$2";', 'where schemaname=$1 and tablename= $2";'),
+    ("dbeaver: 10.1's int8 cast is not taken away", 'src/dbeaver.cho', '    return k >= 13 && k <= 20;', '    return k >= 13 && k <= 19;'),
+    ("dbeaver: 5.9's rows are not ordered", 'src/dbeaver.cho', '        o = pgexpr.put_s(out, o, " ORDER BY A.c0");', '        o = pgexpr.put_s(out, o, "");'),
+    ("dbeaver: 5.2's oid is not named twice", 'src/dbeaver.cho', '        return k == 14 || k == 15 || k == 19 || k == rule();', '        return k == 15 || k == 19 || k == rule();'),
+    ('dbeaver: attmissingval is a text', 'src/dbeaver.cho', '"nonossiisbcccbbbccbbssoaTTYtto"', '"nonossiisbcccbbbccbbssoaTTttto"'),
+    ('dbeaver: conkey is a text[]', 'src/dbeaver.cho', '"onocbbbooooocccbsbSSOOOSOenott"', '"onocbbbooooocccbsbTSOOOSOenott"'),
+    ('dbeaver: tgargs is a text', 'src/dbeaver.cho', '"ooonoscbooobbsWBennot"', '"ooonoscbooobbsWtennot"'),
+    ("dbeaver: PostgreSQL's own rules are none", 'src/dbeaver.cho', '        } else if k == rule() && id >= 0 && id < 16384 {', '        } else if false {'),
+    ("dbeaver: 10.1's refusal is a null", 'src/dbeaver.cho', '            if dl < 0 && dl != 0 - 1 {', '            if false {'),
+    ("dbeaver: 5.9's schema is judged as a table", 'src/dbeaver.cho', '            rc = dbvcons.ready(pg, w, root, id, true);', '            rc = dbvcons.ready(pg, w, root, id, false);'),
+    ('dbeaver: 5.8 has no row', 'src/dbeaver.cho', '                    rc = dbvcons.referencing(pg, w, root, id);', '                    rc = 0;'),
+    ("dbeaver: PostgreSQL's own relations' columns are none", 'src/dbvcols.cho', '    if oid < pgdesc.first_oid() {\n        return codes.cat_system();', '    if oid < pgdesc.first_oid() {\n        return 0;'),
+    ("dbeaver: the columns' relations are not named as PostgreSQL's", 'src/dbvcols.cho', '    let ns = pgcat.named_so(pg, w, root);\n    if ns < 0 {', '    let ns = pgcat.named_so(pg, w, root) * 0;\n    if ns < 0 {'),
+    ("dbeaver: an identity's sequence is no column's", 'src/dbvcols.cho', '        if decl == 2 {\n            ia = "a";\n            objid = pgdesc.ident_oid(num);', '        if decl == 2 {\n            ia = "a";\n            objid = 0 - 1;'),
+    ('dbeaver: an int2 is aligned as an int4', 'src/dbvcols.cho', '    if oid == 21 || oid == 27 {\n        return "s";', '    if oid == 27 {\n        return "s";'),
+    ('dbeaver: a text is stored plain', 'src/dbvcols.cho', '        return isch.text_s(one, o, "x");', '        return isch.text_s(one, o, "p");'),
+    ('dbeaver: a text has no collation', 'src/dbvcols.cho', '        o = isch.int_v(one, o, 100);', '        o = isch.int_v(one, o, 0);'),
+    ('dbeaver: a ctid is passed by value', 'src/dbvcols.cho', 'type_len(ty) > 0 && ty != 27);', 'type_len(ty) > 0);'),
+    ('dbeaver: a boolean is two bytes', 'src/dbvcols.cho', '    if oid == 16 {\n        return 1;', '    if oid == 16 {\n        return 2;'),
+    ("dbeaver: a sequence's last_value is an int4", 'src/dbvcols.cho', '"last_value", 20, 1, 0 - 1);', '"last_value", 23, 1, 0 - 1);'),
+    ("dbeaver: the columns of an oid not the branch's are none beside a temporary table", 'src/dbvcols.cho', '            if temp.owned(w) > 0 {\n                rc = codes.cat_temporary();', '            if false {\n                rc = codes.cat_temporary();'),
+    ("dbeaver: a default's text loses its last byte", 'src/dbvcols.cho', '                    dl = commit.be(dv, 1, 2);', '                    dl = commit.be(dv, 1, 2) - 1;'),
+    ("dbeaver: a serial's default is not printed", 'src/dbvcols.cho', '            } else if decl == 1 {\n                dl = pgdesc.nextval_of', '            } else if decl == 9 {\n                dl = pgdesc.nextval_of'),
+    ('dbeaver: now() is not printed', 'src/dbvcols.cho', '                dl = pgdesc_now(dv);', '                dl = 0 - 1;'),
+    ('dbeaver: a generated column is answered', 'src/dbvcols.cho', '        let gen = tables.generated(e, c);', '        let gen = false;'),
+    ('dbeaver: an unknown default is answered', 'src/dbvcols.cho', '                if !known || o < 3 {', '                if false {'),
+    ("dbeaver: an identity sequence's columns are none", 'src/dbvcols.cho', '            } else if nl > 0 && tables.identity_col(ent[0..el]) >= 0 {', '            } else if false {'),
+    ('dbeaver: a NOT is not in parentheses', 'src/dbvcons.cho', '        var p = pgexpr.put_s(out, o, "(NOT ");', '        var p = pgexpr.put_s(out, o, "NOT ");'),
+    ("dbeaver: an AND's left chain is not flattened", 'src/dbvcons.cho', '    if chain_op(e, l, op) {', '    if false {'),
+    ('dbeaver: a comparison is not in parentheses', 'src/dbvcons.cho', '    var p = pgexpr.put_s(out, o, "(");\n    let (p1, e1) = pgexpr.boolean(e, notes, def, at, 0, out, p, depth + 1);', '    var p = pgexpr.put_s(out, o, "");\n    let (p1, e1) = pgexpr.boolean(e, notes, def, at, 0, out, p, depth + 1);'),
+    ('dbeaver: a boolean column is in parentheses', 'src/dbvcons.cho', '    if tag == 0 {\n        return pgexpr.boolean(e, notes, def, at, 0, out, o, depth + 1);', '    if false {\n        return pgexpr.boolean(e, notes, def, at, 0, out, o, depth + 1);'),
+    ("dbeaver: a check's columns are its first", 'src/dbvcons.cho', '            while i < n && cols[i] != c {', '            while i < n {'),
+    ('dbeaver: int4 = int4 is int4 = int8', 'src/dbvcons.cho', '    if a == 23 && b == 23 {\n        return 96;', '    if a == 23 && b == 23 {\n        return 15;'),
+    ('dbeaver: int8 = int8 is another', 'src/dbvcons.cho', '    if a == 20 && b == 20 {\n        return 410;', '    if a == 20 && b == 20 {\n        return 411;'),
+    ('dbeaver: on delete cascade is no action', 'src/dbvcons.cho', '            del = "c";', '            del = "a";'),
+    ('dbeaver: on delete set null is no action', 'src/dbvcons.cho', '            del = "n";', '            del = "a";'),
+    ('dbeaver: a check is not inherited', 'src/dbvcons.cho', "jdbcrows.bool_v(one, o, int_of(ty[0]) != 'c');", 'jdbcrows.bool_v(one, o, true);'),
+    ('dbeaver: consrc_copy is a byte short', 'src/dbvcons.cho', '            o = isch.text_v(one, o, text[6..len(text)]);', '            o = isch.text_v(one, o, text[7..len(text)]);'),
+    ('dbeaver: a unique index is a constraint', 'src/dbvcons.cho', '} else if int_of(vb[at + 4]) / 4 % 2 == 1 {', '} else if int_of(vb[at + 4]) / 2 % 2 == 1 {'),
+    ('dbeaver: a range is printed pretty', 'src/dbvcons.cho', '    var p = pgexpr.put_s(out, 0, "CHECK (((");', '    var p = pgexpr.put_s(out, 0, "CHECK ((");'),
+    ("dbeaver: pg_toast's constraints are refused", 'src/dbvcons.cho', 'oid != 2200 && oid != 99 && oid != 13256', 'oid != 2200 && oid != 13256'),
+    ("dbeaver: a schema's constraints are none beside a temporary table", 'src/dbvcons.cho', '        if ns >= pgdesc.first_oid() && temp.owned(w) > 0 {', '        if false {'),
+    ('dbeaver: a definition is null beside a temporary table', 'src/dbvcons.cho', '    if rc == 0 - 1 && temp.owned(w) > 0 {', '    if false {'),
+    ("dbeaver: a constraint's definition is the next one's", 'src/dbvcons.cho', '                c[0] = (oid - first()) % 1000;', '                c[0] = (oid - first()) % 1000 + 1;'),
+    ("dbeaver: a constraint's oid is its table's", 'src/dbvcons.cho', '    return 3000000000 + num * 1000 + k;', '    return 3000000000 + num * 1000;'),
+    ('dbeaver: the referencing schema is another', 'src/dbvcons.cho', '                let o = isch.int_v(one, 0, 2200);', '                let o = isch.int_v(one, 0, 2201);'),
+    ("dbeaver: a table's constraints are none beside a temporary table", 'src/dbvcons.cho', '        } else if temp.owned(w) > 0 {\n            rc = codes.cat_temporary();\n        }\n    }\n    return rc;\n}\n\n// 5.9', '        } else if false {\n            rc = codes.cat_temporary();\n        }\n    }\n    return rc;\n}\n\n// 5.9'),
+    ('dbeaver: the references beside a temporary table are none', 'src/dbvcons.cho', '        if temp.owned(w) > 0 {\n            return codes.cat_temporary();\n        }\n        return 0;', '        if false {\n            return codes.cat_temporary();\n        }\n        return 0;'),
+    ("dbeaver: a reference's table is the next", 'src/dbvcons.cho', '            o = isch.int_v(one, o, pgdesc.rel_oid(to));', '            o = isch.int_v(one, o, pgdesc.rel_oid(to + 1));'),
+    ('dbeaver: a reference matches partially', 'src/dbvcons.cho', '            o = isch.text_s(one, o, "s");', '            o = isch.text_s(one, o, "p");'),
+    ('dbeaver: an oid[] holds int4s', 'src/wire.cho', '        elem = 26;', '        elem = 23;'),
+    ("dbeaver: an array's lower bound is 0", 'src/wire.cho', '        build.put_be(out, oat + 16, 1, 4);', '        build.put_be(out, oat + 16, 0, 4);'),
+    ('dbeaver: an int2[] is not sent in binary', 'src/wire.cho', ' || oid == 17 || oid == 1005 || oid == 25', ' || oid == 17 || oid == 25'),
+    ('dbeaver: an int2[] is sent as its text', 'src/wire.cho', '    if oid == 1005 || oid == 1028 {\n        return int_array(', '    if false {\n        return int_array('),
+    ('dbeaver: an int2[] is sent as a text[]', 'src/answer.cho', '        return 1005;', '        return 1009;'),
+    ('dbeaver: an anyarray is sent as a text', 'src/answer.cho', '        return 2277;', '        return 25;'),
+    ('dbeaver: a name[] is sent as a text[]', 'src/answer.cho', '        return 1003;', '        return 1009;'),
+    ('dbeaver: an int2vector is sent as an int2[]', 'src/answer.cho', '        return 22;', '        return 1005;'),
+    ('dbeaver: a bytea column of the room is a text', 'src/isch.cho', '            ty = row.t_bytea();', '            ty = row.t_text();'),
+    ('dbeaver: a name[] is not a column of the room', 'src/row.cho', '    if ty >= 34 && ty <= 37 {', '    if ty >= 34 && ty <= 36 {'),
     ('jdbc: _ is not one character', 'src/jdbcrows.cho', "        } else if c == '_' {\n            i = i + 1;\n            j = j + 1;", "        } else if c == '_' {\n            i = i + 1;\n            j = j + 2;"),
     ('jdbc: % does not look further', 'src/jdbcrows.cho', '        } else if si >= 0 {', '        } else if false {'),
     ('jdbc: an escaped character is any', 'src/jdbcrows.cho', ' && int_of(p[i + 1]) == int_of(s[j]) {', ' {'),
@@ -6607,7 +6674,7 @@ def run_wire(cancho):
             return 1
         table = table[k::n]
     srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho",
-            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "dbvlist.cho", "dbeaver.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
+            "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "dbvlist.cho", "dbvcols.cho", "dbvcons.cho", "dbeaver.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
     served = ("pgroup.cho", "pinfer.cho", "pparts.cho", "pgin.cho", "messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
@@ -6677,7 +6744,7 @@ SHADOW_ENGINE_TEEONLY = [
 # What the engine's server is built from (as scripts/check.sh builds build/engine), relative to the repository; the TLS package is `tls_package`'s.
 ENGINE_SRCS = ("lex", "estr", "parse", "stmt", "lower", "colname", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "calls", "numeric", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "bounds", "aggd", "oagg", "checks", "refs", "gencol",
-               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "pgpat", "pgsys", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "pglists", "sessq", "jdbcrows", "pgtypes", "jdbcmore", "dbvlist", "dbeaver", "jdbcmeta", "pgcat",
+               "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "pgpat", "pgsys", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "pglists", "sessq", "jdbcrows", "pgtypes", "jdbcmore", "dbvlist", "dbvcols", "dbvcons", "dbeaver", "jdbcmeta", "pgcat",
                "front", "temp", "wipe", "drive", "everdict", "facts", "session", "wire", "cut", "pgroup", "pinfer", "pparts", "pgin", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
                "merge", "tlsio", "tlsid")
 
@@ -7016,7 +7083,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "dbvlist.cho", "dbeaver.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "pgroup.cho", "pinfer.cho", "pparts.cho", "pgin.cho", "ir.cho")
+    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "dbvlist.cho", "dbvcols.cho", "dbvcons.cho", "dbeaver.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "pgroup.cho", "pinfer.cho", "pparts.cho", "pgin.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant

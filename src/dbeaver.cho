@@ -14,6 +14,8 @@ import cdb.jdbcrows;
 import cdb.temp;
 import cdb.pager;
 import cdb.dbvlist;
+import cdb.dbvcols;
+import cdb.dbvcons;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
@@ -22,14 +24,19 @@ import cdb.dbvlist;
 // src/pgfoot.cho `squash` makes it), its one parameter read where it has one, and answered from a table of the room as PostgreSQL 16.15 answers it, or with
 // the difference 6fa states: `pg_type`'s rows are those of the eight types a column of the engine can be declared with, and a branch's oid is the engine's.
 // And the statements of its navigator that list the databases, a database's comment and a schema's relations (docs/m3-engine.md 6fb: 1.14, 2.1, 4.1 of the
-// survey), the relations' rows read from the tree (src/dbvlist.cho).
+// survey), the relations' rows read from the tree (src/dbvlist.cho). And the statements DBeaver sends when a table is opened that its columns, its
+// constraints and its DDL need (docs/m3-engine.md 6fc: 5.1, 5.2, 5.4, 5.7 to 5.10, 10.1, 10.4, 10.5), the columns' rows read by src/dbvcols.cho, the
+// constraints' by src/dbvcons.cho.
 
 // ---- the texts
 
 // DBeaver's text of statement `k` (0 to 7: 1.3, 1.5, 1.6, 1.7, 1.10, 1.11, 1.12, 1.13), squashed: `PostgreServerExtension.java:121`,
 // `PostgreDatabase.java:1460`, `:191`, `PostgreDataSource.java:943`, `:527`, `:534`, `PostgreDatabase.java:751`, `:1570`. 8 to 12 (6fb): 1.14, every
 // database with "show all databases" (`PostgreDataSource.java:233`), with the connection's name and without one; 2.1, a database's comment
-// (`PostgreDatabase.java:329`); 4.1, a schema's relations (`PostgreSchema.java:957`), all of them and one by its name.
+// (`PostgreDatabase.java:329`); 4.1, a schema's relations (`PostgreSchema.java:957`), all of them and one by its name. 13 to 21 (6fc): 5.1, a relation's
+// columns (`PostgreSchema.java:1001`); 5.2 and 5.9, the constraints of a table and of a schema (`:1067`); 5.4 and 5.7, a table's parents and children
+// (`PostgreTable.java:393`, `:465`); 5.8, the schemas of the references to a table (`:282`); 5.10, its triggers (`PostgreTableReal.java:276`); 10.1, a
+// constraint's definition (`PostgreTableConstraintBase.java:165`); 10.5, a table's policies (`PostgreTable.java:588`).
 fn text(k: int) -> [] &static [byte] {
     if k == 0 {
         return "SELECT reset_val FROM pg_settings WHERE name = 'search_path'";
@@ -67,17 +74,79 @@ fn text(k: int) -> [] &static [byte] {
     if k == 12 {
         return "SELECT c.oid,c.*,d.description,pg_catalog.pg_get_expr(c.relpartbound, c.oid) as partition_expr, pg_catalog.pg_get_partkeydef(c.oid) as partition_key FROM pg_catalog.pg_class c LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=c.oid AND d.objsubid=0 AND d.classoid='pg_class'::regclass WHERE c.relnamespace=$1 AND c.relkind not in ('i','I','c') AND relname=$2";
     }
+    if k >= 13 {
+        return opened(k);
+    }
     return "SELECT * FROM pg_catalog.pg_enum";
 }
 
+fn opened(k: int) -> [] &static [byte] {
+    if k == 13 {
+        return "SELECT c.relname,a.*,pg_catalog.pg_get_expr(ad.adbin, ad.adrelid, true) as def_value,dsc.description,dep.objid FROM pg_catalog.pg_attribute a INNER JOIN pg_catalog.pg_class c ON (a.attrelid=c.oid) LEFT OUTER JOIN pg_catalog.pg_attrdef ad ON (a.attrelid=ad.adrelid AND a.attnum = ad.adnum) LEFT OUTER JOIN pg_catalog.pg_description dsc ON (c.oid=dsc.objoid AND a.attnum = dsc.objsubid) LEFT OUTER JOIN pg_depend dep on dep.refobjid = a.attrelid AND dep.deptype = 'i' and dep.refobjsubid = a.attnum and dep.classid = dep.refclassid WHERE NOT a.attisdropped AND c.relkind not in ('i','I','c') AND c.oid=$1 ORDER BY a.attnum";
+    }
+    if k == 14 {
+        return "SELECT c.oid,c.*,t.relname as tabrelname,rt.relnamespace as refnamespace,d.description, case when c.contype='c' then \"substring\"(pg_get_constraintdef(c.oid), 7) else null end consrc_copy FROM pg_catalog.pg_constraint c INNER JOIN pg_catalog.pg_class t ON t.oid=c.conrelid LEFT OUTER JOIN pg_catalog.pg_class rt ON rt.oid=c.confrelid LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=c.oid AND d.objsubid=0 AND d.classoid='pg_constraint'::regclass WHERE c.conrelid=$1 ORDER BY c.oid";
+    }
+    if k == 15 {
+        return "SELECT c.oid,c.*,t.relname as tabrelname,rt.relnamespace as refnamespace,d.description, case when c.contype='c' then \"substring\"(pg_get_constraintdef(c.oid), 7) else null end consrc_copy FROM pg_catalog.pg_constraint c INNER JOIN pg_catalog.pg_class t ON t.oid=c.conrelid LEFT OUTER JOIN pg_catalog.pg_class rt ON rt.oid=c.confrelid LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=c.oid AND d.objsubid=0 AND d.classoid='pg_constraint'::regclass WHERE t.relnamespace=$1 ORDER BY c.oid";
+    }
+    if k == 16 {
+        return "SELECT i.*,c.relnamespace FROM pg_catalog.pg_inherits i,pg_catalog.pg_class c WHERE i.inhrelid=$1 AND c.oid=i.inhparent ORDER BY i.inhseqno";
+    }
+    if k == 17 {
+        return "SELECT i.*,c.relnamespace,c.relname,c.relispartition FROM pg_catalog.pg_inherits i,pg_catalog.pg_class c WHERE i.inhparent=$1 AND c.oid=i.inhrelid";
+    }
+    if k == 18 {
+        return "SELECT DISTINCT connamespace FROM pg_catalog.pg_constraint WHERE confrelid=$1";
+    }
+    if k == 19 {
+        return "SELECT x.oid,x.*,p.pronamespace as func_schema_id,d.description FROM pg_catalog.pg_trigger x LEFT OUTER JOIN pg_catalog.pg_proc p ON p.oid=x.tgfoid LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=x.oid AND d.objsubid=0 WHERE x.tgrelid = $1 AND NOT x.tgisinternal";
+    }
+    if k == 20 {
+        return "SELECT pg_catalog.pg_get_constraintdef($1)";
+    }
+    return "select * from pg_catalog.pg_policies where schemaname=$1 and tablename=$2";
+}
+
 fn statements() -> [] int {
-    return 13;
+    return 22;
+}
+
+// 10.4, a table's rules (`PostgreTableReal.java:310`), its oid written in the text between these two: statement 22.
+fn rules(i: int) -> [] &static [byte] {
+    if i == 0 {
+        return "SELECT r.oid,r.*, pg_get_ruledef(r.oid) AS definition FROM pg_rewrite r WHERE r.ev_class=";
+    }
+    return " AND r.rulename <> '_RETURN'::name";
+}
+
+fn rule() -> [] int {
+    return 22;
+}
+
+// The oid the squashed `s` asks the rules of, if it is 10.4's text (its digits, no more than ten), or -1.
+fn rule_oid[&s](s: &s [byte]) -> [] int {
+    let a = rules(0);
+    let b = rules(1);
+    if len(s) < len(a) + len(b) + 1 || !exec.same(s, 0, len(a), a, 0, len(a)) || !exec.same(s, len(s) - len(b), len(b), b, 0, len(b)) {
+        return 0 - 1;
+    }
+    let d = s[len(a)..len(s) - len(b)];
+    if len(d) > 10 {
+        return 0 - 1;
+    }
+    return dbvlist.number_of(d);
 }
 
 // 4.1's two texts: their `$1` is the schema's oid, which pgJDBC binds as an `int8` (`setLong`), so that the server's text writes it `$1::bigint` (src/wire.cho
 // `typed`).
 fn relations(k: int) -> [] bool {
     return k == 11 || k == 12;
+}
+
+// 6fc's texts whose `$1` pgJDBC binds as an `int8`, as 4.1's: all but 10.5's (`setLong`, 10.1's `setObject` of a `Long`).
+fn by_oid(k: int) -> [] bool {
+    return k >= 13 && k <= 20;
 }
 
 // `s` with its first `$1::bigint` written `$1`, into `out`: its length, or -1 if `s` has none.
@@ -129,11 +198,17 @@ pub fn which[&s](sql: &s [byte]) -> [] int {
         if l > 0 {
             k = matched(sq[0..l]);
         }
+        if k < 0 && l > 0 && rule_oid(sq[0..l]) >= 0 {
+            k = rule();
+        }
         if k < 0 && l > 0 {
             // (4.1 as the server's text writes its `int8` parameter)
             let un = alloc_slice[r](max_text(), byte_of(0));
             let ul = uncast(sq[0..l], un);
             if ul > 0 && relations(matched(un[0..ul])) {
+                k = matched(un[0..ul]);
+            }
+            if ul > 0 && by_oid(matched(un[0..ul])) {
                 k = matched(un[0..ul]);
             }
         }
@@ -149,8 +224,12 @@ pub fn recognized[&s](sql: &s [byte]) -> [] bool {
 
 // ---- the answers
 
-// The type of each column of the room's table of statement `k` (src/isch.cho `def_of`'s letters: `p` a `regproc`, `x` an `xid`, `e` a `pg_node_tree`).
+// The type of each column of the room's table of statement `k` (src/isch.cho `def_of`'s letters: `p` a `regproc`, `x` an `xid`, `e` a `pg_node_tree`;
+// 6fc's `S` an `int2[]`, `W` an `int2vector`, `B` a `bytea`, `Y` an `anyarray`, `N` a `name[]`).
 fn letters(k: int) -> [] &static [byte] {
+    if k >= 13 {
+        return opened_letters(k);
+    }
     if k == 0 {
         return "t";
     }
@@ -181,8 +260,67 @@ fn letters(k: int) -> [] &static [byte] {
     return "oofn";
 }
 
+fn opened_letters(k: int) -> [] &static [byte] {
+    if k == 13 {
+        return "nonossiisbcccbbbccbbssoaTTYtto";
+    }
+    if k == 14 || k == 15 {
+        return "onocbbbooooocccbsbSSOOOSOenott";
+    }
+    if k == 16 {
+        return "ooibo";
+    }
+    if k == 17 {
+        return "ooibonb";
+    }
+    if k == 18 {
+        return "o";
+    }
+    if k == 19 {
+        return "ooonoscbooobbsWBennot";
+    }
+    if k == 20 {
+        return "t";
+    }
+    if k == 21 {
+        return "nnntNttt";
+    }
+    return "onoccbeet";
+}
+
+fn opened_names(k: int) -> [] &static [byte] {
+    if k == 13 {
+        return "relname attrelid attname atttypid attlen attnum attcacheoff atttypmod attndims attbyval attalign attstorage attcompression attnotnull atthasdef atthasmissing attidentity attgenerated attisdropped attislocal attinhcount attstattarget attcollation attacl attoptions attfdwoptions attmissingval def_value description objid";
+    }
+    if k == 14 || k == 15 {
+        return "oid oid conname connamespace contype condeferrable condeferred convalidated conrelid contypid conindid conparentid confrelid confupdtype confdeltype confmatchtype conislocal coninhcount connoinherit conkey confkey conpfeqop conppeqop conffeqop confdelsetcols conexclop conbin tabrelname refnamespace description consrc_copy";
+    }
+    if k == 16 {
+        return "inhrelid inhparent inhseqno inhdetachpending relnamespace";
+    }
+    if k == 17 {
+        return "inhrelid inhparent inhseqno inhdetachpending relnamespace relname relispartition";
+    }
+    if k == 18 {
+        return "connamespace";
+    }
+    if k == 19 {
+        return "oid oid tgrelid tgparentid tgname tgfoid tgtype tgenabled tgisinternal tgconstrrelid tgconstrindid tgconstraint tgdeferrable tginitdeferred tgnargs tgattr tgargs tgqual tgoldtable tgnewtable func_schema_id description";
+    }
+    if k == 20 {
+        return "pg_get_constraintdef";
+    }
+    if k == 21 {
+        return "schemaname tablename policyname permissive roles cmd qual with_check";
+    }
+    return "oid oid rulename ev_class ev_type ev_enabled is_instead ev_qual ev_action definition";
+}
+
 // The names of the answer's columns, one for each column of the room's table; where `twice`, the first column is named first twice (`X.oid,X.*`).
 fn names(k: int) -> [] &static [byte] {
+    if k >= 13 {
+        return opened_names(k);
+    }
     if k == 0 {
         return "reset_val";
     }
@@ -214,6 +352,9 @@ fn names(k: int) -> [] &static [byte] {
 }
 
 fn twice(k: int) -> [] bool {
+    if k >= 13 {
+        return k == 14 || k == 15 || k == 19 || k == rule();
+    }
     if k >= 8 {
         // (2.1's one column is no relation's)
         return k != 10;
@@ -507,6 +648,10 @@ fn statement[&o](k: int, t: int, out: &!o [byte]) -> [] int {
         // (1.14's `ORDER BY db.datname`)
         o = pgexpr.put_s(out, o, " ORDER BY A.c1");
     }
+    if k == 14 || k == 15 {
+        // (5.2's and 5.9's `ORDER BY c.oid`)
+        o = pgexpr.put_s(out, o, " ORDER BY A.c0");
+    }
     if o < 0 {
         return exec.too_big();
     }
@@ -519,6 +664,9 @@ pub fn rewrite[&z, &q, &b, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &b 
     let k = which(sql);
     if k < 0 {
         return 0 - 1;
+    }
+    if k >= 13 {
+        return opened_rows(pg, w, sql, root, k, out);
     }
     var rc = 0;
     region g {
@@ -561,6 +709,79 @@ pub fn rewrite[&z, &q, &b, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &b 
                     rc = dbvlist.rows(pg, w, root, k == 12, rn, rl);
                 } else {
                     rc = rows(w, b, k, v, vl);
+                }
+                if rc == 0 {
+                    vtab.keep(contents(w.vti));
+                    rc = statement(k, t, out);
+                }
+            }
+        }
+    }
+    return rc;
+}
+
+// 6fc's statements (`k` 13 to 22): the oid asked (`$1`, 10.4's in its text; -1 for a null, a Describe's parameter not yet bound, or no number), what may
+// be answered checked before the room's table is begun (src/dbvcols.cho, src/dbvcons.cho `ready`), then its rows. A table's parents, children, triggers,
+// rules and policies are none: the engine has no inheritance, trigger, rule or policy (5.4, 5.7, 5.10, 10.4, 10.5), and PostgreSQL's new database none
+// of a relation of its own but rules (10.4 of an oid below 16384: `catalog-system`; measured: 6fc 4).
+fn opened_rows[&z, &q, &s, &o](pg: &!z pager.Pager, w: &!q exec.Work, sql: &s [byte], root: int, k: int, out: &!o [byte]) -> [file_read] int {
+    var rc = 0;
+    region g {
+        let v = alloc_slice[g](256, byte_of(0));
+        let d = alloc_slice[g](2048, byte_of(0));
+        let one = alloc_slice[g](2100, byte_of(0));
+        var id = 0 - 1;
+        var vl = 0 - 1;
+        if k == rule() {
+            let sq = alloc_slice[g](max_text(), byte_of(0));
+            let l = pgfoot.squash(sql, sq);
+            if l > 0 {
+                id = rule_oid(sq[0..l]);
+            }
+        } else if k != 21 {
+            vl = param(w, v);
+            if vl >= 0 {
+                id = dbvlist.number_of(v[0..vl]);
+            }
+        }
+        if vl == 0 - 2 {
+            rc = exec.too_big();
+        } else if k == 13 {
+            rc = dbvcols.ready(pg, w, root, id);
+        } else if k == 14 || k == 20 {
+            rc = dbvcons.ready(pg, w, root, id, false);
+        } else if k == 15 {
+            rc = dbvcons.ready(pg, w, root, id, true);
+        } else if k == rule() && id >= 0 && id < 16384 {
+            rc = codes.cat_system();
+        }
+        var dl = 0 - 1;
+        if rc == 0 && k == 20 {
+            // (before the table is begun: the constraints are read with the tree's keys the room's table does not use)
+            dl = dbvcons.definition(pg, w, root, id, d);
+            if dl < 0 && dl != 0 - 1 {
+                rc = dl;
+            }
+        }
+        if rc == 0 {
+            let t = begin(w, k);
+            if t < 0 {
+                rc = t;
+            } else {
+                if k == 13 && id >= 0 {
+                    rc = dbvcols.rows(pg, w, root, id);
+                } else if k == 14 && id >= 0 {
+                    rc = dbvcons.of_table(pg, w, root, id);
+                } else if k == 15 && id >= 0 {
+                    rc = dbvcons.of_schema(pg, w, root, id);
+                } else if k == 18 && id >= 0 {
+                    rc = dbvcons.referencing(pg, w, root, id);
+                } else if k == 20 {
+                    var o = isch.null_v(one, 0);
+                    if dl >= 0 {
+                        o = isch.text_v(one, 0, d[0..dl]);
+                    }
+                    rc = add(w, one, o);
                 }
                 if rc == 0 {
                     vtab.keep(contents(w.vti));

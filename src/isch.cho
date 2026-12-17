@@ -356,6 +356,17 @@ pub fn def_of[&p, &o](sp: &p [byte], out: &!o [byte]) -> [] int {
             ty = row.t_xid();
         } else if c == 'e' {
             ty = row.t_node_tree();
+        } else if c == 'S' {
+            // (`pg_constraint`'s `int2[]`, `pg_trigger`'s `int2vector` and `bytea`, `pg_attribute`'s `anyarray`, `pg_policies`' `name[]`: docs/m3-engine.md 6fc)
+            ty = row.t_int2s();
+        } else if c == 'W' {
+            ty = row.t_int2vector();
+        } else if c == 'B' {
+            ty = row.t_bytea();
+        } else if c == 'Y' {
+            ty = row.t_anyarray();
+        } else if c == 'N' {
+            ty = row.t_names();
         }
         out[at] = byte_of(ty);
         out[at + 1] = byte_of(0);

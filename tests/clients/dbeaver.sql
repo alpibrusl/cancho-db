@@ -1,8 +1,9 @@
 -- DBeaver's connect and its navigator's lists: the statements DBeaver 26.3.2 (commit 1627234 of github.com/dbeaver/dbeaver, plugin
 -- org.jkiss.dbeaver.ext.postgresql, Apache License 2.0) sends to a PostgreSQL 16 server when it connects with its default settings (1.1 to 1.13), with
--- "show all databases" and "show database statistics" (1.14, 1.15), on a database's properties (2.1) and when its navigator opens a schema (4.1, 4.2),
--- quoted from its source as pgJDBC sends them (each `?` written `$n`); 1.8 is pgJDBC 42.7.15's own text (BSD-2-Clause), which DBeaver asks for through
--- it. Read by tests/engine_dbeaver.py (docs/m3-engine.md 6fa, 6fb). Each statement: its id, its source, the type pgJDBC declares for each parameter
+-- "show all databases" and "show database statistics" (1.14, 1.15), on a database's properties (2.1), when its navigator opens a schema (4.1, 4.2)
+-- and when it opens a table, its columns, constraints, references and DDL (5.1 to 5.10, 10.1 to 10.5 but the indexes', 5.5, 5.6, 10.3), quoted from its
+-- source as pgJDBC sends them (each `?` written `$n`; 10.4's oid, which DBeaver writes in its text, a table's of the survey's); 1.8 is pgJDBC 42.7.15's
+-- own text (BSD-2-Clause), which DBeaver asks for through it. Read by tests/engine_dbeaver.py (docs/m3-engine.md 6fa, 6fb, 6fc). Each statement: its id, its source, the type pgJDBC declares for each parameter
 -- (1043 `varchar`: `setString`; 20 `int8`: `setLong`), and its text up to a line that is `;` alone.
 
 -- statement 1.1  PostgreDataSource.java:688 (pgJDBC setClientInfo)
@@ -88,4 +89,69 @@ WHERE c.relnamespace=$1 AND c.relkind not in ('i','I','c')
 -- statement 4.2  PostgreSchema.java:671 collectObjectStatistics
 -- params: 20
 select c.oid,CASE WHEN c.relkind = 'p' THEN (WITH RECURSIVE part_tree AS (SELECT c.oid AS relid UNION ALL SELECT i.inhrelid FROM pg_catalog.pg_inherits i JOIN part_tree pt ON i.inhparent = pt.relid) SELECT COALESCE(SUM(pg_catalog.pg_total_relation_size(part_tree.relid)), 0) FROM part_tree) ELSE pg_catalog.pg_total_relation_size(c.oid) END as total_rel_size,pg_catalog.pg_relation_size(c.oid) as rel_size FROM pg_class c WHERE c.relnamespace=$1
+;
+-- statement 5.1  PostgreSchema.java:1001 TableCache readChildren (a relation's columns)
+-- params: 20
+SELECT c.relname,a.*,pg_catalog.pg_get_expr(ad.adbin, ad.adrelid, true) as def_value,dsc.description,dep.objid
+FROM pg_catalog.pg_attribute a
+INNER JOIN pg_catalog.pg_class c ON (a.attrelid=c.oid)
+LEFT OUTER JOIN pg_catalog.pg_attrdef ad ON (a.attrelid=ad.adrelid AND a.attnum = ad.adnum)
+LEFT OUTER JOIN pg_catalog.pg_description dsc ON (c.oid=dsc.objoid AND a.attnum = dsc.objsubid)
+LEFT OUTER JOIN pg_depend dep on dep.refobjid = a.attrelid AND dep.deptype = 'i' and dep.refobjsubid = a.attnum and dep.classid = dep.refclassid
+WHERE NOT a.attisdropped AND c.relkind not in ('i','I','c') AND c.oid=$1
+ORDER BY a.attnum
+;
+-- statement 5.2  PostgreSchema.java:1067 ConstraintCache (a table's constraints)
+-- params: 20
+SELECT c.oid,c.*,t.relname as tabrelname,rt.relnamespace as refnamespace,d.description, case when c.contype='c' then "substring"(pg_get_constraintdef(c.oid), 7) else null end consrc_copy
+FROM pg_catalog.pg_constraint c
+INNER JOIN pg_catalog.pg_class t ON t.oid=c.conrelid
+LEFT OUTER JOIN pg_catalog.pg_class rt ON rt.oid=c.confrelid
+LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=c.oid AND d.objsubid=0 AND d.classoid='pg_constraint'::regclass
+WHERE c.conrelid=$1
+ORDER BY c.oid
+;
+-- statement 5.4  PostgreTable.java:393 initSuperTables
+-- params: 20
+SELECT i.*,c.relnamespace FROM pg_catalog.pg_inherits i,pg_catalog.pg_class c WHERE i.inhrelid=$1 AND c.oid=i.inhparent ORDER BY i.inhseqno
+;
+-- statement 5.7  PostgreTable.java:465 getSubInheritance
+-- params: 20
+SELECT i.*,c.relnamespace,c.relname,c.relispartition FROM pg_catalog.pg_inherits i,pg_catalog.pg_class c WHERE i.inhparent=$1 AND c.oid=i.inhrelid
+;
+-- statement 5.8  PostgreTable.java:282 getReferences
+-- params: 20
+SELECT DISTINCT connamespace FROM pg_catalog.pg_constraint WHERE confrelid=$1
+;
+-- statement 5.9  PostgreSchema.java:1067 ConstraintCache (a schema's constraints)
+-- params: 20
+SELECT c.oid,c.*,t.relname as tabrelname,rt.relnamespace as refnamespace,d.description, case when c.contype='c' then "substring"(pg_get_constraintdef(c.oid), 7) else null end consrc_copy
+FROM pg_catalog.pg_constraint c
+INNER JOIN pg_catalog.pg_class t ON t.oid=c.conrelid
+LEFT OUTER JOIN pg_catalog.pg_class rt ON rt.oid=c.confrelid
+LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=c.oid AND d.objsubid=0 AND d.classoid='pg_constraint'::regclass
+WHERE t.relnamespace=$1
+ORDER BY c.oid
+;
+-- statement 5.10  PostgreTableReal.java:276 TriggerCache
+-- params: 20
+SELECT x.oid,x.*,p.pronamespace as func_schema_id,d.description
+FROM pg_catalog.pg_trigger x
+LEFT OUTER JOIN pg_catalog.pg_proc p ON p.oid=x.tgfoid 
+LEFT OUTER JOIN pg_catalog.pg_description d ON d.objoid=x.oid AND d.objsubid=0 
+WHERE x.tgrelid = $1 AND NOT x.tgisinternal
+;
+-- statement 10.1  PostgreTableConstraintBase.java:165 (a constraint's definition, for the table's DDL)
+-- params: 20
+SELECT pg_catalog.pg_get_constraintdef($1)
+;
+-- statement 10.4  PostgreTableReal.java:310 RuleCache (the table's oid written in the text)
+-- params: none
+SELECT r.oid,r.*, pg_get_ruledef(r.oid) AS definition
+FROM pg_rewrite r
+WHERE r.ev_class=16671 AND r.rulename <> '_RETURN'::name
+;
+-- statement 10.5  PostgreTable.java:588 getPolicies
+-- params: 1043,1043
+select * from pg_catalog.pg_policies where schemaname=$1 and tablename=$2
 ;
