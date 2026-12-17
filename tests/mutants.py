@@ -2868,8 +2868,8 @@ ENGINE = [
      '        if int_of(e[at]) == 4 && eval.scalar_fn(e, at) == 0 {',
      '        if int_of(e[at]) == 4 {'),
     ('grouped: an aggregate that PostgreSQL folds away is computed', 'src/execs.cho',
-     '    return constant && cnt > 0 && has_call(e, at, end);',
-     '    return constant && cnt < 0 && has_call(e, at, end);'),
+     '    return constant && cnt > 0 && has_call(e, at, end) && !aggd.quiet(e, at, end);',
+     '    return constant && cnt < 0 && has_call(e, at, end) && !aggd.quiet(e, at, end);'),
     ('subquery: a row is stored whatever its condition', 'src/execw.cho',
      '    if held == 0 {\n        stored = 0;\n    }',
      ''),
@@ -3453,6 +3453,8 @@ ENGINE = [
     ('neg: a negative number is not a constant an indexed column is compared with', 'src/eval.cho', '|| c == 2 && neg_const(e, at);', '|| c == 99 && neg_const(e, at);'),
     ('neg: a negative number in the WHERE is taken for what can raise', 'src/via.cho', 'tag == 7 && (int_of(e[p + 1]) != 1 || eval.neg_const(e, p)) ||', 'tag == 7 && int_of(e[p + 1]) != 1 ||'),
     ('via: (6ey) a cast of a bound parameter is no constant to read an index by', 'src/via.cho', '    return eval.constant(e, at, c) || c == 2 && int_of(e[at]) == 10 && bound_param(', '    return eval.constant(e, at, c) || false && int_of(e[at]) == 10 && bound_param('),
+    ('insub: (6ez) a parameter its text casts at each use is written again', 'src/pparts.cho', '                        if nk >= 1 && cast_everywhere(text, contents(sub.tb), nk, k) == s[10 + k] {',
+     '                        if false {'),
     ('via: (6ey) a cast of a bound parameter in the WHERE is taken for what can raise', 'src/via.cho', ' || cast_quiet(w, e, kinds, p);', ';'),
     ('constraint: UNIQUE on a column added later is read and nothing is made', 'src/execc.cho', '            if c0 != 0 || nu >= 8 {', '            if nu >= 8 {'),
     ('constraint: any number of unique columns is taken', 'src/execc.cho', '            if c0 != 0 || nu >= 8 {', '            if c0 != 0 {'),
@@ -6044,14 +6046,36 @@ WIRE = [
     ('drivers: (6ex) a varchar item is no varchar', 'src/otype.cho', '    if at >= 0 && at < len(e) && strings(e, at) == 2 {', '    if at >= 0 && at < len(e) && strings(e, at) == 3 {'),
     ('drivers: (6ex) a simple CASE of no type is not made a text', 'src/lower.cho', '                if r >= 0 && (xk == parse.n_str() || xk == parse.n_param() || xk == parse.n_null()) {', '                if false {'),
     ("drivers: (6ex) NULLIF's null is not marked", 'src/lower.cho', '            r = w8(out, sc, 10);\n            if r >= 0 {\n                r = wname_lit(out, sc, "nullif");\n            }\n            if r >= 0 {\n                r = w8(out, sc, 1);\n            }', '            r = w8(out, sc, 1);'),
-    ('drivers: (6ey) no error at Parse for a parameter of no type', 'src/pinfer.cho', '            if s[0] >= 2 {\n                out[0] = s[0];', '            if false {\n                out[0] = s[0];'),
-    ('drivers: (6ey) a text in doubt is not written', 'src/pinfer.cho', '                        if s[10 + k] == 3 {\n                            flag = 0;', '                        if false {\n                            flag = 0;'),
-    ('drivers: (6ey) an inferred type is not written', 'src/pinfer.cho', '                        build.put_be(tys, 4 * (k - 1), oid_of(s[10 + k]) + flag, 4);', '                        build.put_be(tys, 4 * (k - 1), flag, 4);'),
+    ('drivers: (6ey) no error at Parse for a parameter of no type', 'src/pparts.cho', '            if s[0] >= 2 {\n                out[0] = s[0];', '            if false {\n                out[0] = s[0];'),
+    ('drivers: (6ey) a text in doubt is not written', 'src/pparts.cho', '                        if s[10 + k] == 3 {\n                            flag = 0;', '                        if false {\n                            flag = 0;'),
+    ('drivers: (6ey) an inferred type is not written', 'src/pparts.cho', '                        build.put_be(tys, 4 * (k - 1), pinfer.oid_of(s[10 + k]) + flag, 4);', '                        build.put_be(tys, 4 * (k - 1), flag, 4);'),
     ('drivers: (6ey) a comparison types its parameter text', 'src/pinfer.cho', '    } else if comparable(t) {\n        coerce(s, k, t);\n    } else {\n        give_up(s);\n    }\n    return 0;\n}', '    } else if comparable(t) {\n        coerce(s, k, 3);\n    } else {\n        give_up(s);\n    }\n    return 0;\n}'),
     ('drivers: (6ey) a use left unknown is 42P18', 'src/pinfer.cho', '            s[0] = 4;', '            s[0] = 2;'),
     ('drivers: (6ey) a parameter no use types is typed', 'src/pinfer.cho', '        if s[10 + k] == 0 {\n            s[0] = 2;', '        if false {\n            s[0] = 2;'),
-    ("drivers: (6ey) an error after one PostgreSQL's Parse may raise is said", 'src/pinfer.cho', '    if s[6] != 0 && s[0] >= 2 {\n        s[0] = 1;', '    if false {\n        s[0] = 1;'),
-    ('drivers: (6ey) a cast of more words is the type of its first', 'src/pinfer.cho', 'parse.kw(sql, toks, i + 3, nt, "with") || ', ''),
+    ("drivers: (6ey) an error after one PostgreSQL's Parse may raise is said", 'src/pparts.cho', '    if s[6] != 0 && s[0] >= 2 {\n        s[0] = 1;', '    if false {\n        s[0] = 1;'),
+    ('drivers: (6ey) a cast of more words is the type of its first', 'src/pparts.cho', 'parse.kw(sql, toks, i + 3, nt, "with") || ', ''),
+    # parameters of no type in the parts of a statement and beside aggregates (docs/m3-engine.md 6ez): held to tests/engine_drivers.py, beside PostgreSQL
+    ('drivers: (6ez) the left side of a UNION is not typed', 'src/pparts.cho', '    pinfer.coerce(s, lk, t);\n', ''),
+    ('drivers: (6ez) the right side of a UNION is not typed', 'src/pparts.cho', '    pinfer.coerce(s, rk, t);\n', ''),
+    ('drivers: (6ez) two sides of no type are an integer', 'src/pparts.cho', '    } else if lt <= 0 && rt <= 0 && lt != 0 - 1 && rt != 0 - 1 {\n        t = 3;', '    } else if lt <= 0 && rt <= 0 && lt != 0 - 1 && rt != 0 - 1 {\n        t = 5;'),
+    ("drivers: (6ez) a UNION's LIMIT is an integer", 'src/pparts.cho', '                pinfer.coerce(s, v, 1);', '                pinfer.coerce(s, v, 5);'),
+    ("drivers: (6ez) a UNION's SELECTs make their items text", 'src/pparts.cho', '            analyze(p, w, sub, root, sl, out[0..n], s, false);', '            analyze(p, w, sub, root, sl, out[0..n], s, true);'),
+    ('drivers: (6ez) INTERSECT is read as a UNION', 'src/pparts.cho', '            if !parse.kw(sql, tk, j, nt, "union") {', '            if false {'),
+    ('drivers: (6ez) an EXISTS is a scalar subquery', 'src/pparts.cho', '        return k_exists();', '        return k_scalar();'),
+    ('drivers: (6ez) a correlated subquery is not followed beside its statement', 'src/pparts.cho', '                if s[0] == 1 && (kind == k_scalar() || kind == k_exists()) && unread(', '                if false && (kind == k_scalar() || kind == k_exists()) && unread('),
+    ("drivers: (6ez) a correlated subquery's statement's tables are put after its FROM's as a FROM", 'src/pparts.cho', '    if had {\n        o = subq.put_text(out, o, " , ");', '    if false {\n        o = subq.put_text(out, o, " , ");'),
+    ('drivers: (6ez) a parameter in two parts is followed', 'src/pparts.cho', '                if pof[v] >= 0 && pof[v] != cur {', '                if false {'),
+    ("drivers: (6ez) a subquery's type is an integer", 'src/pparts.cho', '                if s[0] == 0 && s[399] >= 1 {\n                    pt[10 * i + 6] = s[700];', '                if s[0] == 0 && s[399] >= 1 {\n                    pt[10 * i + 6] = 5;'),
+    ('drivers: (6ez) a count is an integer', 'src/pinfer.cho', '    if name_is(e, at, n, "count") && ops == 1 {\n        return 1;', '    if name_is(e, at, n, "count") && ops == 1 {\n        return 5;'),
+    ("drivers: (6ez) a sum of integers is an integer", 'src/pinfer.cho', '        if a == 5 || a == 6 {\n            return 1;', '        if a == 5 || a == 6 {\n            return 5;'),
+    ('drivers: (6ez) a max is a text', 'src/pinfer.cho', '&& followed(a) > 0 {\n        return a;', '&& followed(a) > 0 {\n        return 3;'),
+    ("drivers: (6ez) an aggregate's DISTINCT is a type not followed", 'src/pinfer.cho', '        return 0 - 5;', '        return 0 - 1;'),
+    ("drivers: (6ez) a UNION's LIMIT is written", 'src/pparts.cho', '            s[200 + v] = s[200 + v] + 1;\n            pinfer.doubt(s);', '            s[200 + v] = s[200 + v] + 1;'),
+    ('drivers: (6ez) a grouping PostgreSQL refuses is not in doubt', 'src/pinfer.cho', '            if !ok {\n                doubt(s);', '            if false {\n                doubt(s);'),
+    ('drivers: (6ez) a column outside an aggregate and the keys is grouped', 'src/pgroup.cho', '        } else if int_of(e[q]) == 0 {\n            return false;', '        } else if false {\n            return false;'),
+    ('drivers: (6ez) a key that numbers an item is not the item', 'src/pgroup.cho', '        if k > 0 {\n            at = nth(e, items_at, ni, k, 0);', '        if false {\n            at = nth(e, items_at, ni, k, 0);'),
+    ('drivers: (6ez) an aggregate beside a null is never answered', 'src/execs.cho', ' && has_call(e, at, end) && !aggd.quiet(e, at, end);', ' && has_call(e, at, end);'),
+    ('drivers: (6ez) an aggregate of a column can raise', 'src/aggd.cho', '            if ops != 1 || arg >= to || int_of(e[arg]) != 6 && int_of(e[arg]) != 0 {', '            if ops != 1 || arg >= to || int_of(e[arg]) != 6 {'),
     ('drivers: (6ey) the Bind reads no value', 'src/messages.cho', '            let v = pgin.verdict(ar[va..va + l], oid);', '            let v = 0;'),
     ('drivers: (6ey) a value out of range is one of no syntax', 'src/messages.cho', '        if verdict == 1 {', '        if verdict != 0 {'),
     ('drivers: (6ey) the Bind reads past a type it does not follow', 'src/messages.cho', '            if !pgin.reads(oid) {\n                k = nv;', '            if false {\n                k = nv;'),
@@ -6529,7 +6553,7 @@ def run_wire(cancho):
     srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
-    served = ("pinfer.cho", "pgin.cho", "messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
+    served = ("pgroup.cho", "pinfer.cho", "pparts.cho", "pgin.cho", "messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -6598,7 +6622,7 @@ SHADOW_ENGINE_TEEONLY = [
 ENGINE_SRCS = ("lex", "estr", "parse", "stmt", "lower", "colname", "outnames", "apart", "state", "commit", "build", "time", "row", "regex", "bytefn", "interval", "tochar", "jsonb", "json", "eval", "calls", "numeric", "pager",
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "bounds", "aggd", "oagg", "checks", "refs", "gencol",
                "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "pgpat", "pgsys", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "pglists", "sessq", "jdbcrows", "pgtypes", "jdbcmore", "jdbcmeta", "pgcat",
-               "front", "temp", "wipe", "drive", "everdict", "facts", "session", "wire", "cut", "pinfer", "pgin", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
+               "front", "temp", "wipe", "drive", "everdict", "facts", "session", "wire", "cut", "pgroup", "pinfer", "pparts", "pgin", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
                "merge", "tlsio", "tlsid")
 
 
@@ -6936,7 +6960,7 @@ def run_engine(cancho):
             print("MUTANT_SLICE: %s is not K/N with 0 <= K < N" % part)
             return 1
         table = table[k::n]
-    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "pinfer.cho", "pgin.cho", "ir.cho")
+    srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho", "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "pgroup.cho", "pinfer.cho", "pparts.cho", "pgin.cho", "ir.cho")
 
     def one(mutant):
         label, rel, old, new = mutant

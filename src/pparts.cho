@@ -1,0 +1,923 @@
+edition 9;
+module cdb.pparts;
+
+import cdb.commit;
+import cdb.exec;
+import cdb.pager;
+import cdb.lex;
+import cdb.parse;
+import cdb.stmt;
+import cdb.lower;
+import cdb.nofrom;
+import cdb.subq;
+import cdb.build;
+import cdb.wire;
+import cdb.cut;
+import cdb.jdbcmeta;
+import cdb.pinfer;
+
+// SPDX-License-Identifier: EUPL-1.2
+// Copyright (c) 2026 Alpibru S.L.
+// A statement in parts, its parameters of no type typed as PostgreSQL 16 types them (docs/m3-engine.md 6ey, 6ez). src/pinfer.cho follows one SELECT, INSERT,
+// UPDATE or DELETE over its IR; a statement with subqueries, derived tables, a UNION or a WITH does not lower whole, so this file cuts it into parts: the
+// statement, each subquery (a scalar one, an IN's, an EXISTS's, a derived table's, a WITH's), and each SELECT of a UNION. Each part is followed on its own,
+// innermost first, a subquery written in its part's place as what PostgreSQL reads there: a scalar or an IN's as a null of its first column's type
+// (`(cast(null as integer))`; PostgreSQL makes a subquery's items left of no type `text`), an EXISTS as `true`. A UNION's SELECTs are followed with their
+// items left of no type, then each column typed by `select_common_type` two by two from the left, as `transformSetOperationTree` types it, a parameter of
+// no type among them made the column's type. A parameter is followed only when all its uses are in one part (and one SELECT of a UNION): the order
+// PostgreSQL reads parts in is then no matter. What is not followed (a part that does not lower with a parameter of its own in it: a derived table's or a
+// WITH's statement, a correlated subquery that does not lower beside its statement's tables, INTERSECT, EXCEPT, ANY, LATERAL, a WITH inside a subquery)
+// gives no type, and the statement is as before 6ey: its Describe refused `untyped-parameter`.
+
+// The kinds of a part (an IN's subquery is a scalar one: `x in (cast(null as t))` reads as `x = any (...)` does).
+fn k_top() -> [] int {
+    return 0;
+}
+
+fn k_scalar() -> [] int {
+    return 1;
+}
+
+fn k_exists() -> [] int {
+    return 3;
+}
+
+fn k_derived() -> [] int {
+    return 4;
+}
+
+fn k_cte() -> [] int {
+    return 5;
+}
+
+// How many parts a statement may have.
+fn most_parts() -> [] int {
+    return 32;
+}
+
+// The number `$k` the parameter token `i` names.
+fn param_number[&q, &t](sql: &q [byte], toks: &t [int], i: int) -> [] int {
+    var v = 0;
+    var j = 1;
+    while j < toks[4 * i + 2] && v < 100000 {
+        v = v * 10 + int_of(sql[toks[4 * i + 1] + j]) - '0';
+        j = j + 1;
+    }
+    return v;
+}
+
+// Where the statement is one this file does not follow: the type of parameter `k` when each of its uses in `sql` (of `nt` tokens in `toks`) is a cast of it
+// to the same type this file names (`$k::integer`, ...), which PostgreSQL gives it whatever the order it reads them in; else -1 (none, or a use of another).
+fn cast_everywhere[&q, &t](sql: &q [byte], toks: &t [int], nt: int, k: int) -> [] int {
+    var t = 0 - 1;
+    var i = 0;
+    while i < nt {
+        if parse.tkind(toks, i) == lex.t_param() && param_number(sql, toks, i) == k {
+            if i + 2 >= nt || parse.tkind(toks, i + 1) != lex.t_cast() || parse.tkind(toks, i + 2) != lex.t_ident() {
+                return 0 - 1;
+            }
+            let c = pinfer.cast_type(sql, parse.tstart(toks, i + 2), parse.tlen(toks, i + 2));
+            if c < 1 || t >= 0 && c != t {
+                return 0 - 1;
+            }
+            // (a name of more words, a length or an array is another type)
+            if i + 3 < nt && (parse.kw(sql, toks, i + 3, nt, "with") || parse.kw(sql, toks, i + 3, nt, "without") || parse.kw(sql, toks, i + 3, nt, "varying") || parse.kw(sql, toks, i + 3, nt, "precision") || parse.tkind(toks, i + 3) == lex.t_punct() && (int_of(sql[parse.tstart(toks, i + 3)]) == '(' || int_of(sql[parse.tstart(toks, i + 3)]) == '[' || int_of(sql[parse.tstart(toks, i + 3)]) == '.')) {
+                return 0 - 1;
+            }
+            t = c;
+        }
+        i = i + 1;
+    }
+    return t;
+}
+
+// The name of the type `t` in a cast, or empty for one this file does not write.
+fn type_name(t: int) -> [] &static [byte] {
+    if t == 1 {
+        return "bigint";
+    }
+    if t == 2 {
+        return "boolean";
+    }
+    if t == 3 {
+        return "text";
+    }
+    if t == 5 {
+        return "integer";
+    }
+    if t == 6 {
+        return "smallint";
+    }
+    if t == 7 {
+        return "timestamp";
+    }
+    if t == 8 {
+        return "timestamptz";
+    }
+    if t == 19 {
+        return "varchar";
+    }
+    if t == 30 {
+        return "numeric";
+    }
+    return "";
+}
+
+fn is_punct[&q, &t](sql: &q [byte], toks: &t [int], i: int, n: int, c: int) -> [] bool {
+    return subq.tok_is(sql, toks, i, n, c);
+}
+
+fn setop_word[&q, &t](sql: &q [byte], toks: &t [int], i: int, n: int) -> [] bool {
+    return parse.kw(sql, toks, i, n, "union") || parse.kw(sql, toks, i, n, "intersect") || parse.kw(sql, toks, i, n, "except");
+}
+
+// The nearest word before token `j` at its depth of parentheses (from `a`) that says which clause it is in: its token, or -1.
+fn clause_before[&q, &t](sql: &q [byte], toks: &t [int], j: int, a: int, n: int) -> [] int {
+    var depth = 0;
+    var k = j - 1;
+    while k >= a {
+        if is_punct(sql, toks, k, n, ')') {
+            depth = depth + 1;
+        } else if is_punct(sql, toks, k, n, '(') {
+            if depth == 0 {
+                return 0 - 1;
+            }
+            depth = depth - 1;
+        } else if depth == 0 && (parse.kw(sql, toks, k, n, "from") || parse.kw(sql, toks, k, n, "where") || parse.kw(sql, toks, k, n, "select") || parse.kw(sql, toks, k, n, "on") || parse.kw(sql, toks, k, n, "group") || parse.kw(sql, toks, k, n, "having") || parse.kw(sql, toks, k, n, "order") || parse.kw(sql, toks, k, n, "set") || parse.kw(sql, toks, k, n, "values") || parse.kw(sql, toks, k, n, "returning")) {
+            return k;
+        }
+        k = k - 1;
+    }
+    return 0 - 1;
+}
+
+// Whether the tokens `a` and `b` are the same name (an unquoted one whatever its case).
+fn same_name[&q, &t](sql: &q [byte], toks: &t [int], a: int, b: int) -> [] bool {
+    if toks[4 * a] != toks[4 * b] || toks[4 * a + 2] != toks[4 * b + 2] || toks[4 * a] != lex.t_ident() && toks[4 * a] != lex.t_quoted() {
+        return false;
+    }
+    let quoted = toks[4 * a] == lex.t_quoted();
+    var i = 0;
+    while i < toks[4 * a + 2] {
+        var x = int_of(sql[toks[4 * a + 1] + i]);
+        var y = int_of(sql[toks[4 * b + 1] + i]);
+        if !quoted && x >= 'A' && x <= 'Z' {
+            x = x + 32;
+        }
+        if !quoted && y >= 'A' && y <= 'Z' {
+            y = y + 32;
+        }
+        if x != y {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The statement `text` (a part, its subqueries written in their places) followed by src/pinfer.cho: a SELECT, INSERT, UPDATE or DELETE, with or without a
+// FROM, its items left of no type made `text` or not (`resolve`: not for a SELECT of a UNION). Its items' types are then from `s[700]`, `s[399]` of them.
+fn analyze[&z, &q, &b, &t, &s](p: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, root: int, sl: int, text: &t [byte], s: &!s [int], resolve: bool) -> [file_read] int {
+    s[399] = 0;
+    if 4 * (len(text) + 8) > len(contents(sub.tb)) {
+        return pinfer.give_up(s);
+    }
+    let nt = lex.tokenize(text, contents(sub.tb));
+    if nt < 1 {
+        return pinfer.give_up(s);
+    }
+    parse.reset(contents(sub.st));
+    let q0 = stmt.statement(text, contents(sub.tb), 0, nt, contents(sub.nb), contents(sub.kb), contents(sub.vb), contents(sub.ob), contents(sub.gb), contents(sub.cb), contents(sub.st));
+    if q0 < 0 {
+        return pinfer.give_up(s);
+    }
+    let top = contents(sub.st)[2];
+    let head = contents(sub.nb)[6 * top];
+    if head == parse.n_select() && nofrom.shape(contents(sub.nb), contents(sub.kb), top) {
+        return pinfer.no_from(p, w, root, s, sub, text, top, resolve);
+    }
+    if head != parse.n_select() && (!resolve || head != parse.n_insert() && head != parse.n_update() && head != parse.n_delete()) {
+        return pinfer.give_up(s);
+    }
+    let ln = lower.lower(text, contents(sub.tb), contents(sub.nb), contents(sub.kb), top, contents(sub.schema)[0..sl], contents(sub.rb), contents(sub.ir), contents(sub.sc));
+    if ln < 1 {
+        return pinfer.give_up(s);
+    }
+    // (an INSERT ... SELECT is the pass's; a RETURNING is lowered on its own, as `drive.run` lowers it)
+    let rn = contents(sub.nb)[6 * top + 5];
+    if head == parse.n_insert() && contents(sub.nb)[6 * top + 1] > 0 {
+        return pinfer.give_up(s);
+    }
+    if !resolve {
+        return pinfer.select(p, w, root, s, contents(sub.ir)[0..ln], contents(sub.sc), false, false);
+    }
+    region rr {
+        let ir2 = alloc_slice[rr](32768, byte_of(0));
+        let sc2 = alloc_slice[rr](1024, 0);
+        var l2 = 0;
+        if head != parse.n_select() && rn >= 0 {
+            l2 = lower.lower(text, contents(sub.tb), contents(sub.nb), contents(sub.kb), rn, contents(sub.schema)[0..sl], contents(sub.rb), ir2, sc2);
+        }
+        if l2 < 0 {
+            pinfer.give_up(s);
+        } else {
+            pinfer.statement(p, w, root, s, contents(sub.ir)[0..ln], contents(sub.sc), ir2[0..l2], sc2);
+        }
+    }
+    return 0;
+}
+
+// The text of tokens `a` to `b` (not `b`) of `sql`, part `i`'s, into `out` from `from`, each of its subqueries written as what PostgreSQL reads in its place:
+// where it ends, or -1 (a subquery whose type is not known).
+fn written[&q, &t, &g, &o](sql: &q [byte], tk: &t [int], nt: int, a: int, b: int, i: int, pt: &g [int], np: int, out: &!o [byte], from: int) -> [] int {
+    var o = from;
+    var pos = subq.raw_at(tk, a, nt, len(sql));
+    var c = i + 1;
+    while c < np && o >= 0 {
+        let open = pt[10 * c + 4];
+        if pt[10 * c + 3] == i && open >= a && open < b {
+            let kind = pt[10 * c + 2];
+            var start = subq.raw_at(tk, open, nt, len(sql));
+            if kind == k_exists() {
+                start = subq.raw_at(tk, pt[10 * c + 5], nt, len(sql));
+            }
+            o = subq.put_range(sql, pos, start, out, o);
+            if o >= 0 && o + 40 > len(out) {
+                o = 0 - 1;
+            }
+            if o < 0 {
+                return 0 - 1;
+            }
+            if kind == k_exists() {
+                o = subq.put_text(out, o, " true ");
+            } else if kind == k_scalar() {
+                let name = type_name(pt[10 * c + 6]);
+                if len(name) == 0 {
+                    return 0 - 1;
+                }
+                o = subq.put_text(out, o, "(cast(null as ");
+                o = subq.put_text(out, o, name);
+                o = subq.put_text(out, o, "))");
+            } else {
+                return 0 - 1;
+            }
+            pos = subq.raw_at(tk, pt[10 * c + 1] + 1, nt, len(sql));
+        }
+        c = c + 1;
+    }
+    return subq.put_range(sql, pos, subq.raw_at(tk, b, nt, len(sql)), out, o);
+}
+
+// Part `i` (tokens `pt[10i]` to `pt[10i + 1]`) followed: its first column's type into `pt[10i + 6]` (-1 if it is not known). A UNION's SELECTs each followed with
+// their items left of no type, then typed together two by two from the left.
+fn follow[&z, &q, &b, &x, &t, &g, &w, &s](p: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, root: int, sl: int, sql: &x [byte], tk: &t [int], nt: int, i: int, pt: &!g [int], np: int, owner: &w [int], s: &!s [int]) -> [file_read] int {
+    let a = pt[10 * i];
+    let z = pt[10 * i + 1];
+    // the SELECTs of a UNION at this part's depth
+    var arms = 1;
+    var depth = 0;
+    var j = a;
+    while j < z {
+        if is_punct(sql, tk, j, nt, '(') {
+            depth = depth + 1;
+        } else if is_punct(sql, tk, j, nt, ')') {
+            depth = depth - 1;
+        } else if depth == 0 && setop_word(sql, tk, j, nt) {
+            if !parse.kw(sql, tk, j, nt, "union") {
+                // (INTERSECT and EXCEPT, which the engine does not run)
+                return pinfer.give_up(s);
+            }
+            arms = arms + 1;
+        }
+        j = j + 1;
+    }
+    var r = 0;
+    region g {
+        let out = alloc_slice[g](2 * len(sql) + 48 * np + 64, byte_of(0));
+        if arms == 1 {
+            let n = written(sql, tk, nt, a, z, i, pt, np, out, 0);
+            if n < 0 {
+                r = pinfer.give_up(s);
+            } else {
+                analyze(p, w, sub, root, sl, out[0..n], s, true);
+                let kind = pt[10 * i + 2];
+                if s[0] == 1 && (kind == k_scalar() || kind == k_exists()) && unread(sql, tk, a, z, owner, i, s) {
+                    // a correlated subquery: followed again with its statement's tables beside its own, which give its columns their types
+                    s[0] = 0;
+                    let m = beside(sql, tk, nt, i, pt, np, out);
+                    if m < 0 {
+                        r = pinfer.give_up(s);
+                    } else {
+                        analyze(p, w, sub, root, sl, out[0..m], s, true);
+                    }
+                }
+                if s[0] == 0 && s[399] >= 1 {
+                    pt[10 * i + 6] = s[700];
+                }
+            }
+        } else {
+            r = union_of(p, w, sub, root, sl, sql, tk, nt, i, pt, np, owner, s, out);
+        }
+    }
+    return r;
+}
+
+// Whether no parameter of part `i` (tokens `a` to `z`) was read: the part did not lower (`s[200 + k]`, its uses in the IR).
+fn unread[&x, &t, &w, &s](sql: &x [byte], tk: &t [int], a: int, z: int, owner: &w [int], i: int, s: &s [int]) -> [] bool {
+    var k = a;
+    while k < z {
+        if tk[4 * k] == lex.t_param() && owner[k] == i {
+            let v = param_number(sql, tk, k);
+            if v >= 1 && v <= pinfer.most() && s[200 + v] != 0 {
+                return false;
+            }
+        }
+        k = k + 1;
+    }
+    return true;
+}
+
+// The clause words that end a FROM.
+fn ends_from[&q, &t](sql: &q [byte], tk: &t [int], i: int, nt: int) -> [] bool {
+    return parse.kw(sql, tk, i, nt, "where") || parse.kw(sql, tk, i, nt, "group") || parse.kw(sql, tk, i, nt, "having") || parse.kw(sql, tk, i, nt, "order") || parse.kw(sql, tk, i, nt, "limit") || parse.kw(sql, tk, i, nt, "offset") || parse.kw(sql, tk, i, nt, "returning") || parse.kw(sql, tk, i, nt, "set") || setop_word(sql, tk, i, nt);
+}
+
+// The tables of part `c`'s statement: the tokens after its FROM (or its UPDATE) at its depth, to the clause after them; (-1, -1) if they are not names, aliases
+// and commas alone (a join, a derived table).
+fn tables_of[&q, &t, &g](sql: &q [byte], tk: &t [int], nt: int, c: int, pt: &g [int]) -> [] (int, int) {
+    let a = pt[10 * c];
+    let z = pt[10 * c + 1];
+    var f = 0 - 1;
+    var depth = 0;
+    var j = a;
+    while j < z && f < 0 {
+        if is_punct(sql, tk, j, nt, '(') {
+            depth = depth + 1;
+        } else if is_punct(sql, tk, j, nt, ')') {
+            depth = depth - 1;
+        } else if depth == 0 && (parse.kw(sql, tk, j, nt, "from") || j == a && parse.kw(sql, tk, j, nt, "update")) {
+            f = j + 1;
+        }
+        j = j + 1;
+    }
+    if f < 0 {
+        return (0 - 1, 0 - 1);
+    }
+    var e = f;
+    while e < z && !ends_from(sql, tk, e, nt) {
+        let kd = tk[4 * e];
+        if kd != lex.t_ident() && kd != lex.t_quoted() && !is_punct(sql, tk, e, nt, ',') && !is_punct(sql, tk, e, nt, '.') || parse.kw(sql, tk, e, nt, "join") || parse.kw(sql, tk, e, nt, "on") {
+            return (0 - 1, 0 - 1);
+        }
+        e = e + 1;
+    }
+    if e == f {
+        return (0 - 1, 0 - 1);
+    }
+    return (f, e);
+}
+
+// Part `i`'s text into `out` with its statement's tables beside its own: `, <tables>` after its FROM's, or ` from <tables>` where a FROM would be. Where it
+// ends, or -1.
+fn beside[&q, &t, &g, &o](sql: &q [byte], tk: &t [int], nt: int, i: int, pt: &g [int], np: int, out: &!o [byte]) -> [] int {
+    let (f, e) = tables_of(sql, tk, nt, pt[10 * i + 3], pt);
+    if f < 0 {
+        return 0 - 1;
+    }
+    let a = pt[10 * i];
+    let z = pt[10 * i + 1];
+    // where they go: after this part's FROM, or where its FROM would be
+    var at = z;
+    var had = false;
+    var depth = 0;
+    var j = a + 1;
+    while j < z && at == z {
+        if is_punct(sql, tk, j, nt, '(') {
+            depth = depth + 1;
+        } else if is_punct(sql, tk, j, nt, ')') {
+            depth = depth - 1;
+        } else if depth == 0 && parse.kw(sql, tk, j, nt, "from") {
+            had = true;
+        } else if depth == 0 && ends_from(sql, tk, j, nt) {
+            at = j;
+        }
+        j = j + 1;
+    }
+    var o = written(sql, tk, nt, a, at, i, pt, np, out, 0);
+    if o < 0 || o + 8 + subq.raw_at(tk, e, nt, len(sql)) - subq.raw_at(tk, f, nt, len(sql)) > len(out) {
+        return 0 - 1;
+    }
+    if had {
+        o = subq.put_text(out, o, " , ");
+    } else {
+        o = subq.put_text(out, o, " from ");
+    }
+    o = subq.put_range(sql, subq.raw_at(tk, f, nt, len(sql)), subq.raw_at(tk, e, nt, len(sql)), out, o);
+    if o < 0 || o + 1 > len(out) {
+        return 0 - 1;
+    }
+    o = subq.put_text(out, o, " ");
+    return written(sql, tk, nt, at, z, i, pt, np, out, o);
+}
+
+// Where the ORDER BY, LIMIT and OFFSET of a UNION (tokens `a` to `z`) begin, which are the UNION's and not its last SELECT's: a parameter of no type that is a
+// LIMIT or an OFFSET is a `bigint` (`transformLimitClause`), any other in them is not followed (-1).
+fn trailing[&q, &t, &s](sql: &q [byte], tk: &t [int], nt: int, a: int, z: int, s: &!s [int]) -> [] int {
+    var last = a;
+    var depth = 0;
+    var j = a;
+    while j < z {
+        if is_punct(sql, tk, j, nt, '(') {
+            depth = depth + 1;
+        } else if is_punct(sql, tk, j, nt, ')') {
+            depth = depth - 1;
+        } else if depth == 0 && setop_word(sql, tk, j, nt) {
+            last = j;
+        }
+        j = j + 1;
+    }
+    var t = z;
+    depth = 0;
+    j = last;
+    while j < z && t == z {
+        if is_punct(sql, tk, j, nt, '(') {
+            depth = depth + 1;
+        } else if is_punct(sql, tk, j, nt, ')') {
+            depth = depth - 1;
+        } else if depth == 0 && (parse.kw(sql, tk, j, nt, "order") || parse.kw(sql, tk, j, nt, "limit") || parse.kw(sql, tk, j, nt, "offset") || parse.kw(sql, tk, j, nt, "fetch")) {
+            t = j;
+        }
+        j = j + 1;
+    }
+    j = t;
+    while j < z {
+        if tk[4 * j] == lex.t_param() {
+            let v = param_number(sql, tk, j);
+            if v < 1 || v > pinfer.most() || !(parse.kw(sql, tk, j - 1, nt, "limit") || parse.kw(sql, tk, j - 1, nt, "offset")) {
+                return 0 - 1;
+            }
+            // (a use in the IR, of no type until it is coerced; the pass does not take a cast there, so the types are not written: in doubt)
+            s[200 + v] = s[200 + v] + 1;
+            pinfer.doubt(s);
+            if s[10 + v] == 0 {
+                s[100 + v] = s[100 + v] + 1;
+                pinfer.coerce(s, v, 1);
+            } else if s[10 + v] != 1 && pinfer.category(s[10 + v]) != 1 {
+                pinfer.doubt(s);
+            }
+        }
+        j = j + 1;
+    }
+    return t;
+}
+
+// The SELECTs of the UNION that is part `i`, each written into `out` and followed, their columns typed together as `transformSetOperationTree` does.
+fn union_of[&z, &q, &b, &x, &t, &g, &w, &s, &o](p: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, root: int, sl: int, sql: &x [byte], tk: &t [int], nt: int, i: int, pt: &!g [int], np: int, owner: &w [int], s: &!s [int], out: &!o [byte]) -> [file_read] int {
+    let a = pt[10 * i];
+    let z = trailing(sql, tk, nt, a, pt[10 * i + 1], s);
+    if z < 0 {
+        return pinfer.give_up(s);
+    }
+    region u {
+        // each column's type so far (from `acc[0]`), and the parameter of no type it is (from `acc[300]`); how many columns
+        let acc = alloc_slice[u](600, 0);
+        let seen = alloc_slice[u](pinfer.most() + 1, 0 - 1);
+        var cols = 0 - 1;
+        var x = a;
+        var arm = 0;
+        while x < z && s[0] == 0 {
+            var y = x;
+            var depth = 0;
+            while y < z && !(depth == 0 && setop_word(sql, tk, y, nt)) {
+                if is_punct(sql, tk, y, nt, '(') {
+                    depth = depth + 1;
+                } else if is_punct(sql, tk, y, nt, ')') {
+                    depth = depth - 1;
+                }
+                y = y + 1;
+            }
+            var x0 = x;
+            var y0 = y;
+            if is_punct(sql, tk, x0, nt, '(') && subq.after_close(sql, tk, x0, nt) == y0 {
+                x0 = x0 + 1;
+                y0 = y0 - 1;
+            }
+            // (a parameter in two SELECTs of the UNION: the order PostgreSQL types them in is not followed)
+            var k = x0;
+            while k < y0 {
+                if tk[4 * k] == lex.t_param() && owner[k] == i {
+                    let v = param_number(sql, tk, k);
+                    if v >= 1 && v <= pinfer.most() {
+                        if seen[v] >= 0 && seen[v] != arm {
+                            return pinfer.give_up(s);
+                        }
+                        seen[v] = arm;
+                    }
+                }
+                k = k + 1;
+            }
+            let n = written(sql, tk, nt, x0, y0, i, pt, np, out, 0);
+            if n < 0 {
+                return pinfer.give_up(s);
+            }
+            analyze(p, w, sub, root, sl, out[0..n], s, false);
+            if s[0] == 0 {
+                if cols < 0 {
+                    cols = s[399];
+                    var c = 0;
+                    while c < cols {
+                        acc[c] = s[700 + c];
+                        acc[300 + c] = s[400 + c];
+                        c = c + 1;
+                    }
+                } else if cols != s[399] {
+                    // (PostgreSQL's 42601: each SELECT of a UNION has as many columns)
+                    return pinfer.give_up(s);
+                } else {
+                    var c = 0;
+                    while c < cols {
+                        acc[c] = pair(s, acc[c], acc[300 + c], s[700 + c], s[400 + c]);
+                        acc[300 + c] = 0;
+                        c = c + 1;
+                    }
+                }
+            }
+            x = y + 1;
+            if parse.kw(sql, tk, x, nt, "all") || parse.kw(sql, tk, x, nt, "distinct") {
+                x = x + 1;
+            }
+            arm = arm + 1;
+        }
+        if s[0] == 0 && cols >= 1 && acc[0] > 0 {
+            pt[10 * i + 6] = acc[0];
+        }
+    }
+    return 0;
+}
+
+// The type of a UNION's column whose two sides are of types `lt` and `rt` (0 a null or a parameter of no type, `lk` and `rk` the parameter, -4 a string
+// of no type): `select_common_type` of the two, each of no type made it.
+fn pair[&s](s: &!s [int], lt: int, lk: int, rt: int, rk: int) -> [] int {
+    var t = 0 - 1;
+    if lt > 0 && rt > 0 {
+        t = pinfer.pick(lt, rt);
+    } else if lt > 0 && rt <= 0 && rt != 0 - 1 {
+        t = lt;
+    } else if rt > 0 && lt <= 0 && lt != 0 - 1 {
+        t = rt;
+    } else if lt <= 0 && rt <= 0 && lt != 0 - 1 && rt != 0 - 1 {
+        t = 3;
+    }
+    if t < 0 {
+        // (a type this file does not follow, or two categories: PostgreSQL's 42804)
+        if lk > 0 || rk > 0 {
+            pinfer.give_up(s);
+        }
+        pinfer.doubt(s);
+        return 0 - 1;
+    }
+    pinfer.coerce(s, lk, t);
+    pinfer.coerce(s, rk, t);
+    if (lt == 0 - 4 || rt == 0 - 4) && pinfer.category(t) != 2 {
+        // (a string read as the column's type, at the Parse)
+        pinfer.doubt(s);
+    }
+    return t;
+}
+
+// The types of the parameters of `sql`, whose tables are in the tree `root`, into `s` (`decl[k]`: the type a Parse declared parameter `k`, 0 none,
+// for `k` up to `n`): `s[0]` as src/pinfer.cho says; when it is 0, `s[10 + k]` is each parameter's type.
+pub fn infer[&z, &q, &b, &t, &d, &s](p: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, root: int, sql: &t [byte], decl: &d [int], n: int, s: &!s [int]) -> [file_read] int {
+    var z = 0;
+    while z < len(s) {
+        s[z] = 0;
+        z = z + 1;
+    }
+    if n > pinfer.most() || len(s) < 1024 || len(decl) <= n {
+        return pinfer.give_up(s);
+    }
+    var k = 1;
+    while k <= n {
+        s[10 + k] = decl[k];
+        k = k + 1;
+    }
+    let sl = exec.schema(p, w, root, contents(sub.schema));
+    if sl < 0 || 4 * (len(sql) + 8) > len(contents(sub.tb)) {
+        return pinfer.give_up(s);
+    }
+    let nt = lex.tokenize(sql, contents(sub.tb));
+    if nt < 1 {
+        return pinfer.give_up(s);
+    }
+    region g {
+        let tk = alloc_slice[g](4 * nt + 4, 0);
+        var i = 0;
+        while i < 4 * nt {
+            tk[i] = contents(sub.tb)[i];
+            i = i + 1;
+        }
+        // per part: its first and end token, kind, parent, opening parenthesis, the EXISTS before it, its first column's type, whether a parameter is its own
+        let pt = alloc_slice[g](10 * most_parts(), 0 - 1);
+        let owner = alloc_slice[g](nt + 1, 0 - 1);
+        let np = parts(sql, tk, nt, pt, owner, s, n);
+        if np > 0 && s[0] == 0 {
+            var c = np - 1;
+            while c >= 0 && s[0] == 0 {
+                pt[10 * c + 6] = 0 - 1;
+                // (a part with a derived table, a WITH's query or a subquery of no known type in it does not lower: `written`)
+                if pt[10 * c + 8] == 0 {
+                    follow(p, w, sub, root, sl, sql, tk, nt, c, pt, np, owner, s);
+                    if s[0] == 1 && pt[10 * c + 7] == 0 {
+                        // (a part with no parameter of its own that is not followed: its type is not known, which its parent needs if it has one)
+                        s[0] = 0;
+                        pt[10 * c + 6] = 0 - 1;
+                    }
+                } else if pt[10 * c + 7] != 0 {
+                    pinfer.give_up(s);
+                }
+                c = c - 1;
+            }
+        }
+    }
+    pinfer.settle(s, n);
+    // (an error PostgreSQL's Parse may raise first, 6ey 2: not this file's to say)
+    if s[6] != 0 && s[0] >= 2 {
+        s[0] = 1;
+    }
+    return 0;
+}
+
+// The parts of the statement (tokens `tk`, `nt` of them): into `pt`, 10 ints a part (its first token, the token after its last, its kind, its parent, its
+// opening parenthesis, the EXISTS before it, its first column's type, 1 if a parameter is its own, 1 if it is not to be lowered: a WITH's statement, or one
+// that names a WITH's query), each parameter token's part into `owner`, each text use counted into `s[300 + k]`. How many parts.
+fn parts[&q, &t, &g, &w, &s](sql: &q [byte], tk: &t [int], nt: int, pt: &!g [int], owner: &!w [int], s: &!s [int], n: int) -> [] int {
+    var np = 1;
+    pt[0] = 0;
+    pt[1] = nt;
+    pt[2] = k_top();
+    pt[3] = 0 - 1;
+    pt[7] = 0;
+    pt[8] = 0;
+    let with = parse.kw(sql, tk, 0, nt, "with");
+    if with {
+        pt[8] = 1;
+    }
+    region h {
+        // the parts open at each token, innermost last; the first token of each WITH query's name
+        let stack = alloc_slice[h](most_parts(), 0);
+        let names = alloc_slice[h](most_parts(), 0 - 1);
+        var nn = 0;
+        let pof = alloc_slice[h](pinfer.most() + 1, 0 - 1);
+        var sp = 1;
+        stack[0] = 0;
+        var j = 0;
+        while j < nt {
+            while sp > 1 && j >= pt[10 * stack[sp - 1] + 1] {
+                sp = sp - 1;
+            }
+            let cur = stack[sp - 1];
+            if tk[4 * j] == lex.t_param() {
+                let v = param_number(sql, tk, j);
+                if v < 1 || v > n {
+                    return pinfer.give_up(s);
+                }
+                s[300 + v] = s[300 + v] + 1;
+                owner[j] = cur;
+                if pof[v] >= 0 && pof[v] != cur {
+                    // (a parameter in two parts)
+                    return pinfer.give_up(s);
+                }
+                pof[v] = cur;
+                pt[10 * cur + 7] = 1;
+            }
+            if parse.kw(sql, tk, j, nt, "conflict") || parse.kw(sql, tk, j, nt, "lateral") || parse.kw(sql, tk, j, nt, "recursive") || j > 0 && parse.kw(sql, tk, j, nt, "with") && !is_punct(sql, tk, j + 1, nt, '(') {
+                // (an ON CONFLICT is the pass's; LATERAL, a recursive WITH and a WITH inside a statement are not followed)
+                return pinfer.give_up(s);
+            }
+            if (parse.kw(sql, tk, j, nt, "any") || parse.kw(sql, tk, j, nt, "some") || parse.kw(sql, tk, j, nt, "all") && !setop_word(sql, tk, j - 1, nt)) && is_punct(sql, tk, j + 1, nt, '(') {
+                return pinfer.give_up(s);
+            }
+            if is_punct(sql, tk, j, nt, '(') && (parse.kw(sql, tk, j + 1, nt, "select") || parse.kw(sql, tk, j + 1, nt, "with")) {
+                let kind = kind_of(sql, tk, nt, j, pt[10 * cur], cur == 0 && with && sp == 1);
+                if parse.kw(sql, tk, j + 1, nt, "with") || kind < 0 {
+                    return pinfer.give_up(s);
+                }
+                if kind > 0 {
+                    let after = subq.after_close(sql, tk, j, nt);
+                    if after < 0 || np >= most_parts() {
+                        return pinfer.give_up(s);
+                    }
+                    let c = np;
+                    np = np + 1;
+                    pt[10 * c] = j + 1;
+                    pt[10 * c + 1] = after - 1;
+                    pt[10 * c + 2] = kind;
+                    pt[10 * c + 3] = cur;
+                    pt[10 * c + 4] = j;
+                    pt[10 * c + 5] = j - 1;
+                    pt[10 * c + 6] = 0 - 1;
+                    pt[10 * c + 7] = 0;
+                    pt[10 * c + 8] = 0;
+                    stack[sp] = c;
+                    sp = sp + 1;
+                    if kind == k_cte() {
+                        let nm = cte_name(sql, tk, nt, j);
+                        if nm < 0 {
+                            return pinfer.give_up(s);
+                        }
+                        names[nn] = nm;
+                        nn = nn + 1;
+                    }
+                }
+            }
+            j = j + 1;
+        }
+        // a part that names a WITH's query is not lowered: the name would be read as a table's
+        if nn > 0 {
+            j = 0;
+            while j < nt {
+                var m = 0;
+                while m < nn {
+                    if j != names[m] && same_name(sql, tk, j, names[m]) {
+                        let c = part_of(pt, np, j);
+                        pt[10 * c + 8] = 1;
+                    }
+                    m = m + 1;
+                }
+                j = j + 1;
+            }
+        }
+    }
+    return np;
+}
+
+// The innermost part token `j` is in.
+fn part_of[&g](pt: &g [int], np: int, j: int) -> [] int {
+    var best = 0;
+    var c = 1;
+    while c < np {
+        if j >= pt[10 * c] && j < pt[10 * c + 1] {
+            best = c;
+        }
+        c = c + 1;
+    }
+    return best;
+}
+
+// The first token of the name of the WITH query whose parenthesis is token `j` (`name [(columns)] as [[not] materialized] (`), or -1.
+fn cte_name[&q, &t](sql: &q [byte], tk: &t [int], nt: int, j: int) -> [] int {
+    var k = j - 1;
+    if parse.kw(sql, tk, k, nt, "materialized") {
+        k = k - 1;
+        if parse.kw(sql, tk, k, nt, "not") {
+            k = k - 1;
+        }
+    }
+    if !parse.kw(sql, tk, k, nt, "as") {
+        return 0 - 1;
+    }
+    k = k - 1;
+    if is_punct(sql, tk, k, nt, ')') {
+        while k > 0 && !is_punct(sql, tk, k, nt, '(') {
+            k = k - 1;
+        }
+        k = k - 1;
+    }
+    if k < 1 || tk[4 * k] != lex.t_ident() && tk[4 * k] != lex.t_quoted() {
+        return 0 - 1;
+    }
+    return k;
+}
+
+// What the `(select` at token `j` is, in the part that begins at token `a`: 0 a SELECT of a UNION in parentheses (no part of its own), a kind, or -1 if this
+// file does not follow it. `with_list`: the part is a WITH's statement and the parenthesis is at its depth.
+fn kind_of[&q, &t](sql: &q [byte], tk: &t [int], nt: int, j: int, a: int, with_list: bool) -> [] int {
+    let b = j - 1;
+    if b < a || setop_word(sql, tk, b, nt) || (parse.kw(sql, tk, b, nt, "all") || parse.kw(sql, tk, b, nt, "distinct")) && setop_word(sql, tk, b - 1, nt) {
+        return 0;
+    }
+    if with_list && (parse.kw(sql, tk, b, nt, "as") || parse.kw(sql, tk, b, nt, "materialized")) {
+        return k_cte();
+    }
+    if parse.kw(sql, tk, b, nt, "exists") {
+        return k_exists();
+    }
+    if parse.kw(sql, tk, b, nt, "from") || parse.kw(sql, tk, b, nt, "join") {
+        return k_derived();
+    }
+    if is_punct(sql, tk, b, nt, ',') {
+        let cl = clause_before(sql, tk, j, a, nt);
+        if cl >= 0 && parse.kw(sql, tk, cl, nt, "from") {
+            return k_derived();
+        }
+    }
+    if parse.kw(sql, tk, b, nt, "as") {
+        return 0 - 1;
+    }
+    return k_scalar();
+}
+
+// ---- at Parse
+
+// The types to write into the text of the Parse whose body is `body` (docs/m3-engine.md 6ey), into `tys` (4 bytes each, at least `len(body)` bytes): each a
+// type its Parse declared, else the one PostgreSQL infers, else 0. How many there are (the larger of the types declared and the highest `$k` of the text).
+// `out[0]`: 0, or PostgreSQL's error at Parse (2 42P18, 3 and 4 42P08) for parameter `out[1]`. Nothing is inferred for a body that is not whole (Parse
+// refuses it), in a failed transaction (`active` false: PostgreSQL answers 25P02 first), or for pgJDBC's metadata (6ei, answered by src/jdbcmeta.cho).
+pub fn at_parse[&z, &q, &b, &y, &t, &r](p: &!z pager.Pager, w: &!q exec.Work, sub: &!b subq.Sub, body: &y [byte], root: int, active: bool, tys: &!t [byte], out: &!r [int]) -> [file_read] int {
+    out[0] = 0;
+    out[1] = 0;
+    let ne = wire.string_end(body, 0);
+    let se = wire.string_end(body, ne + 1);
+    if ne < 0 || se < 0 || se + 3 > len(body) {
+        return 0;
+    }
+    let nt = commit.be(body, se + 1, 2);
+    if se + 3 + 4 * nt != len(body) || 4 * nt > len(tys) {
+        return 0;
+    }
+    exec.copy(body, se + 3, 4 * nt, tys, 0);
+    let sl = cut.query_end(body[ne + 1..se + 1]);
+    let text = body[ne + 1..ne + 1 + sl];
+    let pc = wire.param_count(text);
+    if pc < 0 || nt > pinfer.most() {
+        return nt;
+    }
+    var m = nt;
+    if pc > m {
+        m = pc;
+    }
+    if 4 * m > len(tys) {
+        return nt;
+    }
+    var k = nt + 1;
+    while k <= m {
+        build.put_be(tys, 4 * (k - 1), 0, 4);
+        k = k + 1;
+    }
+    if !active {
+        return m;
+    }
+    region g {
+        let decl = alloc_slice[g](pinfer.most() + 1, 0);
+        let s = alloc_slice[g](1024, 0);
+        var undeclared = false;
+        k = 1;
+        while k <= m {
+            let oid = commit.be(tys, 4 * (k - 1), 4);
+            if oid == 0 || oid == 705 {
+                undeclared = true;
+            } else {
+                decl[k] = pinfer.type_of_oid(oid);
+            }
+            k = k + 1;
+        }
+        if undeclared && !jdbcmeta.recognized(text) {
+            infer(p, w, sub, root, text, decl, m, s);
+            if s[0] >= 2 {
+                out[0] = s[0];
+                out[1] = s[1];
+            } else if s[0] == 0 {
+                // (a parameter the text casts to its type at each use is not written either: its cast reads it at the Bind, and the text stays the client's)
+                var nk = 0 - 1;
+                if 4 * (len(text) + 8) <= len(contents(sub.tb)) {
+                    nk = lex.tokenize(text, contents(sub.tb));
+                }
+                k = 1;
+                while k <= m {
+                    if decl[k] == 0 {
+                        // (in doubt, a type whose input function could raise is not written, the statement run untyped; `text` takes every value)
+                        var flag = s[6] * wire.unread();
+                        if s[10 + k] == 3 {
+                            flag = 0;
+                        }
+                        if nk >= 1 && cast_everywhere(text, contents(sub.tb), nk, k) == s[10 + k] {
+                            flag = wire.unread();
+                        }
+                        build.put_be(tys, 4 * (k - 1), pinfer.oid_of(s[10 + k]) + flag, 4);
+                    }
+                    k = k + 1;
+                }
+            } else if 4 * (len(text) + 8) <= len(contents(sub.tb)) {
+                // (given up: each parameter of no type that the text casts to one type at each of its uses has that type)
+                let nk = lex.tokenize(text, contents(sub.tb));
+                var all = nk >= 1;
+                k = 1;
+                while k <= m && all {
+                    if decl[k] == 0 {
+                        s[10 + k] = cast_everywhere(text, contents(sub.tb), nk, k);
+                        all = s[10 + k] >= 1;
+                    }
+                    k = k + 1;
+                }
+                k = 1;
+                while k <= m && all {
+                    if decl[k] == 0 {
+                        build.put_be(tys, 4 * (k - 1), pinfer.oid_of(s[10 + k]) + wire.unread(), 4);
+                    }
+                    k = k + 1;
+                }
+            }
+        }
+    }
+    return m;
+}

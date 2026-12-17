@@ -1068,11 +1068,12 @@ fn emit_group[&q, &x, &k](w: &!q exec.Work, e: &x [byte], kinds: &k [int], rec: 
 
 // Sort the `m` records of `chg` listed in `idx2` by their first `ng` values, so that the rows of a group are neighbours.
 // Whether the expression at `at`, just computed over the aggregates' values, is a constant that has an aggregate in it: `max(1 % c) - null` is null to PostgreSQL when it plans, and the
-// aggregate is then never computed (nor its errors raised). The engine computes every aggregate it reads, so it does not answer.
+// aggregate is then never computed (nor its errors raised). The engine computes every aggregate it reads, so it does not answer, unless no aggregate in it can
+// raise (`aggd.quiet`: `count(*) + $1` of a null, docs/m3-engine.md 6ez 5).
 fn folded_away[&q, &x](w: &!q exec.Work, e: &x [byte], at: int) -> [] bool {
     let constant = contents(w.ws)[eval.max_nodes() + 4] == 1;
     let (cnt, end) = eval.scan(e, at, contents(w.ws));
-    return constant && cnt > 0 && has_call(e, at, end);
+    return constant && cnt > 0 && has_call(e, at, end) && !aggd.quiet(e, at, end);
 }
 
 fn sort_groups[&q](w: &!q exec.Work, m: int, ng: int) -> [] int {

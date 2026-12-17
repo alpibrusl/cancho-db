@@ -3,6 +3,7 @@ module cdb.aggd;
 import cdb.commit;
 import cdb.row;
 import cdb.exec;
+import cdb.eval;
 
 // `count(distinct x)` and `sum(distinct x)` (docs/m3-engine.md 6dl 4). A grouped SELECT keeps each row's record in `chg` (its GROUP BY values, then each aggregate's
 // argument); for these two the records of a group are kept whole (src/execs.cho `grouped`), and when the group is complete the argument's values that are not null
@@ -153,4 +154,28 @@ pub fn finish[&q](w: &!q exec.Work, na: int, from: int, to: int, ng: int) -> [] 
         j = j + 1;
     }
     return 0;
+}
+
+// Whether every aggregate from `from` to `to` of `e` is one no row can make raise an error: of `*`, of a column, or of a DISTINCT column (docs/m3-engine.md
+// 6ez 5). PostgreSQL folds an expression over one to a null as it plans when a constant or a parameter bound to a null makes it null (`count(*) + $1`), and
+// never computes the aggregate; the engine computes it, which is the same answer where it cannot raise.
+pub fn quiet[&x](e: &x [byte], from: int, to: int) -> [] bool {
+    var at = from;
+    while at < to {
+        let (size, ops) = eval.node_of(e, at);
+        if size < 1 {
+            return false;
+        }
+        if int_of(e[at]) == 4 && eval.scalar_fn(e, at) == 0 {
+            var arg = at + size;
+            if ops == 1 && arg < to && int_of(e[arg]) == 10 && arg + 11 <= to && commit.be(e, arg + 1, 2) == 8 && exec.same(e, arg + 3, 8, "distinct", 0, 8) {
+                arg = arg + 11;
+            }
+            if ops != 1 || arg >= to || int_of(e[arg]) != 6 && int_of(e[arg]) != 0 {
+                return false;
+            }
+        }
+        at = at + size;
+    }
+    return true;
 }

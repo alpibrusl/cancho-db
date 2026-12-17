@@ -102,8 +102,9 @@ transaction):
     `least` or a CASE, typed by PostgreSQL's rule (`varchar` before `text` a `varchar`, integers among `numeric`s a `numeric`) and described,
     answered and refused (42804, 42883) as PostgreSQL 16 does (6ex); and a parameter a Parse declares no type for (pg8000, asyncpg, pgJDBC's
     `stringtype=unspecified`), typed as PostgreSQL 16 infers it from where it stands, described so, its value read by that type at the Bind
-    (22P02, 22003), or PostgreSQL's 42P18 or 42P08 at the Parse; one in a statement it does not follow (a subquery, a UNION) has its Describe
-    refused `untyped-parameter` (6ey);
+    (22P02, 22003), or PostgreSQL's 42P18 or 42P08 at the Parse (6ey); in a subquery, an EXISTS, a derived table, a WITH's query or the SELECTs of
+    a UNION, and beside aggregates, a GROUP BY, a HAVING or a DISTINCT, as PostgreSQL types them there (6ez); one in a statement it does not follow
+    (a parameter in two parts, INTERSECT, EXCEPT, ANY) has its Describe refused `untyped-parameter`;
   - `check` constraints of any expression it computes, including `~`, `!~` and `length`;
   - references to another table's key, with `on delete cascade` and `set null`.
 - **History**: `AS OF` a commit, and an erase that removes a row and every past version of it from the file,
@@ -125,7 +126,7 @@ thousand fixed statements, and a list of what is refused on purpose with Postgre
 fault tests, and over 3,000 mutants. Each mutant is a deliberate fault that some test must catch.
 
 **Drivers on the engine alone:** psql, psycopg2, psycopg 3, pg8000 and asyncpg (which reads the types of a statement's parameters: the engine
-infers them as PostgreSQL does, 6ey). Through the proxy, all five.
+infers them as PostgreSQL does, 6ey and 6ez). Through the proxy, all five.
 
 **Its clients.** [`cancho-hooks`](https://github.com/alpibrusl/cancho-hooks) runs on it: its own history test passes 43
 checks across its 11 scenarios (seven statements that make PostgreSQL roles cut from a copy of the test, nothing else

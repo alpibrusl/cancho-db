@@ -1420,7 +1420,8 @@ FIXED += [
     (P("update fp set a = $1, s = $2 where k = $3", "11", "uno", "1"), "write"),
     (P("update fp set a = a + $1::bigint where k >= $2::integer and $1::bigint > 0", "5", "2"), "write"),
     (P("update fp set k = $1 where k = $2", "2", "1"), "write"),
-    (P("update fp set s = $1 where s = $1 and k in (select k from fp)", "uno"), "write"),   # a subquery: 6ey writes no cast, the value assigned meets s's type
+    (P("update fp set s = $1 where s = $1 and k in (select k from fp)", "uno"), "write"),
+    (P("update fp set a = $1 where a = $1 and k = '1'", "1"), "write"),   # in doubt (a string read as the column's type): no cast written, the value assigned meets a's type
     (P("delete from fp where k = $1 and s = $2", "3", "it's"), "write"),
     (P("delete from fp where a = $1::bigint / $2::bigint", "32", "2"), "write"),
     ("select * from fp order by k", "order"),
@@ -2680,17 +2681,15 @@ UNSUP = [
     (P("select k from fz where k = $1 and $1 like '1%'", "1"), "42883"),   # PostgreSQL reads the second as an integer, the evaluator as a text
     (P("select k from fz where $1 between k and n or $1 like '1%'", "1"), "42883"),   # BETWEEN's two typed uses beside one with none
     (P("select k from ft where $1 between k and s", "1"), "42883"),         # BETWEEN's two uses, of two types
-    # a parameter of no type cast two ways where 6ey types it but writes no cast (an aggregate, DISTINCT, GROUP BY) or does not follow the statement (a UNION):
+    # a parameter of no type cast two ways, here in two arms of a UNION, which the engine refuses:
     # PostgreSQL reads the second use as a value of the first's type (`1`), the evaluator would read the text sent (`01`)
-    (P("select count(*), $1::bigint, $1::text from fz", "01"), None),
-    (P("select distinct $1::bigint, $1::text from fz", "01"), None),
-    (P("select $1::bigint, $1::text from fz group by k", "01"), None),
     (P("select $1::bigint, $1::text from fz union all select 2, $1::text from fz", "01"), None),
     ("select k from fz where n in ('3000000000', k::bigint)", "22003"),    # a string among integers of two widths: PostgreSQL reads it at the tested value's, not the widest
-    # a parameter where 6ey writes no cast (an aggregate) that meets no type (42P18), and one tested by IN (PostgreSQL's 42P08, integer versus text); the
-    # evaluator would read each as a literal: the first not null, the second an integer
-    (P("select count(*) from fz where $1 is null", "1"), "42P18"),
-    (P("select count(*) from fz where $1 in (k, '1')", "1"), "42P08"),
+    # a parameter in a statement in doubt (a string read as the column's type), so not cast, that meets no type (42P18), and one tested by IN (PostgreSQL's
+    # 42P08, integer versus text); the evaluator would read each as a literal: the first not null, the second an integer
+    (P("select k from fz where $1 is null and n = '10'", "1"), "42P18"),
+    (P("select k from fz where $1 in (k, '1') and n = '10'", "1"), "42P08"),
+    (P("select k from fz where k = $2 and n = '10'", "1", "2"), "42P18"),     # and one the statement does not name (6ez raises the 42P18 at the Parse beside no doubt)
     ("select k from fz where exists (select 1 / m from fw)", None),             # PostgreSQL computes no item of an EXISTS; the engine would (1 / 0 at a row), and refuses
     ("insert into fz values (1, 1) on conflict (n) do nothing", "42P10"),                       # no unique index on it
     ("insert into fz values (1, 1) on conflict (k) do update set k = excluded.k", None),           # the key, assigned
@@ -2837,7 +2836,6 @@ UNSUP = [
     ("select initcap('a') || coalesce('b', 'c') from fz", None),
     # a subquery that is not a value computed once (6ac)
     ("select k from fz where n > (select n from fz)", "21000"),                                       # more than one row
-    (P("select k from fz where n = (select max(n) from fz) and k = $2", "1", "2"), "42P18"),         # a parameter the statement does not name
     ("select k from fz where n = (select k, n from fz where k = 1)", "42601"),                        # several columns
     ("select k from fz where n = (select nope from fz where k = 1)", "42703"),                        # it fails
     ("select k from fz where cast((select 'x' from fz where k = 1) as integer) = 1 and k > 99", "22P02"),  # a condition with no column in it is computed once, before any row
@@ -2908,6 +2906,8 @@ UNSUPNOW = [
     ("update fz set n = n returning k::text || 'z'", "write"),
     ("update fz set n = 1 returning k || 'x'", "write"),
     # (and by 6ey: an untyped parameter typed as PostgreSQL infers it, its text read as that type at Bind, 22P02 there; 42P08 and 42P18 at Parse, as PostgreSQL)
+    # (and by 6ez: a parameter the statement does not name beside a subquery, 42P18 at the Parse as PostgreSQL's)
+    (P("select k from fz where n = (select max(n) from fz) and k = $2", "1", "2"), "set"),
     (P("select fz.k from fz join fw on fw.wk = fz.k where fz.n = $1", "abc"), "set"),
     (P("select fz.k from fz join fw on fw.wk = fz.k and fw.m = $1", "abc"), "set"),
     (P("select fz.k from fz join fw on fw.wk = fz.k + 100 where fz.n = $1", "abc"), "set"),        # and no pair of rows to compute it at
@@ -2923,6 +2923,13 @@ UNSUPNOW = [
     (P("select k from fz where n in ($1, k::bigint)", "2"), "set"),       # a parameter among integers of two widths
     (P("select k from fz where $1 is null", "1"), "set"),
     (P("select k from fz where k = $2", "1", "2"), "set"),             # a parameter the statement does not name
+    # a parameter of no type cast two ways beside an aggregate, DISTINCT or GROUP BY, which 6ez types as the first cast (refused until 6ez)
+    (P("select count(*), $1::bigint, $1::text from fz", "01"), "set"),
+    (P("select distinct $1::bigint, $1::text from fz", "01"), "set"),
+    (P("select $1::bigint, $1::text from fz group by k", "01"), "set"),
+    # the same beside an aggregate: 6ez raises PostgreSQL's errors at the Parse (refused until 6ez)
+    (P("select count(*) from fz where $1 is null", "1"), "set"),
+    (P("select count(*) from fz where $1 in (k, '1')", "1"), "set"),
     (P("select k from ft where s = $1 or k = $1", "1"), "set"),           # typed text by its first use, then text = integer: PostgreSQL's 42883, the evaluator's
 ]
 
@@ -2979,7 +2986,8 @@ VIAFIXED = [
     ("select k from fvi where a = '5'", "set", True),
     ("select k from fvi where a = ' 5 '", "set", True),
     (P("select k from fvi where s = $1", "3"), "set", True),
-    (P("select count(*) from fvi where a = $1", "5"), "set", True),          # an aggregate: 6ey writes no cast, and the parameter is still a constant to read by
+    (P("select count(*) from fvi where a = $1", "5"), "set", True),          # an aggregate, the parameter cast as an integer (6ez)
+    (P("select k from fvi where a = $1 and f = 't'", "5"), "set", True),     # in doubt (a string read as the column's type): no cast written, and the parameter is still a constant to read by
     (P("select k from fvi where a = $1 and k > $2", "5", "2"), "set", False),
     (P("select k from fvi where a = $1", None), "set", False),
     ("select k from fvi where b = null", "set", False),
@@ -3937,12 +3945,14 @@ STMTFIXED = [
     ("select nextval('st9')", "order"),
     # (refused until 6ey: a parameter of no type used twice, which PostgreSQL types `text`)
     (P("select coalesce($1, $1)", "a"), "order"),
+    # (refused until 6ez: the same beside a subquery)
+    (P("select coalesce($1, $1), (select 1)", "a"), "order"),
 ]
 
 # Refused on purpose (docs/m3-engine.md 6dk), each beside PostgreSQL 16's answer.
 STMTUNSUP = [
     ("with recursive a as (select 1 as n) select * from a", None),
-    (P("select coalesce($1, $1), (select 1)", "a"), None),     # a parameter of no type used twice, which 6ey does not cast beside a subquery and no column types (6cg)
+    (P("select $1 = 1, $1 = 2, 1 + '2'", "5"), None),     # a parameter of no type used twice and in doubt (a string read as a number), so not cast, meeting no column (6cg)
     ("with recursive as (select 1 as n) select * from recursive", None),        # a CTE named `recursive`, to PostgreSQL
     ("with u as (update st2 set w = 0 returning id), v as (delete from st0 returning id) select 1", None),
     ("with u as (update st2 set w = 0 returning id) select * from st2 where id in (select id from u)", None),

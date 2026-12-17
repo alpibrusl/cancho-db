@@ -187,6 +187,8 @@ def lists(P):
         ("select count(*) from sha o where exists (select 1 from shb l where l.p = o.p + 0)", "set"),
         # (refused here until 6ey, which types the parameter text by its first use: chr(text) is PostgreSQL's 42883 and the evaluator's)
         (P("select id from sha where $1 = '' or chr($1) = 'a'", "1"), "set"),
+        # (refused until 6ez, which follows the subquery)
+        (P("select id from sha where ($1 = '' or chr($1) = 'a') and id in (select id from shb)", "1"), "set"),
     ]
     unsup = [
         # 1: the ORDER BY forms PostgreSQL refuses or the engine does not take, a UNION ordered inside a derived table or a subquery
@@ -242,8 +244,8 @@ def lists(P):
         ("select strpos(id, 'a') from sha", "42883", "engine-unsupported"),
         (P("select id from sha where id = $1 or lower($1) = 'x'", "1"), "42883", "engine-unsupported"),
         (P("select id from sha where $1 = true or lower($1) = 'a'", "t"), "42883", "engine-unsupported"),
-        # (a subquery: 6ey does not follow the statement and writes no cast, so chr's argument is the parameter of no type it was before 6ey)
-        (P("select id from sha where ($1 = '' or chr($1) = 'a') and id in (select id from shb)", "1"), "42883", "engine-unsupported"),
+        # (a string read as the column's type in the subquery puts the statement in doubt: no cast is written, so chr's argument is the parameter of no type)
+        (P("select id from sha where ($1 = '' or chr($1) = 'a') and id in (select id from shb where g = '1')", "1"), "42883", "engine-unsupported"),
         # 9 (found after the build): calls that may raise at a row, in the WHERE of a join (6do: refused)
         ("select a.id from sha a left join shb b on b.id = a.p where left(b.nm, a.g) = 'x'", None, "engine-unsupported"),
         ("select a.id from sha a left join shb b on b.id = a.p where split_part(b.nm, '.', a.g - 1) = 'x'", "22023", "engine-unsupported"),
