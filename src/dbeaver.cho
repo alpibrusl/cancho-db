@@ -922,9 +922,9 @@ fn indexed_rows[&z, &q, &o](pg: &!z pager.Pager, w: &!q exec.Work, root: int, k:
     return rc;
 }
 
-// 6fe's statements (`k` 28 to 35): the schema's or database's oid asked (`$1`; -1 for a null, a Describe's parameter not yet bound, or no number), what
-// may be answered checked before the room's table is begun (src/dbvfold.cho `ready`), then its rows: 5.1's of each relation of `public`, 1.12's of
-// `pg_catalog`, the four collations; the rest none.
+// 6fe's statements (`k` 28 to 35) and 6ff's (36 to 38): the schema's or database's oid asked (`$1`; -1 for a null, a Describe's parameter not yet
+// bound, or no number), what may be answered checked before the room's table is begun (src/dbvfold.cho `ready`), then its rows: 5.1's of each relation
+// of `public`, 1.12's of `pg_catalog`, the four collations, the roles, tablespaces and extensions; the rest none.
 fn folder_rows[&z, &q, &b, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &b subq.Sub, root: int, k: int, out: &!o [byte]) -> [file_read] int {
     var rc = 0;
     region g {
@@ -957,6 +957,8 @@ fn folder_rows[&z, &q, &b, &o](pg: &!z pager.Pager, w: &!q exec.Work, b: &b subq
                     rc = rows(w, b, 6, v, 0 - 1);
                 } else if some > 0 && k == 32 {
                     rc = dbvfold.collations(w);
+                } else if some > 0 && k >= 36 {
+                    rc = dbvfold.held_rows(w, k);
                 }
                 if rc == 0 {
                     vtab.keep(contents(w.vti));

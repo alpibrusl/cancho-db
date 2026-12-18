@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""DBeaver's connect, its navigator's lists, a table opened and its indexes and sequences, on the engine's server (docs/m3-engine.md 6fa to 6fd).
+"""DBeaver's connect, its navigator's lists, a table opened and its indexes and sequences, its run's folders and a table's data, and a table's
+properties and its data editor's writes, on the engine's server (docs/m3-engine.md 6fa to 6ff).
 
     PG_E2E_PORT=5532 python3 tests/engine_dbeaver.py ENGINE_SERVER ENGINECHECK
     PG_E2E_PORT=5532 python3 tests/engine_dbeaver.py --record     (a PostgreSQL 16 on the port: writes tests/clients/dbeaver16.json)
@@ -27,7 +28,10 @@
     constraints, a constraint's definition and the rules of a relation of its own, and a relation's columns and constraints and a constraint's definition
     of an oid that is none of the branch's while a temporary table is held; 6fd: PostgreSQL's own relations' and schemas' indexes and an index's
     definition of its own, the indexes asked in binary (`int2vector`, `oidvector`), the properties of a sequence the schema made that has given a value
-    (its start is not kept), and the indexes, an index's definition and a sequence's properties of an oid or a schema that may be a temporary table's.
+    (its start is not kept), and the indexes, an index's definition and a sequence's properties of an oid or a schema that may be a temporary table's;
+    6ff: a table's dependencies (`pg_depend`).
+  * 6ff: the roles (9.1), tablespaces (9.2) and extensions (R8) a table's properties and the database's folders ask, and the insert, update and delete
+    DBeaver's data editor sends into `public.depot`, with `public.t` in a column's name, with and without a temporary table of the name held.
 """
 import json
 import os
@@ -85,7 +89,7 @@ INT8 = 20
 # (6fe: the collations every PostgreSQL 16 initdb makes, whatever the machine: default, C, POSIX, ucs_basic)
 INITDB_COLLATIONS = ("100", "950", "951", "962")
 # the statements of the survey the server refuses (6fb: the sizes), held among the refused cases below
-REFUSED = ("1.15", "4.2")
+REFUSED = ("1.15", "4.2", "R9")
 # the types pgJDBC 42.7.15 reads in binary once a statement is prepared on the server (its `PgConnection.getSupportedBinaryOids`, read from the jar's
 # bytecode): a column of one of them is asked in binary, the others in text
 PGJDBC_BINARY = {17, 21, 23, 20, 700, 701, 1700, 1083, 1082, 1266, 1114, 1184, 1001, 1005, 1007, 1016, 1028, 1021, 1022, 1015, 1009, 600, 603, 2950}
@@ -397,6 +401,12 @@ def folders(conn, got, by):
         got[sid + ": Describe of the statement"] = described(conn.described(b"S_1", by[sid][0], by[sid][1]))
     got["R4 by a Query"] = answer(conn.simple(by["R4"][0]))
     got["R4 as pgJDBC asks it in binary"] = answer(conn.extended(by["R4"][0], [], [], binary=pgjdbc_formats(got["R4"])))
+    # 6ff: the roles (9.1), tablespaces (9.2) and extensions (R8), which a table's properties and the database's folders ask
+    for sid in ("9.1", "9.2", "R8"):
+        got[sid + " respaced"] = answer(conn.extended(respaced(by[sid][0]), [], []))
+        got[sid + " by a Query"] = answer(conn.simple(by[sid][0]))
+        got[sid + ": Describe of the statement"] = described(conn.described(b"S_1", by[sid][0], []))
+        got[sid + " as pgJDBC asks it in binary"] = answer(conn.extended(by[sid][0], [], [], binary=pgjdbc_formats(got[sid])))
 
 
 def columns_text(one):
@@ -430,6 +440,45 @@ def data(conn, got):
     answer(t.simple("create temporary table plain as select 100 as k"))
     got["9.4 of plain beside a temporary table of its name"] = answer(t.extended("SELECT x.* FROM public.plain AS x ORDER BY 1", [], [], limits=(200,)))
     t.close()
+    edited(conn, got)
+
+
+# 6ff: what DBeaver 26.3.0's data editor sent when a cell of `depot` was edited and saved, a row added and saved, and a row deleted and saved (its run's
+# log, against PostgreSQL 16.15 and the server alike; `RETURNING *` is pgJDBC's, for the generated keys DBeaver asks), and the row read again after
+# each, as it reads it
+UPDATE = "UPDATE public.depot\n\tSET \"label\"=$1\n\tWHERE id=$2"
+INSERT = "INSERT INTO public.depot (\"label\")\n\tVALUES ($1)\nRETURNING *"
+DELETE = "DELETE FROM public.depot\n\tWHERE id=$1"
+
+
+def edited(conn, got):
+    """6ff: DBeaver's insert, update and delete of `depot`'s rows, as pgJDBC sends them (a `varchar` and an `int8` in binary), each followed by the
+    row read again; `public.t` in a column's name, in a `returning`, in an `insert`'s columns' list; and the same writes while a temporary table of the
+    name is held, which write the permanent table (6dr)."""
+    got["edit: insert"] = answer(conn.extended(INSERT, ["west"], [VARCHAR]))
+    got["edit: insert of a second"] = answer(conn.extended(INSERT, ["north"], [VARCHAR]))
+    got["edit: the row read again"] = answer(conn.extended("SELECT d.* FROM public.depot AS d\nWHERE id = 1", [], [], limits=(200,)))
+    got["edit: update"] = answer(conn.extended(UPDATE, ["east", 1], [VARCHAR, INT8]))
+    got["edit: the row read again after the update"] = answer(conn.extended("SELECT d.* FROM public.depot AS d\nWHERE id = 1", [], [], limits=(200,)))
+    got["edit: update of a row there is none of"] = answer(conn.extended(UPDATE, ["east", 99], [VARCHAR, INT8]))
+    got["edit: update by public.t.c, returning public.t.c"] = answer(conn.simple(
+        "update public.depot set qty = public.depot.qty + 3 where public.depot.label = 'north' returning public.depot.id, public.depot.qty"))
+    got["edit: insert into public.t with its columns, returning"] = answer(conn.simple("insert into public.depot (label, qty) values ('south', 9) returning id, label"))
+    got["edit: insert into public.t with none"] = answer(conn.simple("insert into public.plain values (30, 4, 5)"))
+    got["... the row inserted"] = answer(conn.simple("select * from plain where k = 30"))
+    got["edit: select of public.t.c"] = answer(conn.simple("select public.depot.label, d2.qty from public.depot join depot d2 on d2.id = public.depot.id order by 1"))
+    got["edit: delete"] = answer(conn.extended(DELETE, [2], [INT8]))
+    got["edit: the rows left"] = answer(conn.simple("select * from public.depot order by id"))
+    # (on a connection of its own, which ends with its temporary table)
+    t = Conn(conn.port, conn.db)
+    answer(t.simple("create temporary table depot as select 100 as id, 'temporary' as label"))
+    got["edit: update beside a temporary table of its name"] = answer(t.extended(UPDATE, ["far", 1], [VARCHAR, INT8]))
+    got["edit: insert beside a temporary table of its name"] = answer(t.extended(INSERT, ["near"], [VARCHAR]))
+    got["edit: delete beside a temporary table of its name"] = answer(t.extended(DELETE, [3], [INT8]))
+    got["edit: public.t.c beside a temporary table of its name"] = answer(t.simple("select public.depot.label from public.depot order by 1"))
+    got["edit: the temporary table beside"] = answer(t.simple("select * from depot"))
+    t.close()
+    got["edit: the rows left after"] = answer(conn.simple("select * from public.depot order by id"))
 
 
 def schema_text(five):
@@ -456,6 +505,8 @@ DREW = "7.2 of an identity's sequence that has given two"
 def slice_of(label):
     """The slice of docs/m3-engine.md a case is of, by its statement."""
     sid = label.split(" ")[0].rstrip(":")
+    if sid in ("9.1", "9.2", "R8", "R9", "edit"):
+        return "6ff"
     if sid.startswith(("R", "9.4", "a", "...")) or label.startswith("5.1 by a schema"):
         return "6fe"
     if sid in ("5.5", "5.6", "7.2", "10.3"):
@@ -510,7 +561,9 @@ def refused_cases():
             ("R1 of information_schema", by["R1"][0], [13256], [INT8], "catalog-system"),
             ("R2 of pg_catalog", by["R2"][0], [11], [INT8], "catalog-system"),
             ("R2 of information_schema", by["R2"][0], [13256], [INT8], "catalog-system"),
-            ("R3 of pg_catalog", by["R3"][0], [11], [INT8], "catalog-system")]
+            ("R3 of pg_catalog", by["R3"][0], [11], [INT8], "catalog-system"),
+            # 6ff: a table's dependencies (`pg_depend`)
+            ("R9 of an oid that is nothing's", by["R9"][0], [NONE_OID], [INT8], "catalog-relation")]
 
 
 def formats_of(label):
