@@ -36,10 +36,10 @@ Derived by the program from the repository's own files; each says where it came 
   (from the operator's `git log`, cancho-forge `spike/product-init/run.sh`).
 - The effects of each program (`cancho authority`) were handed to the question; a line naming `authority` comes from
   that report, which the pull request that started this folder quotes.
-- Compiler pin: `431f76288e9bbcfa361f608e1355b55b2de25523` (from `cancho.toml`).
+- Compiler pin: release `0.1.4` (from `cancho.toml`).
 - What CI runs, from `.github/workflows/ci.yml`:
-    - `` sh scripts/build-standalone.sh --seed --rev "$CANCHO_REV" --out target/release ``
-    - `` grep -qx "cancho = \"$CANCHO_REV\"" cancho.toml ``
+    - `` sh cancho/scripts/install.sh "${{ steps.pin.outputs.version }}" "$GITHUB_WORKSPACE/cancho-bin" ``
+    - `` grep -qx "rev = \"$TOKEN_REV\"" cancho.toml ``
     - `` pip install cryptography ``
     - `` command -v strace || (sudo apt-get update -qq && sudo apt-get install -y -qq strace) ``
     - `` sh scripts/check.sh ${{ matrix.part }} ``
