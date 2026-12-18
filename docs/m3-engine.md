@@ -225,7 +225,7 @@ number of minus signs is refused there and in `order by`.
 
 **Two PostgreSQL versions.** The tests print the server's version. 16.15 has no cast between `bytea` and an integer (`42846`); the CI runner's newer
 version has one, so it is refused. A refused statement's PostgreSQL outcome is held on version 16 and printed as a note otherwise. **The engine answers
-only where the versions it is tested on agree.**
+only where the versions it is tested on agree**, or as the newer minor release of 16 where that corrected an error of the older (`right`, 6dl 3).
 
 ## 6k, 6l. M3g: joins
 
@@ -2245,8 +2245,8 @@ read `AS OF` a commit is refused `engine-unsupported`. A self-join costs what a 
 one); a literal of no type is a text, another type `42883`. Immutable, so a generated column may use it.
 
 **3. `left` and `right`.** The parser reads them before `(` as calls (`t left join u` is the join). `(text, integer)` by characters: `left(s, n)` the first
-`n`, or all but the last `-n`; `right(s, n)` the last `n`, or all but the first `-n`. A `bigint` count is `42883`. `right('abc', -2147483648)` is `abc` as on
-PostgreSQL 16 (18.7 gives the empty text; `tests/engine_check.py` checks it alone and notes another version).
+`n`, or all but the last `-n`; `right(s, n)` the last `n`, or all but the first `-n`. A `bigint` count is `42883`. `right('abc', -2147483648)` is the
+empty text, as on PostgreSQL 16.16 (an older 16 overflows and gives `abc`; `tests/engine_check.py` checks it alone and notes such a version).
 
 **4. `count(distinct ...)`, `sum`, `min`, `max`.** `distinct` after a call's `(` is kept on the call and rendered back; it is lowered as the `Call` of one
 argument that is a `Cast` to the type name `distinct` (no IR change: a cast's name is free and adds no effect, ir.md 6). `min` and `max` distinct are

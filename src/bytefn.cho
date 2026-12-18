@@ -724,8 +724,7 @@ fn chars[&s](s: &s [byte], a: int, b: int) -> [] int {
 }
 
 // Where `left(s, n)` (or, `right` true, `right(s, n)`) is in the text `s[a..b]`: (start, end). As PostgreSQL's: `left` the first `n` characters, or all but the last
-// `-n`; `right` the last `n`, or all but the first `-n`, where `-n` of the least integer is itself and skips nothing (PostgreSQL 16: `right('abc', -2147483648)` is
-// `abc`).
+// `-n`; `right` the last `n`, or all but the first `-n`. Any `-n` from the text's length on leaves nothing, the least integer's too (docs/m3-engine.md 6dl 3).
 pub fn left_right[&s](s: &s [byte], a: int, b: int, n: int, right: bool) -> [] (int, int) {
     let l = chars(s, a, b);
     if !right {
@@ -739,9 +738,9 @@ pub fn left_right[&s](s: &s [byte], a: int, b: int, n: int, right: bool) -> [] (
         return substr_at(s, a, b, 1, k);
     }
     var skip = 0;
-    if n < 0 && n > 0 - 2147483648 {
+    if n < 0 {
         skip = 0 - n;
-    } else if n >= 0 && n < l {
+    } else if n < l {
         skip = l - n;
     }
     if skip >= l {

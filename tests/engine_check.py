@@ -4350,19 +4350,20 @@ def functions(pg):
     print("engine_check: %d statements of a table joined with itself, md5, left, right, distinct aggregates and string_agg, none refused: %s" % (len(FUNCFIXED), ", ".join("%s=%d" % kv for kv in sorted(fcounts.items()))))
     notes = function_refusals(pg)
     print("engine_check: %d of them refused on purpose, each beside PostgreSQL's answer" % len(FUNCUNSUP))
-    # right(t, -2147483648): PostgreSQL 16 negates the count, which stays -2147483648, and gives the whole text; PostgreSQL 18 gives ''.
-    # The engine answers as 16 does; another version's answer is a note, as for the refusals above.
+    # right(t, -2147483648) is the empty text: the count's opposite is past every text's length. PostgreSQL says so from 16.16 (2026-11-12) on; before it the opposite
+    # overflowed and the answer was the whole text, which is a note from an older 16 and from another major.
     sql = "select right('abc', -2147483648)"
     with tempfile.TemporaryDirectory() as d:
-        ans = run_engine(os.path.join(d, "fn16.db"), [sql])[0]
-    if "R 616263" not in ans:
-        raise SystemExit("engine_check: %s: the engine says %s, where PostgreSQL 16 says abc" % (sql, ans))
+        ans = run_engine(os.path.join(d, "fnleast.db"), [sql])[0]
+    if "R ." not in ans:
+        raise SystemExit("engine_check: %s: the engine says %s, expected ''" % (sql, ans))
     err, _, rows, _ = pg.query(sql)
     got = None if err is not None or not rows else rows[0][0]
-    if got != b"abc":
-        if PGMAJOR[0] == 16:
-            raise SystemExit("engine_check: %s: PostgreSQL 16 says %r, expected abc" % (sql, got))
-        notes.append("%s: %r, where PostgreSQL 16 says abc" % (sql, got))
+    if got != b"":
+        vnum = int(pg.query("show server_version_num")[2][0][0])
+        if PGMAJOR[0] == 16 and (vnum >= 160016 or got != b"abc"):
+            raise SystemExit("engine_check: %s: PostgreSQL says %r (%s), expected ''" % (sql, got, err))
+        notes.append("%s: %r, where PostgreSQL 16.16 says ''" % (sql, got))
     for t in ("fn1", "fn2", "fn0", "fn3"):
         pg.query("drop table " + t)
     return ffails, notes

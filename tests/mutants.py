@@ -3824,7 +3824,7 @@ ENGINE = [
     ('functions: md5 is not a function', 'src/calls.cho', '    if name_is(e, at + 3, nl, "md5") {\n        return 16;', '    if false {\n        return 16;'),
     # left and right (3)
     ('functions: left of a negative count keeps that many', 'src/bytefn.cho', '        if n < 0 {\n            k = l + n;\n        }', '        if n < 0 {\n            k = 0 - n;\n        }'),
-    ('functions: right of the least integer skips it', 'src/bytefn.cho', '    if n < 0 && n > 0 - 2147483648 {', '    if n < 0 {'),
+    ('functions: right of the least integer skips nothing', 'src/bytefn.cho', '    if n < 0 {\n        skip = 0 - n;', '    if n == 0 - 2147483648 {\n        skip = 0;\n    } else if n < 0 {\n        skip = 0 - n;'),
     ('functions: right counts one too many', 'src/bytefn.cho', '        skip = l - n;', '        skip = l - n - 1;'),
     ('functions: left counts bytes', 'src/bytefn.cho', '        if int_of(s[i]) < 128 || int_of(s[i]) >= 192 {\n            n = n + 1;', '        if true {\n            n = n + 1;'),
     ('functions: left and right are the same', 'src/eval.cho', 'bytefn.left_right(ar, sa, sa + sn, ws[top - 6 + 2], which == 18);', 'bytefn.left_right(ar, sa, sa + sn, ws[top - 6 + 2], false);'),
