@@ -505,6 +505,33 @@ fn table_place[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] boo
     return false;
 }
 
+// Whether `public` at token `i`, `.` and a name after it are the engine's one schema and a table of it: where a table is read (`table_place`), not
+// followed by `.` or `(`; or, while no temporary table of the name is held, where one is written (after UPDATE, or INSERT INTO with its columns' list
+// after it or none), or as the qualifier of a column (`public.N.C`, not followed by `.` or `(`).
+fn schema_named[&q, &s, &t](w: &q exec.Work, sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
+    if is(sql, toks, i + 3, n, '.') {
+        if !(i + 4 < n && named_kind(toks, i + 4)) || is(sql, toks, i + 5, n, '.') || is(sql, toks, i + 5, n, '(') {
+            return false;
+        }
+        return !held(w, sql, toks, i + 2);
+    }
+    if kw(sql, toks, i - 1, n, "into") && kw(sql, toks, i - 2, n, "insert") {
+        return !held(w, sql, toks, i + 2);
+    }
+    if is(sql, toks, i + 3, n, '(') {
+        return false;
+    }
+    if table_place(sql, toks, i, n) {
+        return true;
+    }
+    return kw(sql, toks, i - 1, n, "update") && !held(w, sql, toks, i + 2);
+}
+
+// Whether the connection holds a temporary table that token `i` names.
+fn held[&q, &s, &t](w: &q exec.Work, sql: &s [byte], toks: &t [int], i: int) -> [] bool {
+    return contents(w.tmi)[0] != 0 && is_temp(w, sql, toks, i) > 0;
+}
+
 // Whether an alias follows the table at token `i`.
 fn aliased[&s, &t](sql: &s [byte], toks: &t [int], i: int, n: int) -> [] bool {
     let j = i + 1;
@@ -571,8 +598,9 @@ fn names[&q, &s, &t, &o](w: &!q exec.Work, sql: &s [byte], toks: &t [int], n: in
             last = te(toks, z - 1);
             any = true;
             i = z;
-        } else if kw(sql, toks, i, n, "public") && is(sql, toks, i + 1, n, '.') && i + 2 < n && named_kind(toks, i + 2) && !is(sql, toks, i - 1, n, '.') && !is(sql, toks, i + 3, n, '.') && !is(sql, toks, i + 3, n, '(') && table_place(sql, toks, i, n) {
-            // `public.N` where a table is read: the engine's one schema, the permanent table even beside a temporary one of the name (6fe)
+        } else if kw(sql, toks, i, n, "public") && is(sql, toks, i + 1, n, '.') && i + 2 < n && named_kind(toks, i + 2) && !is(sql, toks, i - 1, n, '.') && schema_named(w, sql, toks, i, n) {
+            // `public.N` where a table is read: the engine's one schema, the permanent table even beside a temporary one of the name (6fe); where a
+            // table is written and `public.N.C`, a column, while no temporary table of the name is held (6ff; while one is, 6dr's way below)
             at = put(out, at, sql[last..tb(toks, i)]);
             at = put(out, at, sql[tb(toks, i + 2)..te(toks, i + 2)]);
             last = te(toks, i + 2);

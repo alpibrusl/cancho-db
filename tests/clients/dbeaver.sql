@@ -4,7 +4,8 @@
 -- and when it opens a table, its columns, constraints, indexes, references and DDL (5.1 to 5.10, 10.1, 10.3 to 10.5) and a sequence (7.2), quoted from its
 -- source as pgJDBC sends them (each `?` written `$n`; 10.4's oid, which DBeaver writes in its text, a table's of the survey's); 1.8 is pgJDBC 42.7.15's
 -- own text (BSD-2-Clause), which DBeaver asks for through it. R1 to R7 are the statements DBeaver 26.3.0 sent when it was run against the server and
--- the server refused (6fe), each as the run's log recorded it from pgJDBC. Read by tests/engine_dbeaver.py (docs/m3-engine.md 6fa to 6fe). Each
+-- the server refused (6fe), each as the run's log recorded it from pgJDBC; 9.1, 9.2 (a table's properties) and R8 those it refused after (6ff). Read by
+-- tests/engine_dbeaver.py (docs/m3-engine.md 6fa to 6ff). Each
 -- statement: its id, its source, the type pgJDBC declares for each parameter
 -- (1043 `varchar`: `setString`; 20 `int8`: `setLong`), and its text up to a line that is `;` alone.
 
@@ -221,4 +222,84 @@ SELECT p.*, pg_catalog.obj_description(p.oid, 'pg_publication') AS description F
 -- statement R7  PostgreDatabase.java:1399 SubscriptionCache (the Subscriptions folder)
 -- params: 20
 SELECT s.oid, s.subname, s.subowner, s.subenabled, s.subbinary, s.substream, s.subslotname, s.subsynccommit, s.subpublications, s.subtwophasestate, pg_catalog.shobj_description(s.oid, 'pg_subscription') AS description FROM pg_catalog.pg_subscription s WHERE s.subdbid=$1 ORDER BY s.subname
+;
+-- statement 9.1  PostgreDatabase.java:1128 RoleCache (the roles, for a table's or a sequence's owner)
+-- params: none
+SELECT a.oid,a.*,pd.description FROM pg_catalog.pg_roles a 
+left join pg_catalog.pg_shdescription pd on a.oid = pd.objoid
+ORDER BY a.rolname
+;
+-- statement 9.2  PostgreDatabase.java:1283 TablespaceCache (the tablespaces, for a table's properties)
+-- params: none
+SELECT t.oid,t.*,pg_tablespace_location(t.oid) loc
+FROM pg_catalog.pg_tablespace t 
+ORDER BY t.oid
+;
+-- statement R8  PostgreDatabase.java:1424 ExtensionCache (the database's Extensions folder)
+-- params: none
+SELECT 
+ e.oid,
+ cfg.tbls,
+  n.nspname as schema_name,
+ e.* 
+FROM 
+ pg_catalog.pg_extension e 
+ join pg_namespace n on n.oid =e.extnamespace
+ left join  (
+         select
+            ARRAY_AGG(ns.nspname || '.' ||  cls.relname) tbls, oid_ext
+          from
+            (
+            select
+                unnest(e1.extconfig) oid , e1.oid oid_ext
+            from
+                pg_catalog.pg_extension e1 ) c 
+                join    pg_class cls on cls.oid = c.oid 
+                join pg_namespace ns on ns.oid = cls.relnamespace
+            group by oid_ext        
+         ) cfg on cfg.oid_ext = e.oid
+ORDER BY e.oid
+;
+-- statement R9  PostgreDependency.java:303 (a table's Dependencies tab; refused, docs/m3-engine.md 6ff)
+-- params: 20
+SELECT DISTINCT dep.deptype, dep.classid, dep.objid, cl.relkind, attr.attname,pg_get_expr(ad.adbin, ad.adrelid) adefval,
+    CASE WHEN cl.relkind IS NOT NULL THEN cl.relkind::text || COALESCE(dep.objsubid::text, '')::text
+        WHEN tg.oid IS NOT NULL THEN 'T'::text
+        WHEN ty.oid IS NOT NULL THEN 'y'::text
+        WHEN ns.oid IS NOT NULL THEN 'n'::text
+        WHEN pr.oid IS NOT NULL THEN 'p'::text
+        WHEN la.oid IS NOT NULL THEN 'l'::text
+        WHEN rw.oid IS NOT NULL THEN 'R'::text
+        WHEN co.oid IS NOT NULL THEN 'C'::text || contype::text
+        WHEN ad.oid IS NOT NULL THEN 'A'::text
+        ELSE ''
+    END AS type,
+    COALESCE(coc.relname, clrw.relname, tgr.relname) AS ownertable,
+    CASE WHEN cl.relname IS NOT NULL AND att.attname IS NOT NULL THEN cl.relname || '.' || att.attname
+    ELSE COALESCE(cl.relname, co.conname, pr.proname, tg.tgname, ty.typname, la.lanname, rw.rulename, ns.nspname)
+    END AS refname,
+    COALESCE(nsc.nspname, nso.nspname, nsp.nspname, nst.nspname, nsrw.nspname, tgrn.nspname) AS nspname
+FROM pg_depend dep
+LEFT JOIN pg_class cl ON dep.objid=cl.oid
+LEFT JOIN pg_attribute att ON dep.objid=att.attrelid AND dep.objsubid=att.attnum
+LEFT JOIN pg_namespace nsc ON cl.relnamespace=nsc.oid
+LEFT JOIN pg_proc pr ON dep.objid=pr.oid
+LEFT JOIN pg_namespace nsp ON pr.pronamespace=nsp.oid
+LEFT JOIN pg_trigger tg ON dep.objid=tg.oid
+LEFT JOIN pg_class tgr ON tg.tgrelid=tgr.oid
+LEFT JOIN pg_namespace tgrn ON tgr.relnamespace=tgrn.oid
+LEFT JOIN pg_type ty ON dep.objid=ty.oid
+LEFT JOIN pg_namespace nst ON ty.typnamespace=nst.oid
+LEFT JOIN pg_constraint co ON dep.objid=co.oid
+LEFT JOIN pg_class coc ON co.conrelid=coc.oid
+LEFT JOIN pg_namespace nso ON co.connamespace=nso.oid
+LEFT JOIN pg_rewrite rw ON dep.objid=rw.oid
+LEFT JOIN pg_class clrw ON clrw.oid=rw.ev_class
+LEFT JOIN pg_namespace nsrw ON clrw.relnamespace=nsrw.oid
+LEFT JOIN pg_language la ON dep.objid=la.oid
+LEFT JOIN pg_namespace ns ON dep.objid=ns.oid
+LEFT JOIN pg_attrdef ad ON ad.oid=dep.objid
+LEFT JOIN pg_attribute attr ON attr.attrelid=ad.adrelid and attr.attnum=ad.adnum
+WHERE dep.refobjid=$1
+ORDER BY type
 ;

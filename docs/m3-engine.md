@@ -6415,7 +6415,7 @@ with "show database statistics", off unless the connection sets it (`PostgreData
 **Open.**
 - The navigator below a relation: a table's columns, constraints, references, inheritance, triggers and DDL are 6fc's; its indexes, the access
   methods and a sequence's properties 6fd's; a schema's functions, aggregates and data types 6fe's; the sizes (1.15, 4.2, 9.3) stay refused
-  `catalog-size` by choice (6fd 6); a view's source, languages, roles and tablespaces are refused with their tags (6fe's Open).
+  `catalog-size` by choice (6fd 6); roles and tablespaces 6ff's; a view's source and languages are refused with their tags.
 - A schema other than `public` (a branch has none), and comments (`pg_description`): the engine keeps neither.
 - pgJDBC's simple-protocol mode writes 4.1's oid into the text: that text is not recognised, and is refused as before (6ee).
 - DBeaver's other settings change 1.14's text ("show template databases", "show unavailable databases", a filter on the databases): only the two forms
@@ -6558,8 +6558,8 @@ statements' columns: `int2[]`, `int2vector` (`tgattr`), `anyarray` (`attmissingv
 **Open.**
 - A table's indexes and a sequence's properties are 6fd's; the sizes (1.15, 4.2, 9.3) stay refused `catalog-size` by choice (6fd 6).
 - The order of a table's checks and unique constraints where it is not their names' (3), `conbin`, `atthasmissing` (2).
-- Roles and tablespaces (9.1, 9.2), with the owner and privileges in the DDL (an option of DBeaver's); views (6.2) and languages (8.x); a schema's
-  functions and aggregates are 6fe's.
+- The owner and privileges in the DDL (an option of DBeaver's); views (6.2) and languages (8.x); a schema's functions and aggregates are 6fe's,
+  roles and tablespaces (9.1, 9.2) 6ff's.
 - A schema other than `public`, comments (`pg_description`), inheritance, triggers, rules and policies: the engine keeps none.
 - pgJDBC's simple-protocol mode writes the oids into the texts: they are not recognised, and are refused as before (6ee).
 - DBeaver itself, run against the server: what it shows, and what differs from PostgreSQL 16.15, are 6fe's.
@@ -6692,7 +6692,7 @@ table's or an index's bytes on disk cannot be computed, only estimated, and the 
 - A sequence the schema made with a start above its least value, or that has given values: refused (4), as the engine does not keep its start.
 - Indexes on expressions, descending or with included columns, and methods other than btree: the engine builds none.
 - An index has no row of `pg_class` and no columns of `pg_attribute` (6ef 1).
-- Roles and tablespaces (9.1, 9.2), views (6.2) and languages (8.x); a schema's functions and aggregates are 6fe's.
+- Views (6.2) and languages (8.x); a schema's functions and aggregates are 6fe's, roles and tablespaces (9.1, 9.2) 6ff's.
 - pgJDBC's simple-protocol mode writes the oids into the texts: they are not recognised, and are refused as before (6ee).
 - DBeaver itself, run against the server: what it shows, and what differs from PostgreSQL 16.15, are 6fe's.
 - PostgreSQL 18.7's answers: CI runs the same test against it; not run here.
@@ -6721,7 +6721,7 @@ Event triggers, Publications, Subscriptions; Roles and Tablespaces. Nothing of t
 schemas and `public`'s folders; Tables (seven) and Sequences (six), without the size columns (4.2 refused `catalog-size`, by choice, 6fd 6: no
 dialog); Views, Materialized Views and Foreign Tables empty; `pair`'s Columns, Constraints (`pair_c_key`, `pair_pkey`, `pos`), Foreign Keys
 (`pair_d_fkey`, `pair_e_fkey`), Indexes, References, Triggers, Rules and Policies; its DDL, character for character; a sequence's editor and DDL,
-but its oid (the engine's) and owner (N/A, PostgreSQL's `postgres`).
+but its oid (the engine's); its owner, `postgres` as on PostgreSQL, once the roles are answered (6ff).
 
 **3. What differed (measured: the run's logs; each statement then sent alone to both, as below).** Each was refused where PostgreSQL 16.15 answers:
 | | DBeaver's statement (its source, commit 1627234) | PostgreSQL 16.15 | Before | Now |
@@ -6733,9 +6733,9 @@ but its oid (the engine's) and owner (N/A, PostgreSQL's `postgres`).
 | R4 | the collations (`PostgreDatabase.java:1208`), for a table's properties | 858 rows (the libc and ICU locales of the machine; four made by every `initdb`) | `catalog-relation`, sent again about seven times a second while the properties are shown | answered (6) |
 | R5, R6, R7 | event triggers, publications, subscriptions of the database (`PostgreDatabase.java:1326`, `:1367`, `:1399`) | none | `catalog-relation`, a dialog | answered (6) |
 | 9.4 | a table's data (`SELECT p.* FROM public.pair AS p`, `ResultSetViewer`) with pgJDBC's `maxRows` of 200 as the `Execute`'s row limit | the rows | `row-limit` (and without the limit, `unknown-construct`: `public.pair`), a dialog | answered (7, 8) |
-| extensions | the extensions (`PostgreDatabase.java`, `ExtensionCache`) | one, `plpgsql` | `catalog-relation`, a dialog | as before: Open |
-| dependencies | a table's dependencies (`pg_depend`, the Dependencies tab) | 9 rows for `pair` | `catalog-relation`, a dialog | as before: Open |
-| 9.1, 9.2 | roles and tablespaces, for a table's or sequence's properties and its Permissions tab | `postgres` and its roles; two tablespaces | `catalog-relation`, a dialog | as before: Open |
+| extensions | the extensions (`PostgreDatabase.java`, `ExtensionCache`) | one, `plpgsql` | `catalog-relation`, a dialog | answered (6ff) |
+| dependencies | a table's dependencies (`pg_depend`, the Dependencies tab) | 9 rows for `pair` | `catalog-relation`, a dialog | as before (6ff: Open) |
+| 9.1, 9.2 | roles and tablespaces, for a table's or sequence's properties and its Permissions tab | `postgres` and its roles; two tablespaces | `catalog-relation`, a dialog | answered (6ff) |
 | pgJDBC's types | pgJDBC's own `TypeInfoCache` (`pg_type_is_visible`, `typinput = 'array_in'::regproc`) for an oid it has not cached (1034 `aclitem[]`, 22, 30) | a row | `catalog-relation`, no dialog | as before: Open |
 | DBeaver's types | DBeaver's `pg_type` by oid and by name, for the types of the system columns (`tid`, `xid`, `cid`, `oid`: 26 to 29) and `varchar` | a row | `catalog-relation`, no dialog | as before: Open |
 | 1.15, 4.2 | the sizes | numbers | `catalog-size` | as before, by choice (6fd 6) |
@@ -6764,9 +6764,8 @@ a suspended portal at the next `Execute`; the engine keeps no portal open and re
 answer rows that writes (`with ... insert` without `returning`), given a limit, is refused `row-limit` as before, as it would run whole.
 
 **8. A table named with its schema (choice).** `public.t` where a table is read (after `FROM`, `JOIN`, or a comma among `FROM`'s tables) is read as
-`t`: `public` is the engine's one schema (6ee 2), and a temporary table of the name does not hide it, as PostgreSQL's `public.t` (6dt 4). Elsewhere
-(`insert into public.t`, `update public.t`, a column `public.t.c`) it is refused as before (`unknown-construct`), but while a temporary table of the
-name is held, where `public.t` names the permanent table wherever it stands (6dr; `tests/engine_sibling.py` writes it so).
+`t`: `public` is the engine's one schema (6ee 2), and a temporary table of the name does not hide it, as PostgreSQL's `public.t` (6dt 4). Where it
+is written (`insert into public.t`, `update public.t`) and as a column's qualifier (`public.t.c`) it is read the same way (6ff 4).
 
 **Where.** New: `src/dbvfold.cho` (the texts of 5.1 by a schema and R1 to R7, their columns and rows, and the oids of `public`'s relations). Changed: `src/dbeaver.cho`
 (the new texts recognised and answered), `src/serve.cho` and `src/layout.cho` (the row
@@ -6791,23 +6790,97 @@ limit), `src/front.cho` (`public.t`); `tests/engine_dbeaver.py`, `tests/clients/
    `pg_publication` and `pg_subscription` (0), `select collprovider, count(*) from pg_collation group by 1` (853 `i`, 4 `c`, 1 `d`).
 4. DBeaver run again against the server built with this slice (1): the Indexes folder lists the schema's indexes; Functions, Aggregate functions,
    Data types, Event triggers, Publications and Subscriptions are empty, without a dialog; a table's properties ask the collations once (4 rows);
-   `depot`'s Data tab shows its 2 rows (`SELECT d.* FROM public.depot AS d`, `SELECT 2`). What still fails is Open: opening a table's properties
-   shows one dialog, roles and tablespaces' `catalog-relation`.
+   `depot`'s Data tab shows its 2 rows (`SELECT d.* FROM public.depot AS d`, `SELECT 2`). A table's properties, which ask the roles and
+   tablespaces, are 6ff's.
 5. Mutants: 40 new (`dbeaver:`, held to `tests/engine_dbeaver.py`; 25 of `src/dbvfold.cho`, 6 of `src/dbeaver.cho`, 6 of `src/serve.cho`, 3 of
    `src/front.cho`), all killed; with the older ones of the files changed, `PG_E2E_PORT=5996 MUTANT_FILES=src/dbvfold.cho,src/dbeaver.cho,src/front.cho,src/messages.cho
    python3 tests/mutants.py wire $CANCHO` 111 of 111 killed, `MUTANT_FILES=src/serve.cho` 204 of 204, and `MUTANT_FILES=src/front.cho ... engine` 18 of
    18, `sib: public.N is the temporary table` killed by `tests/engine_sibling.py`'s `insert into public.hid` and `update public.hid` while a temporary
    `hid` is held (6dr), as reading `public.hid` now takes 8's way.
 
+**Open.** The extensions, roles and tablespaces, and `public.t` written, are answered by 6ff; what is still open is 6ff's Open list.
+
+## 6ff. DBeaver's table properties and data editor
+
+**What.** The two things 6fe's run of DBeaver found that a user meets at once: a table's Properties showed an error dialog, because the roles and
+tablespaces it asks (9.1, 9.2 of the survey) were refused `catalog-relation`; and the data editor's writes (`insert`, `update` and `delete` into
+`public.t`) were refused `unknown-construct`. Both are answered as PostgreSQL 16.15 answers them, and the database's extensions with them. DBeaver
+was run again, a cell edited, a row added and a row deleted, against the server and PostgreSQL 16.15 alike.
+
+**1. How DBeaver was run (measured).** As 6fe 1: DBeaver Community 26.3.0 and pgJDBC 42.7.15, under `Xvfb :78 -screen 0 1600x1000x24`, driven by
+`xdotool`, photographed with `import -window root`; one connection to a throwaway PostgreSQL 16.15 (`sh scripts/pg_throwaway.sh start 6001`, a
+database `main`), one to `build/engine e.db 6010`, each through a proxy logging every message as JSON. Both hold `tests/engine_dbeaver.py`'s schema
+(`DDL`) and two rows of `depot`. On each: `depot`'s Data tab, the `label` of its first row edited and saved; a row added, its `label` typed, saved;
+that row deleted, saved; then its Properties, Permissions and Dependencies tabs; the database's Extensions, Storage and Roles folders; the sequence
+`ranged` opened.
+
+**2. What DBeaver sends, and what it shows (measured: the two logs compared, message by message).** The same statements, Parse for Parse, to both:
+
+| | DBeaver's statement (as pgJDBC sends it) | parameters | PostgreSQL 16.15 | the server |
+|---|---|---|---|---|
+| a cell saved | `UPDATE public.depot SET "label"=$1 WHERE id=$2`, then `SELECT d.* FROM public.depot AS d WHERE id = 1` | `varchar` in text, `int8` in binary | `UPDATE 1`, `SELECT 1` | the same |
+| a row added and saved | `INSERT INTO public.depot ("label") VALUES ($1) RETURNING *`, then the row read again | `varchar` | `INSERT 0 1` and the row (`id` 3, `qty` 0) | the same |
+| a row deleted and saved | `DELETE FROM public.depot WHERE id=$1` | `int8` in binary | `DELETE 1` | the same |
+| a table's Properties | 9.1 `SELECT a.oid,a.*,pd.description FROM pg_catalog.pg_roles a left join pg_catalog.pg_shdescription pd on a.oid = pd.objoid ORDER BY a.rolname`; 9.2 `SELECT t.oid,t.*,pg_tablespace_location(t.oid) loc FROM pg_catalog.pg_tablespace t ORDER BY t.oid`; R4 | none | 15 rows, 2 rows | the same; before, `catalog-relation` and a dialog |
+| the Extensions folder | R8, `pg_extension` beside its configuration tables (`PostgreDatabase.java:1424`) | none | one row, `plpgsql` | the same; before, `catalog-relation` and a dialog |
+| the Dependencies tab | R9, `pg_depend` and twenty joins (`PostgreDependency.java:303`) | `int8` | 8 rows for `depot` (its columns, its key, two references to it, its sequence, its TOAST table, its type) | `catalog-relation`, a dialog (Open) |
+
+`RETURNING *` is pgJDBC's: DBeaver asks the generated keys, and pgJDBC appends it (read: the string `RETURNING ` of pgJDBC 42.7.15's
+`org/postgresql/core/Parser.class`). DBeaver then shows on the server what it shows on PostgreSQL: the edited value and "Updated: 1", the added
+row with its `id` and `qty`, the row gone; a table's Properties without a dialog, its owner `postgres` and tablespace `pg_default`; the
+Permissions tab's Roles; a sequence's owner `postgres` (6fe showed N/A: the same cause, the roles); the Roles folder's 15 roles and DBeaver's own
+`public` (which it adds, `PostgreDatabase.java:1142`); the Extensions folder's `plpgsql`; Storage's tablespaces. The other statements refused in the
+run are those 6fe lists as Open (pgJDBC's and DBeaver's `pg_type` by oid or name; the sizes).
+
+**3. Roles, tablespaces and extensions (choice; measured).** The engine has no role, tablespace or extension of its own. 9.1 answers the 15 roles of
+a cluster made by `initdb -U postgres`, as `\du` does (6ek 3, `src/pglists.cho` `roles`): `postgres` (oid 10), the superuser that owns every relation
+and branch (6ee), and the 14 predefined roles, each with PostgreSQL 16.15's oid, inheriting and nothing more; every role with no connection limit, the
+password `********`, no expiry, no settings, no description (`pg_shdescription` holds only the three databases' comments of a new cluster), the
+same whatever user a client logs in as (measured: `select oid, * from pg_roles` and `select objoid, classoid::regclass from pg_shdescription` on the
+throwaway). 9.2: `pg_default` (1663) and `pg_global` (1664), owned by `postgres`, no ACL, no options, a location of `''` (measured:
+`select oid, pg_tablespace_location(oid) is null from pg_tablespace`: false). R8: `plpgsql` (13608, as `\dx`, 6ek), owned by `postgres`, in
+`pg_catalog`, not relocatable, version 1.0, no configuration tables. Each is recognised whole by its text (`src/dbvfold.cho`, statements 36 to 38 of
+`src/dbeaver.cho`), white space made one space, and answered from a table of the room; by a Query, Described, and in binary as pgJDBC asks.
+
+**4. `public.t` written (choice).** `public.N` after `UPDATE`, after `INSERT INTO` (a columns' list after it or none), and `public.N.C`, a column's
+qualifier, are written `N` and `N.C` before the statement is prepared (`src/front.cho` `schema_named`), as 6fe 8 writes `public.N` where a table is
+read: `public` is the engine's one schema (6ee 2). `DELETE FROM public.N` was read so already (`FROM`). While the connection holds a temporary table
+of the name, 6dr's rule writes it, as before: `public.N` is the permanent table wherever it stands. `public.f(...)` and `public.N.C.D` are left as
+they were.
+
+**5. A result's table oid (choice).** Left 0. With a table's oid in the RowDescription, pgJDBC's `fetchFieldMetaData` asks the result's columns by a
+text of its own, `pg_attribute` joined to a `VALUES` list of the oids and column numbers, which the engine does not answer; and the engine does not
+know, for an item of a result, the table and column it comes from. A table's Data tab does not need it: DBeaver edits the rows of the table it
+opened (2). Open.
+
+**Where.** Changed: `src/dbvfold.cho` (the three texts, their columns and rows), `src/dbeaver.cho` (their rows read), `src/pglists.cho` (`roles`
+public), `src/front.cho` (`schema_named`); `tests/engine_dbeaver.py`, `tests/clients/dbeaver.sql` (9.1, 9.2, R8, R9), `tests/clients/dbeaver16.json`,
+`tests/engine_sibling.py`, `tests/mutants.py`.
+
+**Measured.**
+1. `PG_E2E_PORT=6001 python3 tests/engine_dbeaver.py build/engine build/enginecheck`: 275 answers of the server held to PostgreSQL 16.15's (40 of
+   DBeaver's statements answered, 9.1, 9.2 and R8 among them, each also respaced, Described, by a Query and in binary as pgJDBC asks; DBeaver's
+   insert, update and delete of `depot` with the row read after each; `public.depot.qty` in a `set`, a `where` and a `returning`; an `insert into
+   public.t` with its columns and without; the same writes and `public.t.c` on a connection holding a temporary table `depot`, which write the
+   permanent table, and that temporary table's row); 50 refused with their tags, R9 among them (`catalog-relation`, PostgreSQL answering).
+   `tests/clients/dbeaver16.json` re-recorded with `--record` against the throwaway: 315 answers, none of the earlier 280 changed.
+2. `PG_E2E_PORT=6001 ENGINE_CHECK_ONLY=sibling python3 tests/engine_check.py build/enginecheck`: `update public.hid ... where public.hid.id = 2`
+   while a temporary `hid` is held, as PostgreSQL 16.15.
+3. DBeaver run against the server built with this slice (1, 2): the three writes and the reads after them, message for message as on PostgreSQL;
+   no dialog but the Dependencies tab's.
+4. Mutants: 21 new (`dbeaver:`, held to `tests/engine_dbeaver.py`; 17 of `src/dbvfold.cho`, 1 of `src/dbeaver.cho`, 3 of `src/front.cho`), all
+   killed; the older ones of the files changed, as section 6fe's measure 5 runs them, all killed: `MUTANT_FILES=src/dbvfold.cho,src/dbeaver.cho,src/front.cho,src/pglists.cho
+   python3 tests/mutants.py wire $CANCHO` (112 mutants, the 21 new among them, 0 not killed) and `MUTANT_FILES=src/front.cho,src/pglists.cho
+   python3 tests/mutants.py engine $CANCHO` (105 mutants, 0 not killed).
+
 **Open.**
-- Extensions: PostgreSQL's new database has `plpgsql`, the engine none; refused `catalog-relation`.
-- A table's dependencies (`pg_depend`), roles and tablespaces (9.1, 9.2): refused.
-- pgJDBC's `TypeInfoCache` and DBeaver's `pg_type` by oid or name for a type not among 1.12's rows (3): refused, silently; DBeaver shows
-  the system columns' types by their oids.
-- A suspended portal is not continued (7); a named portal is refused `named-portal` (6am).
-- `public.t` written into an `insert`, `update`, `delete` or a column, with no temporary table of the name held (8); DBeaver's data editor writes them.
-- pgJDBC's `fetchFieldMetaData` asks a result's tables and columns by the RowDescription's table oid, which the engine writes 0: DBeaver does not
-  know a result's columns are a table's, and does not offer to edit them as PostgreSQL's.
+- A table's dependencies (R9, `pg_depend`): refused `catalog-relation`, a dialog on the Dependencies tab. PostgreSQL's rows name the table's TOAST
+  table, its row type and its constraints' and defaults' oids, which the engine does not keep.
+- A result's table oid (5): 0, so DBeaver's SQL editor does not offer to edit a query's rows as PostgreSQL's.
+- pgJDBC's `TypeInfoCache` and DBeaver's `pg_type` by oid or name for a type not among 1.12's rows (6fe 3): refused, silently.
+- A suspended portal is not continued (6fe 7); a named portal is refused `named-portal` (6am).
+- An explicit value into a `serial` or `bigserial` column is refused `engine-unsupported` (as before this slice); DBeaver's editor leaves it to
+  its default.
 - The sizes stay refused `catalog-size` by choice (6fd 6).
 - PostgreSQL 18.7's answers: CI runs the same test against it; not run here.
 

@@ -627,7 +627,7 @@ fn ext_rows[&q, &b, &f](w: &!q exec.Work, pb: &b [byte], f: &f [int], kind: int)
 
 // PostgreSQL 16.15's roles in a cluster made by `initdb -U postgres` (measured: docs/m3-engine.md 6en 3), each name and a space: the bootstrap superuser
 // `postgres`, and its predefined roles, which log in to nothing.
-fn roles() -> [] &static [byte] {
+pub fn roles() -> [] &static [byte] {
     return "pg_checkpoint pg_create_subscription pg_database_owner pg_execute_server_program pg_monitor pg_read_all_data pg_read_all_settings pg_read_all_stats pg_read_server_files pg_signal_backend pg_stat_scan_tables pg_use_reserved_connections pg_write_all_data pg_write_server_files postgres ";
 }
 
