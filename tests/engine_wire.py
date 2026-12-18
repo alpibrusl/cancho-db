@@ -958,6 +958,18 @@ def several(d):
     check("with no key file the server serves, records nothing and says so; with a file that is no key, or none where one is named, it does not start",
           b"not recorded" in said and wrote[5] == "INSERT 0 1" and "records 0" in r.stdout and "R 31" in r.stdout and bad.returncode == 2 and missing.returncode == 2 and "listening" not in bad.stderr + missing.stderr,
           (said, wrote, r.stdout[:100], bad.returncode, missing.returncode))
+    # a REVOKEDFILE named that cannot be opened: no server, status 3 (docs/m3-engine.md 6bd, 6fg), not one served with no list
+    with open(os.path.join(d, "good.key"), "w") as f:
+        f.write(bytes(range(32)).hex() + "\n")
+    with open(os.path.join(d, "good.root"), "w") as f:
+        f.write(ROOT_KEY + "\n")
+    try:
+        norev = subprocess.run([SERVER, os.path.join(d, "norev.db"), str(free_port()), os.path.join(d, "good.key"), os.path.join(d, "good.root"), "30000", "10000", os.path.join(d, "nosuch.revoked")],
+                               capture_output=True, text=True, timeout=20)
+        said = (norev.returncode, norev.stderr[-200:])
+    except subprocess.TimeoutExpired:
+        said = (None, "still running after 20 s: it served")
+    check("a REVOKEDFILE that cannot be opened is no server: status 3", said[0] == 3 and "listening" not in said[1], said)
 
 
 def logins(d):

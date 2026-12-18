@@ -545,7 +545,7 @@ or lowered (`unknown-construct`, `syntax`), in an index condition (`engine-unsup
 
 ## 6al. A server: PostgreSQL's protocol in front of the engine
 
-`build/engine PAGEFILE PORT ...` (`proxy/engine.cho`), `src/wire.cho` (messages, pure), `src/serve.cho` (connections).
+`build/engine PAGEFILE PORT ...` (`proxy/engine.cho`, `src/enginerun.cho`), `src/wire.cho` (messages, pure), `src/serve.cho` (connections).
 
 - *Who.* A client from this machine may come in clear; one from elsewhere only with a certificate and a login (6br). With no root key file there is no
   login, said at start (6at).
@@ -1207,7 +1207,7 @@ inside a transaction equals the read before its `begin`; `now()` does not move a
 
 ## 6bt. More places, and a bound for an address
 
-**Places (a choice).** `places=N`, 1 to 128, 16 without it (with `tls=` in any order, `proxy/engine.cho`); anything else stops the start (status 2).
+**Places (a choice).** `places=N`, 1 to 128, 16 without it (with `tls=` in any order, `src/enginerun.cho`); anything else stops the start (status 2).
 Everything a connection holds is one allocation at start, sliced by its number, so the server never allocates while it serves. Measured
 (`/proc/<pid>/status` at start, one run each): 166 MB of address space and 3.6 MB resident at 16 places, 331 MB and 3.7 MB at 64, 550 MB and 3.4 MB
 at 128: a place is 3.4 MB of address space, and of memory only what its connection writes.
@@ -1813,7 +1813,7 @@ insert, a rollback, a select by parameter, its rows those of psycopg 3 and psyco
 
 ## 6db. A commit's signing key, derived once
 
-The server derives the log's public key once, when it starts (`proxy/engine.cho`), and keeps it beside the seed (`serve.g_pub`); `facts.seal` is given both
+The server derives the log's public key once, when it starts (`src/enginerun.cho`), and keeps it beside the seed (`serve.g_pub`); `facts.seal` is given both
 (64 bytes), signs with `sign_with_public`, and takes the log's key from them. Given 32 bytes (the test program, the soak) it derives the key as before. A
 change of no behaviour: every byte of the log is the same. Without it a commit derived the public key twice (in `sign`, and in `facts.seal` to compare it
 with the log's key), about half the commit's cost.
@@ -2953,7 +2953,7 @@ mode a value deleted or written over stays readable in the page file (measured t
 client: it is a statement of its own outside a transaction (`erase-in-transaction`) and names one row by a key.
 
 **Where a deleted or overwritten value is after its commit** (read: `src/exec.cho` `remember`, `src/execw.cho` `erase`, `src/pstore.cho`
-`sweep`, `purge`, `src/largex.cho`, `src/temp.cho`, `src/facts.cho`, `proxy/engine.cho`): (1) the history (6n), under the transaction's number and
+`sweep`, `purge`, `src/largex.cho`, `src/temp.cho`, `src/facts.cho`, `src/enginerun.cho`): (1) the history (6n), under the transaction's number and
 by key (6bi), most of the copies; (2) old pages until a sweep or purge zeroes them (6aw, 6bh); (3) the older superblock's state (6bf); (4) bounds in
 internal pages (6bc), including index entries of up to 24 bytes of a value (6bo); (5) large values' parts (6dh); (6) free pages, zeroed when freed by
 a sweep or purge, or by the next erase; (7) a temporary table, in memory only; (8) the commit's record and facts, which hold no value (salted hashes
@@ -3021,7 +3021,7 @@ and 135 times without it (`grep -a -c -F` on the file); a value of an account it
 revoked tokens (6bd). `tools/mint.py`'s keys derive from fixed strings, known to anyone who reads this repository. `build/keys` makes a root from the
 system's randomness, mints and revokes, with nothing but the programs this repository builds.
 
-**What the server takes** (read). *The root's public key*: a file of 64 lowercase hex digits and at most a newline (`proxy/engine.cho` `hex_file`).
+**What the server takes** (read). *The root's public key*: a file of 64 lowercase hex digits and at most a newline (`src/enginerun.cho` `hex_of`).
 *The password*: `base64url(token || seed of the token's last key)`, no padding (`src/login.cho`); a token is `u32 count` and blocks of `principal (32)
 || branch || effects || expiry (u64 ms) || next_key (32) || signature (64)`, each signed by the previous block's `next_key` (`docs/spec/token.md`
 section 1). Kinds `0` read, `1` write, `2` ddl, `3` call, `4` nondet. *The revocation list*: `CHODBRV1` and entries of 104 bytes (a token's id, a
@@ -4976,7 +4976,7 @@ A path the language takes is opened as before. Where:
 
 | program | the paths asked | where |
 |---|---|---|
-| `engine` | PAGEFILE, KEYFILE, ROOTFILE (not `-`), REVOKEDFILE, `tls=DIRECTORY` | `paths_usable`, before any file is read |
+| `engine`, `enginenarrow` | PAGEFILE, KEYFILE, ROOTFILE (not `-`), REVOKEDFILE, `tls=DIRECTORY` (for `enginenarrow`, also outside its directory, 6fg) | `enginerun.run`, before any file is read |
 | `enginecheck`, `btcheck` | PAGEFILE | `main`, before `open_new` |
 | `erasecheck`, `storecheck` | DIR (and `storecheck`'s KEYFILE); `erasecheck`'s STOP must be one character | `main` |
 | `logexport` | PAGEFILE | `main`; tag `path-unusable` beside its `export-` tags, status 2 |
@@ -6883,6 +6883,74 @@ public), `src/front.cho` (`schema_named`); `tests/engine_dbeaver.py`, `tests/cli
   its default.
 - The sizes stay refused `catalog-size` by choice (6fd 6).
 - PostgreSQL 18.7's answers: CI runs the same test against it; not run here.
+
+## 6fg. A narrowed engine: `main` narrows the filesystem and the network, then calls `run`
+
+**What.** The server is `enginerun.run` (`src/enginerun.cho`), and a program's `main` gives it its capabilities, generic over their bounds, with the
+seeds it drew. Two programs are built from it: `build/engine` (`proxy/engine.cho`), whose `main` lends the whole filesystem and every port as before,
+and `build/enginenarrow` (`proxy/enginenarrow.cho`), whose `main` narrows the filesystem to `/tmp/cancho-db-narrowed`, `/dev/urandom` and `/dev/null`
+and the network to port 6079. For running the server as a program on cancho-os, where a person approves a program's row before it runs and the
+kernel refuses one that names every port or the whole disk (alpibrusl/cancho-os#203, its `docs/db.md` section 3c, option A, the owner's choice;
+read from issue #155, not from that repository).
+
+**1. Before (measured).** `cancho authority --std --output json` of the server's sources at `8b7ea80` (the files `scripts/check.sh` builds
+`build/engine` with): `"bounded": false`, `"unbounded_by": ["net_in(\"\")"]`, and the labels `fs_read("")`, `fs_write("")` and `net_in("")` beside
+the eleven of no argument (`args`, `clock`, `conn_accept`, `conn_read`, `conn_write`, `dir_read`, `err_write`, `file_read`, `file_write`, `heap`,
+`poll`). The compiler of `cancho.toml` (0.1.4) marks `fs_read("")` and `fs_write("")` `bounded`, and only the network unbounded.
+
+**2. What the language takes (measured, with programs of about twenty lines, `cancho check` and `cancho authority`, 0.1.4).**
+- `narrow` takes a literal only: `narrow(fs, d)` with `var d = "/tmp/x"`, and `narrow(fs, arg(a, 1))`, are refused ("the target must be ... spelled
+  as a literal so it can be checked where it is written"). So a `main` whose operator names the directory and the port on its command line cannot
+  narrow to them, and `build/engine`, whose tests start it on a free port in a temporary directory, keeps the whole filesystem and every port.
+- A function may be generic over the capability it is lent: `fn up[N, &n](net: &n N, port: int) -> [net_in] int` calls `tcp_listen(net, ...)`, and
+  lent a `Net` narrowed to `"6071"` it listens on 6071 and traps (`SIGILL`, status 132) on 6072; the report says `net_in("6071")` and nothing
+  else. Its row must name the label bare: `[net_in("")]` adds an unbounded `net_in("")` to the report, `[net_in(N)]` is refused `type-mismatch`,
+  `[]` is refused `effect-not-declared`. So for `Fs` (`open_new`, `open_rw`, `fs_covers`: the report says `fs_read` and `fs_write` of the
+  narrowed directory; a path outside it is answered false by `fs_covers`).
+- A call from a generic function to another generic function loses the callee's labels from the caller's row: `mid[N, &n](net: &n N, ...)`
+  calling `up` above is refused `effect-declared-not-performed` when it declares `[net_in]` and accepted when it declares `[]`. The report is
+  right either way (it unions what each instance performs: `net_in("6071")`); the row check is not. **Open:** this is the compiler's to answer.
+  Neither the generic capability nor this loss is written in the compiler's documents or held by its fixtures: measured on 0.1.4 only.
+
+**3. The shape (choice).**
+- `pub fn run[F, N, ...](heap, io, fs: &F, net: &N, clk, args, salt, tls_seed, nothing: File, here: Dir)` does what `main` and `listen_on` did:
+  the command line (unchanged), the paths asked of `fs` (6eo), the key and root files, the page file, the list of revoked tokens, the
+  certificate's directory, the load and the listener. Every operation on `fs` and `net` is in `run` itself, and the functions it calls take
+  handles (`hex_of` a `File`, `loaded` the pager, `serving` the `Listener`), so that, by 2's third point, every row in the file is checked
+  exactly; `run`'s row names `fs_read`, `fs_write` and `net_in` bare.
+- The seeds are `run`'s parameters, 32 bytes each: `salt` (6ag) and `tls_seed` (6bq). `build/engine`'s `main` reads 64 bytes of `/dev/urandom` and
+  gives both, or none (then there is no server, status 3, or with `tls=` status 2, as before). A board's `main` draws them from its generator.
+- `nothing` (read as the list of revoked tokens when none is named) and `here` (given to the server in place of the certificate's directory
+  without `tls=`, never read) are handles `main` opens: `run` cannot open `/dev/null` or `.` through an `Fs` that does not cover them.
+  `build/engine` opens `/dev/null` and `.`, as before; `build/enginenarrow` opens `/dev/null` through its own child and its directory.
+- The order of a start is the one before: paths, key, root, page file, seeds, revoked list, certificate, load, listener. A page file that is not a
+  database is status 5 whatever the port.
+- `build/enginenarrow` refuses a PORT that is not `6079` (`narrowed-port`, status 2) before anything is opened, since listening on another is
+  the language's trap; a path outside its directory is refused `path-unusable` (status 2, by `fs_covers`, 6eo), and a missing directory
+  `narrowed-directory` (status 3). Its directory is under `/tmp` so that the gate can run it; a program for another machine writes its own `main`
+  with its own two literals.
+
+**4. After (measured).** `sh tests/authority.sh` (a stage of `scripts/check.sh`): `build/engine`'s report is the same as in 1 (unnarrowed: its
+operator names the files and the port). `build/enginenarrow`'s, `cancho authority --std --output json` of `proxy/enginenarrow.cho` and the same
+sources: `"bounded": true`, `"unbounded_by": []`, and the labels `fs_read("/dev/null")`, `fs_read("/dev/urandom")`,
+`fs_read("/tmp/cancho-db-narrowed")`, `fs_write("/tmp/cancho-db-narrowed")` and `net_in("6079")` beside the same eleven. The test holds it to
+exactly that list, and holds the check to two programs it must refuse, made from `proxy/enginenarrow.cho` by `sed`: its `main` narrowing to
+`/tmp` (the list differs) and lending the unnarrowed network (`net_in("")`, unbounded); both are refused.
+
+**5. Tests (measured).** Every existing test of the server runs `build/engine` unchanged and passes (`scripts/check.sh checks`);
+`tests/engine_wire.py` gains one check, that a REVOKEDFILE named which cannot be opened is no server (status 3), which no test held before.
+`python3 tests/engine_narrow.py build/enginenarrow build/enginecheck` (a stage of `scripts/check.sh`): five ports refused `narrowed-port` with status
+2, not a signal; the missing directory `narrowed-directory`, status 3; a page file, KEYFILE, ROOTFILE, REVOKEDFILE and `tls=` outside the
+directory (and `/tmp/cancho-db-narrowedx/...`, beside its name) refused `path-unusable`, status 2, and nothing made; inside, the server starts with
+a KEYFILE beneath the directory, makes a table, writes and reads two rows, and after a restart on the same file counts them. Mutants: 6 of
+`proxy/enginenarrow.cho` (group `narrow`, shard `k`, one at a time since the port is fixed) and 4 of `src/enginerun.cho` (group `wire`: a
+REVOKEDFILE named and not read, one that cannot be opened served without, the certificate's directory not the one given, a page file that is
+not a database not status 5); the 6 mutants of 6eo's `paths` group and `shadow-mode: shadow with a key file is served` move to
+`src/enginerun.cho` with the code they break.
+
+**Not done.** `build/engine` stays unbounded: its operator names the files and the port, and the language takes a literal only (2). The
+narrowed program's directory and port are this repository's choice for its gate, not a deployment's. The board's `main` (its generator for the
+seeds, its own directory and port) is cancho-os's.
 
 ## 7. Taking over, safely
 

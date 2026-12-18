@@ -1,0 +1,96 @@
+edition 9;
+
+import std.io;
+import cdb.enginerun;
+
+// The engine's server narrowed (docs/m3-engine.md 6fg): the same `enginerun.run` as `proxy/engine.cho`, given one directory and one port instead of the whole
+// filesystem and every port. Its `main` narrows the filesystem into three, the directory below, `/dev/urandom` (the seeds) and `/dev/null` (the list of
+// revoked tokens when none is named), and the network to the port below, which it only listens on; its authority report says so and names nothing wider:
+//
+//     enginenarrow PAGEFILE 6079 [KEYFILE [ROOTFILE [IDLE_MS WRITE_MS [REVOKEDFILE]]]] [tls=DIRECTORY] [places=N] [logins=challenge] [deletes=erase] [shadow] [check-purge]
+//
+// Every path must be beneath `/tmp/cancho-db-narrowed`, which must exist: one that is not is refused `path-unusable`, status 2, and a missing directory
+// `narrowed-directory`, status 3. A PORT that is not 6079 is refused `narrowed-port`, status 2, before anything is opened: listening on another would be the
+// language's trap. A program for another machine writes its own `main` with its own two literals (and draws its seeds as that machine does).
+
+fn is_port[&w](word: &w [byte]) -> [] bool {
+    let want = "6079";
+    if len(word) != len(want) {
+        return false;
+    }
+    var i = 0;
+    while i < len(want) {
+        if int_of(word[i]) != int_of(want[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn main(world: World) -> [] int {
+    let Split { io, ffi, fs, heap, args, net, clock, signals, exec, tty } = split(world);
+    release(tty);
+    release(ffi);
+    release(signals);
+    release(exec);
+    let (data, rng, null) = narrow(fs, "/tmp/cancho-db-narrowed", "/dev/urandom", "/dev/null");
+    let port = narrow(net, "6079");
+    var status = 2;
+    borrow args as &g in {
+        if arg_count(g) >= 3 && !is_port(arg(g, 2)) {
+            borrow mut io as &!o0 in {
+                io.error_all(o0, "enginenarrow: refused narrowed-port: this server listens on 6079 alone\n");
+            }
+        } else {
+            region sr {
+                let seeds = alloc_slice[sr](64, byte_of(0));
+                var got = 0;
+                borrow rng as &rr in {
+                    if enginerun.random(rr, seeds) {
+                        got = 1;
+                    }
+                }
+                status = 3;
+                borrow null as &nl in {
+                    borrow data as &dt in {
+                        match open_read(nl, "/dev/null") {
+                            Opened::Ok(nothing) => {
+                                match open_dir(dt, "/tmp/cancho-db-narrowed") {
+                                    DirOpened::Ok(here) => {
+                                        borrow mut heap as &!hh in {
+                                            borrow mut io as &!oo in {
+                                                borrow port as &pp in {
+                                                    borrow clock as &kk in {
+                                                        status = enginerun.run(hh, oo, dt, pp, kk, g, seeds[0..32 * got], seeds[32..32 + 32 * got], nothing, here);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    DirOpened::Failed(e) => {
+                                        file_close(nothing);
+                                        borrow mut io as &!oe in {
+                                            io.error_all(oe, "enginenarrow: refused narrowed-directory: /tmp/cancho-db-narrowed cannot be opened\n");
+                                        }
+                                    }
+                                }
+                            }
+                            Opened::Failed(e) => {
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    release(data);
+    release(rng);
+    release(null);
+    release(port);
+    release(args);
+    release(io);
+    release(heap);
+    release(clock);
+    return status;
+}

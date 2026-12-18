@@ -283,7 +283,14 @@ takes one root, read when it starts (6dv). A password for `read:*,write:*` on `m
 Trailing options: `tls=DIRECTORY` (a `chain.pem` and `key.pem`), `places=N` (connections at once), `logins=challenge`
 (only a login by challenge: no password that carries the key), `deletes=erase` (every statement that removes or writes over a
 row erases that row's past, as `cancho_erase` does; 6du). Without a root file there is no login; without a signing
-key nothing is recorded. The rest are in [`proxy/engine.cho`](proxy/engine.cho).
+key nothing is recorded. The rest are in [`src/enginerun.cho`](src/enginerun.cho).
+
+What the server can reach is what its `main` gives it. `build/engine` ([`proxy/engine.cho`](proxy/engine.cho)) takes its files and port from its
+operator, so its authority report says `fs_read("")`, `fs_write("")` and `net_in("")` (any file, any port). `build/enginenarrow`
+([`proxy/enginenarrow.cho`](proxy/enginenarrow.cho)) is the same server with its `main` narrowing them: its report names
+`/tmp/cancho-db-narrowed` to read and write, `/dev/urandom` and `/dev/null` to read, and port 6079 to listen on, and nothing unbounded; a path
+outside is refused `path-unusable`, another port `narrowed-port`. A program for another machine writes its own `main` with its own directory
+and port ([`docs/m3-engine.md`](docs/m3-engine.md) 6fg).
 
 A driver that should keep its key goes through the sidecar, on the agent's machine:
 

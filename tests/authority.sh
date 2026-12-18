@@ -8,7 +8,7 @@ performs_of() { printf '%s\n' "$1" | sed -n '/^performs/,/^never touches/p' | se
 never_in() { printf '%s\n' "$1" | sed -n '/^never touches/,/^provably/p' | grep -q "^ *$2\$"; }
 
 # the verifier: the log and the console, and nothing else
-out=$("$CANCHO" authority $(ls src/*.cho | grep -v -e /serve.cho -e /servein.cho -e /shadowio.cho -e /shadowload.cho -e /tlsio.cho -e /tlsid.cho) $TOKEN_PKG --std)
+out=$("$CANCHO" authority $(ls src/*.cho | grep -v -e /serve.cho -e /servein.cho -e /shadowio.cho -e /shadowload.cho -e /tlsio.cho -e /tlsid.cho -e /enginerun.cho) $TOKEN_PKG --std)
 got=$(performs_of "$out")
 want='args err_write file_read fs_read("") heap io_write '
 [ "$got" = "$want" ] || { echo "verifier authority changed: performs [$got], expected [$want]" >&2; exit 1; }
@@ -86,12 +86,38 @@ echo "comparator authority ok: $got"
 # the engine's server (docs/m3-engine.md 6al, 6bq): it listens and never dials, reads and writes the files it is named, and has the clock; with the TLS package in it
 # (TLS_PKG: its files, from scripts/check.sh) it still runs no foreign code and no other program. Skipped when the package's files are not named.
 if [ -n "${TLS_PKG:-}" ]; then
-    out=$("$CANCHO" authority --std proxy/engine.cho src/lex.cho src/estr.cho src/parse.cho src/stmt.cho src/lower.cho src/colname.cho src/outnames.cho src/apart.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/interval.cho src/tochar.cho src/jsonb.cho src/json.cho src/eval.cho src/calls.cho src/numeric.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/large.cho src/vtab.cho src/exec.cho src/probe.cho src/keyjoin.cho src/largex.cho src/via.cho src/cmsg.cho src/uniq.cho src/execs.cho src/bounds.cho src/aggd.cho src/oagg.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/ptype.cho src/subq.cho src/spell.cho src/codes.cho src/draw.cho src/pass.cho src/derived.cho src/corr.cho src/nofrom.cho src/insel.cho src/cte.cho src/pgnames.cho src/pgpat.cho src/pgsys.cho src/otype.cho src/isch.cho src/pgdesc.cho src/pgexpr.cho src/pgfoot.cho src/pglists.cho src/sessq.cho src/jdbcrows.cho src/pgtypes.cho src/jdbcmore.cho src/dbvlist.cho src/dbvcols.cho src/dbvcons.cho src/dbvidx.cho src/dbvfold.cho src/dbvseq.cho src/dbeaver.cho src/jdbcmeta.cho src/pgcat.cho src/front.cho src/temp.cho src/wipe.cho src/drive.cho src/everdict.cho src/facts.cho src/session.cho src/wire.cho src/cut.cho src/pgroup.cho src/pinfer.cho src/pparts.cho src/pgin.cho src/messages.cho src/branches.cho src/challenge.cho src/attest.cho src/layout.cho src/serve.cho src/servein.cho src/shadowmode.cho src/login.cho $TOKEN_PKG src/revoke.cho src/ir.cho src/merge.cho src/tlsio.cho src/tlsid.cho $TLS_PKG)
+    ENGINE_SOURCES="proxy/engine.cho src/lex.cho src/estr.cho src/parse.cho src/stmt.cho src/lower.cho src/colname.cho src/outnames.cho src/apart.cho src/state.cho src/commit.cho src/build.cho src/time.cho src/row.cho src/regex.cho src/bytefn.cho src/interval.cho src/tochar.cho src/jsonb.cho src/json.cho src/eval.cho src/calls.cho src/numeric.cho src/pager.cho src/btree.cho src/pstore.cho src/tables.cho src/index.cho src/large.cho src/vtab.cho src/exec.cho src/probe.cho src/keyjoin.cho src/largex.cho src/via.cho src/cmsg.cho src/uniq.cho src/execs.cho src/bounds.cho src/aggd.cho src/oagg.cho src/checks.cho src/refs.cho src/gencol.cho src/upsert.cho src/execw.cho src/execc.cho src/execd.cho src/answer.cho src/ptype.cho src/subq.cho src/spell.cho src/codes.cho src/draw.cho src/pass.cho src/derived.cho src/corr.cho src/nofrom.cho src/insel.cho src/cte.cho src/pgnames.cho src/pgpat.cho src/pgsys.cho src/otype.cho src/isch.cho src/pgdesc.cho src/pgexpr.cho src/pgfoot.cho src/pglists.cho src/sessq.cho src/jdbcrows.cho src/pgtypes.cho src/jdbcmore.cho src/dbvlist.cho src/dbvcols.cho src/dbvcons.cho src/dbvidx.cho src/dbvfold.cho src/dbvseq.cho src/dbeaver.cho src/jdbcmeta.cho src/pgcat.cho src/front.cho src/temp.cho src/wipe.cho src/drive.cho src/everdict.cho src/facts.cho src/session.cho src/wire.cho src/cut.cho src/pgroup.cho src/pinfer.cho src/pparts.cho src/pgin.cho src/messages.cho src/branches.cho src/challenge.cho src/attest.cho src/layout.cho src/serve.cho src/servein.cho src/shadowmode.cho src/login.cho $TOKEN_PKG src/revoke.cho src/ir.cho src/merge.cho src/tlsio.cho src/tlsid.cho src/enginerun.cho $TLS_PKG"
+    out=$("$CANCHO" authority --std $ENGINE_SOURCES)
     got=$(performs_of "$out")
     want='args clock conn_accept conn_read conn_write dir_read err_write file_read file_write fs_read("") fs_write("") heap net_in("") poll '
     [ "$got" = "$want" ] || { echo "server authority changed: performs [$got], expected [$want]" >&2; exit 1; }
     for never in "signals" "other programs" "foreign code"; do
         never_in "$out" "$never" || { echo "server: no longer says it never touches $never" >&2; exit 1; }
     done
-    echo "server authority ok: $got"
+    echo "server authority ok: $got (unnarrowed: its operator names the files and the port)"
+
+    # the narrowed server (docs/m3-engine.md 6fg, claim C328): the same `enginerun.run`, whose `main` narrows the filesystem to its directory, `/dev/urandom`
+    # and `/dev/null`, and the network to its port. Its report must name exactly those, each bounded, and nothing unbounded; the check is held to two programs
+    # it must refuse, the same `main` lending a wider directory and the unnarrowed network.
+    narrow_sources=$(printf '%s\n' "$ENGINE_SOURCES" | sed 's#^proxy/engine.cho #proxy/enginenarrow.cho #')
+    # the labels of a JSON report, one `name(argument)` or `name` each, and whether it says itself bounded with nothing unbounded
+    labels_of() { printf '%s\n' "$1" | sed -n 's/^ *{ "name": "\([a-z_]*\)", "argument": \(null\|"\([^"]*\)"\), "bounded": \(true\|false\).*/\1("\3") \4/p' | sed 's/("") / /' | sort | tr '\n' ' '; }
+    narrowed() {
+        [ "$(labels_of "$1")" = 'args true clock true conn_accept true conn_read true conn_write true dir_read true err_write true file_read true file_write true fs_read("/dev/null") true fs_read("/dev/urandom") true fs_read("/tmp/cancho-db-narrowed") true fs_write("/tmp/cancho-db-narrowed") true heap true net_in("6079") true poll true ' ] &&
+            printf '%s\n' "$1" | grep -q '^  "bounded": true,$' && printf '%s\n' "$1" | grep -q '^  "unbounded_by": \[\],$'
+    }
+    out=$("$CANCHO" authority --std --output json $narrow_sources)
+    narrowed "$out" || { echo "narrowed server authority changed: [$(labels_of "$out")]" >&2; exit 1; }
+    adv=$(mktemp -d)
+    sed 's#narrow(fs, "/tmp/cancho-db-narrowed", "/dev/urandom", "/dev/null")#narrow(fs, "/tmp", "/dev/urandom", "/dev/null")#; s#open_dir(dt, "/tmp/cancho-db-narrowed")#open_dir(dt, "/tmp")#' proxy/enginenarrow.cho > "$adv/wide.cho"
+    sed 's#let port = narrow(net, "6079");#let port = net;#' proxy/enginenarrow.cho > "$adv/open.cho"
+    for v in wide open; do
+        cmp -s "$adv/$v.cho" proxy/enginenarrow.cho && { echo "narrowed server: the $v variant is not made: update this test" >&2; exit 1; }
+        vout=$("$CANCHO" authority --std --output json $(printf '%s\n' "$narrow_sources" | sed "s#^proxy/enginenarrow.cho #$adv/$v.cho #"))
+        printf '%s\n' "$vout" | grep -q '"labels"' || { echo "narrowed server: the $v variant does not check" >&2; exit 1; }
+        if narrowed "$vout"; then echo "narrowed server: the check takes the $v variant" >&2; exit 1; fi
+    done
+    rm "$adv/wide.cho" "$adv/open.cho"
+    rmdir "$adv"
+    echo "narrowed server authority ok: $(labels_of "$out")(the wider directory and the unnarrowed network refused)"
 fi
