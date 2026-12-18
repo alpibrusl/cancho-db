@@ -6338,6 +6338,11 @@ WIRE = [
     ('drivers: (6ew) a numeric with no table is not made text', 'src/execd.cho', '            if contents(w.ws)[b] == row.t_numeric() {\n                // a `numeric` answered as its text', '            if false {\n                // a `numeric` answered as its text'),
     ('drivers: (6ew) a numeric reaches a row', 'src/exec.cho', '    if ty == row.t_interval() || ty == row.t_numeric() {', '    if ty == row.t_interval() {'),
     ('drivers: (6ew) a union of a numeric is answered', 'src/drive.cho', '                                if types[c] == row.t_interval() || row.is_json(types[c]) || types[c] == row.t_numeric() {', '                                if types[c] == row.t_interval() || row.is_json(types[c]) {'),
+    # (6fg) the server as `enginerun.run`, which a program's `main` gives its capabilities, seeds and two handles
+    ('narrow: a REVOKEDFILE named is not read', 'src/enginerun.cho', '                                file_close(revoked);\n                                revoked = lf;', '                                file_close(lf);'),
+    ('narrow: a REVOKEDFILE that cannot be opened is served without', 'src/enginerun.cho', '                            Opened::Failed(e) => {\n                                listed = false;', '                            Opened::Failed(e) => {\n                                listed = true;'),
+    ("tls: (6fg) the certificate's directory is not the one given", 'src/enginerun.cho', '                                    dir_close(dir);\n                                    dir = dh;', '                                    dir_close(dh);'),
+    ('narrow: a page file that is not a database is not status 5', 'src/enginerun.cho', '                                                                status = 5;\n', '                                                                status = 3;\n'),
 ]
 
 
@@ -6495,6 +6500,54 @@ def run_sidecar(cancho):
 
 
 # The keys tool (proxy/keys.cho, docs/m3-engine.md 6dv): each mutant is a tool of its own, held to tests/engine_keys.py (KEYS names it).
+# The narrowed server (docs/m3-engine.md 6fg): each mutant is proxy/enginenarrow.cho built with the engine's sources, held to tests/engine_narrow.py, one at a
+# time (its port is fixed).
+NARROW = [
+    ('narrow: a port that is not 6079 is let through, to the trap', 'proxy/enginenarrow.cho', '        if arg_count(g) >= 3 && !is_port(arg(g, 2)) {', '        if false {'),
+    ('narrow: a port of more digits that begins 6079 is 6079', 'proxy/enginenarrow.cho', '    if len(word) != len(want) {\n        return false;\n    }\n', ''),
+    ('narrow: a port differs only in its last digit', 'proxy/enginenarrow.cho', '    while i < len(want) {', '    while i < len(want) - 1 {'),
+    ('narrow: a missing directory is said without its tag', 'proxy/enginenarrow.cho', 'refused narrowed-directory: ', 'cannot start: '),
+    ('narrow: a missing directory is status 0', 'proxy/enginenarrow.cho', '                status = 3;\n                borrow null as &nl in {', '                status = 0;\n                borrow null as &nl in {'),
+    ('narrow: no seed is drawn', 'proxy/enginenarrow.cho', '                    if enginerun.random(rr, seeds) {\n                        got = 1;', '                    if enginerun.random(rr, seeds) {\n                        got = 0;'),
+]
+
+
+def run_narrow(cancho):
+    """Each mutant is a narrowed server of its own, held to tests/engine_narrow.py; one at a time, since the server's port is fixed."""
+    only = os.environ.get("MUTANT_ONLY")
+    table = [m for m in NARROW if not only or only in m[0]]
+    survivors = []
+    for label, rel, old, new in table:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            text = (ROOT / rel).read_text()
+            if text.count(old) != 1:
+                print("STALE  %-48s original text occurs %d times" % (label, text.count(old)), flush=True)
+                survivors.append(label)
+                continue
+            (work / "enginenarrow.cho").write_text(text.replace(old, new))
+            exe = work / "enginenarrow"
+            b = subprocess.run([cancho, "build", "--std", str(work / "enginenarrow.cho")] + [str(ROOT / s) for s in engine_sources()[1:]] + tls_package(cancho) + token_package() + ["-o", str(exe)],
+                               capture_output=True, text=True)
+            if b.returncode != 0:
+                print("BROKEN %-48s does not build: %s" % (label, (b.stdout + b.stderr).strip()[:160]), flush=True)
+                survivors.append(label)
+                continue
+            try:
+                r = subprocess.run([sys.executable, str(ROOT / "tests/engine_narrow.py"), str(exe), str(ROOT / "build/enginecheck")], capture_output=True, text=True, timeout=600)
+                rc, out = r.returncode, r.stdout + r.stderr
+            except subprocess.TimeoutExpired:
+                rc, out = 1, "FAIL timed out"
+            if rc != 0:
+                first = [l for l in out.splitlines() if l.startswith("FAIL")] or [l for l in out.splitlines() if l.strip()][-1:]
+                print("killed   %-46s %s" % (label, (first[0] if first else "a crash")[:90]), flush=True)
+            else:
+                print("SURVIVED %-46s the test accepts it" % label, flush=True)
+                survivors.append(label)
+    print("%d mutants, %d not killed" % (len(table), len(survivors)))
+    return 1 if survivors else 0
+
+
 KEYS = [
     ('keys: the private key is made with the mode of any file', 'proxy/keys.cho',
      'let made = make_file(fs, private, 384, text);',
@@ -6794,7 +6847,7 @@ def run_wire(cancho):
     srcs = ("lex.cho", "estr.cho", "parse.cho", "stmt.cho", "lower.cho", "colname.cho", "outnames.cho", "apart.cho", "state.cho", "commit.cho", "build.cho", "time.cho", "row.cho", "regex.cho", "bytefn.cho", "interval.cho", "tochar.cho", "jsonb.cho", "json.cho", "eval.cho", "calls.cho", "numeric.cho", "pager.cho", "btree.cho", "pstore.cho", "tables.cho", "index.cho", "large.cho", "vtab.cho", "exec.cho", "probe.cho", "keyjoin.cho", "largex.cho", "via.cho", "cmsg.cho", "uniq.cho", "execs.cho", "bounds.cho", "aggd.cho", "oagg.cho",
             "checks.cho", "refs.cho", "gencol.cho", "upsert.cho", "execw.cho", "execc.cho", "execd.cho", "answer.cho", "ptype.cho", "subq.cho", "spell.cho", "codes.cho", "draw.cho", "pass.cho", "derived.cho", "corr.cho", "nofrom.cho", "insel.cho", "cte.cho", "pgnames.cho", "pgpat.cho", "pgsys.cho", "otype.cho", "isch.cho", "pgdesc.cho", "pgexpr.cho", "pgfoot.cho", "pglists.cho", "sessq.cho", "jdbcrows.cho", "pgtypes.cho", "jdbcmore.cho", "dbvlist.cho", "dbvcols.cho", "dbvcons.cho", "dbvidx.cho", "dbvfold.cho", "dbvseq.cho", "dbeaver.cho", "jdbcmeta.cho", "pgcat.cho", "front.cho", "temp.cho", "wipe.cho", "drive.cho", "everdict.cho", "facts.cho", "session.cho", "wire.cho", "cut.cho", "login.cho", "revoke.cho", "ir.cho")
     # the server and what only it needs: TLS (docs/m3-engine.md 6bq), which is a package of the compiler's repository
-    served = ("pgroup.cho", "pinfer.cho", "pparts.cho", "pgin.cho", "messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho")
+    served = ("pgroup.cho", "pinfer.cho", "pparts.cho", "pgin.cho", "messages.cho", "branches.cho", "challenge.cho", "attest.cho", "layout.cho", "serve.cho", "servein.cho", "shadowmode.cho", "merge.cho", "tlsio.cho", "tlsid.cho", "enginerun.cho")
 
     def one(mutant):
         label, rel, old, new = mutant
@@ -6864,7 +6917,7 @@ ENGINE_SRCS = ("lex", "estr", "parse", "stmt", "lower", "colname", "outnames", "
                "btree", "pstore", "tables", "index", "large", "vtab", "exec", "probe", "keyjoin", "largex", "via", "cmsg", "uniq", "execs", "bounds", "aggd", "oagg", "checks", "refs", "gencol",
                "upsert", "execw", "execc", "execd", "answer", "ptype", "subq", "spell", "codes", "draw", "pass", "derived", "corr", "nofrom", "insel", "cte", "pgnames", "pgpat", "pgsys", "otype", "isch", "pgdesc", "pgexpr", "pgfoot", "pglists", "sessq", "jdbcrows", "pgtypes", "jdbcmore", "dbvlist", "dbvcols", "dbvcons", "dbvidx", "dbvfold", "dbvseq", "dbeaver", "jdbcmeta", "pgcat",
                "front", "temp", "wipe", "drive", "everdict", "facts", "session", "wire", "cut", "pgroup", "pinfer", "pparts", "pgin", "messages", "branches", "challenge", "attest", "layout", "serve", "servein", "shadowmode", "login", "revoke", "ir",
-               "merge", "tlsio", "tlsid")
+               "merge", "tlsio", "tlsid", "enginerun")
 
 
 def engine_sources():
@@ -6893,7 +6946,7 @@ SHADOW = [
     ("shadow-mode: the facts are searched the wrong way", "src/shadowmode.cho", "                } else if d < 0 {\n                    lo = mid + 1;", "                } else if d > 0 {\n                    lo = mid + 1;"),
     ("shadow-mode: the clock given is kept for every transaction after", "src/shadowmode.cho", "    contents(sub.si)[i_clock() + 2 * slot] = 0;\n    return contents(sub.si)[i_clock() + 2 * slot + 1];", "    return contents(sub.si)[i_clock() + 2 * slot + 1];"),
     ("shadow-mode: an implicit commit's notice is dropped", "src/serve.cho", "    if p > at && st[2] == 0 && shadowmode.noticed(sub, out, at) {", "    if p > at && st[2] == 0 && shadowmode.noticed(sub, out, at) && false {"),
-    ("shadow-mode: shadow with a key file is served", "proxy/engine.cho", "                if usable && !(shadow && words(g) >= 4) && (words(g) == 3", "                if usable && (words(g) == 3"),
+    ("shadow-mode: shadow with a key file is served", "src/enginerun.cho", "        if usable && !(shadow && words(args) >= 4) && (words(args) == 3", "        if usable && (words(args) == 3"),
     # (6dy J5d) several clients: crossed units counted beside the measure, a phantom ending the run, a commit the proxy failed, part of an exchange refused
     ("shadow-crowd: every unit is alone", "proxy/shadow.cho", "        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_open()] == 1 {",
      "        if j != k && st[q + sm.s_act()] == 1 && st[q + sm.s_open()] == 1 && false {"),
@@ -7088,12 +7141,12 @@ PATHS = [
     ('paths: sidecar reads a PASSWORD_FILE the language traps on', 'proxy/sidecar.cho', '                        usable = fs_covers(fr, arg(g, 4));', '                        usable = true;'),
     ('paths: sidecar says nothing of a path it did not read', 'proxy/sidecar.cho', '                    if !usable {\n', '                    if false {\n'),
     ("paths: sidecar's refusal of a path is status 3", 'proxy/sidecar.cho', '                        status = 2;\n                    } else if rn < 36', '                    } else if rn < 36'),
-    ('paths: engine opens the words the language traps on', 'proxy/engine.cho', '        if i != 2 && i != 5 && i != 6 && !fs_covers(fs, arg(args, i)) {', '        if false {'),
-    ('paths: engine opens a tls= directory the language traps on', 'proxy/engine.cho', '    return tw < 0 || fs_covers(fs, arg(args, tw)[4..len(arg(args, tw))]);', '    return true;'),
-    ('paths: engine says nothing of a path it refused', 'proxy/engine.cho', '            if !usable {\n                borrow mut io as &!o1 in {', '            if false {\n                borrow mut io as &!o1 in {'),
-    ('paths: engine reads a KEYFILE the language traps on', 'proxy/engine.cho', '                if usable && words(g) >= 4 {', '                if words(g) >= 4 {'),
-    ('paths: engine reads a ROOTFILE the language traps on', 'proxy/engine.cho', '                if usable && words(g) >= 5 && !', '                if words(g) >= 5 && !'),
-    ('paths: engine opens a PAGEFILE the language traps on', 'proxy/engine.cho', '                if usable && !(shadow && words(g) >= 4) && (words(g) == 3', '                if !(shadow && words(g) >= 4) && (words(g) == 3'),
+    ('paths: engine opens the words the language traps on', 'src/enginerun.cho', '        if i != 2 && i != 5 && i != 6 && !fs_covers(fs, arg(args, i)) {', '        if false {'),
+    ('paths: engine opens a tls= directory the language traps on', 'src/enginerun.cho', '    var usable = tw < 0 || fs_covers(fs, arg(args, tw)[4..len(arg(args, tw))]);', '    var usable = true;'),
+    ('paths: engine says nothing of a path it refused', 'src/enginerun.cho', '    if !usable {\n        io.error_all(io, "engine: refused path-unusable', '    if false {\n        io.error_all(io, "engine: refused path-unusable'),
+    ('paths: engine reads a KEYFILE the language traps on', 'src/enginerun.cho', '        if usable && words(args) >= 4 {', '        if words(args) >= 4 {'),
+    ('paths: engine reads a ROOTFILE the language traps on', 'src/enginerun.cho', '        if usable && words(args) >= 5 && !', '        if words(args) >= 5 && !'),
+    ('paths: engine opens a PAGEFILE the language traps on', 'src/enginerun.cho', '        if usable && !(shadow && words(args) >= 4) && (words(args) == 3', '        if !(shadow && words(args) >= 4) && (words(args) == 3'),
     ('paths: proxy reads a key file the language traps on', 'proxy/proxy.cho', '    if !fs_covers(fs, keyfile) || !fs_covers(fs, logdir) {', '    if !fs_covers(fs, logdir) {'),
     ('paths: proxy opens a log directory the language traps on', 'proxy/proxy.cho', '    if !fs_covers(fs, keyfile) || !fs_covers(fs, logdir) {', '    if !fs_covers(fs, keyfile) {'),
     ("paths: shadow opens ENGINE's directory or starts a name the language traps on", 'proxy/shadow.cho', 'usable = fs_covers(f0, arg(g, 2)) && fs_covers(f0, arg(g, 4)) && (pa < 0 || fs_covers(f0, arg(g, pa)[6..len(arg(g, pa))]));', 'usable = fs_covers(f0, arg(g, 4)) && (pa < 0 || fs_covers(f0, arg(g, pa)[6..len(arg(g, pa))]));'),
@@ -7107,8 +7160,8 @@ PATHS = [
 # the program each file of PATHS is the main file of, and what the gate leaves out of the verifier's build (all of src/ but these)
 PATH_PROGRAMS = {"proxy/enginecheck.cho": "enginecheck", "proxy/btcheck.cho": "btcheck", "proxy/erasecheck.cho": "erasecheck", "proxy/storecheck.cho": "storecheck",
                  "proxy/logexport.cho": "logexport", "proxy/keys.cho": "keys", "proxy/sidecar.cho": "sidecar", "proxy/engine.cho": "engine", "proxy/proxy.cho": "proxy",
-                 "proxy/shadow.cho": "shadow", "proxy/l3averify.cho": "l3averify", "src/verify.cho": "verify"}
-NOT_IN_VERIFY = ("serve.cho", "servein.cho", "shadowio.cho", "shadowload.cho", "tlsio.cho", "tlsid.cho")
+                 "proxy/shadow.cho": "shadow", "proxy/l3averify.cho": "l3averify", "src/verify.cho": "verify", "src/enginerun.cho": "engine"}
+NOT_IN_VERIFY = ("serve.cho", "servein.cho", "shadowio.cho", "shadowload.cho", "tlsio.cho", "tlsid.cho", "enginerun.cho")
 
 
 def gate_sources(name, work, cancho):
@@ -7451,6 +7504,8 @@ def run(kind, cancho):
         return run_shadow(cancho)
     if kind == "keys":
         return run_keys(cancho)
+    if kind == "narrow":
+        return run_narrow(cancho)
     if kind == "paths":
         return run_paths(cancho)
     if kind == "guard":
@@ -7507,7 +7562,7 @@ def run(kind, cancho):
             else:
                 exe = work / "verify"
                 # all of src but the server, which is built with a package (docs/m3-engine.md 6bq) and by the engine's own mutants
-                sources = sorted(str(p) for p in (work / "src").glob("*.cho") if p.name not in ("serve.cho", "servein.cho", "shadowio.cho", "shadowload.cho", "tlsio.cho", "tlsid.cho")) + token_package()
+                sources = sorted(str(p) for p in (work / "src").glob("*.cho") if p.name not in ("serve.cho", "servein.cho", "shadowio.cho", "shadowload.cho", "tlsio.cho", "tlsid.cho", "enginerun.cho")) + token_package()
                 b = subprocess.run([cancho, "build", "--std"] + sources + ["-o", str(exe)],
                                    capture_output=True, text=True)
                 if b.returncode != 0:
