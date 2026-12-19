@@ -236,13 +236,32 @@ fn put_changes[&i, &q](io: &!i Io, w: &!q exec.Work) -> [io_write] int {
 }
 
 // A SHOW or a SET (6eh), as src/serve.cho `session_step` answers it: `ok SHOW 1`, its tag, the column's name, type and value; `ok SET 0`, its tag and `P` the
-// value of the ParameterStatus that follows; or `error 25P02`, or `refused` and its tag (which fails an open transaction). Then the session's state.
+// value of the ParameterStatus that follows; a SET or RESET of `client_min_messages` (6fh) `ok SET 0` and its tag, the level kept in `fl[34]`; a DROP ROLE
+// (6fh) `ok DROP 0` and its tag (its notices are not written), or without IF EXISTS `error 42704`; or `error 25P02`, or `refused` and its tag (an error or a
+// refusal fails an open transaction). Then the session's state.
 fn session_line[&i, &s, &f](io: &!i Io, sql: &s [byte], fl: &!f [int]) -> [io_write] int {
     let sk = sessq.which(sql);
     let state = session.state(fl[40..48]);
     if state == session.failed() {
         put_str(io, "error 25P02\n");
-    } else if sk < 0 || sk == sessq.set_app() && state != session.idle() {
+    } else if sk == sessq.drop_role() && !sessq.drop_if_exists(sql) {
+        put_str(io, "error 42704\n");
+        if state == session.open_txn() {
+            fl[40] = session.failed();
+        }
+    } else if sk == sessq.drop_role() {
+        put_str(io, "ok DROP 0\nG DROP ROLE\n");
+    } else if sk == sessq.set_level() && state == session.idle() {
+        let l = sessq.level_of(sql);
+        if l >= 0 {
+            fl[34] = l;
+        }
+        if sessq.is_reset(sql) {
+            put_str(io, "ok SET 0\nG RESET\n");
+        } else {
+            put_str(io, "ok SET 0\nG SET\n");
+        }
+    } else if sk < 0 || (sk == sessq.set_app() || sk == sessq.set_level()) && state != session.idle() {
         put_str(io, "refused ");
         if sk < 0 {
             put_str(io, codes.refusal_name(sk));
@@ -274,7 +293,10 @@ fn session_line[&i, &s, &f](io: &!i Io, sql: &s [byte], fl: &!f [int]) -> [io_wr
             j = j + 1;
         }
         put_str(io, "\nT 25\nR ");
-        let vl = sessq.show_value(sk);
+        var vl = sessq.show_value(sk);
+        if sk == sessq.show_level() {
+            vl = sessq.level_name(fl[34]);
+        }
         j = 0;
         while j < len(vl) {
             hex_byte(io, int_of(vl[j]));

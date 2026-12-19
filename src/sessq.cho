@@ -8,16 +8,32 @@ import cdb.vtab;
 import cdb.isch;
 import cdb.subq;
 import cdb.codes;
+import cdb.pglists;
 
 // SPDX-License-Identifier: EUPL-1.2
 // Copyright (c) 2026 Alpibru S.L.
 // What a driver asks of the session when it connects (docs/m3-engine.md 6eh): `SHOW` of ten settings, `SET application_name`, and a SELECT of the session's
-// own functions (`version()`, `current_schema()`, `current_database()`, `current_catalog`, `current_user`, `session_user`). The SHOWs and the SET are
+// own functions (`version()`, `current_schema()`, `current_database()`, `current_catalog`, `current_user`, `session_user`); and what a client's setup sends
+// (6fh): `SET`, `RESET` and `SHOW` of `client_min_messages`, and `DROP ROLE` of roles the engine does not hold. The SHOWs, the SETs and the DROP ROLE are
 // answered by the server itself (src/serve.cho, proxy/enginecheck.cho: `which`), the SELECT through a table of the room (`rewrite`, from src/front.cho).
 
-// The settings `SHOW` answers: 1 to `shows()`.
+// The settings `SHOW` answers: 1 to `shows()`; the last, `show_level()`, is `client_min_messages` (6fh), whose value is the connection's.
 pub fn shows() -> [] int {
-    return 10;
+    return 11;
+}
+
+pub fn show_level() -> [] int {
+    return 11;
+}
+
+// A `SET` or `RESET` of `client_min_messages` the engine takes (6fh): what `which` answers for it.
+pub fn set_level() -> [] int {
+    return 101;
+}
+
+// A `DROP ROLE` of roles none of which the engine holds (6fh): what `which` answers for it.
+pub fn drop_role() -> [] int {
+    return 102;
 }
 
 // `SET application_name = '...'`: what `which` answers for it.
@@ -54,6 +70,9 @@ pub fn show_name(k: int) -> [] &static [byte] {
     if k == 9 {
         return "max_identifier_length";
     }
+    if k == 11 {
+        return "client_min_messages";
+    }
     return "integer_datetimes";
 }
 
@@ -80,6 +99,9 @@ pub fn show_value(k: int) -> [] &static [byte] {
     }
     if k == 9 {
         return "63";
+    }
+    if k == 11 {
+        return level_name(0);
     }
     return "on";
 }
@@ -165,8 +187,10 @@ fn first_word[&s, &k](sql: &s [byte], word: &k [byte]) -> [] bool {
     return false;
 }
 
-// What the statement `sql` is: 0 none of these; 1 to `shows()` a `SHOW` of that setting; `set_app()` a `SET application_name` the engine takes; or a refusal:
-// `codes.session_setting()` for any other `SHOW` or `SET` (a setting it does not hold, a value PostgreSQL would change, `SET LOCAL`, `DEFAULT`).
+// What the statement `sql` is: 0 none of these; 1 to `shows()` a `SHOW` of that setting; `set_app()` a `SET application_name` the engine takes; `set_level()`
+// a `SET` or `RESET` of `client_min_messages` it takes; `drop_role()` a `DROP ROLE` of roles it does not hold; or a refusal: `codes.session_setting()` for
+// any other `SHOW` or `SET` (a setting it does not hold, a value PostgreSQL would change or refuse, `SET LOCAL`, `DEFAULT` of `application_name`), and
+// `codes.role_held()` for a `DROP ROLE` of a role it holds. Any other `RESET` or `DROP` is 0, left to the rest.
 pub fn which[&s](sql: &s [byte]) -> [] int {
     var r = 0;
     if len(sql) > 1024 {
@@ -205,9 +229,233 @@ pub fn which[&s](sql: &s [byte]) -> [] int {
                     }
                 }
             }
+            if level_at(sql, toks, n) >= 0 {
+                r = set_level();
+            }
+        } else if n == 2 && parse.kw(sql, toks, 0, n, "reset") && level_at(sql, toks, n) >= 0 {
+            r = set_level();
+        } else if n >= 3 && parse.kw(sql, toks, 0, n, "drop") && (parse.kw(sql, toks, 1, n, "role") || parse.kw(sql, toks, 1, n, "user") || parse.kw(sql, toks, 1, n, "group")) {
+            r = dropped(sql, toks, n);
         }
     }
     return r;
+}
+
+// ---- `client_min_messages` (6fh)
+
+// The levels the engine takes, kept in the connection's state (src/layout.cho): 0 `notice`, PostgreSQL's default and a new connection's; 1 `log`; 2 `info`;
+// 3 `warning`; 4 `error`. The five `debug` levels are refused: at them PostgreSQL sends DEBUG messages of its own (measured: docs/m3-engine.md 6fh 3),
+// which the engine has none of.
+pub fn level_name(k: int) -> [] &static [byte] {
+    if k == 1 {
+        return "log";
+    }
+    if k == 2 {
+        return "info";
+    }
+    if k == 3 {
+        return "warning";
+    }
+    if k == 4 {
+        return "error";
+    }
+    return "notice";
+}
+
+// Whether a NOTICE is sent at level `k`: at `notice` and every level below it, and at `info`, which PostgreSQL sends whatever the level (src/backend/utils/
+// error/elog.c `should_output_to_client`: `elevel >= client_min_messages || elevel == INFO`, INFO below NOTICE).
+pub fn notices(k: int) -> [] bool {
+    return k < 3;
+}
+
+// The level named by token `i` (a word, a quoted name or a string, in any case, as PostgreSQL reads an enumerated setting): 0 to 4, or -1.
+fn level_word[&s, &t](sql: &s [byte], toks: &t [int], i: int) -> [] int {
+    let k = parse.tkind(toks, i);
+    if k != lex.t_ident() && k != lex.t_quoted() && k != lex.t_string() {
+        return 0 - 1;
+    }
+    var l = 0;
+    while l <= 4 {
+        if parse.word_is(sql, parse.tstart(toks, i), parse.tlen(toks, i), level_name(l)) {
+            return l;
+        }
+        l = l + 1;
+    }
+    return 0 - 1;
+}
+
+// The level a `SET [SESSION] client_min_messages {= | TO} {level | DEFAULT}` or a `RESET client_min_messages` (the `n` tokens of `toks`) sets: 0 to 4;
+// -1 for any other statement, or another value.
+fn level_at[&s, &t](sql: &s [byte], toks: &t [int], n: int) -> [] int {
+    if n == 2 && parse.kw(sql, toks, 0, n, "reset") && parse.kw(sql, toks, 1, n, "client_min_messages") {
+        return 0;
+    }
+    var i = 1;
+    if parse.kw(sql, toks, 1, n, "session") {
+        i = 2;
+    }
+    if n != i + 3 || !parse.kw(sql, toks, 0, n, "set") || !parse.kw(sql, toks, i, n, "client_min_messages") || !(parse.opr(sql, toks, i + 1, n, "=") || parse.kw(sql, toks, i + 1, n, "to")) {
+        return 0 - 1;
+    }
+    if parse.kw(sql, toks, i + 2, n, "default") {
+        return 0;
+    }
+    return level_word(sql, toks, i + 2);
+}
+
+// The level of a statement `which` answered `set_level()`: 0 to 4, or -1.
+pub fn level_of[&s](sql: &s [byte]) -> [] int {
+    var l = 0 - 1;
+    if len(sql) > 1024 {
+        return l;
+    }
+    region t {
+        let toks = alloc_slice[t](4 * (len(sql) + 8), 0);
+        let n = tokens(sql, toks);
+        if n >= 2 {
+            l = level_at(sql, toks, n);
+        }
+    }
+    return l;
+}
+
+// Whether `sql` is a `RESET` (its tag is `RESET`, a `SET`'s `SET`).
+pub fn is_reset[&s](sql: &s [byte]) -> [] bool {
+    return first_word(sql, "reset");
+}
+
+// ---- `DROP ROLE` (6fh)
+
+// `DROP {ROLE | USER | GROUP} [IF EXISTS] name [, ...]` (the `n` tokens of `toks`): `drop_role()` if each name is a role the engine does not hold;
+// `codes.role_held()` if one is a role it holds (`postgres` and the predefined roles, src/pglists.cho `roles`, 6ff); 0 for another form, a special
+// role (`public`, `current_user`, `current_role`, `session_user`, `none`) among them, which is left to the rest.
+fn dropped[&s, &t](sql: &s [byte], toks: &t [int], n: int) -> [] int {
+    var i = 2;
+    if parse.kw(sql, toks, 2, n, "if") && parse.kw(sql, toks, 3, n, "exists") {
+        i = 4;
+    }
+    if i >= n || (n - i) % 2 == 0 {
+        return 0;
+    }
+    var r = drop_role();
+    region nm {
+        let name = alloc_slice[nm](64, byte_of(0));
+        while i < n {
+            let l = role_name(sql, toks, i, name);
+            if l < 0 || i + 1 < n && !parse.punct(sql, toks, i + 1, n, ',') || special(name[0..l]) {
+                return 0;
+            }
+            if held(name[0..l]) {
+                r = codes.role_held();
+            }
+            i = i + 2;
+        }
+    }
+    return r;
+}
+
+// The name of token `i` into `out` (64 bytes), as PostgreSQL reads a role's name: a word folded to lower case (ASCII), a quoted name as it is, its doubled
+// quotes made one. Its length; -1 if the token is neither, or empty.
+fn role_name[&s, &t, &o](sql: &s [byte], toks: &t [int], i: int, out: &!o [byte]) -> [] int {
+    let k = parse.tkind(toks, i);
+    if k != lex.t_ident() && k != lex.t_quoted() {
+        return 0 - 1;
+    }
+    let a = parse.tstart(toks, i);
+    let z = a + parse.tlen(toks, i);
+    var o = 0;
+    var j = a;
+    while j < z && o < len(out) {
+        var c = int_of(sql[j]);
+        if k == lex.t_ident() && c >= 'A' && c <= 'Z' {
+            c = c - 'A' + 'a';
+        }
+        out[o] = byte_of(c);
+        o = o + 1;
+        if k == lex.t_quoted() && c == '"' && j + 1 < z {
+            j = j + 1;
+        }
+        j = j + 1;
+    }
+    if o == 0 || j < z {
+        return 0 - 1;
+    }
+    return o;
+}
+
+fn special[&m](name: &m [byte]) -> [] bool {
+    return same(name, "public") || same(name, "current_user") || same(name, "current_role") || same(name, "session_user") || same(name, "none");
+}
+
+fn same[&m](name: &m [byte], lit: &static [byte]) -> [] bool {
+    if len(name) != len(lit) {
+        return false;
+    }
+    var i = 0;
+    while i < len(name) {
+        if int_of(name[i]) != int_of(lit[i]) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// Whether `name` is a role the engine holds: one of src/pglists.cho `roles`.
+fn held[&m](name: &m [byte]) -> [] bool {
+    let all = pglists.roles();
+    var a = 0;
+    var z = 0;
+    while z < len(all) {
+        if int_of(all[z]) == ' ' {
+            var eq = z - a == len(name);
+            var i = 0;
+            while eq && i < len(name) {
+                eq = int_of(all[a + i]) == int_of(name[i]);
+                i = i + 1;
+            }
+            if eq {
+                return true;
+            }
+            a = z + 1;
+        }
+        z = z + 1;
+    }
+    return false;
+}
+
+// Whether a `DROP ROLE` that `which` answered `drop_role()` says `IF EXISTS`.
+pub fn drop_if_exists[&s](sql: &s [byte]) -> [] bool {
+    var r = false;
+    if len(sql) > 1024 {
+        return r;
+    }
+    region t {
+        let toks = alloc_slice[t](4 * (len(sql) + 8), 0);
+        let n = tokens(sql, toks);
+        r = n >= 4 && parse.kw(sql, toks, 2, n, "if") && parse.kw(sql, toks, 3, n, "exists");
+    }
+    return r;
+}
+
+// The `k`th name (from 0) of a `DROP ROLE` that `which` answered `drop_role()`, as `role_name` writes it into `out` (64 bytes): its length, or -1 past the last.
+pub fn drop_name[&s, &o](sql: &s [byte], k: int, out: &!o [byte]) -> [] int {
+    var l = 0 - 1;
+    if len(sql) > 1024 {
+        return l;
+    }
+    region t {
+        let toks = alloc_slice[t](4 * (len(sql) + 8), 0);
+        let n = tokens(sql, toks);
+        var i = 2;
+        if parse.kw(sql, toks, 2, n, "if") && parse.kw(sql, toks, 3, n, "exists") {
+            i = 4;
+        }
+        if i + 2 * k < n {
+            l = role_name(sql, toks, i + 2 * k, out);
+        }
+    }
+    return l;
 }
 
 // The string of token `i` into `out`, its doubled quotes made one: its length, or -1 if it is longer than 63 bytes or holds a byte that is not printable ASCII

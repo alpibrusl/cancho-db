@@ -78,6 +78,9 @@ pub fn refusal_name(code: int) -> [] &static [byte] {
     if code == session_in_txn() {
         return "session-in-transaction";
     }
+    if code == role_held() {
+        return "role-held";
+    }
     if code == cat_pattern() {
         return "catalog-pattern";
     }
@@ -142,6 +145,11 @@ pub fn session_setting() -> [] int {
 
 pub fn session_in_txn() -> [] int {
     return 0 - 52;
+}
+
+// A `DROP ROLE` of a role the engine holds (docs/m3-engine.md 6fh): `postgres` or a predefined role, which it answers in `pg_roles` (6ff) and cannot drop.
+pub fn role_held() -> [] int {
+    return 0 - 55;
 }
 
 // A pattern of pgJDBC's metadata that PostgreSQL would answer with an error (one ending in its escape character), docs/m3-engine.md 6ei; a name pattern of

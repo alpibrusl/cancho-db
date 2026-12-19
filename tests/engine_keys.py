@@ -13,6 +13,7 @@ takes what it makes. No key here comes from Python: every root, token and revoca
     grants, expiries and principals that are none, a file of --out that is there, a list of another root, a full list, a command line it does not take.
   * The private keys are in no output of the tool, of psql, and in no other file (passwords, lists, page files, every export of the log).
   * The log of these sessions, its tokens and the tool's list verify at L2 for the three verifiers under the tool's root, and not under another.
+  * The grant kinds a typical application's statements need (6fh): an aggregate or another function `call`, `now()` `nondet`, each refused effect-denied without.
   * The lengths of the passwords for typical grants, printed (a client of this project takes at most 255 characters, 6at).
 """
 import base64
@@ -261,6 +262,75 @@ def served(d, pa, a_hex):
     return listed
 
 
+# The grant kinds a statement needs beyond `read`, `write` and `ddl` (docs/m3-engine.md 6fh): a function, an aggregate among them, is `call` of its name, and
+# `now()` is `nondet now` (docs/spec/ir.md sections 3 and 6). In order, on one server: each is refused 42501 effect-denied by every login of fewer kinds, and
+# run by the first that has them.
+NEEDS = [
+    ("create table widget (part_no bigint primary key, name text, note text)", ""),
+    ("insert into widget values (1, 'bolt', 'x 1 y'), (2, 'nut', 'x 2 y'), (3, 'cog', 'z')", ""),
+    ("select name from widget where note like 'x%' order by part_no", ""),
+    ("select name || '!', part_no::text from widget", ""),
+    ("select name from widget where part_no in (select part_no from widget where note = 'z')", ""),
+    ("select exists (select 1 from widget)", ""),
+    ("update widget set note = note || '.' where part_no = 1", ""),
+    ("select count(*) from widget", "call"),
+    ("select count(name) from widget", "call"),
+    ("select string_agg(name, ',' order by name) from widget", "call"),
+    ("select min(part_no), max(part_no) from widget", "call"),
+    ("select name, count(*) from widget group by name", "call"),
+    ("select upper(name) from widget", "call"),
+    ("select length(name) from widget", "call"),
+    ("select json_build_object('n', name) from widget where part_no = 1", "call"),
+    ("select name from widget where lower(name) = 'bolt'", "call"),
+    ("select coalesce(note, '-') from widget", "call"),
+    ("update widget set note = lower(note) where part_no = 1", "call"),
+    ("insert into widget values (4, upper('pin'), null)", "call"),
+    ("delete from widget where part_no = 4", ""),
+    ("create sequence widget_seq", ""),
+    ("select nextval('widget_seq')", "call"),
+    ("create table gadget (id bigint primary key, made timestamptz not null default now())", ""),
+    ("insert into gadget (id) values (1)", ""),
+    ("insert into gadget (id, made) values (2, now())", "nondet"),
+    ("update gadget set made = now() where id = 1", "nondet"),
+    ("select id from gadget where made <= now()", "nondet"),
+    ("select count(*) from gadget where made <= now()", "call,nondet"),
+    ("create table thing (id bigserial primary key, label text)", ""),
+    ("insert into thing (label) values ('a') returning id", ""),
+    ("create table counted (id bigint generated always as identity primary key, label text)", ""),
+    ("insert into counted (label) values ('b')", ""),
+    ("create index widget_name on widget (name)", ""),
+    ("alter table widget add column qty integer not null default 0", ""),
+    ("drop table counted", ""),
+]
+
+
+def needs(d):
+    srv = Server(os.path.join(d, "needs.db"), login=True)
+    base = "read:*,write:*,ddl:*"
+    kinds = [("", base), ("call", base + ",call:*"), ("nondet", base + ",nondet:*"), ("call,nondet", ALL)]
+    conns = [(k, login(srv.port, mint(d, "a.key", g)[0])[1]) for k, g in kinds]
+    wrong = []
+    for sql, need in NEEDS:
+        for k, c in conns:
+            got = c.query(sql)
+            if k == need:
+                if got[0] is not None:
+                    wrong.append((sql, k, got[:2]))
+                break
+            if got[:2] != ("42501", "cancho-db: refused effect-denied"):
+                wrong.append((sql, k, got[:2]))
+                break
+    # a grant may name the function: `call:count` runs a count and not `upper`
+    _, n = login(srv.port, mint(d, "a.key", "read:*,call:count")[0])
+    named = [n.query("select count(*) from widget")[4], n.query("select upper(name) from widget")[:2]]
+    for _, c in conns:
+        c.close()
+    n.close()
+    srv.stop()
+    check("%d statements need the grant kinds recorded (none, call, nondet, or both: 42501 effect-denied with fewer); call:count runs count(*) and not upper()"
+          % len(NEEDS), not wrong and named == [[[b"3"]], ("42501", "cancho-db: refused effect-denied")], (wrong, named))
+
+
 def through_tls(d, pa):
     ident = os.path.join(d, "tls")
     if not os.path.exists(ident):
@@ -499,6 +569,7 @@ def main():
         os.chmod(d, 0o700)
         a, b, pa, pb = roots(d)
         listed = served(d, pa, a)
+        needs(d)
         through_tls(d, pa)
         sidecar(d, pa)
         tool_refusals(d, a)

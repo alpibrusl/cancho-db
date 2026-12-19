@@ -11,6 +11,9 @@
     own: PostgreSQL's text names the build it was made from, and is replaced by the engine's in what the engine is held to.
   * Refused, with their tags, and what they do to a transaction: a SHOW or SET of what the engine does not hold, a value PostgreSQL would change, a SET in
     a transaction; in a transaction that has failed, 25P02.
+  * What a client's setup sends (6fh): `client_min_messages` set, reset and shown, the NOTICE of `DROP ROLE IF EXISTS` sent or not as its level says, and
+    PostgreSQL's error for `DROP ROLE` of a role that does not exist, by both protocols, held to PostgreSQL 16.15's answers recorded here (`SETUP`) and, on 16,
+    to its live ones; a level the engine does not take, a role it holds, and the role statements it does not take, refused with their tags.
   * pgJDBC itself (`JDBC_JAR`: its jar, held to the SHA-1 tools/record_clients.sh holds it to; java): connect, `getMetaData().getCatalogs()`, a plain select.
 """
 import hashlib
@@ -291,6 +294,156 @@ def compare(srv_port, pg_db, major):
     return fails
 
 
+# What a client's setup sends (docs/m3-engine.md 6fh): `client_min_messages` set, reset and shown, and `DROP ROLE` of a role that does not exist, by the simple
+# protocol (S), by Parse, Bind, Describe of the portal, Execute (X), by Parse, Bind, Execute (E) and by a Describe of the statement (D), in this order on one
+# connection, the answers PostgreSQL 16.15's (measured on `scripts/pg_throwaway.sh`'s cluster; its notices' and errors' fields S, V, C and M, the file, line
+# and routine of PostgreSQL's source left out, which no answer of the engine carries).
+def notice(msg):
+    return ("N", (b"NOTICE", b"NOTICE", b"00000", msg.encode()))
+
+
+def failure(code, msg):
+    return ("E", (b"ERROR", b"ERROR", code.encode(), msg.encode()))
+
+
+def skipping(name):
+    return notice('role "%s" does not exist, skipping' % name)
+
+
+def level(value):
+    return show("client_min_messages", value.encode())
+
+
+SETUP = [
+    ("S", "show client_min_messages", level("notice")),
+    ("S", "drop role if exists widget_reader", [skipping("widget_reader"), ("C", b"DROP ROLE\0")]),
+    ("S", "set client_min_messages = warning", [("C", b"SET\0")]),
+    ("S", "show client_min_messages", level("warning")),
+    ("S", "drop role if exists widget_reader", [("C", b"DROP ROLE\0")]),
+    ("S", "set client_min_messages to 'NOTICE'", [("C", b"SET\0")]),
+    ("S", 'Drop Role If Exists Widget_Reader, "Widget ""Two""";', [skipping("widget_reader"), skipping('Widget "Two"'), ("C", b"DROP ROLE\0")]),
+    ("S", "drop user if exists widget_reader", [skipping("widget_reader"), ("C", b"DROP ROLE\0")]),
+    ("S", "drop group if exists widget_reader", [skipping("widget_reader"), ("C", b"DROP ROLE\0")]),
+    ("S", "drop role widget_reader, widget_writer", [failure("42704", 'role "widget_reader" does not exist')]),
+    ("S", 'set session client_min_messages = "error"', [("C", b"SET\0")]),
+    ("S", "show client_min_messages", level("error")),
+    ("S", "drop role if exists widget_reader", [("C", b"DROP ROLE\0")]),
+    ("S", "reset client_min_messages", [("C", b"RESET\0")]),
+    ("S", "show client_min_messages", level("notice")),
+    ("S", "set client_min_messages = info", [("C", b"SET\0")]),
+    ("S", "drop role if exists widget_reader", [skipping("widget_reader"), ("C", b"DROP ROLE\0")]),
+    ("S", "set client_min_messages = LOG", [("C", b"SET\0")]),
+    ("S", "show client_min_messages", level("log")),
+    ("S", "drop role if exists widget_reader", [skipping("widget_reader"), ("C", b"DROP ROLE\0")]),
+    ("S", "set client_min_messages to default", [("C", b"SET\0")]),
+    ("S", "show client_min_messages", level("notice")),
+    ("X", "set client_min_messages = warning", [("1", b""), ("2", b""), ("n", b""), ("C", b"SET\0")]),
+    ("X", "show client_min_messages", [("1", b""), ("2", b"")] + level("warning")),
+    ("D", "show client_min_messages", [("1", b""), ("t", b"\x00\x00")] + level("warning")[:1]),
+    ("X", "drop role if exists widget_reader", [("1", b""), ("2", b""), ("n", b""), ("C", b"DROP ROLE\0")]),
+    ("E", "reset client_min_messages", [("1", b""), ("2", b""), ("C", b"RESET\0")]),
+    ("X", "drop role if exists widget_reader", [("1", b""), ("2", b""), ("n", b""), skipping("widget_reader"), ("C", b"DROP ROLE\0")]),
+    ("E", "drop role if exists widget_reader", [("1", b""), ("2", b""), skipping("widget_reader"), ("C", b"DROP ROLE\0")]),
+    ("D", "drop role if exists widget_reader", [("1", b""), ("t", b"\x00\x00"), ("n", b"")]),
+    ("D", "set client_min_messages = error", [("1", b""), ("t", b"\x00\x00"), ("n", b"")]),
+    ("S", "show client_min_messages", level("notice")),
+    ("X", "drop role widget_reader", [("1", b""), ("2", b""), ("n", b""), failure("42704", 'role "widget_reader" does not exist')]),
+    ("S", "select 1; drop role if exists widget_reader", [("T", b"\x00\x01?column?\x00" + struct.pack(">IhIhih", 0, 0, 23, 4, -1, 0)), ("D", row(b"1")),
+                                                          ("C", b"SELECT 1\0"), skipping("widget_reader"), ("C", b"DROP ROLE\0")]),
+    # in a transaction: answered; an error fails it; then 25P02
+    ("S", "begin", [("C", b"BEGIN\0")]),
+    ("S", "drop role if exists widget_reader", [skipping("widget_reader"), ("C", b"DROP ROLE\0")]),
+    ("S", "drop role widget_reader", [failure("42704", 'role "widget_reader" does not exist')]),
+    ("S", "drop role if exists widget_reader", [failure("25P02", "current transaction is aborted, commands ignored until end of transaction block")]),
+    ("S", "show client_min_messages", [failure("25P02", "current transaction is aborted, commands ignored until end of transaction block")]),
+    ("S", "rollback", [("C", b"ROLLBACK\0")]),
+]
+
+# Refused by the engine, with the tag; what PostgreSQL 16.15 answers instead (None: it is not run on PostgreSQL, whose roles it would change)
+SETUP_REFUSED = [
+    ("set client_min_messages = debug1", "session-setting", "SET"),
+    ("set client_min_messages = debug", "session-setting", "SET"),
+    ("set client_min_messages = bogus", "session-setting", "22023"),
+    ("set client_min_messages = 'notice '", "session-setting", "22023"),
+    ("set client_min_messages = notice, warning", "session-setting", "22023"),
+    ("set local client_min_messages = error", "session-setting", "SET"),
+    ("drop role if exists pg_monitor", "role-held", "2BP01"),
+    ('drop role "pg_read_all_data"', "role-held", "2BP01"),
+    ("drop role POSTGRES", "role-held", "55006"),
+    ("drop role if exists widget_reader, pg_monitor", "role-held", "2BP01"),
+    ("drop role if exists public", "unsupported-statement", "22023"),
+    ("drop role if exists current_user", "unsupported-statement", "22023"),
+    ("drop role if exists widget_reader cascade", "unsupported-statement", "42601"),
+    ("drop role if exists", "unsupported-statement", "42601"),
+    ("drop role if exists widget_reader,", "unsupported-statement", "42601"),
+    ("drop role if exists widget_reader widget_writer widget_owner", "unsupported-statement", "42601"),
+    ("reset all", "unsupported-statement", "RESET"),
+    ("create role widget_reader", "unsupported-statement", None),
+    ("grant select on widget to widget_reader", "unsupported-statement", None),
+    ("revoke select on widget from widget_reader", "unsupported-statement", None),
+]
+
+
+def fields(msgs):
+    """An answer with each notice and error as its fields S, V, C and M."""
+    out = []
+    for t, b in msgs:
+        if t in ("N", "E"):
+            f = dict((x[:1], x[1:]) for x in b.split(b"\0") if x)
+            out.append((t, (f.get(b"S"), f.get(b"V"), f.get(b"C"), f.get(b"M"))))
+        else:
+            out.append((t, b))
+    return out
+
+
+def setup(srv_port, pg_db, major):
+    fails = 0
+    pg = Conn(PG, pg_db) if pg_db else None
+    en = Conn(srv_port, "main")
+    for mode, sql, want in SETUP:
+        for name, c in (("the engine", en), ("PostgreSQL 16", pg)):
+            if c is None or c is pg and major != 16:
+                continue
+            got = fields(c.simple(sql) if mode == "S" else c.extended(sql) if mode == "X" else c.executed(sql) if mode == "E" else c.described(sql))
+            if got[:-1] != want:
+                fails += 1
+                print("FAIL 6fh %s %r: %s answers %r\n     not %r" % (mode, sql, name, got, want))
+    print("engine_session: %d steps of a client's setup (client_min_messages, DROP ROLE) answered as PostgreSQL 16.15 answers them" % len(SETUP))
+    for sql, tag, theirs in SETUP_REFUSED:
+        code, msg = tag_of(en.simple(sql))
+        if code != "0A000" or msg != "cancho-db: refused " + tag:
+            fails += 1
+            print("FAIL 6fh %r: refused %s, not %s %r" % (sql, tag, code, msg))
+        if pg and major == 16 and theirs is not None:
+            r = plain(pg.simple(sql))
+            got = [b.decode() for t, b in r if t == "E"] or [b[:-1].decode() for t, b in r if t == "C"]
+            if got != [theirs]:
+                fails += 1
+                print("FAIL 6fh %r: PostgreSQL 16 answers %r, not %s" % (sql, r, theirs))
+            pg.simple("reset client_min_messages")
+    # a refusal leaves the level as it was
+    if fields(en.simple("show client_min_messages"))[:-1] != level("notice"):
+        fails += 1
+        print("FAIL 6fh a refused SET changed the level")
+    # a SET in a transaction is refused and fails it, as 6eh's
+    r = [tag_of(en.simple(q)) for q in ("begin", "set client_min_messages = warning", "rollback")]
+    if r[1] != ("0A000", "cancho-db: refused session-in-transaction"):
+        fails += 1
+        print("FAIL 6fh a SET of client_min_messages in a transaction: %r" % (r,))
+    # a new connection's level is notice, whatever another's
+    en.simple("set client_min_messages = error")
+    other = Conn(srv_port, "main")
+    if fields(other.simple("drop role if exists widget_reader"))[:-1] != [skipping("widget_reader"), ("C", b"DROP ROLE\0")]:
+        fails += 1
+        print("FAIL 6fh a new connection does not have the level notice")
+    other.close()
+    print("engine_session: %d of a client's setup refused with their tags (PostgreSQL's answers beside them), a SET in a transaction refused" % len(SETUP_REFUSED))
+    en.close()
+    if pg:
+        pg.close()
+    return fails
+
+
 def jdbc(srv_port):
     jar = os.environ.get("JDBC_JAR", "")
     if not jar or shutil.which("java") is None:
@@ -325,6 +478,7 @@ def main():
         srv = Server(os.path.join(d, "s.db"))
         try:
             fails = compare(srv.port, pg_db, major)
+            fails += setup(srv.port, pg_db, major)
             fails += jdbc(srv.port)
         finally:
             srv.stop()
