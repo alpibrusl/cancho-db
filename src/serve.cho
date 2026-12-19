@@ -321,10 +321,12 @@ fn databases[&g, &b](gs: &g [int], sub: &!b subq.Sub) -> [] bool {
 }
 
 // A SHOW or a SET (docs/m3-engine.md 6eh, `sessq.which` answered `sk`), answered as PostgreSQL 16.15 answers it: a SHOW one row of one text column and the tag
-// `SHOW`; `SET application_name` the tag `SET`, then the ParameterStatus PostgreSQL sends for it. A SET is taken outside a transaction alone (inside one, a
-// Query of several's implicit one too, PostgreSQL undoes it at a rollback and reports the old value again); the isolation level is not answered inside a
-// transaction beside the others (its level is its own).
-// In a transaction that has failed, either is 25P02; a refusal fails an open transaction, as any refusal does.
+// `SHOW`; `SET application_name` the tag `SET`, then the ParameterStatus PostgreSQL sends for it; a SET or RESET of `client_min_messages` (6fh) its tag, the
+// level kept for the connection; a DROP ROLE of roles the engine does not hold (6fh) PostgreSQL's error for the first without IF EXISTS, or with it a NOTICE
+// for each, as the level allows, and the tag `DROP ROLE`. A SET is taken outside a transaction alone (inside one, a Query of several's implicit one too,
+// PostgreSQL undoes it at a rollback and reports the old value again); the isolation level is not answered inside a transaction beside the others (its level
+// is its own).
+// In a transaction that has failed, each is 25P02; a refusal or an error fails an open transaction, as any does.
 fn session_step[&s, &o, &t](sql: &s [byte], sk: int, ext: int, out: &!o [byte], at: int, st: &!t [int]) -> [] int {
     let state = session.state(st[8..16]);
     var p = at;
@@ -334,15 +336,15 @@ fn session_step[&s, &o, &t](sql: &s [byte], sk: int, ext: int, out: &!o [byte], 
         code = 1;
     } else if sk < 0 {
         code = sk;
-    } else if sk == sessq.set_app() && (state != session.idle() || st[23] != 0) {
+    } else if (sk == sessq.set_app() || sk == sessq.set_level()) && (state != session.idle() || st[23] != 0) {
         code = codes.session_in_txn();
     } else if sk == 1 && st[23] != 0 {
         code = codes.session_in_txn();
-    } else if sk == sessq.set_app() {
+    } else if sk == sessq.set_app() || sk == sessq.set_level() || sk == sessq.drop_role() {
         if ext == 1 || ext == 4 {
             p = wire.bare(out, p, 'n');
         }
-        if ext != 4 {
+        if ext != 4 && sk == sessq.set_app() {
             region v {
                 let vb = alloc_slice[v](64, byte_of(0));
                 let vl = sessq.set_value(sql, vb);
@@ -351,18 +353,36 @@ fn session_step[&s, &o, &t](sql: &s [byte], sk: int, ext: int, out: &!o [byte], 
                     p = wire.parameter_v(out, p, "application_name", vb[0..vl]);
                 }
             }
+        } else if ext != 4 && sk == sessq.set_level() {
+            let l = sessq.level_of(sql);
+            if l >= 0 {
+                st[42] = l;
+            }
+            if sessq.is_reset(sql) {
+                p = wire.complete_as(out, p, "RESET");
+            } else {
+                p = wire.complete_as(out, p, "SET");
+            }
+        } else if ext != 4 {
+            p = roles_dropped(sql, out, p, st);
+            if !sessq.drop_if_exists(sql) {
+                // (its error, 42704)
+                code = 1;
+            }
         }
     } else if ext == 4 {
         p = wire.text_column(out, p, sessq.show_name(sk));
+    } else if sk == sessq.show_level() {
+        p = wire.one_text_as(out, p, sessq.show_name(sk), sessq.level_name(st[42]), ext != 2, "SHOW");
     } else {
         p = wire.one_text_as(out, p, sessq.show_name(sk), sessq.show_value(sk), ext != 2, "SHOW");
     }
     if code < 0 {
         p = wire.error(out, at, false, wire.refused_state(), "cancho-db: refused ", codes.refusal_name(code));
-        if state == session.open_txn() {
-            // (as `session.close` fails a transaction for a refusal)
-            st[8] = session.failed();
-        }
+    }
+    if code != 0 && state == session.open_txn() {
+        // (as `session.close` fails a transaction for a refusal or an error)
+        st[8] = session.failed();
     }
     if code != 0 && ext != 0 {
         st[2] = 1;
@@ -371,6 +391,41 @@ fn session_step[&s, &o, &t](sql: &s [byte], sk: int, ext: int, out: &!o [byte], 
         p = wire.ready(out, p, session.state(st[8..16]));
     }
     return p;
+}
+
+// A DROP ROLE that `sessq.which` answered `drop_role()`, at `at`: without IF EXISTS, PostgreSQL's error for its first name (42704: none of its roles is
+// the engine's); with it, for each name, PostgreSQL's NOTICE that it is skipped, when the connection's `client_min_messages` lets a NOTICE through, then the
+// tag (measured: docs/m3-engine.md 6fh 3).
+fn roles_dropped[&s, &o, &t](sql: &s [byte], out: &!o [byte], at: int, st: &t [int]) -> [] int {
+    var p = at;
+    let skips = sessq.drop_if_exists(sql);
+    region nm {
+        let name = alloc_slice[nm](64, byte_of(0));
+        let msg = alloc_slice[nm](128, byte_of(0));
+        var k = 0;
+        var l = sessq.drop_name(sql, 0, name);
+        while l > 0 && p >= 0 {
+            var m = build.put_bytes(msg, 0, "role \"");
+            m = build.put_bytes(msg, m, name[0..l]);
+            if !skips {
+                m = build.put_bytes(msg, m, "\" does not exist");
+                if m < 0 {
+                    return 0 - 1;
+                }
+                return wire.error(out, p, false, "42704", "", msg[0..m]);
+            }
+            m = build.put_bytes(msg, m, "\" does not exist, skipping");
+            if m < 0 {
+                return 0 - 1;
+            }
+            if sessq.notices(st[42]) {
+                p = wire.notice_of(out, p, msg[0..m]);
+            }
+            k = k + 1;
+            l = sessq.drop_name(sql, k, name);
+        }
+    }
+    return wire.complete_as(out, p, "DROP ROLE");
 }
 
 // The branch the connection is served (`current_database()`, 6eh), given to the statement's work.

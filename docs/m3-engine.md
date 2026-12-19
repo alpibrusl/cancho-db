@@ -1979,10 +1979,12 @@ tags only (6bx's rule).
 **The measures.** (a) Its statements one at a time (`scripts/measure_client.py`): 56 of 56 migration statements; **126 of 141 queries run**, 15
 stopped by a constraint on the measure's placeholder values, **none refused**; 8 more are pieces of a statement that the client completes before it sends
 it, counted apart and not sent. Completed as the client completes them and sent by the extended protocol on the client's schema, all 8 run (by hand, with
-`build/engine` of 7b41b5f; the hand count is not a check that runs again). (b) **Its own end-to-end check, with its database on the engine's server**:
-**1,599 of 1,599** checks pass, as against PostgreSQL 16 on the same machine. Of the ten of its other end-to-end scripts that failed on the engine before
-6dr, one fails the same 4 checks on PostgreSQL 16 (its own expectation); of the rest, only 4 checks of 1 script fail (6dt), which make a transaction fail on
-purpose with a trigger (the engine has no triggers).
+`build/engine` of 7b41b5f; the hand count is not a check that runs again). (b) **Its own end-to-end checks, with its database on the engine's server**
+(its run against `a2ffec0`): 49 scripts, **4,699 of 5,362** checks pass on the engine, all 5,362 on PostgreSQL 16.15; all 21 of its migrations apply as
+written; every failure is an error and none a wrong answer. Of the 663, 427 come from the run's setup (333 from scripts that make a second database, which
+the engine does not have; 94 from a route the login could not take) and 236 from SQL the engine refuses. Its login grants all five kinds; with `read`,
+`write` and `ddl` alone 540 pass, its migrations stopping at the 17th (6fh 1). 6fh answers the two statements one script's setup stopped at (164 checks):
+the numbers are expected to change by them, not measured (the sibling's next run measures it).
 
 **The engine's work for it, in this order (choice)**, each a section of its own, held to PostgreSQL by the differential, with its mutants:
 
@@ -3060,20 +3062,20 @@ keys revoke --key PRIVATE --list FILE (--id HEX | --password-file FILE) [--since
 6. *Refusals*: one line, `keys: refused <tag>: <why>`, status 1; a command line it does not take `keys-usage`, status 2. Nothing is written by a
    refused command; buffers are bounded (a password file of 8 KiB, 256 entries).
 
-**Measured** (`python3 tests/engine_keys.py build/engine build/enginecheck`, 29 checks, about 10 s; 364 runs of the tool, 74 refused: 54 with a tag
+**Measured** (`python3 tests/engine_keys.py build/engine build/enginecheck`, 30 checks, about 10 s; 369 runs of the tool, 74 refused: 54 with a tag
 and status 1, 20 `keys-usage`):
 
 - *Roots*: two runs, two seeds, each public key checked by Python's `cryptography`; 0600 and 0644; `keys-exists` leaves both files as they were.
 - *Logins*: grants held (`read:*,read:t1` refused an insert `42501 effect-denied`; `w:t1,r:t1x,r:t1` writes `t1`, refused `t2`; `read:*,write:*`
   refused a table made), through psql 16 in clear and with `sslmode=verify-full`, psycopg 3 and psycopg2, the test's client in clear and through
-  `ssl`, and the sidecar with `mint --out`'s file.
+  `ssl`, and the sidecar with `mint --out`'s file; the kinds 35 statements need beyond `read`, `write` and `ddl` (6fh 2).
 - *Refused at login*: `--expires-in 1` let in, then `28P01 login-expired`; another root or a byte of principal or signature `login-bad-signature`; a
   byte of the seed `login-bad-proof`; another database `3D000 login-branch-denied`; revoked, the open connection told `28P01 token-revoked` and the
   token refused `login-revoked`; tokens minted `--from` a revoked issuing token refused.
 - *Refused by the tool*: a key of mode 0640, 0604, 0660, 0602, a link, a `--from` password of 0644 (`keys-key-mode`); bad keys, grants, expiries,
   principals, databases, ids, times, password files and lists, each with its tag and nothing written; a list filled to 256, then
   `keys-revocations-full`.
-- *The private keys* (hex in both cases, raw, base64url) are in none of the 57 other files the test leaves and none of the 374 outputs.
+- *The private keys* (hex in both cases, raw, base64url) are in none of the 60 other files the test leaves and none of the 379 outputs.
 - *The verifiers*: `ok ... level=2+ir` for `tools/verify.py`, `build/verify` and `build/verify-go` under the tool's PUBLIC (9 commits); `reject
   rule=token-bad-signature` under another root.
 - *Cost*: 50 `mint`s take 0.08 to 0.1 s.
@@ -4364,7 +4366,7 @@ is written over a table of the room holding their one row (`sessq.rewrite`, hook
 (`current_database()` and `current_catalog`, from `branches.name_of`); `postgres` for both users (the engine has one role). Anything else in the
 statement (a `FROM`, a `WHERE`, another function, a ninth item) is no such statement and goes on as any statement does.
 
-**4. Refused (choice; measured).** Every other `SET` or `SHOW` is refused `session-setting` (0A000): a setting the engine does not hold (`work_mem`,
+**4. Refused (choice; measured).** Every other `SET` or `SHOW` but those of `client_min_messages` (6fh 3) is refused `session-setting` (0A000): a setting the engine does not hold (`work_mem`,
 `search_path`, `extra_float_digits`), `SHOW ALL`, `SHOW application_name`, `SET LOCAL`, `DEFAULT`, a value PostgreSQL would change; and one longer
 than 1,024 bytes, read by its first word past blanks and comments. A `SET` inside a transaction, a Query of several's implicit one too, is refused
 `session-in-transaction` (0A000: PostgreSQL would undo it at a rollback and report the old value again). A refusal fails an open transaction, as any
@@ -6951,6 +6953,113 @@ not a database not status 5); the 6 mutants of 6eo's `paths` group and `shadow-m
 **Not done.** `build/engine` stays unbounded: its operator names the files and the port, and the language takes a literal only (2). The
 narrowed program's directory and port are this repository's choice for its gate, not a deployment's. The board's `main` (its generator for the
 seeds, its own directory and port) is cancho-os's.
+
+## 6fh. A client's grants and its setup: `call` and `nondet`, `client_min_messages`, `DROP ROLE`
+
+**What.** A private sibling project ran its own end-to-end checks against the engine at `a2ffec0` (counts only, 6bx's rule): 49 scripts, 5,362 checks, all
+passing on PostgreSQL 16.15. With a login minted as the README's example then was, `--grants 'read:*,write:*,ddl:*'`, 540 passed: its migrations stopped
+at the 17th of 21 with `42501 effect-denied`, and an aggregate such as `count(*)` was refused `effect-denied`. With `call:*,nondet:*` added, all 21
+migrations apply and 4,699 pass (6df (b)). One script (164 checks) stopped in its setup: `set client_min_messages = warning` was refused
+`session-setting` and `drop role if exists` of a role that does not exist `unsupported-statement`. This slice says why an aggregate needs `call`, makes
+the README's and the landing page's login one an application can use, and answers those two statements as PostgreSQL 16.15 does.
+
+**1. The grant an aggregate needs: by design (read).** `docs/spec/ir.md` section 3: a `Call fn`, statement or expression, has the effect `call fn`,
+and section 6: "A `Call` is `call fn` as before, so an aggregate (`count`, `sum`) or a builtin (`lower`) is a `call` the token must grant (`call *` for
+all of them)". The reason is in section 3: a `Call` effect names the function and is **not expanded** into what the function does, and the IR does not
+tell a builtin from any other function (`cancho_fork('name')` is a `Call` too, `docs/m2-branches.md` D23), so what a token allows to be called is
+said by name: `call:count` allows a count and not `upper` (measured, 2). A `now()` is the expression `Nondet now`, the effect `nondet now`: its value is
+one the log records and a replay takes from the record, not one it recomputes. Making `read` suffice for an aggregate would change the effects every
+statement infers, the three verifiers that check them (`effects-mismatch`, `docs/spec/ir.md` section 4) and the effects of every log already written; it
+is not a bug, and it is kept. So the README's example and the landing page's login grant all five kinds, and both say which statements need `call` and
+`nondet`. Such a password is 270 characters (6dv), over the 255 `cancho-hooks` takes; it logs in with `read:*,write:*,call:*` on the database `*` (255, 6at),
+as before.
+
+**2. Which statements need `call` or `nondet` (measured).** Over `widget (part_no bigint primary key, name text, note text)` holding
+`(1, 'bolt', 'x 1 y'), (2, 'nut', 'x 2 y'), (3, 'cog', 'z')`, each statement sent by four logins in turn (`read:*,write:*,ddl:*`, it with `call:*`, it
+with `nondet:*`, all five) until one runs it; every login of fewer kinds is refused `42501 effect-denied`. PostgreSQL 16.15 has no grant kinds: its
+column is its answer.
+
+| statement | PostgreSQL 16.15 | the engine: kinds beyond `read`, `write`, `ddl` |
+|---|---|---|
+| `create table`, `create index`, `create sequence`, `alter table ... add column ... default 0`, `drop table` | done | none |
+| `insert into widget values (...)`, `update widget set note = note \|\| '.' where ...`, `delete ...` | done | none |
+| `select name from widget where note like 'x%' order by part_no`, `select name \|\| '!', part_no::text from widget` (an operator, a cast) | rows | none |
+| `select ... where part_no in (select ...)`, `select exists (select 1 from widget)` | rows | none |
+| `select count(*) from widget`, `count(name)`, `min(part_no), max(part_no)`, `name, count(*) ... group by name`, `string_agg(name, ',' order by name)` | rows | `call` |
+| `select upper(name)`, `length(name)`, `coalesce(note, '-')`, `json_build_object('n', name)`; `where lower(name) = 'bolt'` | rows | `call` |
+| `update widget set note = lower(note) ...`, `insert into widget values (4, upper('pin'), null)` | done | `call` |
+| `select nextval('widget_seq')` | 1 | `call` |
+| `insert into gadget (id, made) values (2, now())`, `update gadget set made = now() ...`, `select id from gadget where made <= now()` | done, rows | `nondet` |
+| `select count(*) from gadget where made <= now()` | 2 | `call` and `nondet` |
+| `insert into gadget (id) values (1)`, `made` of default `now()`; `insert into thing (label) values ('a') returning id`, `id` a `bigserial`; an identity column's insert | done | none: a default is not the statement's expression |
+| `select sum(part_no)`, `select avg(part_no)` | 6, 2.5 | `call`, then refused `engine-unsupported` |
+| `select now()` alone, `select random() < 2`, `select gen_random_uuid() is not null` | a row | refused `engine-unsupported` (no FROM: 6dk) |
+| `select current_timestamp ...`, `select current_date` | a row | refused `reserved-word` |
+| `select clock_timestamp() ... from widget` | rows | refused `nondeterministic` |
+| `create table ... (id uuid ... default gen_random_uuid())`; `... default nextval('s')` | done | refused `unknown-type`; `unknown-construct` |
+
+**3. `client_min_messages` (choice; measured).** PostgreSQL 16.15, measured message by message on `scripts/pg_throwaway.sh`'s cluster by both
+protocols: `SET [SESSION] client_min_messages {= | TO} value` answers `SET`, `RESET client_min_messages` `RESET`, no ParameterStatus (it is not a
+setting PostgreSQL reports); `SHOW` answers one `text` column of its own name; the value is read in any case, a word, a quoted name or a string
+(`'NOTICE'`, `"error"`), `DEFAULT` is `notice`; an unknown value is 22023 with the list of values, two values 22023; at `debug5` PostgreSQL sends DEBUG
+notices of its own (`StartTransaction(1) ...`); `SET LOCAL` outside a transaction is a WARNING and `SET`. The engine:
+- takes `notice`, `log`, `info`, `warning` and `error`, kept for the connection (`st[42]`, `src/layout.cho`; a new connection's is `notice`) and
+  answered by `SHOW` (`sessq.which`, `sessq.level_name`, `serve.session_step`);
+- refuses `session-setting`: the `debug` levels (it has no DEBUG messages to send), a value PostgreSQL refuses (22023), `SET LOCAL`; and, as 6eh 4, a
+  `SET` or `RESET` in a transaction `session-in-transaction` (PostgreSQL undoes it at a rollback);
+- honours the level for the NOTICEs it sends as PostgreSQL's: since this slice, `DROP ROLE IF EXISTS`'s (4). PostgreSQL sends a NOTICE at `notice`,
+  `log` and `info` and none at `warning` and `error` (`src/backend/utils/error/elog.c`, `should_output_to_client`; measured for each level). The
+  notice of a shadow run's commit (6dy J5c, `01000`, `cancho-shadow images ...`) is the run's own channel and is sent whatever the level. PostgreSQL's
+  NOTICE for `create table if not exists` of a table that is there (`relation "widget" already exists, skipping`, 42P07) is not sent by the engine at
+  any level: at `warning`, as the sibling's scripts set it, the two answers are the same. Open below.
+
+**4. `DROP ROLE` (choice; measured).** PostgreSQL 16.15: `DROP {ROLE | USER | GROUP} [IF EXISTS] name [, ...]` of roles that do not exist answers, with
+`IF EXISTS`, a NoticeResponse for each name, `S` and `V` `NOTICE`, `C` `00000`, `M` `role "widget_reader" does not exist, skipping` (and `F` `user.c`,
+`L` `1140`, `R` `DropRole`, its source's place, which no answer of the engine carries), then the tag `DROP ROLE`; without it, 42704 `role "widget_reader"
+does not exist` for the first. A name is a word folded to lower case or a quoted name as written. A role that exists: 2BP01 `cannot drop role pg_monitor
+because it is required by the database system` for a predefined role, 55006 `current user cannot be dropped` for `postgres`. The engine has no roles of
+its own; it answers `pg_roles` with the 15 of a new cluster (6ff 3) and drops none. So:
+- a `DROP ROLE` none of whose names is one of the 15 is answered as PostgreSQL answers it, the NOTICEs as the level says (3), by the simple protocol, by
+  Parse, Bind, Describe, Execute (NoData first) and by a Describe of the statement (NoData); in a transaction too (it changes nothing), where its
+  42704 fails the transaction and 25P02 follows; it needs no grant, answered before a statement is lowered, as 6eh's `SET`;
+- one that names one of the 15 is refused `role-held` (`codes.role_held`), whole: PostgreSQL's NOTICEs for the names before it are not sent;
+- a special role (`public`, `current_user`, `current_role`, `session_user`, `none`: 22023 on PostgreSQL), a list ending in a comma or with names
+  without one, `cascade` (42601), and a statement over 1,024 bytes are left to the rest: `unsupported-statement`, as before;
+- `CREATE ROLE`, `CREATE USER`, `ALTER ROLE`, `GRANT`, `REVOKE`, `ALTER DEFAULT PRIVILEGES`, `REASSIGN OWNED`, `DROP OWNED` and `RESET ALL` stay
+  refused `unsupported-statement`: the engine has no roles to make and no privileges to give; what a login may do is its token's grants (1).
+
+**5. What it changes for the sibling (expected, not measured).** The script whose setup stopped (164 checks) now passes its two setup statements;
+whether its other statements run is for its next run, which measures it. The numbers of 6df (b) are those of the run at `a2ffec0`.
+
+**Where.** `src/sessq.cho` (`set_level`, `drop_role`, `show_level`, the levels, `level_of`, `is_reset`, `dropped`, `role_name`, `held`,
+`drop_if_exists`, `drop_name`), `src/serve.cho` (`session_step`, `roles_dropped`), `src/wire.cho` (`notice_of`), `src/codes.cho` (`role_held`),
+`src/layout.cho` (`st[42]`, a connection's 43 ints where it was 42), `proxy/enginecheck.cho` (`session_line`); `tests/engine_session.py` (`SETUP`,
+`SETUP_REFUSED`), `tests/engine_keys.py` (`NEEDS`), `tests/mutants.py`; the README and `docs/index.html` (the login, the statements that need `call`
+and `nondet`, the sibling's numbers).
+
+**Measured.**
+1. `PG_E2E_PORT=6101 python3 tests/engine_session.py build/engine build/enginecheck`: 40 steps of a client's setup answered as PostgreSQL 16.15
+   answers them, held to its answers recorded in the test (`SETUP`; the fields `S`, `V`, `C` and `M` of each notice and error) and to its live ones:
+   `SHOW`, `SET` in five spellings, `RESET`, `DEFAULT`; `DROP ROLE IF EXISTS` at `notice`, `info`, `log` (a NOTICE) and `warning`, `error` (none),
+   two names, a quoted one with a doubled quote, `DROP USER`, `DROP GROUP`, in capitals with a `;`; 42704 without `IF EXISTS`; by Parse, Bind,
+   Describe, Execute, by Parse, Bind, Execute and by a Describe of the statement; in a Query of several; in a transaction, its 42704 failing it, 25P02
+   after. 20 refused with their tags, PostgreSQL's answer beside each (`session-setting` 6, `role-held` 4, `unsupported-statement` 10); a refused
+   `SET` leaves the level; a `SET` in a transaction is refused; a new connection's level is `notice`.
+2. `python3 tests/engine_keys.py build/engine build/enginecheck` (`needs`): the 35 statements of the table's first eleven rows (2) need the kinds
+   written there, each refused `42501 effect-denied` by every login with fewer; `read:*,call:count` runs `count(*)` and is refused `upper`. The
+   table's last five rows by hand with `psql` against `build/engine` of this slice and the throwaway PostgreSQL 16.15 (not a check that runs again).
+3. Mutants: 33 new (`sesq:`, held to `tests/engine_session.py`; 21 of `src/sessq.cho`, 10 of `src/serve.cho`, 1 of `src/wire.cho`, 1 of
+   `src/codes.cho`), all killed, with the 38 older `sesq:` mutants (one rewritten for the comment it names): `PG_E2E_PORT=6101 MUTANT_ONLY='sesq:'
+   python3 tests/mutants.py wire $CANCHO` (71 mutants, 0 not killed); and `PG_E2E_PORT=6101 MUTANT_FILES=src/codes.cho python3 tests/mutants.py
+   engine $CANCHO` (7 mutants, 0 not killed).
+
+**Open.**
+- PostgreSQL's NOTICE for `create table if not exists`, `create index if not exists` and `create sequence if not exists` of a name that is taken
+  (42P07, `... already exists, skipping`): not sent at any level (3).
+- A `SET` of `client_min_messages` in a transaction: refused, as every `SET` there (6eh 4).
+- A `DROP ROLE` naming a role the engine holds after others: refused whole, PostgreSQL's NOTICEs for the names before it not sent.
+- A column default's `now()` or sequence is not among the statement's effects (2): the IR's effects are those of the statement's own expressions
+  (`docs/spec/ir.md` section 3).
 
 ## 7. Taking over, safely
 

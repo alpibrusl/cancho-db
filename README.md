@@ -24,7 +24,7 @@ It comes in two forms that write the same log:
 | M1 The proxy | **Built.** psql and five drivers connect with a capability token as the password; every statement is checked before PostgreSQL sees it. |
 | M2 Branches and replay | **Built.** Row-change capture, branches, `AS OF`, a checked merge, the replay verifier (L3a), erasure. |
 | M3 The engine | **Built and served.** What is left is taking over a database PostgreSQL already holds: the shadow run that does it is built and passes the end-to-end suites; it has not yet followed a real application for 24 hours. |
-| M4 PostgreSQL removed | **Started, client by client.** One sibling project runs on the engine; a second is being measured. |
+| M4 PostgreSQL removed | **Started, client by client.** One sibling project runs on the engine; a second passes 4,699 of its 5,362 checks on it. |
 
 ### The engine
 
@@ -85,6 +85,9 @@ transaction):
   - what pgJDBC asks when it connects, as PostgreSQL 16 answers it: `SET application_name`, `SHOW` of ten settings and the isolation level,
     `version()`, `current_schema()`, `current_database()`, `current_catalog`, `current_user` and `session_user`, so that
     `DriverManager.getConnection`, `getMetaData().getCatalogs()` and a plain `select` work (6eh);
+  - what a client's setup sends, as PostgreSQL 16 answers it: `SET`, `RESET` and `SHOW` of `client_min_messages` (`notice`, `log`, `info`,
+    `warning`, `error`), and `DROP ROLE [IF EXISTS]` (and `DROP USER`, `DROP GROUP`) of a role that does not exist, with PostgreSQL's NOTICE
+    when the level lets it through and its 42704 without `IF EXISTS` (6fh);
   - what DBeaver (26.3.2, its PostgreSQL plugin, default settings) asks when it connects, as PostgreSQL 16 answers it: its thirteen
     statements, the search path, the schemas, the database, `standard_conforming_strings`, the enums (none) and the types, `pg_type` listing the
     eight a column of the engine can be declared with, so that its connect completes (6fa); then its navigator's lists, every database (a row for
@@ -146,9 +149,10 @@ infers them as PostgreSQL does, 6ey and 6ez). Through the proxy, all five.
 
 **Its clients.** [`cancho-hooks`](https://github.com/alpibrusl/cancho-hooks) runs on it: its own history test passes 43
 checks across its 11 scenarios (seven statements that make PostgreSQL roles cut from a copy of the test, nothing else
-changed). A second, private sibling project runs on it too (counts only, [`docs/m3-engine.md`](docs/m3-engine.md) 6bx and 6df):
-all 49 of its migration statements run as written, and its own end-to-end check passed all 1,599 checks with its database on
-the engine. Its later checks are to be counted again.
+changed). A second, private sibling project is measured on it (counts only, [`docs/m3-engine.md`](docs/m3-engine.md) 6bx, 6df and 6fh):
+its own end-to-end checks, 49 scripts, pass 4,699 of 5,362 checks on the engine (5,362 on PostgreSQL 16.15); all 21 of its migrations apply as
+written; every failure is an error and none a wrong answer. Of the 663, 427 come from the run's setup (333 from scripts that make a second
+database, which the engine does not have; 94 from a route the login could not take) and 236 from SQL the engine refuses.
 
 **What the engine does not do yet:**
 - a correlated subquery in `from` (`lateral`), `with recursive`, two CTEs that write, `intersect` and `except`, window functions;
@@ -196,7 +200,9 @@ the engine. Its later checks are to be counted again.
   temporary table is held (`catalog-temporary`) and an index's vectors in binary (`binary-format`; 6fd); a second `Execute` of a portal suspended at its row limit, which PostgreSQL goes on with, and a `with ... insert` given a row limit (`row-limit`), the functions and aggregates of PostgreSQL's own schemas (`catalog-system`; 6fe); a table's dependencies (`pg_depend`, `catalog-relation`; 6ff); in pgJDBC's simple-protocol mode a
   `float4`, `float8`, `date` or `bytea` value; a `numeric` that is NaN or infinite, divided, given to a function other than `coalesce`, `greatest`
   and `least` or an aggregate other than `count`, or used as a key of `distinct`, `order by` or `group by`, and a `numeric` column (`engine-unsupported`; 6ew); any other `SET` or `SHOW`
-  (`session-setting`), a `SET` in a transaction (`session-in-transaction`), a time zone other than UTC (one given at login is not read),
+  (`session-setting`; `client_min_messages` at a `debug` level among them), a `SET` in a transaction (`session-in-transaction`), `DROP ROLE` of
+  a role the engine holds, `postgres` or a predefined one (`role-held`), `CREATE ROLE`, `GRANT`, `REVOKE` and `ALTER ROLE`
+  (`unsupported-statement`: a login's grants are its token's; 6fh), a time zone other than UTC (one given at login is not read),
   and an `application_name` given at login (6eh); `pg_catalog`'s other relations
   (`pg_index`, `pg_tables`), a relation's oid as PostgreSQL numbers it, every other view of `information_schema`, the views' `..._catalog`
   columns, PostgreSQL's own rows in them (a statement they could reach is refused `catalog-system`), a temporary table's rows (a view read
@@ -260,7 +266,7 @@ $ build/keys root root.key root.pub                   # a root from /dev/urandom
 $ build/keys root signing.key signing.pub             # the same form serves as the log's signing seed
 $ build/engine pages 5450 signing.key root.pub        # page file, port, the log's signing seed, the root that signs tokens (hex files)
 listening
-$ PGPASSWORD=$(build/keys mint --key root.key --grants 'read:*,write:*,ddl:*' --expires-in 86400) psql -h 127.0.0.1 -p 5450 -U agent -d main
+$ PGPASSWORD=$(build/keys mint --key root.key --grants 'read:*,write:*,ddl:*,call:*,nondet:*' --expires-in 86400) psql -h 127.0.0.1 -p 5450 -U agent -d main
 keys: token 3f0c...                                   # the token's id, on standard error: what `revoke --id` takes
 ```
 
@@ -275,7 +281,11 @@ $ build/keys revoke --key root.key --list revoked --id 3f0c...           # or --
 ```
 
 A grant is `KIND:TARGET`, KIND one of `read`, `write`, `ddl` (a table made, altered or dropped), `call` and `nondet` (or `r w d c n`), the
-target a table, `table.column`, or a pattern ending in `*`. A private key whose mode lets the group or others in is refused (`keys-key-mode`); a
+target a table, `table.column`, a function's name, or a pattern ending in `*`. Every function a statement calls is a `call` of its name, an
+aggregate and a builtin alike: `count(*)`, `min`, `upper`, `coalesce`, `nextval('s')` need `call` (`call:count` allows a count and nothing
+else), and `now()` in a statement needs `nondet` (`nondet:now`); a column's default (`now()`, a `bigserial`'s sequence) needs neither. A login
+for an application grants all five kinds, as above; one of `read`, `write` and `ddl` alone is refused its first aggregate `42501 effect-denied`
+(the table: [`docs/m3-engine.md`](docs/m3-engine.md) 6fh). A private key whose mode lets the group or others in is refused (`keys-key-mode`); a
 key, a password or a list is never written over; every refusal has a `keys-...` tag. The root itself cannot be rotated while the server runs: it
 takes one root, read when it starts (6dv). A password for `read:*,write:*` on `main` is 254 characters; more grants pass the 255 that
 `cancho-hooks` takes (6at, 6dv).
